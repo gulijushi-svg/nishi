@@ -1,11 +1,11 @@
 import { PERIODS } from "./lib/periods.js";
-import { addDays, formatIso, formatMonthDay, weekOf, weekStart } from "./lib/term.js";
+import { addDays, formatIso, formatMonthDay, toUtcDate, weekOf, weekStart } from "./lib/term.js";
 
 const MONTH_EN = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+const WEEKDAY = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 const NAV = [
-  ["course", "课程"],
-  ["service", "服务"],
-  ["learn", "学习"],
+  ["home", "首页"],
+  ["course", "课表"],
   ["mine", "我的"],
 ];
 
@@ -218,9 +218,25 @@ function loginScreen() {
 }
 
 function currentTab() {
-  if (state.tab === "schedule" || state.tab === "calendar" || !state.tab) return "course";
-  if (state.tab === "grades") return "learn";
+  if (state.tab === "schedule" || state.tab === "calendar") return "course";
+  if (state.tab === "grades" || state.tab === "learn" || state.tab === "service") return "home";
+  if (!state.tab) return "home";
   return state.tab;
+}
+
+function greeting(hour) {
+  if (hour < 11) return "上午好";
+  if (hour < 14) return "中午好";
+  if (hour < 18) return "下午好";
+  return "晚上好";
+}
+
+function todayCourses(schedule, today, week) {
+  const dow = toUtcDate(today).getUTCDay();
+  const day = dow === 0 ? 7 : dow;
+  return (schedule.courses || [])
+    .filter((course) => course.dayOfWeek === day && course.weeks.includes(week))
+    .sort((a, b) => a.startPeriod - b.startPeriod);
 }
 
 function shell() {
@@ -255,9 +271,8 @@ function shell() {
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}
       ${state.offline ? `<p class="offline">当前显示的是保存在这台设备上的课表。</p>` : ""}
     </header>
+    ${state.tab === "home" ? homeView(schedule, today, week) : ""}
     ${state.tab === "course" ? gridView(days, start, today, shown, palette) : ""}
-    ${state.tab === "service" ? serviceView() : ""}
-    ${state.tab === "learn" ? learnView() : ""}
     ${state.tab === "mine" ? mineView() : ""}
     <nav class="tabbar">
       ${NAV.map(([id, label]) => `<button class="tab ${state.tab === id ? "active" : ""}" type="button" data-action="tab" data-tab="${id}">${label}</button>`).join("")}
@@ -307,6 +322,38 @@ function courseSheet(course) {
     <p>${esc(course.teacher)} · ${esc(course.weeksText || `第${course.weeks.join("、")}周`)}</p>
     <button class="primary" type="button" data-action="close-course">关闭</button>
   </section></div>`;
+}
+
+function homeView(schedule, today, week) {
+  if (state.panel === "water" || state.panel === "wash" || state.panel === "power") {
+    state.serviceKind = state.panel;
+    return `${pageTitle(state.panel === "water" ? "喝水" : state.panel === "wash" ? "洗衣" : "宿舍电量")}<button class="ghost tiny" type="button" data-action="home">返回</button>${state.panel === "power" ? powerPanel() : state.panel === "wash" ? washPanel() : waterPanel()}</main>`;
+  }
+  if (state.panel === "grades" || state.panel === "exams") {
+    state.learnPage = state.panel === "grades" ? "grades" : "exams";
+    return learnView();
+  }
+  const hour = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Shanghai", hour: "numeric", hourCycle: "h23" }).format(new Date());
+  const name = schedule.student?.name || "同学";
+  const courses = todayCourses(schedule, today, week);
+  const next = courses[0];
+  const period = next ? PERIODS[next.startPeriod - 1] : null;
+  const end = next ? PERIODS[next.endPeriod - 1] : null;
+  return `<main class="home">
+    <p class="hello">${greeting(Number(hour))}，${esc(name)}</p>
+    <p class="hello-sub">${today.m}月${today.d}日 ${WEEKDAY[toUtcDate(today).getUTCDay()]} · 第 ${week} 周</p>
+    <button class="today-card" type="button" data-action="tab" data-tab="course">
+      <b>${next ? esc(next.name) : "今天没有课"}</b>
+      <span>${next ? `第 ${week} 周 · ${period?.start || ""}–${end?.end || ""} ${esc(next.place)}` : `第 ${week} 周 · 今日没有课程安排`}</span>
+    </button>
+    <div class="home-grid">
+      <button type="button" data-action="panel" data-panel="grades"><i class="tone-blue">绩</i><b>成绩</b><span>成绩与绩点</span></button>
+      <button type="button" data-action="panel" data-panel="exams"><i class="tone-purple">考</i><b>考试</b><span>考试安排</span></button>
+      <button type="button" data-action="panel" data-panel="water"><i class="tone-cyan">水</i><b>喝水</b><span>启动饮水设备</span></button>
+      <button type="button" data-action="panel" data-panel="wash"><i class="tone-green">洗</i><b>洗衣</b><span>查看洗衣机</span></button>
+      <button type="button" data-action="panel" data-panel="power"><i class="tone-amber">电</i><b>宿舍电量</b><span>查看剩余电量</span></button>
+    </div>
+  </main>`;
 }
 
 function pageTitle(title) {
@@ -516,10 +563,20 @@ app.addEventListener("click", async (event) => {
     render();
     return;
   }
-  if (action === "learn-home") {
+  if (action === "home" || action === "learn-home") {
+    state.panel = "";
     state.learnPage = "home";
+    state.tab = "home";
     state.error = "";
     render();
+    return;
+  }
+  if (action === "panel") {
+    state.panel = target.dataset.panel;
+    state.tab = "home";
+    state.error = "";
+    if (target.dataset.panel === "exams") loadCampus("exams");
+    else render();
     return;
   }
   if (action === "learn") {
