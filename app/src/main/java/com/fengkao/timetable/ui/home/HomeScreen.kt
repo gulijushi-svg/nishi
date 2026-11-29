@@ -1,6 +1,7 @@
 package com.fengkao.timetable.ui.home
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -106,6 +107,9 @@ fun HomeScreen(
     var sectionName by rememberSaveable { mutableStateOf(HomeSection.HOME.name) }
     var serviceIndex by rememberSaveable { mutableIntStateOf(0) }
     val section = HomeSection.valueOf(sectionName)
+    BackHandler(enabled = section != HomeSection.HOME) {
+        sectionName = HomeSection.HOME.name
+    }
     when (section) {
         HomeSection.SERVICE -> HomeServicePage(
             index = serviceIndex,

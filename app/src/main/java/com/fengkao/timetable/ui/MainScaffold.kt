@@ -1,6 +1,7 @@
 package com.fengkao.timetable.ui
 
 import android.annotation.SuppressLint
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
@@ -146,6 +147,9 @@ fun MainScaffold(viewModel: MainViewModel) {
             ScaffoldState(it.selectedTab, it.visitedTabs, it.settings.predictiveBack, it.updateAvailable)
         },
     )
+    BackHandler(enabled = scaffoldState.selectedTab != 0) {
+        viewModel.setTab(0)
+    }
     val waterModel: WaterViewModel = viewModel()
     val washModel: WashViewModel = viewModel()
     val xuexitongModel: com.fengkao.timetable.ui.xuexitong.XuexitongViewModel = viewModel()
