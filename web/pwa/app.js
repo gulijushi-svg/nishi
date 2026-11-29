@@ -208,6 +208,7 @@ function loginScreen() {
 }
 
 function shell() {
+  if (state.tab === "calendar") state.tab = "schedule";
   const schedule = state.schedule;
   const today = shanghaiToday();
   const termStart = schedule.termStart;
@@ -230,7 +231,7 @@ function shell() {
       <div class="top-row">
         <img src="icons/icon-192.png" alt="">
         <div class="grow"><h2>泥石</h2><p>${esc(schedule.student?.name || state.account || "已导入课表")}</p></div>
-        <button class="ghost tiny" type="button" data-action="${state.session ? "sync" : "relogin"}" ${state.busy ? "disabled" : ""}>${state.busy ? "同步中…" : state.session ? "同步课表" : "重新登录"}</button>
+        <button class="ghost tiny" type="button" data-action="${state.session ? "sync" : "relogin"}" ${state.busy ? "disabled" : ""}>${state.busy ? "导入中…" : "导入课表"}</button>
       </div>
       ${state.tab === "schedule" ? `<div class="week-row">
         <button class="icon-btn" type="button" data-action="prev-week" aria-label="上一周">‹</button>
@@ -244,11 +245,10 @@ function shell() {
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}
       ${state.offline ? `<p class="offline">当前显示的是保存在这台设备上的课表。</p>` : ""}
     </header>
-    ${state.tab === "grades" ? gradesView() : state.tab === "calendar" ? calendarView() : gridView(days, start, today, shown, rows, palette)}
+    ${state.tab === "grades" ? gradesView() : `${gridView(days, start, today, shown, rows, palette)}${subscribeBar()}`}
     <nav class="tabbar">
       <button class="tab ${state.tab === "schedule" ? "active" : ""}" type="button" data-action="tab" data-tab="schedule">课表</button>
       <button class="tab ${state.tab === "grades" ? "active" : ""}" type="button" data-action="tab" data-tab="grades">成绩</button>
-      <button class="tab ${state.tab === "calendar" ? "active" : ""}" type="button" data-action="tab" data-tab="calendar">日历</button>
     </nav>
     ${state.course ? courseSheet(state.course) : ""}
   </main>`;
@@ -318,15 +318,15 @@ function gradesView() {
   </section>`;
 }
 
-function calendarView() {
+function subscribeBar() {
   const calendar = state.calendar;
-  if (!calendar?.httpsUrl) return `<p class="empty">导入课表后会在这里生成订阅链接。</p>`;
+  if (!calendar?.httpsUrl) return "";
   const when = calendar.updatedAt ? new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
   }).format(new Date(calendar.updatedAt)) : "";
   return `<section class="cal-card">
     <h3>苹果日历订阅</h3>
-    <p class="muted">把下面的链接添加到「日历 → 添加日历订阅」。调课后在泥石里点「同步课表」，苹果日历会在下次刷新时更新，通常要数小时，不必即时。</p>
+    <p class="muted">把下面的链接添加到「日历 → 添加日历订阅」。再次点「导入课表」后，苹果日历会在下次刷新时更新，通常要数小时。</p>
     <div class="linkbox" id="subscribe-link">${esc(calendar.webcalUrl || calendar.httpsUrl)}</div>
     <div class="actions">
       <button class="primary" type="button" data-action="copy">复制订阅链接</button>
@@ -334,7 +334,7 @@ function calendarView() {
       <button class="ghost" type="button" data-action="download">下载 .ics 文件</button>
       <button class="ghost" type="button" data-action="logout">退出登录</button>
     </div>
-    <p class="fine">上次同步：${esc(when)}（北京时间）。这个链接等于课表的钥匙，不要发到群里或截图外传。下载的 .ics 不会自动更新。${calendar.subscriptionReady ? "" : ""}</p>
+    <p class="fine">上次导入：${esc(when)}（北京时间）。这个链接等于课表的钥匙，不要发到群里或截图外传。下载的 .ics 不会自动更新。</p>
     <p class="notice">${esc(state.notice || "")}</p>
   </section>`;
 }
