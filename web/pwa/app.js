@@ -460,7 +460,7 @@ function mineView() {
       <div class="row"><div><b>${esc(student.major || "专业")}</b><span>${esc(student.department || "")} ${esc(student.className || "")}</span></div></div>
     </section>
     <button class="ghost" type="button" data-action="logout">退出登录</button>
-    <p class="fine"><a href="./download.html">下载 Android 版</a></p>
+    <p class="fine"><a href="/">下载 Android 版</a></p>
   </main>`;
 }
 
