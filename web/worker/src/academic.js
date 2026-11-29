@@ -285,3 +285,91 @@ export async function loginAndImport(fetchImpl, {
     return { ok: false, message };
   }
 }
+
+const QUERY_TAIL = () => [
+  ["_search", "false"],
+  ["nd", String(Date.now())],
+  ["queryModel.showCount", "100"],
+  ["queryModel.currentPage", "1"],
+  ["queryModel.sortName", ""],
+  ["queryModel.sortOrder", "asc"],
+  ["time", "0"],
+];
+
+/** 教务工具。路径和表单与 GradeRepository 里同名函数一致。 */
+export async function fetchCampus(fetchImpl, { base = DEFAULT_BASE, cookies, kind, xnm, term } = {}) {
+  const chosen = (xnm == null && term == null) ? autoTerm() : resolveTerm(xnm, term);
+  if (chosen.error) return { ok: false, message: chosen.error };
+  const xqm = chosen.term === 1 ? "3" : "12";
+  const jar = CookieJar.fromJSON(cookies);
+  const root = base.endsWith("/") ? base : `${base}/`;
+  const headers = {
+    Referer: endpoint(root, "xtgl/index_initMenu.html"),
+    "X-Requested-With": "XMLHttpRequest",
+    "Content-Type": "application/x-www-form-urlencoded",
+  };
+  try {
+    if (kind === "overview") {
+      const page = await exchange(fetchImpl, jar, endpoint(root, "xsxy/xsxyqk_cxXsxyqkIndex.html?gnmkdm=N105515&layout=default"), { headers });
+      if (page.text.includes("login_slogin") || page.text.includes("用户登录")) {
+        return { ok: false, message: "教务会话已失效，请重新登录" };
+      }
+      const text = page.text.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
+      const pick = (pattern) => pattern.exec(text)?.[1] || "";
+      return {
+        ok: true,
+        overview: {
+          gpa: pick(/(?:GPA|平均学分绩点)[^0-9]{0,20}(\d+(?:\.\d+)?)/),
+          requiredCredits: pick(/要求学分[^0-9]{0,10}(\d+(?:\.\d+)?)/),
+          earnedCredits: pick(/获得学分[^0-9]{0,10}(\d+(?:\.\d+)?)/),
+          passedCourses: pick(/通过\s*(\d+)\s*门/),
+          failedCourses: pick(/未通过\s*(\d+)\s*门/),
+        },
+      };
+    }
+    const spec = {
+      exams: ["kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105", [["xnm", String(chosen.xnm)], ["xqm", xqm], ...QUERY_TAIL()]],
+      notices: ["xtgl/index_cxDbsy.html?doType=query", [
+        ["sfyy", "0"], ["flag", "1"], ["_search", "false"], ["nd", String(Date.now())],
+        ["queryModel.showCount", "1000"], ["queryModel.currentPage", "1"],
+        ["queryModel.sortName", "cjsj"], ["queryModel.sortOrder", "desc"], ["time", "0"],
+      ]],
+      selected: ["xsxk/zzxkyzb_cxZzxkYzbChoosedDisplay.html?gnmkdm=N253512", [["xkxnm", String(chosen.xnm)], ["xkxqm", xqm]]],
+    }[kind];
+    if (!spec) return { ok: false, message: "没有这个教务功能" };
+    const page = await exchange(fetchImpl, jar, endpoint(root, spec[0]), {
+      method: "POST",
+      headers,
+      body: formBody(spec[1]),
+    });
+    if (page.text.includes("login_slogin") || page.text.includes("用户登录")) {
+      return { ok: false, message: "教务会话已失效，请重新登录" };
+    }
+    const data = JSON.parse(page.text);
+    if (kind === "exams") {
+      return { ok: true, exams: (data.items || []).map((item) => ({
+        title: item.kcmc || "", time: item.kssj || "", place: item.cdmc || "",
+        seat: item.zwh || "", teacher: item.jsxx || "", examName: item.ksmc || "", credit: item.xf || "",
+      })) };
+    }
+    if (kind === "notices") {
+      return { ok: true, notices: (data.items || []).map((item) => {
+        const raw = String(item.xxnr || "");
+        const parts = raw.split(":");
+        return {
+          title: item.xxbt || item.bt || "",
+          type: parts.length > 1 ? parts[0] : "",
+          content: parts.length > 1 ? parts.slice(1).join(":") : raw,
+          time: item.cjsj || "",
+        };
+      }) };
+    }
+    const rows = Array.isArray(data) ? data : [];
+    return { ok: true, courses: rows.map((item) => ({
+      title: item.kcmc || "", teacher: item.jsxx || "", credit: item.xf || "",
+      category: item.kklxmc || "", place: item.jxdd || "", time: item.sksj || "",
+    })) };
+  } catch (error) {
+    return { ok: false, message: error?.message || "读取失败" };
+  }
+}

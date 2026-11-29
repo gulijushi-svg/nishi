@@ -1,4 +1,13 @@
-import { addDays, formatIso, formatMonthDay, parseIso, weekOf, weekStart } from "./lib/term.js";
+import { PERIODS } from "./lib/periods.js";
+import { addDays, formatIso, formatMonthDay, weekOf, weekStart } from "./lib/term.js";
+
+const MONTH_EN = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+const NAV = [
+  ["course", "课程"],
+  ["service", "服务"],
+  ["learn", "学习"],
+  ["mine", "我的"],
+];
 
 const KEY = "nishi.web.v1";
 const HUES = [0, 25, 50, 85, 130, 165, 195, 225, 265, 300, 330, 355];
@@ -208,8 +217,14 @@ function loginScreen() {
   </main>`;
 }
 
+function currentTab() {
+  if (state.tab === "schedule" || state.tab === "calendar" || !state.tab) return "course";
+  if (state.tab === "grades") return "learn";
+  return state.tab;
+}
+
 function shell() {
-  if (state.tab === "calendar") state.tab = "schedule";
+  state.tab = currentTab();
   const schedule = state.schedule;
   const today = shanghaiToday();
   const termStart = schedule.termStart;
@@ -219,7 +234,6 @@ function shell() {
   const start = weekStart(termStart, week);
   const days = state.showWeekend ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5];
   const shown = (schedule.courses || []).filter((course) => course.weeks.includes(week) && days.includes(course.dayOfWeek));
-  const rows = Math.max(8, ...shown.map((course) => course.endPeriod), 0);
   const palette = colors();
   const termOptions = (state.terms || [{ xnm: schedule.xnm, term: schedule.term, label: schedule.termLabel }])
     .map((term) => {
@@ -229,7 +243,7 @@ function shell() {
     }).join("");
   return `<main class="screen">
     <header class="top">
-      ${state.tab === "schedule" ? `<div class="week-row">
+      ${state.tab === "course" ? `<div class="week-row">
         <button class="icon-btn" type="button" data-action="prev-week" aria-label="上一周">‹</button>
         <strong>第${week}周 · ${formatMonthDay(formatIso(start))}–${formatMonthDay(formatIso(addDays(start, days.length - 1)))}</strong>
         <button class="icon-btn" type="button" data-action="next-week" aria-label="下一周">›</button>
@@ -241,42 +255,40 @@ function shell() {
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}
       ${state.offline ? `<p class="offline">当前显示的是保存在这台设备上的课表。</p>` : ""}
     </header>
-    ${state.tab === "grades" ? gradesView() : gridView(days, start, today, shown, rows, palette)}
+    ${state.tab === "course" ? gridView(days, start, today, shown, palette) : ""}
+    ${state.tab === "service" ? serviceView() : ""}
+    ${state.tab === "learn" ? learnView() : ""}
+    ${state.tab === "mine" ? mineView() : ""}
     <nav class="tabbar">
-      <button class="tab ${state.tab === "schedule" ? "active" : ""}" type="button" data-action="tab" data-tab="schedule">课表</button>
-      <button class="tab ${state.tab === "grades" ? "active" : ""}" type="button" data-action="tab" data-tab="grades">成绩</button>
+      ${NAV.map(([id, label]) => `<button class="tab ${state.tab === id ? "active" : ""}" type="button" data-action="tab" data-tab="${id}">${label}</button>`).join("")}
     </nav>
     ${state.course ? courseSheet(state.course) : ""}
     ${state.subscribeOpen ? subscribeDialog() : ""}
   </main>`;
 }
 
-function gridView(days, start, today, courses, rows, palette) {
+function gridView(days, start, today, courses, palette) {
+  const maxPeriod = Math.max(8, ...courses.map((course) => course.endPeriod), 0);
   const heads = days.map((day) => {
     const date = addDays(start, day - 1);
     const isToday = formatIso(date) === formatIso(today);
-    return `<div class="day-head${isToday ? " today" : ""}"><b>${isToday ? "今" : DAY[day - 1]}</b><span>${date.d}</span></div>`;
+    const weekend = day >= 6 ? " weekend" : "";
+    return `<div class="day-head${isToday ? " today" : ""}${weekend}"><b>${isToday ? "今" : DAY[day - 1]}</b><span>${date.d}</span><i></i></div>`;
   }).join("");
-  const columns = days.map((day) => {
-    const blocks = courses.filter((course) => course.dayOfWeek === day).map((course, index, list) => {
-      const overlap = list.filter((other) => other.startPeriod <= course.endPeriod && course.startPeriod <= other.endPeriod);
-      const slot = Math.max(0, overlap.findIndex((other) => other === course));
-      const width = 100 / overlap.length;
-      const color = palette.get(course.name);
-      const top = (course.startPeriod - 1) * 52 + 2;
-      const height = (course.endPeriod - course.startPeriod + 1) * 52 - 6;
-      return `<button class="block" type="button" data-action="course" data-key="${esc(courseKey(course))}" style="top:${top}px;height:${height}px;left:calc(${slot * width}% + 3px);width:calc(${width}% - 6px);background:${color.bg};color:${color.ink}"><strong>${esc(course.name)}</strong><em>${esc(course.place)}</em></button>`;
-    }).join("");
-    return `<div class="day-col" style="--rows:${rows}">${blocks}</div>`;
+  const times = Array.from({ length: maxPeriod }, (_, index) => {
+    const period = PERIODS[index];
+    return `<div class="ptime" style="grid-row:${index + 2}"><b>${index + 1}</b><span>${period?.start || ""}</span><span>${period?.end || ""}</span></div>`;
   }).join("");
-  const periods = Array.from({ length: rows }, (_, index) => {
-    const period = (state.schedule.periods || []).find((item) => item.period === index + 1);
-    return `<div class="period">${index + 1}${period ? `<br>${period.start}` : ""}</div>`;
+  const blocks = courses.map((course) => {
+    const column = days.indexOf(course.dayOfWeek);
+    if (column < 0) return "";
+    const color = palette.get(course.name);
+    const span = course.endPeriod - course.startPeriod + 1;
+    return `<button class="block" type="button" data-action="course" data-key="${esc(courseKey(course))}" style="grid-column:${column + 2};grid-row:${course.startPeriod + 1} / span ${span};background:${color.bg};color:${color.ink}"><strong>${esc(course.name)}</strong><em>${esc(course.teacher)}</em><em>${esc(course.place)}</em></button>`;
   }).join("");
-  return `<div class="grid-scroll"><div class="grid${state.showWeekend ? "" : " hide-weekend"}">
-    <div class="corner">${start.m}月</div>${heads}
-    <div class="periods">${periods}</div>
-    ${columns}
+  return `<div class="grid-scroll"><div class="grid" style="grid-template-columns:46px repeat(${days.length},minmax(0,1fr));grid-template-rows:auto repeat(${maxPeriod},64px)">
+    <div class="corner"><b>${start.m}</b><span>${MONTH_EN[start.m - 1]}</span></div>${heads}
+    ${times}${blocks}
   </div></div>${courses.length ? "" : `<p class="empty">这一周没有课</p>`}`;
 }
 
@@ -285,8 +297,8 @@ function courseKey(course) {
 }
 
 function courseSheet(course) {
-  const period = (state.schedule.periods || []).find((item) => item.period === course.startPeriod);
-  const end = (state.schedule.periods || []).find((item) => item.period === course.endPeriod);
+  const period = PERIODS[course.startPeriod - 1];
+  const end = PERIODS[course.endPeriod - 1];
   const time = period && end ? `${period.start}–${end.end}` : "";
   return `<div class="sheet-wrap" data-action="close-course"><section class="sheet" data-stop>
     <h3>${esc(course.name)}</h3>
@@ -295,6 +307,134 @@ function courseSheet(course) {
     <p>${esc(course.teacher)} · ${esc(course.weeksText || `第${course.weeks.join("、")}周`)}</p>
     <button class="primary" type="button" data-action="close-course">关闭</button>
   </section></div>`;
+}
+
+function pageTitle(title) {
+  return `<main class="page"><h2>${title}</h2>`;
+}
+
+function serviceView() {
+  const kind = state.serviceKind || "water";
+  const tools = [["water", "喝水"], ["wash", "洗衣"], ["power", "电费"]];
+  return `${pageTitle("校园服务")}
+    <div class="segment">${tools.map(([id, label]) => `<button type="button" class="${kind === id ? "active" : ""}" data-action="service-kind" data-kind="${id}">${label}</button>`).join("")}</div>
+    ${kind === "power" ? powerPanel() : kind === "wash" ? washPanel() : waterPanel()}
+  </main>`;
+}
+
+function powerPanel() {
+  const room = state.power;
+  return `<section class="group">
+    <p class="fine">使用教务学号查询，接口与 Android 版宿舍电费相同。</p>
+    <button class="primary" type="button" data-action="power" ${state.busy ? "disabled" : ""}>${state.busy ? "查询中…" : "查询电费"}</button>
+    ${room ? `<article class="grade"><div><b>${esc(room.name || "宿舍")}</b><small>剩余 ${esc(room.remaining)} · 已用 ${esc(room.used)}</small></div><strong>${room.poweredOn ? "供电" : "断电"}</strong></article>` : ""}
+    ${state.error && state.serviceKind === "power" ? `<p class="error">${esc(state.error)}</p>` : ""}
+  </section>`;
+}
+
+function waterPanel() {
+  return `<section class="group">
+    <label class="field"><span>手机号</span><input id="water-phone" inputmode="tel" value="${esc(state.waterPhone || "")}"></label>
+    <label class="field"><span>图形码</span><input id="water-graph" value=""></label>
+    <div class="actions">
+      <button class="ghost" type="button" data-action="water-captcha">获取图形验证码</button>
+      <button class="ghost" type="button" data-action="water-sms">发送短信</button>
+      <label class="field"><span>短信验证码</span><input id="water-code" inputmode="numeric"></label>
+      <button class="primary" type="button" data-action="water-login">登录并查看设备</button>
+    </div>
+    ${state.waterImage ? `<img alt="图形验证码" src="${state.waterImage}" style="height:48px">` : ""}
+    ${(state.waterDevices || []).map((item) => `<article class="row"><div><b>${esc(item.name)}</b><span>${esc(item.id)}</span></div><button class="ghost tiny" type="button" data-action="water-start" data-id="${esc(item.id)}">启动</button></article>`).join("")}
+    ${state.serviceKind === "water" && state.error ? `<p class="error">${esc(state.error)}</p>` : ""}
+  </section>`;
+}
+
+function washPanel() {
+  return `<section class="group">
+    <label class="field"><span>手机号</span><input id="wash-phone" inputmode="tel" value="${esc(state.washPhone || "")}"></label>
+    <div class="actions">
+      <button class="ghost" type="button" data-action="wash-sms">发送验证码</button>
+      <label class="field"><span>验证码</span><input id="wash-code" inputmode="numeric"></label>
+      <button class="primary" type="button" data-action="wash-login">登录并查看设备</button>
+    </div>
+    ${(state.washDevices || []).map((item) => `<article class="row"><div><b>${esc(item.goodsName || item.name || "洗衣机")}</b><span>${esc(item.shopName || "")}</span></div></article>`).join("")}
+    ${state.serviceKind === "wash" && state.error ? `<p class="error">${esc(state.error)}</p>` : ""}
+    <p class="fine">支付仍走胖乖生活原接口。这里先完成登录和最近设备，避免在网页里误下单。</p>
+  </section>`;
+}
+
+function learnView() {
+  const page = state.learnPage || "home";
+  if (page === "home") {
+    const items = [
+      ["grades", "成绩查询", "绩点、学分与加权均分"],
+      ["overview", "学业生涯", "GPA、学分与通过课程"],
+      ["exams", "考试信息", "考试时间、地点、座位号"],
+      ["notices", "通知消息", "停补换课与教务通知"],
+      ["selected", "已选课程", "查看已选课程"],
+    ];
+    return `${pageTitle("学习")}<section class="group">${items.map(([id, title, sub]) => `<button class="row" type="button" data-action="learn" data-kind="${id}"><div><b>${title}</b><span>${sub}</span></div></button>`).join("")}</section></main>`;
+  }
+  if (page === "grades") return `${pageTitle("成绩")}<button class="ghost tiny" type="button" data-action="learn-home">返回</button>${gradesView()}</main>`;
+  const pack = state.campus?.[page];
+  const back = `<button class="ghost tiny" type="button" data-action="learn-home">返回</button>`;
+  let body = `<p class="empty">${state.busy ? "正在读取…" : "暂无数据"}</p>`;
+  if (page === "overview" && pack?.overview) {
+    const item = pack.overview;
+    body = `<section class="summary"><div><b>${esc(item.gpa || "—")}</b><span>GPA</span></div><div><b>${esc(item.earnedCredits || "—")}</b><span>获得学分</span></div><div><b>${esc(item.passedCourses || "—")}</b><span>通过</span></div></section>`;
+  }
+  if (page === "exams") body = (pack?.exams || []).map((item) => `<article class="row"><div><b>${esc(item.title)}</b><span>${esc(item.time)} ${esc(item.place)} ${esc(item.seat)}</span></div></article>`).join("") || body;
+  if (page === "notices") body = (pack?.notices || []).map((item) => `<article class="row"><div><b>${esc(item.title)}</b><span>${esc(item.time)} ${esc(item.content)}</span></div></article>`).join("") || body;
+  if (page === "selected") body = (pack?.courses || []).map((item) => `<article class="row"><div><b>${esc(item.title)}</b><span>${esc(item.teacher)} ${esc(item.time)} ${esc(item.place)}</span></div></article>`).join("") || body;
+  return `${pageTitle(page === "overview" ? "学业生涯" : page === "exams" ? "考试信息" : page === "notices" ? "通知消息" : "已选课程")}${back}${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}${body}</main>`;
+}
+
+function mineView() {
+  const student = state.schedule?.student || {};
+  return `${pageTitle("我的")}
+    <button class="row" type="button" data-action="learn" data-kind="grades"><div><b>${esc(student.name || state.account || "当前用户")}</b><span>学号 ${esc(student.studentId || state.account || "暂无信息")}</span></div></button>
+    <section class="group">
+      <div class="row"><div><b>显示周末</b><span>在课程表中显示周六 / 周日</span></div><button class="ghost tiny" type="button" data-action="weekend">${state.showWeekend ? "开" : "关"}</button></div>
+      <div class="row"><div><b>${esc(student.major || "专业")}</b><span>${esc(student.department || "")} ${esc(student.className || "")}</span></div></div>
+    </section>
+    <button class="ghost" type="button" data-action="logout">退出登录</button>
+  </main>`;
+}
+
+async function loadCampus(kind) {
+  if (kind === "grades") {
+    state.learnPage = "grades";
+    state.tab = "learn";
+    render();
+    return;
+  }
+  state.busy = true;
+  state.error = "";
+  state.learnPage = kind;
+  state.tab = "learn";
+  render();
+  try {
+    state.campus = { ...state.campus, [kind]: await api("/api/campus", { method: "POST", body: { kind, xnm: state.schedule?.xnm, term: state.schedule?.term } }) };
+  } catch (error) {
+    state.error = error.message;
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
+async function serviceCall(area, action, extra = {}) {
+  state.busy = true;
+  state.error = "";
+  render();
+  try {
+    const data = await api("/api/service", { method: "POST", auth: false, body: { area, action, ...extra } });
+    return data;
+  } catch (error) {
+    state.error = error.message;
+    return null;
+  } finally {
+    state.busy = false;
+  }
 }
 
 function gradesView() {
@@ -367,6 +507,81 @@ app.addEventListener("click", async (event) => {
     state.showWeekend = !state.showWeekend;
     save();
     render();
+    return;
+  }
+  if (action === "service-kind") {
+    state.tab = "service";
+    state.serviceKind = target.dataset.kind;
+    state.error = "";
+    render();
+    return;
+  }
+  if (action === "learn-home") {
+    state.learnPage = "home";
+    state.error = "";
+    render();
+    return;
+  }
+  if (action === "learn") {
+    loadCampus(target.dataset.kind);
+    return;
+  }
+  if (action === "power") {
+    state.serviceKind = "power";
+    serviceCall("electricity", "fetch", { account: state.schedule?.student?.studentId || state.account || "" }).then((data) => {
+      if (!data?.ok) return;
+      try {
+        const parsed = JSON.parse(data.raw);
+        const body = typeof parsed.body === "string" ? JSON.parse(parsed.body) : (parsed.body || parsed);
+        const detail = body.detaillist?.[0] || body.roomlist?.[0]?.detaillist?.[0] || {};
+        state.power = { name: body.roomfullname || body.roomlist?.[0]?.roomfullname || "宿舍", remaining: detail.odd, used: detail.use, poweredOn: String(detail.status) === "1" };
+      } catch {
+        state.error = "电费数据暂时无法识别";
+      }
+      render();
+    });
+    return;
+  }
+  if (action === "water-captcha") {
+    const key = `nishi${Date.now()}`;
+    state.waterKey = key;
+    serviceCall("water", "captcha", { key }).then((data) => { if (data?.image) state.waterImage = data.image; render(); });
+    return;
+  }
+  if (action === "water-sms") {
+    state.waterPhone = document.querySelector("#water-phone")?.value || "";
+    serviceCall("water", "sms", { phone: state.waterPhone, graph: document.querySelector("#water-graph")?.value || "", key: state.waterKey || "" }).then(() => render());
+    return;
+  }
+  if (action === "water-login") {
+    state.waterPhone = document.querySelector("#water-phone")?.value || "";
+    serviceCall("water", "login", { phone: state.waterPhone, code: document.querySelector("#water-code")?.value || "" }).then(async (data) => {
+      if (!data?.token) return render();
+      state.waterToken = data.token;
+      const devices = await serviceCall("water", "devices", { token: data.token });
+      state.waterDevices = devices?.devices || [];
+      render();
+    });
+    return;
+  }
+  if (action === "water-start") {
+    serviceCall("water", "start", { token: state.waterToken, id: target.dataset.id }).then(() => render());
+    return;
+  }
+  if (action === "wash-sms") {
+    state.washPhone = document.querySelector("#wash-phone")?.value || "";
+    serviceCall("wash", "sms", { phone: state.washPhone }).then(() => render());
+    return;
+  }
+  if (action === "wash-login") {
+    state.washPhone = document.querySelector("#wash-phone")?.value || "";
+    serviceCall("wash", "login", { phone: state.washPhone, code: document.querySelector("#wash-code")?.value || "" }).then(async (data) => {
+      if (!data?.token) return render();
+      state.washToken = data.token;
+      const devices = await serviceCall("wash", "devices", { token: data.token });
+      state.washDevices = devices?.devices || [];
+      render();
+    });
     return;
   }
   if (action === "sync") {

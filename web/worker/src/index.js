@@ -2,7 +2,8 @@
  * 泥石网页后端：教务登录会话、课表导入、保密 ICS 订阅。
  * 密码只在这一次请求里使用，不写入存储，也不出现在响应里。
  */
-import { academicBase, fetchScheduleWithCookies, loginAndImport } from "./academic.js";
+import { academicBase, fetchCampus, fetchScheduleWithCookies, loginAndImport } from "./academic.js";
+import { fetchElectricity, washAction, waterAction } from "./service.js";
 import { buildIcs } from "./ics.js";
 import { CALENDAR_TOKEN_RE, newCalendarToken, openSession, sealSession } from "./session.js";
 import { resolveStore, saveFeed } from "./store.js";
@@ -278,6 +279,35 @@ async function handleCalendar(request, env, token, cors) {
   });
 }
 
+async function handleService(request, env, cors) {
+  const body = await readJson(request, 20000);
+  if (body.error) return json({ ok: false, message: body.error }, 400, cors);
+  const { area, action } = body.value;
+  try {
+    if (area === "electricity") return json(await fetchElectricity(String(body.value.account || "").trim()), 200, cors);
+    if (area === "water") return json(await waterAction(action, body.value), 200, cors);
+    if (area === "wash") return json(await washAction(action, body.value), 200, cors);
+    return json({ ok: false, message: "没有这个校园服务" }, 404, cors);
+  } catch (error) {
+    return json({ ok: false, message: error?.message || "校园服务暂时不可用" }, 502, cors);
+  }
+}
+
+async function handleCampus(request, env, cors) {
+  const auth = await requireSession(request, env);
+  if (auth.error) return auth.error;
+  const body = await readJson(request, 8192);
+  if (body.error) return json({ ok: false, message: body.error }, 400, cors);
+  const result = await fetchCampus(env.fetch || fetch, {
+    base: academicBase(env),
+    cookies: auth.payload.cookies,
+    kind: body.value.kind,
+    xnm: body.value.xnm,
+    term: body.value.term,
+  });
+  return json(result, result.ok ? 200 : 502, cors);
+}
+
 async function handleHealth(env, cors) {
   const store = resolveStore(env);
   let host = "";
@@ -305,6 +335,8 @@ export default {
       if (url.pathname === "/api/health" && request.method === "GET") return handleHealth(env, cors);
       if (url.pathname === "/api/login" && request.method === "POST") return handleLogin(request, env, cors);
       if (url.pathname === "/api/import" && request.method === "POST") return handleImport(request, env, cors);
+      if (url.pathname === "/api/campus" && request.method === "POST") return handleCampus(request, env, cors);
+      if (url.pathname === "/api/service" && request.method === "POST") return handleService(request, env, cors);
       const calendar = /^\/calendar\/([A-Za-z0-9_-]+)\.ics$/.exec(url.pathname);
       if (calendar && request.method === "GET") return handleCalendar(request, env, calendar[1], cors);
       if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/calendar/")) {

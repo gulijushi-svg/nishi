@@ -1,6 +1,7 @@
 name = "nishi"
 main = "src/index.js"
 compatibility_date = "2025-11-29"
+compatibility_flags = ["nodejs_compat"]
 
 # 页面和接口放在同一个免费 Worker 上。GitHub Pages 只托管页面时，
 # 把 web/pwa/config.js 里的 NISHI_API_BASE 改成这个 Worker 的 https 地址。
