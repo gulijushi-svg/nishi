@@ -119,6 +119,7 @@ private val TabDefs = listOf(
 private data class ScaffoldState(
     val selectedTab: Int,
     val visitedTabs: Set<Int>,
+    val tabResetVersion: Int,
     val predictiveBack: Boolean,
     val updateAvailable: com.fengkao.timetable.data.update.UpdateInfo?,
 )
@@ -138,13 +139,14 @@ fun MainScaffold(viewModel: MainViewModel) {
             ScaffoldState(
                 selectedTab = it.selectedTab,
                 visitedTabs = it.visitedTabs,
+                tabResetVersion = it.tabResetVersion,
                 predictiveBack = it.settings.predictiveBack,
                 updateAvailable = it.updateAvailable,
             )
         }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
         initialValue = viewModel.state.value.let {
-            ScaffoldState(it.selectedTab, it.visitedTabs, it.settings.predictiveBack, it.updateAvailable)
+            ScaffoldState(it.selectedTab, it.visitedTabs, it.tabResetVersion, it.settings.predictiveBack, it.updateAvailable)
         },
     )
     BackHandler(enabled = scaffoldState.selectedTab != 0) {
@@ -168,7 +170,7 @@ fun MainScaffold(viewModel: MainViewModel) {
         // 已访问页面保留在组合树中，切回时只切换可见层，不再销毁并重建课表。
         Box(Modifier.fillMaxSize()) {
             scaffoldState.visitedTabs.sorted().forEach { tab ->
-                key(tab) {
+                key(tab, scaffoldState.tabResetVersion) {
                     val active = tab == scaffoldState.selectedTab
                     Box(
                         Modifier
@@ -182,7 +184,7 @@ fun MainScaffold(viewModel: MainViewModel) {
                                     .blockPointerInput()
                             ),
                     ) {
-                        tabStateHolder.SaveableStateProvider(tab) {
+                        tabStateHolder.SaveableStateProvider("$tab-${scaffoldState.tabResetVersion}") {
                             CompositionLocalProvider(
                                 LocalPredictiveBack provides scaffoldState.predictiveBack,
                                 LocalPageActive provides active,

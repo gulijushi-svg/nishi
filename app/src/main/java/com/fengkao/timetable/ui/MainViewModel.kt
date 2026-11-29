@@ -40,6 +40,8 @@ data class MainUiState(
     val bootstrapped: Boolean = false,
     val loggedIn: Boolean = false,
     val selectedTab: Int = 0,
+    /** 每次点击底部导航递增，用于把对应 Tab 重置到根页面。 */
+    val tabResetVersion: Int = 0,
     /** 已经打开过的首页 Tab；保活已访问页面，同时避免冷启动初始化全部服务。 */
     val visitedTabs: Set<Int> = setOf(0),
     val settings: AppSettings = AppSettings(),
@@ -539,7 +541,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setTab(index: Int) = _state.update {
         val tab = index.coerceIn(0, 3)
-        it.copy(selectedTab = tab, visitedTabs = it.visitedTabs + tab)
+        it.copy(
+            selectedTab = tab,
+            visitedTabs = it.visitedTabs + tab,
+            tabResetVersion = it.tabResetVersion + 1,
+        )
     }
 
     /** 桌面 Widget 点击课程 → 打开详情 */
@@ -551,7 +557,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 系统通知点击 → 首页打开学习通通知中心 */
     fun requestOpenNotices() = _state.update {
-        it.copy(selectedTab = 0, visitedTabs = it.visitedTabs + 0, openNoticesRequested = true)
+        it.copy(
+            selectedTab = 0,
+            tabResetVersion = it.tabResetVersion + 1,
+            openNoticesRequested = true,
+        )
     }
 
     fun consumeOpenNotices() = _state.update { it.copy(openNoticesRequested = false) }
