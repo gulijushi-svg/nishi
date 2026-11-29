@@ -173,7 +173,14 @@ fun AgendaScreen(viewModel: MainViewModel) {
                     periodTimes = periodTimes,
                     resetKey = listResetKey,
                     onVisibleDate = { visible ->
-                        monthText = visible.withDayOfMonth(1).toString()
+                        val visibleMonth = YearMonth.from(visible)
+                        val headerMonth = YearMonth.from(monthAnchor)
+                        when {
+                            visibleMonth == headerMonth -> monthText = visibleMonth.atDay(1).toString()
+                            visibleMonth > headerMonth && visible.dayOfMonth >= 3 ->
+                                monthText = visibleMonth.atDay(1).toString()
+                            visibleMonth < headerMonth -> monthText = visibleMonth.atDay(1).toString()
+                        }
                     },
                     onCourseClick = { detailCourse = it },
                 )
