@@ -1,4 +1,4 @@
-const CACHE = "nishi-pwa-v8";
+const CACHE = "nishi-pwa-v9";
 const SHELL = [
   "./",
   "./index.html",
