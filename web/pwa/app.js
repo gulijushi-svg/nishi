@@ -92,7 +92,8 @@ function applyResult(data) {
   state.week = data.schedule?.week || 1;
   state.terms = data.terms || state.terms;
   state.error = "";
-  state.notice = data.gradesMessage && data.schedule ? "课表已导入。成绩暂未公布。" : "课表已导入。";
+  state.notice = "";
+  state.subscribeOpen = Boolean(data.calendar?.httpsUrl || data.calendar?.webcalUrl);
   save();
 }
 
@@ -240,12 +241,13 @@ function shell() {
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}
       ${state.offline ? `<p class="offline">当前显示的是保存在这台设备上的课表。</p>` : ""}
     </header>
-    ${state.tab === "grades" ? gradesView() : `${gridView(days, start, today, shown, rows, palette)}${subscribeBar()}`}
+    ${state.tab === "grades" ? gradesView() : gridView(days, start, today, shown, rows, palette)}
     <nav class="tabbar">
       <button class="tab ${state.tab === "schedule" ? "active" : ""}" type="button" data-action="tab" data-tab="schedule">课表</button>
       <button class="tab ${state.tab === "grades" ? "active" : ""}" type="button" data-action="tab" data-tab="grades">成绩</button>
     </nav>
     ${state.course ? courseSheet(state.course) : ""}
+    ${state.subscribeOpen ? subscribeDialog() : ""}
   </main>`;
 }
 
@@ -313,25 +315,18 @@ function gradesView() {
   </section>`;
 }
 
-function subscribeBar() {
+function subscribeDialog() {
   const calendar = state.calendar;
-  if (!calendar?.httpsUrl) return "";
-  const when = calendar.updatedAt ? new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
-  }).format(new Date(calendar.updatedAt)) : "";
-  return `<section class="cal-card">
-    <h3>苹果日历订阅</h3>
-    <p class="muted">把下面的链接添加到「日历 → 添加日历订阅」。再次点「导入课表」后，苹果日历会在下次刷新时更新，通常要数小时。</p>
-    <div class="linkbox" id="subscribe-link">${esc(calendar.webcalUrl || calendar.httpsUrl)}</div>
+  if (!calendar) return "";
+  const link = calendar.webcalUrl || calendar.httpsUrl;
+  return `<div class="sheet-wrap" data-action="close-subscribe"><section class="sheet" data-stop>
+    <h3>订阅链接</h3>
+    <div class="linkbox">${esc(link)}</div>
     <div class="actions">
-      <button class="primary" type="button" data-action="copy">复制订阅链接</button>
-      ${calendar.webcalUrl ? `<a class="ghost" href="${esc(calendar.webcalUrl)}">用苹果日历打开</a>` : `<p class="fine">本地 http 预览不能订阅。部署到 HTTPS 后，这里会出现 webcal 链接。</p>`}
-      <button class="ghost" type="button" data-action="download">下载 .ics 文件</button>
-      <button class="ghost" type="button" data-action="logout">退出登录</button>
+      <button class="primary" type="button" data-action="copy">${esc(state.notice || "复制订阅链接")}</button>
+      <button class="ghost" type="button" data-action="close-subscribe">关闭</button>
     </div>
-    <p class="fine">上次导入：${esc(when)}（北京时间）。这个链接等于课表的钥匙，不要发到群里或截图外传。下载的 .ics 不会自动更新。</p>
-    <p class="notice">${esc(state.notice || "")}</p>
-  </section>`;
+  </section></div>`;
 }
 
 app.addEventListener("submit", (event) => {
@@ -391,6 +386,13 @@ app.addEventListener("click", async (event) => {
   if (action === "close-course") {
     if (event.target.closest("[data-stop]") && event.target.dataset.action !== "close-course") return;
     state.course = null;
+    render();
+    return;
+  }
+  if (action === "close-subscribe") {
+    if (event.target.closest("[data-stop]") && event.target.dataset.action !== "close-subscribe") return;
+    state.subscribeOpen = false;
+    state.notice = "";
     render();
     return;
   }
