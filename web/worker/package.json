@@ -1,0 +1,14 @@
+{
+  "name": "nishi-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "dev": "node dev-server.js",
+    "demo": "node demo.js",
+    "deploy": "npx --yes wrangler deploy"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

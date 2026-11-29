@@ -1,0 +1,20 @@
+name = "nishi"
+main = "src/index.js"
+compatibility_date = "2025-11-29"
+
+# 页面和接口放在同一个免费 Worker 上。GitHub Pages 只托管页面时，
+# 把 web/pwa/config.js 里的 NISHI_API_BASE 改成这个 Worker 的 https 地址。
+[assets]
+directory = "../pwa"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/calendar/*"]
+
+[vars]
+ACADEMIC_BASE = "https://jwgl.zznu.edu.cn/jwglxt/"
+
+# 创建免费 KV 后取消注释，并把 id 换成 `wrangler kv namespace create NISHI` 打印的 id。
+# [[kv_namespaces]]
+# binding = "NISHI"
+# id = "替换成你的-kv-id"
+
+# SESSION_SECRET 不要写在这里。用 `wrangler secret put SESSION_SECRET`。
