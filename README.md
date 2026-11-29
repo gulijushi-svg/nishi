@@ -124,6 +124,12 @@
 
 [查看组件的完整状态示例](docs/screenshots/widget-states.png)，包括课间、下一节课、今日课程结束及长课程名显示。
 
+## iPhone 与网页
+
+网页版是可安装的 PWA：用 Safari 登录郑州师范学院教务、导入课表和成绩，并为每位同学生成一条带保密 token 的日历订阅链接，可添加到苹果日历。调课后在网页里同步一次，日历会在苹果下次刷新订阅时更新。
+
+部署使用 Cloudflare Workers 免费额度和可选的 GitHub Pages，不需要自备服务器。Android 应用不经过这层服务。说明见 [web/README.md](web/README.md)。
+
 ## 从源码构建
 
 ### 环境要求

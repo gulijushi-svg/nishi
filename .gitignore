@@ -21,6 +21,9 @@ __pycache__/
 .env
 .env.*
 !*.example
+web/worker/node_modules/
+web/worker/.wrangler/
+web/worker/.dev.vars
 *.log
 *.sqlite*
 .release-private/
