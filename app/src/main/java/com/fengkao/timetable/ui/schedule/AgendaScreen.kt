@@ -338,7 +338,7 @@ private fun AgendaTopBar(
         }
         Column(Modifier.padding(horizontal = 2.dp)) {
             Text("${anchor.year}年", color = InkGray, fontSize = 12.sp)
-            Text(chineseMonth(anchor.monthValue), color = InkDark, fontSize = 31.sp, fontWeight = FontWeight.Bold)
+            Text(chineseMonth(anchor.monthValue), color = InkDark, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         }
         IconButton(onClick = onNext) {
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下个月", tint = InkDark)
@@ -426,11 +426,11 @@ private fun AgendaDayHeader(date: LocalDate, highlighted: Boolean) {
         Text(
             "${longWeekday(date)} ${date.monthValue}月${date.dayOfMonth}日",
             color = if (highlighted) BrandGreen else InkDark,
-            fontSize = 23.sp,
+            fontSize = 19.sp,
             fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.weight(1f))
-        Text(lunarDateFullText(date), color = InkGray, fontSize = 16.sp)
+        Text(lunarDateFullText(date), color = InkGray, fontSize = 14.sp)
     }
 }
 
@@ -455,17 +455,17 @@ private fun AgendaCourseRow(
             Text(
                 course.name,
                 color = InkDark,
-                fontSize = 22.sp,
+                fontSize = 18.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.LocationOn, null, Modifier.size(17.dp), tint = InkGray)
+                Icon(Icons.Outlined.LocationOn, null, Modifier.size(15.dp), tint = InkGray)
                 Spacer(Modifier.width(4.dp))
                 Text(
                     listOf(course.campus, course.place).filter { it.isNotBlank() }.joinToString(" "),
                     color = InkGray,
-                    fontSize = 15.sp,
+                    fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -473,8 +473,8 @@ private fun AgendaCourseRow(
         }
         Spacer(Modifier.width(10.dp))
         Column(horizontalAlignment = Alignment.End) {
-            Text(timeChinese(start), color = InkDark, fontSize = 19.sp)
-            Text(timeChinese(end), color = InkGray, fontSize = 19.sp)
+            Text(timeChinese(start), color = InkDark, fontSize = 16.sp)
+            Text(timeChinese(end), color = InkGray, fontSize = 16.sp)
         }
     }
 }
@@ -560,13 +560,13 @@ private fun MonthDayCell(
         Text(
             date.dayOfMonth.toString(),
             color = if (highlighted) Color.White else InkDark,
-            fontSize = 22.sp,
+            fontSize = 20.sp,
             fontWeight = if (highlighted || isToday) FontWeight.Bold else FontWeight.Normal,
         )
         Text(
             lunarDateText(date),
             color = if (highlighted) Color.White.copy(alpha = 0.85f) else InkGray,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             maxLines = 1,
         )
         Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
