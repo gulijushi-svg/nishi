@@ -27,11 +27,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.School
 import com.fengkao.timetable.ui.grades.LearningScreen
-import com.fengkao.timetable.ui.service.ServiceScreen
+import com.fengkao.timetable.ui.home.HomeScreen
 import com.fengkao.timetable.ui.wash.WashViewModel
 import com.fengkao.timetable.ui.water.WaterViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -76,7 +76,7 @@ import com.fengkao.timetable.ui.glass.liquidGlassSurface
 import com.fengkao.timetable.ui.profile.ProfileScreen
 import com.fengkao.timetable.ui.navigation.LocalPredictiveBack
 import com.fengkao.timetable.ui.navigation.LocalPageActive
-import com.fengkao.timetable.ui.schedule.ScheduleScreen
+import com.fengkao.timetable.ui.schedule.AgendaScreen
 import com.fengkao.timetable.ui.theme.BarCenterVeil
 import com.fengkao.timetable.ui.theme.BarScrim
 import com.fengkao.timetable.ui.theme.BarTopGlint
@@ -109,8 +109,8 @@ private val PillHeight = 56.dp
 private const val TabsCount = 4
 
 private val TabDefs = listOf(
-    Triple(0, Icons.Outlined.CalendarMonth, "课程"),
-    Triple(1, Icons.Outlined.Dashboard, "服务"),
+    Triple(0, Icons.Outlined.Home, "首页"),
+    Triple(1, Icons.Outlined.CalendarMonth, "日程"),
     Triple(2, Icons.Outlined.School, "学习"),
     Triple(3, Icons.Outlined.Person, "我的"),
 )
@@ -185,8 +185,8 @@ fun MainScaffold(viewModel: MainViewModel) {
                                 LocalArrangeMode provides updateArrangeMode,
                             ) {
                                 when (tab) {
-                                    0 -> ScheduleScreen(viewModel, xuexitongModel)
-                                    1 -> ServiceScreen(waterModel, washModel)
+                                    0 -> HomeScreen(viewModel, waterModel, washModel, xuexitongModel)
+                                    1 -> AgendaScreen(viewModel, xuexitongModel)
                                     2 -> LearningScreen(viewModel)
                                     else -> ProfileScreen(viewModel, waterModel, washModel, xuexitongModel)
                                 }

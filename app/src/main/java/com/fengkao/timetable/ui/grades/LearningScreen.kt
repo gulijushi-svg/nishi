@@ -44,7 +44,7 @@ import com.fengkao.timetable.ui.theme.CardWhite
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 
-internal enum class LearningPage(val title: String) {
+enum class LearningPage(val title: String) {
     HOME("学习"),
     OVERVIEW("学业生涯"),
     EXAMS("考试信息"),
@@ -55,25 +55,40 @@ internal enum class LearningPage(val title: String) {
 }
 
 @Composable
-fun LearningScreen(viewModel: MainViewModel, onNeedLogin: (() -> Unit)? = null) {
+fun LearningScreen(
+    viewModel: MainViewModel,
+    onNeedLogin: (() -> Unit)? = null,
+    initialPage: LearningPage = LearningPage.HOME,
+    onBack: (() -> Unit)? = null,
+) {
     val state = viewModel.collectMainPageState()
     val toolsModel: AcademicToolsViewModel = viewModel()
     val toolsState by toolsModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val pageStateHolder = rememberSaveableStateHolder()
-    var stack by rememberSaveable { mutableStateOf(listOf(LearningPage.HOME.name)) }
+    var stack by rememberSaveable(initialPage) { mutableStateOf(listOf(initialPage.name)) }
     fun go(next: LearningPage) {
         stack = if (stack.lastOrNull() == next.name) stack else stack + next.name
     }
     fun back() {
-        stack = if (stack.size > 1) stack.dropLast(1) else listOf(LearningPage.HOME.name)
+        stack = when {
+            stack.size > 1 -> stack.dropLast(1)
+            initialPage != LearningPage.HOME && onBack != null -> {
+                onBack()
+                stack
+            }
+            else -> listOf(LearningPage.HOME.name)
+        }
     }
 
     SettingsTheme {
         PageStack(stack, ::back) { key ->
             val page = LearningPage.valueOf(key)
             pageStateHolder.SaveableStateProvider(page.name) {
-                SettingsPage(page.title, if (page == LearningPage.HOME) null else ::back) {
+                SettingsPage(
+                    page.title,
+                    if (page == LearningPage.HOME && initialPage == LearningPage.HOME) null else ::back,
+                ) {
                     when (page) {
                         LearningPage.HOME -> {
                             GradeEntryCard {

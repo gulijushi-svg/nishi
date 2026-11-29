@@ -544,14 +544,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 桌面 Widget 点击课程 → 打开详情 */
     fun openCourseFromWidget(key: String) =
-        _state.update { it.copy(widgetCourseKey = key) }
+        _state.update { it.copy(widgetCourseKey = key, selectedTab = 1, visitedTabs = it.visitedTabs + 1) }
 
     fun consumeWidgetCourseKey() =
         _state.update { it.copy(widgetCourseKey = null) }
 
     /** 系统通知点击 → 首页打开学习通通知中心 */
     fun requestOpenNotices() = _state.update {
-        it.copy(selectedTab = 0, visitedTabs = it.visitedTabs + 0, openNoticesRequested = true)
+        it.copy(selectedTab = 1, visitedTabs = it.visitedTabs + 1, openNoticesRequested = true)
     }
 
     fun consumeOpenNotices() = _state.update { it.copy(openNoticesRequested = false) }
@@ -559,7 +559,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 笔记提醒通知点击 → 首页打开该课程详情 */
     fun openNotesForCourse(course: String) =
         _state.update {
-            it.copy(selectedTab = 0, visitedTabs = it.visitedTabs + 0, noteCourseRequested = course)
+            it.copy(selectedTab = 1, visitedTabs = it.visitedTabs + 1, noteCourseRequested = course)
         }
 
     fun consumeNoteCourseRequest() =

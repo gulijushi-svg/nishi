@@ -154,7 +154,11 @@ private val CardTopShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel) {
+fun ScheduleScreen(
+    viewModel: MainViewModel,
+    xuexitongModel: XuexitongViewModel,
+    embedded: Boolean = false,
+) {
     val state = viewModel.collectMainPageState()
     val xuexitong by xuexitongModel.state.collectAsStateWithLifecycle()
     val active = LocalPageActive.current
@@ -268,7 +272,7 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
         Modifier
             .fillMaxSize()
             .background(appBackground())
-            .statusBarsPadding()
+            .then(if (embedded) Modifier else Modifier.statusBarsPadding())
     ) {
         if (arrange == null) {
         Spacer(Modifier.height(10.dp))
