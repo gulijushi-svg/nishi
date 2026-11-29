@@ -165,26 +165,46 @@ select.term { flex: 1; min-width: 0; background: var(--card); }
   width: 100%;
   text-align: left;
   border: 0;
-  background: var(--card);
   color: var(--ink);
   border-radius: 22px;
 }
-.today-card { padding: 18px 18px 16px; margin-bottom: 14px; }
-.today-card b { display: block; font-size: 22px; }
-.today-card span, .home-grid span { display: block; margin-top: 6px; color: var(--mid); font-size: 13px; }
-.home-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.home-grid button { min-height: 112px; padding: 16px; }
-.home-grid b { display: block; margin-top: 10px; font-size: 17px; }
-.home-grid i {
-  display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px;
-  font-style: normal; font-weight: 700; color: white;
+.today-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  background: #24344a;
 }
-.tone-blue { background: #3b82f6; }
-.tone-purple { background: #8b5cf6; }
-.tone-cyan { background: #06b6d4; }
-.tone-green { background: #22c55e; }
-.tone-amber { background: #f59e0b; }
-.home-grid button:last-child { grid-column: 1 / -1; min-height: 88px; }
+.today-card b { display: block; font-size: 20px; }
+.today-copy span { display: block; margin-top: 4px; color: #b7c6da; font-size: 13px; }
+.home-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.home-grid button {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  align-items: center;
+  min-height: 108px;
+  padding: 16px;
+  background: #1c2633;
+}
+.home-grid b { grid-column: 2; grid-row: 1; font-size: 17px; }
+.home-grid span { grid-column: 2; grid-row: 2; color: var(--mid); font-size: 13px; }
+.home-grid i, .today-card i {
+  display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: white;
+}
+.home-grid i { grid-row: 1 / span 2; }
+.home-grid .wide { grid-column: 1 / -1; min-height: 84px; }
+.ico { width: 22px; height: 22px; display: block; }
+.tone-sky { background: #3b82f6; }
+.tone-blue { background: #35597a; }
+.tone-purple { background: #5a4d86; }
+.tone-teal { background: #2f6d68; }
+.tone-green { background: #2f6b45; }
+.tone-gold { background: #8a6424; }
+.tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.tab .ico { width: 22px; height: 22px; }
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0;
   height: calc(58px + env(safe-area-inset-bottom));

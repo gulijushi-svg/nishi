@@ -4,10 +4,25 @@ import { addDays, formatIso, formatMonthDay, toUtcDate, weekOf, weekStart } from
 const MONTH_EN = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const WEEKDAY = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 const NAV = [
-  ["home", "首页"],
-  ["course", "课表"],
-  ["mine", "我的"],
+  ["home", "首页", "home"],
+  ["course", "课表", "calendar"],
+  ["mine", "我的", "person"],
 ];
+const ICONS = {
+  sun: '<circle cx="12" cy="12" r="3.2" fill="currentColor"/><path d="M12 3.5v2.2M12 18.3v2.2M4.8 12H2.6M21.4 12h-2.2M6.2 6.2 4.6 4.6M19.4 19.4l-1.6-1.6M17.8 6.2l1.6-1.6M4.6 19.4l1.6-1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  cap: '<path d="M3 10 12 5l9 5-9 5-9-5Z" fill="currentColor"/><path d="M7 12.2V16c1.6 1.3 3.2 2 5 2s3.4-.7 5-2v-3.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+  exam: '<rect x="6" y="3.5" width="12" height="17" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9 8h6M9 12h6M9 16h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+  drop: '<path d="M12 3s6 6.4 6 10.2A6 6 0 1 1 6 13.2C6 9.4 12 3 12 3Z" fill="currentColor"/>',
+  bolt: '<path d="M13 2 4.5 13.2h6.2L10 22l8.8-12.2h-6.3L13 2Z" fill="currentColor"/>',
+  wash: '<rect x="4" y="3.5" width="16" height="17" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="13" r="4.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 7h.1M11 7h.1" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+  home: '<path d="M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-8.5Z" fill="currentColor"/>',
+  calendar: '<rect x="4" y="5" width="16" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 3.5v3M16 3.5v3M4 10h16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+  person: '<circle cx="12" cy="8" r="3.2" fill="currentColor"/><path d="M5.5 19.5c1.2-3 3.5-4.5 6.5-4.5s5.3 1.5 6.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+};
+
+function icon(name) {
+  return `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+}
 
 const KEY = "nishi.web.v1";
 const HUES = [0, 25, 50, 85, 130, 165, 195, 225, 265, 300, 330, 355];
@@ -275,7 +290,7 @@ function shell() {
     ${state.tab === "course" ? gridView(days, start, today, shown, palette) : ""}
     ${state.tab === "mine" ? mineView() : ""}
     <nav class="tabbar">
-      ${NAV.map(([id, label]) => `<button class="tab ${state.tab === id ? "active" : ""}" type="button" data-action="tab" data-tab="${id}">${label}</button>`).join("")}
+      ${NAV.map(([id, label, glyph]) => `<button class="tab ${state.tab === id ? "active" : ""}" type="button" data-action="tab" data-tab="${id}">${icon(glyph)}<span>${label}</span></button>`).join("")}
     </nav>
     ${state.course ? courseSheet(state.course) : ""}
     ${state.subscribeOpen ? subscribeDialog() : ""}
@@ -339,19 +354,20 @@ function homeView(schedule, today, week) {
   const next = courses[0];
   const period = next ? PERIODS[next.startPeriod - 1] : null;
   const end = next ? PERIODS[next.endPeriod - 1] : null;
+  const powerText = state.power?.remaining != null ? `${state.power.remaining} 度` : "查看剩余电量";
   return `<main class="home">
     <p class="hello">${greeting(Number(hour))}，${esc(name)}</p>
     <p class="hello-sub">${today.m}月${today.d}日 ${WEEKDAY[toUtcDate(today).getUTCDay()]} · 第 ${week} 周</p>
     <button class="today-card" type="button" data-action="tab" data-tab="course">
-      <b>${next ? esc(next.name) : "今天没有课"}</b>
-      <span>${next ? `第 ${week} 周 · ${period?.start || ""}–${end?.end || ""} ${esc(next.place)}` : `第 ${week} 周 · 今日没有课程安排`}</span>
+      <i class="tone-sky">${icon("sun")}</i>
+      <span class="today-copy"><b>${next ? esc(next.name) : "今天没有课"}</b><span>${next ? `第 ${week} 周 · ${period?.start || ""}–${end?.end || ""} ${esc(next.place)}` : `第 ${week} 周 · 今日没有课程安排`}</span></span>
     </button>
     <div class="home-grid">
-      <button type="button" data-action="panel" data-panel="grades"><i class="tone-blue">绩</i><b>成绩</b><span>成绩与绩点</span></button>
-      <button type="button" data-action="panel" data-panel="exams"><i class="tone-purple">考</i><b>考试</b><span>考试安排</span></button>
-      <button type="button" data-action="panel" data-panel="water"><i class="tone-cyan">水</i><b>喝水</b><span>启动饮水设备</span></button>
-      <button type="button" data-action="panel" data-panel="wash"><i class="tone-green">洗</i><b>洗衣</b><span>查看洗衣机</span></button>
-      <button type="button" data-action="panel" data-panel="power"><i class="tone-amber">电</i><b>宿舍电量</b><span>查看剩余电量</span></button>
+      <button type="button" data-action="panel" data-panel="grades"><i class="tone-blue">${icon("cap")}</i><b>成绩</b><span>成绩与绩点</span></button>
+      <button type="button" data-action="panel" data-panel="exams"><i class="tone-purple">${icon("exam")}</i><b>考试</b><span>${(state.campus?.exams?.exams || []).length ? `${state.campus.exams.exams.length} 场安排` : "暂无安排"}</span></button>
+      <button type="button" data-action="panel" data-panel="water"><i class="tone-teal">${icon("drop")}</i><b>喝水</b><span>启动饮水设备</span></button>
+      <button type="button" data-action="panel" data-panel="power"><i class="tone-gold">${icon("bolt")}</i><b>宿舍电量</b><span>${esc(powerText)}</span></button>
+      <button class="wide" type="button" data-action="panel" data-panel="wash"><i class="tone-green">${icon("wash")}</i><b>洗衣</b><span>查看洗衣机</span></button>
     </div>
   </main>`;
 }
