@@ -27,6 +27,14 @@ import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.IconButton
+import com.fengkao.timetable.ui.grades.AcademicExamsPage
+import com.fengkao.timetable.ui.profile.SettingsPage
+import com.fengkao.timetable.ui.profile.SettingsTheme
+import com.fengkao.timetable.ui.water.WaterScreen
+import com.fengkao.timetable.ui.wash.WashScreen
+import com.fengkao.timetable.ui.electricity.ElectricityScreen
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -58,13 +66,11 @@ import com.fengkao.timetable.ui.electricity.ElectricityViewModel
 import com.fengkao.timetable.ui.grades.AcademicToolsViewModel
 import com.fengkao.timetable.ui.grades.GradeViewModel
 import com.fengkao.timetable.ui.grades.GradesActivity
-import com.fengkao.timetable.ui.grades.LearningPage
-import com.fengkao.timetable.ui.grades.LearningScreen
 import com.fengkao.timetable.ui.navigation.LocalPageActive
+import com.fengkao.timetable.ui.schedule.AgendaNavigation
 import com.fengkao.timetable.ui.schedule.expandCourseDates
 import com.fengkao.timetable.ui.schedule.nextCourseAfter
 import com.fengkao.timetable.ui.schedule.shortWeekday
-import com.fengkao.timetable.ui.service.ServiceScreen
 import com.fengkao.timetable.ui.theme.BrandGreen
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
 import com.fengkao.timetable.ui.theme.CardWhite
@@ -76,6 +82,7 @@ import com.fengkao.timetable.ui.theme.appBackground
 import com.fengkao.timetable.ui.wash.WashViewModel
 import com.fengkao.timetable.ui.water.WaterViewModel
 import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
@@ -92,16 +99,14 @@ fun HomeScreen(
     var serviceIndex by rememberSaveable { mutableIntStateOf(0) }
     val section = HomeSection.valueOf(sectionName)
     when (section) {
-        HomeSection.SERVICE -> ServiceScreen(
+        HomeSection.SERVICE -> HomeServicePage(
+            index = serviceIndex,
             waterModel = waterModel,
             washModel = washModel,
-            initialService = serviceIndex,
             onBack = { sectionName = HomeSection.HOME.name },
         )
-        HomeSection.EXAMS -> LearningScreen(
+        HomeSection.EXAMS -> HomeExamsPage(
             viewModel = viewModel,
-            initialPage = LearningPage.EXAMS,
-            onNeedLogin = { viewModel.setTab(3) },
             onBack = { sectionName = HomeSection.HOME.name },
         )
         HomeSection.HOME -> HomeDashboard(
@@ -109,7 +114,10 @@ fun HomeScreen(
             waterModel = waterModel,
             washModel = washModel,
             xuexitongModel = xuexitongModel,
-            onOpenAgenda = { viewModel.setTab(1) },
+            onOpenAgenda = { date ->
+                AgendaNavigation.open(date, "LIST")
+                viewModel.setTab(1)
+            },
             onOpenService = {
                 serviceIndex = it
                 sectionName = HomeSection.SERVICE.name
@@ -125,7 +133,7 @@ private fun HomeDashboard(
     waterModel: WaterViewModel,
     washModel: WashViewModel,
     xuexitongModel: XuexitongViewModel,
-    onOpenAgenda: () -> Unit,
+    onOpenAgenda: (LocalDate) -> Unit,
     onOpenService: (Int) -> Unit,
     onOpenExams: () -> Unit,
 ) {
@@ -200,7 +208,7 @@ private fun HomeDashboard(
             nextDay = next?.date?.let(::shortWeekday).orEmpty(),
             nextPlace = next?.course?.place.orEmpty(),
             week = week,
-            onClick = onOpenAgenda,
+            onClick = { onOpenAgenda(if (todayCourses.isNotEmpty()) today else next?.date ?: today) },
         )
         Row(
             Modifier.fillMaxWidth().padding(top = 18.dp),
@@ -385,3 +393,58 @@ private fun HomeListRow(
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkGray)
     }
 }
+
+@Composable
+private fun HomeServicePage(
+    index: Int,
+    waterModel: WaterViewModel,
+    washModel: WashViewModel,
+    onBack: () -> Unit,
+) {
+    val title = when (index) {
+        0 -> "喝水"
+        1 -> "洗衣"
+        else -> "电费"
+    }
+    Column(Modifier.fillMaxSize().background(appBackground()).statusBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 20.dp, top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回首页", tint = InkDark)
+            }
+            Text(title, color = InkDark, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(Modifier.weight(1f)) {
+            when (index) {
+                0 -> WaterScreen(waterModel, embedded = true)
+                1 -> WashScreen(washModel, embedded = true)
+                else -> {
+                    val electricityModel: ElectricityViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+                    ElectricityScreen(electricityModel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeExamsPage(
+    viewModel: MainViewModel,
+    onBack: () -> Unit,
+) {
+    val main = viewModel.collectMainPageState()
+    val toolsModel: AcademicToolsViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val tools by toolsModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { toolsModel.loadExams() }
+    SettingsTheme {
+        SettingsPage("考试信息", onBack) {
+            if (!main.loggedIn) {
+                Text("请先在「我的」登录教务账号后再查看考试安排。", color = InkGray, fontSize = 13.sp, modifier = Modifier.padding(4.dp))
+            }
+            AcademicExamsPage(tools)
+        }
+    }
+}
+

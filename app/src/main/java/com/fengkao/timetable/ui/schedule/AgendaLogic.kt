@@ -1,6 +1,9 @@
 package com.fengkao.timetable.ui.schedule
 
 import android.icu.util.ChineseCalendar
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.PeriodTime
@@ -13,6 +16,17 @@ internal data class DatedCourse(
     val date: LocalDate,
     val course: CourseBlock,
 )
+
+/** 首页卡片跳日程时使用的跨页面请求；AgendaScreen 消费后清空。 */
+object AgendaNavigation {
+    var targetDate: String? by mutableStateOf(null)
+    var targetMode: String? by mutableStateOf(null)
+
+    fun open(date: LocalDate? = null, mode: String = "LIST") {
+        targetDate = date?.toString()
+        targetMode = mode
+    }
+}
 
 /** 把“周次 + 星期”展开成真实日期，供日程列表、月历和首页共用。 */
 internal fun expandCourseDates(

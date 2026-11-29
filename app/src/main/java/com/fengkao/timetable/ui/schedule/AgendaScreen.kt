@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,19 +22,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,13 +48,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.model.CourseBlock
+import com.fengkao.timetable.data.model.CourseNote
 import com.fengkao.timetable.data.model.CustomCourse
 import com.fengkao.timetable.data.model.PeriodTime
 import com.fengkao.timetable.ui.MainViewModel
@@ -62,32 +68,46 @@ import com.fengkao.timetable.ui.theme.Hairline
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
+import com.fengkao.timetable.ui.theme.SheetColor
 import com.fengkao.timetable.ui.theme.appBackground
 import com.fengkao.timetable.ui.theme.paletteFor
+import com.fengkao.timetable.ui.xuexitong.NoticeCenterSheet
+import com.fengkao.timetable.ui.xuexitong.XuexitongLauncher
+import com.fengkao.timetable.ui.xuexitong.XuexitongLogin
 import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
+import com.fengkao.timetable.ui.water.ServiceMessage
 import java.time.LocalDate
 import java.time.YearMonth
 
-private enum class AgendaMode { LIST, MONTH, WEEK }
+private enum class AgendaMode(val label: String) {
+    LIST("日程"),
+    MONTH("月历"),
+    WEEK("周课表"),
+}
 
-private data class AgendaDay(
-    val date: LocalDate,
-    val courses: List<CourseBlock>,
-)
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgendaScreen(
     viewModel: MainViewModel,
     xuexitongModel: XuexitongViewModel,
 ) {
     val state = viewModel.collectMainPageState()
+    val xuexitong by xuexitongModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var modeName by rememberSaveable { mutableStateOf(AgendaMode.LIST.name) }
     val mode = AgendaMode.valueOf(modeName)
     var anchorText by rememberSaveable { mutableStateOf(TermCalculator.today().toString()) }
     val anchor = runCatching { LocalDate.parse(anchorText) }.getOrElse { TermCalculator.today() }
+    var selectedText by rememberSaveable { mutableStateOf(anchorText) }
+    val selected = runCatching { LocalDate.parse(selectedText) }.getOrElse { anchor }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showAdd by rememberSaveable { mutableStateOf(false) }
+    var showNoticeCenter by rememberSaveable { mutableStateOf(false) }
+    var showXuexitongLogin by rememberSaveable { mutableStateOf(false) }
     var detailCourse by remember { mutableStateOf<CourseBlock?>(null) }
+    var daySheetDate by remember { mutableStateOf<LocalDate?>(null) }
+    var noteEditorOpen by remember { mutableStateOf(false) }
+    var editingNote by remember { mutableStateOf<CourseNote?>(null) }
 
     val settings = state.settings
     val term = state.term ?: TermCalculator.autoTerm()
@@ -101,88 +121,95 @@ fun AgendaScreen(
     }
     val today = TermCalculator.today()
 
-    // 通知、笔记和桌面 Widget 仍复用原周课表的详情与编辑能力。
-    LaunchedEffect(state.openNoticesRequested, state.noteCourseRequested, state.widgetCourseKey) {
-        if (state.openNoticesRequested || state.noteCourseRequested != null || state.widgetCourseKey != null) {
+    LaunchedEffect(AgendaNavigation.targetDate, AgendaNavigation.targetMode) {
+        AgendaNavigation.targetDate?.let { target ->
+            anchorText = target
+            selectedText = target
+            modeName = AgendaNavigation.targetMode ?: AgendaMode.LIST.name
+            AgendaNavigation.targetDate = null
+            AgendaNavigation.targetMode = null
+        }
+    }
+    LaunchedEffect(state.openNoticesRequested) {
+        if (state.openNoticesRequested) {
+            showNoticeCenter = true
+            viewModel.consumeOpenNotices()
+        }
+    }
+    LaunchedEffect(state.noteCourseRequested, state.widgetCourseKey) {
+        if (state.noteCourseRequested != null || state.widgetCourseKey != null) {
             modeName = AgendaMode.WEEK.name
         }
     }
 
     Column(
-        Modifier
-            .fillMaxSize()
-            .background(appBackground())
-            .statusBarsPadding(),
+        Modifier.fillMaxSize().background(appBackground()).statusBarsPadding(),
     ) {
-        when (mode) {
-            AgendaMode.WEEK -> {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = { modeName = AgendaMode.LIST.name }) { Text("‹ 日程") }
-                    Text(
-                        "周课表",
-                        modifier = Modifier.weight(1f),
-                        textAlign = TextAlign.Center,
-                        color = InkDark,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    TextButton(onClick = { modeName = AgendaMode.MONTH.name }) { Text("月历 ›") }
-                }
-                Box(Modifier.weight(1f)) {
-                    ScheduleScreen(viewModel, xuexitongModel, embedded = true)
-                }
-            }
-            else -> {
-                AgendaHeader(
-                    mode = mode,
+        AgendaTopBar(
+            mode = mode,
+            anchor = anchor,
+            onPrevious = { anchorText = anchor.minusMonths(1).withDayOfMonth(1).toString() },
+            onNext = { anchorText = anchor.plusMonths(1).withDayOfMonth(1).toString() },
+            onToday = {
+                anchorText = today.toString()
+                selectedText = today.toString()
+            },
+            onMode = { modeName = it.name },
+            onSearch = { showSearch = true },
+            onAdd = { showAdd = true },
+        )
+        Box(Modifier.weight(1f)) {
+            when (mode) {
+                AgendaMode.LIST -> AgendaList(
                     anchor = anchor,
-                    onPreviousMonth = {
-                        anchorText = anchor.minusMonths(1).withDayOfMonth(1).toString()
-                    },
-                    onToggleMode = {
-                        modeName = if (mode == AgendaMode.LIST) AgendaMode.MONTH.name else AgendaMode.LIST.name
-                    },
-                    onSearch = { showSearch = true },
-                    onAdd = { showAdd = true },
-                    onToday = { anchorText = today.toString() },
-                    onWeek = { modeName = AgendaMode.WEEK.name },
+                    today = today,
+                    termStart = termStart,
+                    termWeeks = settings.termWeeks,
+                    occurrences = occurrences,
+                    periodTimes = periodTimes,
+                    onCourseClick = { detailCourse = it },
                 )
-                Box(Modifier.weight(1f)) {
-                    if (mode == AgendaMode.LIST) {
-                        AgendaList(
-                            anchor = anchor,
-                            today = today,
-                            termStart = termStart,
-                            termWeeks = settings.termWeeks,
-                            occurrences = occurrences,
-                            periodTimes = periodTimes,
-                            onCourseClick = { detailCourse = it },
-                        )
-                    } else {
-                        AgendaMonths(
-                            anchor = anchor,
-                            today = today,
-                            occurrences = occurrences,
-                            onPick = {
-                                anchorText = it.toString()
-                                modeName = AgendaMode.LIST.name
-                            },
-                        )
-                    }
-                }
+                AgendaMode.MONTH -> AgendaMonth(
+                    anchor = anchor,
+                    selected = selected,
+                    today = today,
+                    occurrences = occurrences,
+                    onPick = {
+                        selectedText = it.toString()
+                        daySheetDate = it
+                    },
+                )
+                AgendaMode.WEEK -> ScheduleScreen(viewModel, xuexitongModel, embedded = true)
             }
         }
     }
 
+    daySheetDate?.let { date ->
+        DayAgendaSheet(
+            date = date,
+            courses = occurrences[date].orEmpty(),
+            periodTimes = periodTimes,
+            onDismiss = { daySheetDate = null },
+            onCourseClick = {
+                daySheetDate = null
+                detailCourse = it
+            },
+        )
+    }
     if (showSearch) {
         AgendaSearchDialog(
             courses = courses,
+            occurrences = occurrences,
+            today = today,
             onDismiss = { showSearch = false },
-            onCourseClick = {
+            onPick = { course, date ->
+                if (date != null) {
+                    anchorText = date.toString()
+                    selectedText = date.toString()
+                }
+                modeName = AgendaMode.LIST.name
                 showSearch = false
-                detailCourse = it
+                detailCourse = course
             },
         )
     }
@@ -193,61 +220,154 @@ fun AgendaScreen(
             onDismiss = { showAdd = false },
             onSave = {
                 viewModel.addCustomCourse(it)
+                anchorText = TermCalculator.weekStart(termStart, it.startWeek)
+                    .plusDays((it.dayOfWeek - 1).toLong()).toString()
+                selectedText = anchorText
+                modeName = AgendaMode.LIST.name
                 showAdd = false
             },
         )
     }
     detailCourse?.let { course ->
-        AgendaCourseDetail(
+        CourseDetailSheet(
             course = course,
             periodTimes = periodTimes,
+            notes = state.courseNotes.filter { it.course == course.name },
             onDismiss = { detailCourse = null },
+            onAddNote = {
+                editingNote = null
+                noteEditorOpen = true
+            },
+            onOpenNote = {
+                editingNote = it
+                noteEditorOpen = true
+            },
+            onToggleNoteDone = { viewModel.setCourseNoteDone(it.id, !it.done) },
+            onHide = {
+                viewModel.toggleCourseHidden(course.stableKey)
+                detailCourse = null
+            },
         )
+    }
+    if (noteEditorOpen && detailCourse != null) {
+        NoteEditorSheet(
+            courseName = detailCourse!!.name,
+            existing = editingNote,
+            onDismiss = { noteEditorOpen = false },
+            onSave = {
+                viewModel.saveCourseNote(it)
+                noteEditorOpen = false
+                editingNote = null
+            },
+            onDelete = {
+                viewModel.deleteCourseNote(it)
+                noteEditorOpen = false
+                editingNote = null
+            },
+            onImportImage = { bytes -> viewModel.importNoteImage(bytes) },
+        )
+    }
+    if (showNoticeCenter) {
+        NoticeCenterSheet(
+            notices = xuexitong.notices,
+            locallyReadIds = xuexitong.locallyReadIds,
+            archivedIds = xuexitong.archivedIds,
+            doneTaskKeys = xuexitong.doneTaskKeys,
+            unreadCount = xuexitong.unreadCount,
+            lastFetchAt = xuexitong.lastFetchAt,
+            loggedIn = xuexitong.loggedIn,
+            sessionExpired = xuexitong.sessionExpired,
+            busy = xuexitong.busy,
+            courses = courses,
+            onDismiss = { showNoticeCenter = false },
+            onRefresh = { xuexitongModel.refresh() },
+            onMarkAllRead = { xuexitongModel.markAllRead() },
+            onMarkRead = xuexitongModel::markRead,
+            onArchive = xuexitongModel::archive,
+            onUnarchive = xuexitongModel::unarchive,
+            onArchiveRead = { xuexitongModel.archiveRead() },
+            onTaskDone = { key, done -> xuexitongModel.setTaskDone(key, done) },
+            onConnect = {
+                showNoticeCenter = false
+                showXuexitongLogin = true
+            },
+            onOpenChaoxing = { XuexitongLauncher.open(context) },
+            now = System.currentTimeMillis(),
+            onApplyChange = {
+                showNoticeCenter = false
+                modeName = AgendaMode.WEEK.name
+            },
+        )
+    }
+    if (showXuexitongLogin) {
+        ModalBottomSheet(
+            onDismissRequest = { showXuexitongLogin = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = SheetColor,
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+                XuexitongLogin(
+                    state = xuexitong,
+                    model = xuexitongModel,
+                    showHeading = true,
+                    submitLabel = if (xuexitong.sessionExpired) "重新登录学习通" else "登录学习通",
+                )
+                ServiceMessage(xuexitong.message, xuexitong.error)
+            }
+        }
     }
 }
 
 @Composable
-private fun AgendaHeader(
+private fun AgendaTopBar(
     mode: AgendaMode,
     anchor: LocalDate,
-    onPreviousMonth: () -> Unit,
-    onToggleMode: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onToday: () -> Unit,
+    onMode: (AgendaMode) -> Unit,
     onSearch: () -> Unit,
     onAdd: () -> Unit,
-    onToday: () -> Unit,
-    onWeek: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp),
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onPreviousMonth) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "上个月", tint = InkDark)
+        IconButton(onClick = onPrevious) {
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上个月", tint = InkDark)
         }
-        Text(
-            if (mode == AgendaMode.MONTH) "${anchor.year}年" else chineseMonth(anchor.monthValue),
-            color = InkDark,
-            fontSize = if (mode == AgendaMode.MONTH) 32.sp else 40.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 2.dp),
-        )
+        Column(Modifier.padding(horizontal = 2.dp)) {
+            Text("${anchor.year}年", color = InkGray, fontSize = 12.sp)
+            Text(chineseMonth(anchor.monthValue), color = InkDark, fontSize = 31.sp, fontWeight = FontWeight.Bold)
+        }
+        IconButton(onClick = onNext) {
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下个月", tint = InkDark)
+        }
         Spacer(Modifier.weight(1f))
-        IconButton(onClick = onToggleMode) {
-            Icon(
-                if (mode == AgendaMode.LIST) Icons.Outlined.CalendarMonth else Icons.AutoMirrored.Outlined.List,
-                if (mode == AgendaMode.LIST) "月历" else "日程列表",
-                tint = BrandGreen,
-            )
-        }
         IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "搜索课程", tint = BrandGreen) }
         IconButton(onClick = onAdd) { Icon(Icons.Outlined.Add, "添加课程", tint = BrandGreen) }
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 0.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(onClick = onToday) { Text("今天", color = BrandGreen) }
-        TextButton(onClick = onWeek) { Text("周课表", color = InkMid) }
+        TextButton(onClick = onToday) { Text("今天", color = BrandGreen, fontSize = 13.sp) }
+        Spacer(Modifier.weight(1f))
+        AgendaMode.entries.forEach { item ->
+            val selected = item == mode
+            Text(
+                item.label,
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onMode(item) }
+                    .background(if (selected) BrandGreenSoft else Color.Transparent)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                color = if (selected) BrandGreen else InkMid,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            )
+        }
     }
 }
 
@@ -261,44 +381,37 @@ private fun AgendaList(
     periodTimes: List<PeriodTime>,
     onCourseClick: (CourseBlock) -> Unit,
 ) {
-    val days = remember(anchor, occurrences, termStart, termWeeks) {
+    val days = remember(anchor, termStart, termWeeks, occurrences) {
         val termEnd = termStart.plusWeeks(termWeeks.toLong()).minusDays(1)
-        val end = minOf(anchor.plusDays(62), termEnd)
-        val dates = sortedSetOf<LocalDate>()
-        dates.add(anchor)
-        if (!end.isBefore(anchor)) {
-            occurrences.keys.asSequence()
-                .filter { it in anchor..end }
-                .forEach(dates::add)
-        }
-        dates.map { AgendaDay(it, occurrences[it].orEmpty()) }
+        val end = if (termEnd.isBefore(anchor)) anchor else termEnd
+        generateSequence(anchor) { date ->
+            if (date.isBefore(end)) date.plusDays(1) else null
+        }.map { date -> date to occurrences[date].orEmpty() }.toList()
     }
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 126.dp),
+        contentPadding = PaddingValues(bottom = 126.dp),
     ) {
-        items(days, key = { it.date.toString() }) { day ->
-            AgendaDayHeader(day.date, day.date == today)
-            day.courses.forEachIndexed { index, course ->
-                AgendaCourseRow(course, periodTimes, onClick = { onCourseClick(course) })
-                if (index < day.courses.lastIndex) {
-                    HorizontalDivider(
-                        Modifier.padding(start = 80.dp, end = 48.dp),
-                        color = Hairline.copy(alpha = 0.75f),
-                    )
-                }
-            }
-            Spacer(Modifier.height(26.dp))
-        }
-        if (days.sumOf { it.courses.size } == 0) {
-            item {
+        items(days, key = { it.first.toString() }) { (date, dayCourses) ->
+            AgendaDayHeader(date, date == today)
+            if (dayCourses.isEmpty()) {
                 Text(
-                    "这段时间没有课程\n点右上角 + 可以手动添加",
-                    modifier = Modifier.fillMaxWidth().padding(top = 70.dp),
-                    textAlign = TextAlign.Center,
-                    color = InkGray,
-                    lineHeight = 24.sp,
+                    "没有课程",
+                    color = InkGray.copy(alpha = 0.7f),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(start = 52.dp, bottom = 18.dp),
                 )
+            } else {
+                dayCourses.forEachIndexed { index, course ->
+                    AgendaCourseRow(course, periodTimes, onClick = { onCourseClick(course) })
+                    if (index < dayCourses.lastIndex) {
+                        HorizontalDivider(
+                            Modifier.padding(start = 80.dp, end = 48.dp),
+                            color = Hairline.copy(alpha = 0.75f),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
@@ -313,11 +426,11 @@ private fun AgendaDayHeader(date: LocalDate, highlighted: Boolean) {
         Text(
             "${longWeekday(date)} ${date.monthValue}月${date.dayOfMonth}日",
             color = if (highlighted) BrandGreen else InkDark,
-            fontSize = 24.sp,
+            fontSize = 23.sp,
             fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.weight(1f))
-        Text(lunarDateFullText(date), color = InkGray, fontSize = 17.sp)
+        Text(lunarDateFullText(date), color = InkGray, fontSize = 16.sp)
     }
 }
 
@@ -330,17 +443,12 @@ private fun AgendaCourseRow(
     val start = periodTimes.getOrNull(course.startPeriod - 1)?.startText() ?: "--:--"
     val end = periodTimes.getOrNull(course.endPeriod - 1)?.endText() ?: "--:--"
     Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(start = 48.dp, end = 48.dp, top = 12.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .padding(start = 48.dp, end = 48.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier
-                .width(5.dp)
-                .height(64.dp)
-                .clip(RoundedCornerShape(4.dp))
+            Modifier.width(5.dp).height(64.dp).clip(RoundedCornerShape(4.dp))
                 .background(paletteFor(course.name).dot),
         )
         Column(Modifier.padding(start = 18.dp).weight(1f)) {
@@ -348,7 +456,6 @@ private fun AgendaCourseRow(
                 course.name,
                 color = InkDark,
                 fontSize = 22.sp,
-                fontWeight = FontWeight.Normal,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -358,7 +465,7 @@ private fun AgendaCourseRow(
                 Text(
                     listOf(course.campus, course.place).filter { it.isNotBlank() }.joinToString(" "),
                     color = InkGray,
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -366,33 +473,28 @@ private fun AgendaCourseRow(
         }
         Spacer(Modifier.width(10.dp))
         Column(horizontalAlignment = Alignment.End) {
-            Text(timeChinese(start), color = InkDark, fontSize = 20.sp)
-            Text(timeChinese(end), color = InkGray, fontSize = 20.sp)
+            Text(timeChinese(start), color = InkDark, fontSize = 19.sp)
+            Text(timeChinese(end), color = InkGray, fontSize = 19.sp)
         }
     }
 }
 
 @Composable
-private fun AgendaMonths(
+private fun AgendaMonth(
     anchor: LocalDate,
+    selected: LocalDate,
     today: LocalDate,
     occurrences: Map<LocalDate, List<CourseBlock>>,
     onPick: (LocalDate) -> Unit,
 ) {
-    val first = YearMonth.from(anchor)
+    val month = YearMonth.from(anchor)
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 126.dp),
+        contentPadding = PaddingValues(bottom = 126.dp),
     ) {
-        items(listOf(first, first.plusMonths(1)), key = { it.toString() }) { month ->
-            Text(
-                chineseMonth(month.monthValue),
-                modifier = Modifier.padding(horizontal = 48.dp, vertical = 12.dp),
-                color = InkDark,
-                fontSize = 42.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            MonthGrid(month, anchor, today, occurrences, onPick)
+        item {
+            Spacer(Modifier.height(8.dp))
+            MonthGrid(month, selected, today, occurrences, onPick)
         }
     }
 }
@@ -407,13 +509,7 @@ private fun MonthGrid(
 ) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 8.dp)) {
         listOf("一", "二", "三", "四", "五", "六", "日").forEach { day ->
-            Text(
-                day,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Center,
-                color = InkGray,
-                fontSize = 17.sp,
-            )
+            Text(day, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, color = InkGray, fontSize = 17.sp)
         }
     }
     val first = month.atDay(1)
@@ -447,7 +543,8 @@ private fun MonthDayCell(
     courses: List<CourseBlock>,
     onPick: (LocalDate) -> Unit,
 ) {
-    val highlighted = date == selected || date == today
+    val highlighted = date == selected
+    val isToday = date == today
     Column(
         Modifier
             .fillMaxWidth()
@@ -455,6 +552,7 @@ private fun MonthDayCell(
             .padding(2.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(if (highlighted) BrandGreen else Color.Transparent)
+            .then(if (isToday && !highlighted) Modifier.background(BrandGreenSoft, RoundedCornerShape(18.dp)) else Modifier)
             .clickable { onPick(date) }
             .padding(top = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -463,7 +561,7 @@ private fun MonthDayCell(
             date.dayOfMonth.toString(),
             color = if (highlighted) Color.White else InkDark,
             fontSize = 22.sp,
-            fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Normal,
+            fontWeight = if (highlighted || isToday) FontWeight.Bold else FontWeight.Normal,
         )
         Text(
             lunarDateText(date),
@@ -471,17 +569,47 @@ private fun MonthDayCell(
             fontSize = 12.sp,
             maxLines = 1,
         )
-        Row(
-            Modifier.padding(top = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
+        Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             courses.take(4).forEach { course ->
                 Box(
-                    Modifier
-                        .size(5.dp)
-                        .clip(CircleShape)
+                    Modifier.size(5.dp).clip(CircleShape)
                         .background(if (highlighted) Color.White else paletteFor(course.name).dot),
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DayAgendaSheet(
+    date: LocalDate,
+    courses: List<CourseBlock>,
+    periodTimes: List<PeriodTime>,
+    onDismiss: () -> Unit,
+    onCourseClick: (CourseBlock) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = SheetColor,
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Text(
+                "${longWeekday(date)} ${date.monthValue}月${date.dayOfMonth}日",
+                color = InkDark,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(lunarDateFullText(date), color = InkGray, fontSize = 14.sp)
+            Spacer(Modifier.height(12.dp))
+            if (courses.isEmpty()) {
+                Text("这一天没有课程", color = InkGray, modifier = Modifier.padding(vertical = 20.dp))
+            } else {
+                courses.forEachIndexed { index, course ->
+                    AgendaCourseRow(course, periodTimes, onClick = { onCourseClick(course) })
+                    if (index < courses.lastIndex) HorizontalDivider(color = Hairline)
+                }
             }
         }
     }
@@ -490,8 +618,10 @@ private fun MonthDayCell(
 @Composable
 private fun AgendaSearchDialog(
     courses: List<CourseBlock>,
+    occurrences: Map<LocalDate, List<CourseBlock>>,
+    today: LocalDate,
     onDismiss: () -> Unit,
-    onCourseClick: (CourseBlock) -> Unit,
+    onPick: (CourseBlock, LocalDate?) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val results = courses.filter {
@@ -511,42 +641,26 @@ private fun AgendaSearchDialog(
                 )
                 LazyColumn(Modifier.height(360.dp).padding(top = 8.dp)) {
                     items(results) { course ->
+                        val nextDate = occurrences.entries
+                            .filter { (_, list) -> list.any { it.stableKey == course.stableKey } }
+                            .map { it.key }.sorted().firstOrNull { !it.isBefore(today) }
+                            ?: occurrences.entries.firstOrNull { (_, list) -> list.any { it.stableKey == course.stableKey } }?.key
                         Column(
-                            Modifier.fillMaxWidth().clickable { onCourseClick(course) }.padding(vertical = 12.dp),
+                            Modifier.fillMaxWidth().clickable { onPick(course, nextDate) }.padding(vertical = 12.dp),
                         ) {
                             Text(course.name, color = InkDark, fontWeight = FontWeight.SemiBold)
                             Text(
-                                listOf(shortWeekday(LocalDate.now().with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).plusDays((course.dayOfWeek - 1).toLong())), course.teacher, course.place)
-                                    .filter { it.isNotBlank() }.joinToString(" · "),
+                                listOf(
+                                    course.teacher,
+                                    course.place,
+                                    course.weeksText.ifBlank { "第" + course.startPeriod + "-" + course.endPeriod + "节" },
+                                ).filter { it.isNotBlank() }.joinToString(" · "),
                                 color = InkGray,
                                 fontSize = 12.sp,
                             )
                         }
                     }
                 }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-    )
-}
-
-@Composable
-private fun AgendaCourseDetail(
-    course: CourseBlock,
-    periodTimes: List<PeriodTime>,
-    onDismiss: () -> Unit,
-) {
-    val start = periodTimes.getOrNull(course.startPeriod - 1)?.startText() ?: "--:--"
-    val end = periodTimes.getOrNull(course.endPeriod - 1)?.endText() ?: "--:--"
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(course.name) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("时间：$start–$end · 第${course.startPeriod}–${course.endPeriod}节")
-                Text("地点：${listOf(course.campus, course.place).filter { it.isNotBlank() }.joinToString(" ")}")
-                Text("教师：${course.teacher.ifBlank { "未填写" }}")
-                Text("周次：${course.weeksText.ifBlank { course.weeks.joinToString("、") }}")
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
@@ -589,17 +703,14 @@ private fun AddAgendaCourseDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = name.isNotBlank(),
-                onClick = {
-                    val d = day.toIntOrNull()?.coerceIn(1, 7) ?: 1
-                    val s = start.toIntOrNull()?.coerceIn(1, 13) ?: 1
-                    val e = end.toIntOrNull()?.coerceIn(s, 13) ?: s
-                    val sw = startWeek.toIntOrNull()?.coerceIn(1, termWeeks) ?: 1
-                    val ew = endWeek.toIntOrNull()?.coerceIn(sw, termWeeks) ?: sw
-                    onSave(CustomCourse(name.trim(), place.trim(), teacher.trim(), d, s, e, sw, ew))
-                },
-            ) { Text("保存") }
+            TextButton(enabled = name.isNotBlank(), onClick = {
+                val d = day.toIntOrNull()?.coerceIn(1, 7) ?: 1
+                val s = start.toIntOrNull()?.coerceIn(1, 13) ?: 1
+                val e = end.toIntOrNull()?.coerceIn(s, 13) ?: s
+                val sw = startWeek.toIntOrNull()?.coerceIn(1, termWeeks) ?: 1
+                val ew = endWeek.toIntOrNull()?.coerceIn(sw, termWeeks) ?: sw
+                onSave(CustomCourse(name.trim(), place.trim(), teacher.trim(), d, s, e, sw, ew))
+            }) { Text("保存") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
