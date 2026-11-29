@@ -45,7 +45,13 @@ cd web/worker
 npm run deploy
 ```
 
-完成后会得到类似 `https://nishi.<账号>.workers.dev` 的地址。用 iPhone 的 Safari 打开它。
+完成后会得到类似 `https://nishi.<账号>.workers.dev` 的地址。现有下载站是 [https://nishiapp.app](https://nishiapp.app)（仓库 `gulijushi-svg/gulijushi-svg.github.io`）。网页版放在 [https://nishiapp.app/app/](https://nishiapp.app/app/)。把 Worker 地址写进该目录的 `config.js`：
+
+```js
+window.NISHI_API_BASE = "https://nishi.<账号>.workers.dev";
+```
+
+GitHub Pages 不能代替这个接口。不填地址时，打开网页不会把学号和密码发出去。
 
 `web/pwa/config.js` 里的 `NISHI_API_BASE` 保持空字符串。空字符串表示页面和接口在同一个域名。
 

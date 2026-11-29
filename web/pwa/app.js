@@ -96,7 +96,16 @@ function applyResult(data) {
   save();
 }
 
+function pagesWithoutApi() {
+  return !apiBase() && location.hostname === "nishiapp.app";
+}
+
 async function login(form) {
+  if (pagesWithoutApi()) {
+    state.error = "nishiapp.app 目前只托管页面。登录教务还要把 Cloudflare Worker 的 https 地址填进 config.js 的 NISHI_API_BASE。";
+    render();
+    return;
+  }
   const account = new FormData(form).get("account");
   const password = new FormData(form).get("password");
   state.busy = true;
@@ -190,10 +199,10 @@ function loginScreen() {
             <button class="ghost tiny" type="button" data-action="toggle-password">显示</button>
           </span>
         </label>
-        <p class="error">${esc(state.error)}</p>
+        <p class="error">${esc(state.error || (pagesWithoutApi() ? "页面在 nishiapp.app。登录教务还需要 Cloudflare 接口地址。" : ""))}</p>
         <button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "正在登录并导入课表…" : "登录并导入课表"}</button>
       </form>
-      <p class="fine">密码只用于这一次登录，不会保存在泥石服务器上。喝水、洗衣和桌面组件仍在 Android 版。</p>
+      <p class="fine">登录地址和 Android 版一样，是郑州师范学院教务 jwgl.zznu.edu.cn。密码只用于这一次登录，不会保存。请使用教务系统密码，连续输错会被学校锁定。</p>
     </section>
   </main>`;
 }

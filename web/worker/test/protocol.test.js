@@ -176,6 +176,26 @@ test("plaintext login follows the current mmsfjm=0 page and imports the timetabl
   }
 });
 
+test("empty direct timetable falls back to the WebView import endpoint in the repo", async () => {
+  const mock = await startMockJwgl({ emptyDirectSchedule: true });
+  try {
+    const result = await loginAndImport(fetch, {
+      account: "20240001",
+      password: mock.password,
+      base: `${mock.url}/jwglxt/`,
+      xnm: 2026,
+      term: 1,
+    });
+    assert.equal(result.ok, true, result.message);
+    const personal = mock.requests.find((item) => item.path.startsWith("/jwglxt/kbcx/xskbcx_cxXsgrkb.html"));
+    assert.equal(personal.form.kzlx, "ck");
+    assert.equal(personal.form.xqm, "3");
+    assert.equal(result.schedule.courses.length >= 6, true);
+  } finally {
+    await mock.close();
+  }
+});
+
 test("encrypted login and rejected passwords use the Android messages", async () => {
   const encrypted = await startMockJwgl({ encrypt: true });
   const wrong = await startMockJwgl();

@@ -48,7 +48,7 @@ function readBody(req) {
   });
 }
 
-export async function startMockJwgl({ encrypt = false, csrf = true, captcha = false } = {}) {
+export async function startMockJwgl({ encrypt = false, csrf = true, captcha = false, emptyDirectSchedule = false } = {}) {
   const pair = encrypt ? generateKeyPairSync("rsa", { modulusLength: 1024 }) : null;
   const jwk = pair ? pair.publicKey.export({ format: "jwk" }) : null;
   const sessions = new Map();
@@ -145,6 +145,10 @@ export async function startMockJwgl({ encrypt = false, csrf = true, captcha = fa
       return;
     }
     if (req.method === "POST" && url.pathname === "/jwglxt/kbcx/xskbcx_cxXsKb.html") {
+      send(200, { "Content-Type": "application/json; charset=utf-8" }, emptyDirectSchedule ? "{}" : JSON.stringify(demoSchedule(session.account)));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/jwglxt/kbcx/xskbcx_cxXsgrkb.html") {
       send(200, { "Content-Type": "application/json; charset=utf-8" }, JSON.stringify(demoSchedule(session.account)));
       return;
     }

@@ -103,30 +103,57 @@ function resolveTerm(xnm, term) {
   return chosen;
 }
 
+function scheduleHeaders(root) {
+  return {
+    Referer: endpoint(root, "kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151"),
+    "X-Requested-With": "XMLHttpRequest",
+    "Content-Type": "application/x-www-form-urlencoded",
+  };
+}
+
+function readSchedule(text, chosen, xqm) {
+  if (text.includes("login_slogin") || text.includes("用户登录")) return { expired: true };
+  let scheduleJson = null;
+  try {
+    scheduleJson = JSON.parse(text);
+  } catch {
+    scheduleJson = null;
+  }
+  const schedule = scheduleJson ? parseSchedule({ xnm: chosen.xnm, xqm, data: scheduleJson }) : null;
+  return { expired: false, schedule };
+}
+
 async function loadTerm(fetchImpl, jar, root, chosen) {
   const xqm = xqmOf(chosen.term);
-  const schedulePage = await exchange(fetchImpl, jar, endpoint(root, "kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151"), {
+  // GradeRepository.loginAndFetch：kbcx/xskbcx_cxXsKb.html
+  const direct = await exchange(fetchImpl, jar, endpoint(root, "kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151"), {
     method: "POST",
-    headers: {
-      Referer: endpoint(root, "kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151"),
-      "X-Requested-With": "XMLHttpRequest",
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
+    headers: scheduleHeaders(root),
     body: formBody([
       ["xnm", String(chosen.xnm)],
       ["xqm", xqm],
     ]),
   });
-  if (schedulePage.text.includes("login_slogin") || schedulePage.text.includes("用户登录")) {
-    return { ok: false, message: "教务会话已失效，请重新登录" };
+  let parsed = readSchedule(direct.text, chosen, xqm);
+  if (parsed.expired) return { ok: false, message: "教务会话已失效，请重新登录" };
+  // 网页导入 ScheduleWebImportActivity：kbcx/xskbcx_cxXsgrkb.html
+  if (!parsed.schedule) {
+    const personal = await exchange(fetchImpl, jar, endpoint(root, "kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151"), {
+      method: "POST",
+      headers: scheduleHeaders(root),
+      body: formBody([
+        ["xnm", String(chosen.xnm)],
+        ["xqm", xqm],
+        ["kzlx", "ck"],
+        ["xsdm", ""],
+        ["kclbdm", ""],
+        ["kclxdm", ""],
+      ]),
+    });
+    parsed = readSchedule(personal.text, chosen, xqm);
+    if (parsed.expired) return { ok: false, message: "教务会话已失效，请重新登录" };
   }
-  let scheduleJson = null;
-  try {
-    scheduleJson = JSON.parse(schedulePage.text);
-  } catch {
-    scheduleJson = null;
-  }
-  const schedule = scheduleJson ? parseSchedule({ xnm: chosen.xnm, xqm, data: scheduleJson }) : null;
+  const schedule = parsed.schedule;
   if (!schedule) return { ok: false, message: "没有读取到课表，请稍后重试" };
 
   const gradePage = await exchange(fetchImpl, jar, endpoint(root, "cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005"), {
