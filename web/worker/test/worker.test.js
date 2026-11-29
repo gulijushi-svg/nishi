@@ -19,7 +19,7 @@ test("login, calendar subscription, resync, and a second student stay separate",
     store,
   };
   const login = async (account, feedToken) => {
-    const response = await worker.fetch(new Request("https://nishi.example/api/login", {
+    const response = await worker.fetch(new Request("https://nishi.example/api/jw/login", {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: "https://gulijushi-svg.github.io" },
       body: JSON.stringify({

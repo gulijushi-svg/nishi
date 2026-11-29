@@ -4,6 +4,7 @@
  */
 import { academicBase, fetchCampus, fetchScheduleWithCookies, loginAndImport } from "./academic.js";
 import { fetchElectricity, washAction, waterAction } from "./service.js";
+import { importXuexitong, loginXuexitong } from "./xuexitong.js";
 import { buildIcs } from "./ics.js";
 import { CALENDAR_TOKEN_RE, newCalendarToken, openSession, sealSession } from "./session.js";
 import { resolveStore, saveFeed } from "./store.js";
@@ -101,13 +102,13 @@ function bearer(request) {
 }
 
 function presentSchedule(schedule) {
-  const termStart = formatIso(defaultTermStart(schedule.xnm, schedule.term));
+  const termStart = schedule.termStart || formatIso(defaultTermStart(schedule.xnm, schedule.term));
   return {
     ...schedule,
-    termLabel: termLabel(schedule.xnm, schedule.term),
+    termLabel: schedule.termLabel || termLabel(schedule.xnm, schedule.term),
     termStart,
-    week: weekOf(termStart),
-    periods: PERIODS,
+    week: schedule.week || weekOf(termStart),
+    periods: schedule.periods?.length ? schedule.periods : PERIODS,
   };
 }
 
@@ -221,9 +222,52 @@ async function requireSession(request, env) {
   return { payload };
 }
 
+async function handleXuexitongLogin(request, env, cors) {
+  if (env.RATE_LIMIT !== "0" && !allowLogin(clientIp(request))) {
+    return json({ ok: false, message: "尝试过于频繁，请稍后再试" }, 429, cors);
+  }
+  const secret = sessionSecret(env);
+  if (!secret) return json({ ok: false, message: "服务器还没有配置 SESSION_SECRET" }, 500, cors);
+  const body = await readJson(request, 4096);
+  if (body.error) return json({ ok: false, message: body.error }, 400, cors);
+  const account = typeof body.value.account === "string" ? body.value.account : "";
+  const password = typeof body.value.password === "string" ? body.value.password : "";
+  if (account.trim().length > 64 || password.length > 64) {
+    return json({ ok: false, message: "请输入学习通账号和密码" }, 400, cors);
+  }
+  const result = await loginXuexitong(account, password, xuexitongBases(env));
+  if (!result.ok) return json({ ok: false, message: result.message }, 401, cors);
+  const token = await sealSession({
+    v: 1,
+    kind: "xuexitong",
+    account: result.account,
+    cookies: result.cookies,
+    exp: Date.now() + SESSION_TTL_MS,
+  }, secret);
+  const imported = await persistImport(request, env, result, typeof body.value.feedToken === "string" ? body.value.feedToken : "");
+  if (!imported.ok) return json({ ok: false, message: imported.message }, imported.status, cors);
+  return json({ ok: true, token, account: result.account, ...imported.body }, 200, cors);
+}
+
 async function handleImport(request, env, cors) {
   const auth = await requireSession(request, env);
   if (auth.error) return auth.error;
+  if (auth.payload.kind === "xuexitong") {
+    const body = await readJson(request, 8192);
+    if (body.error) return json({ ok: false, message: body.error }, 400, cors);
+    const result = await importXuexitong(auth.payload.cookies, auth.payload.account, xuexitongBases(env).schedule);
+    if (!result.ok) return json({ ok: false, message: result.message }, result.expired ? 401 : 502, cors);
+    const imported = await persistImport(request, env, result, typeof body.value.feedToken === "string" ? body.value.feedToken : "");
+    if (!imported.ok) return json({ ok: false, message: imported.message }, imported.status, cors);
+    const token = await sealSession({
+      v: 1,
+      kind: "xuexitong",
+      account: auth.payload.account,
+      cookies: result.cookies,
+      exp: auth.payload.exp,
+    }, sessionSecret(env));
+    return json({ ok: true, token, account: auth.payload.account, ...imported.body }, 200, cors);
+  }
   const body = await readJson(request, 8192);
   if (body.error) return json({ ok: false, message: body.error }, 400, cors);
   const result = await fetchScheduleWithCookies(env.fetch || fetch, {
@@ -293,9 +337,19 @@ async function handleService(request, env, cors) {
   }
 }
 
+function xuexitongBases(env) {
+  return {
+    passport: env.XUEXITONG_PASSPORT || undefined,
+    schedule: env.XUEXITONG_SCHEDULE || undefined,
+  };
+}
+
 async function handleCampus(request, env, cors) {
   const auth = await requireSession(request, env);
   if (auth.error) return auth.error;
+  if (auth.payload.kind === "xuexitong") {
+    return json({ ok: false, message: "成绩和考试在教务系统。当前用学习通登录，只能导入课表。" }, 400, cors);
+  }
   const body = await readJson(request, 8192);
   if (body.error) return json({ ok: false, message: body.error }, 400, cors);
   const result = await fetchCampus(env.fetch || fetch, {
@@ -333,7 +387,8 @@ export default {
     }
     try {
       if (url.pathname === "/api/health" && request.method === "GET") return handleHealth(env, cors);
-      if (url.pathname === "/api/login" && request.method === "POST") return handleLogin(request, env, cors);
+      if (url.pathname === "/api/login" && request.method === "POST") return handleXuexitongLogin(request, env, cors);
+      if (url.pathname === "/api/jw/login" && request.method === "POST") return handleLogin(request, env, cors);
       if (url.pathname === "/api/import" && request.method === "POST") return handleImport(request, env, cors);
       if (url.pathname === "/api/campus" && request.method === "POST") return handleCampus(request, env, cors);
       if (url.pathname === "/api/service" && request.method === "POST") return handleService(request, env, cors);

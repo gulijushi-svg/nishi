@@ -127,12 +127,13 @@ function pagesWithoutApi() {
 
 async function login(form) {
   if (pagesWithoutApi()) {
-    state.error = "nishiapp.app 目前只托管页面。登录教务还要把 Cloudflare Worker 的 https 地址填进 config.js 的 NISHI_API_BASE。";
+    state.error = "nishiapp.app 目前只托管页面。登录学习通还要把接口的 https 地址填进 config.js 的 NISHI_API_BASE。";
     render();
     return;
   }
   const account = new FormData(form).get("account");
   const password = new FormData(form).get("password");
+  state.account = String(account || "").trim();
   state.busy = true;
   state.error = "";
   render();
@@ -215,19 +216,19 @@ function loginScreen() {
     <section class="card">
       <img class="brand-mark" src="icons/apple-touch-icon.png" alt="">
       <h1>泥石</h1>
-      <p class="subtitle">先登录教务，再导入课表</p>
+      <p class="subtitle">登录学习通，导入课表</p>
       <form id="login-form">
-        <label class="field"><span>学号</span><input name="account" autocomplete="username" inputmode="numeric" required value="${esc(state.account || "")}"></label>
-        <label class="field"><span>教务密码</span>
+        <label class="field"><span>学习通账号</span><input name="account" autocomplete="username" required value="${esc(state.account || "")}"></label>
+        <label class="field"><span>学习通密码</span>
           <span class="password-row">
             <input name="password" type="password" autocomplete="current-password" required>
             <button class="ghost tiny" type="button" data-action="toggle-password">显示</button>
           </span>
         </label>
-        <p class="error">${esc(state.error || (pagesWithoutApi() ? "页面在 nishiapp.app。登录教务还需要 Cloudflare 接口地址。" : ""))}</p>
+        <p class="error">${esc(state.error || (pagesWithoutApi() ? "页面在 nishiapp.app。登录学习通还需要一个能代为保存 Cookie 的接口地址。" : ""))}</p>
         <button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "正在登录并导入课表…" : "登录并导入课表"}</button>
       </form>
-      <p class="fine">登录地址和 Android 版一样，是郑州师范学院教务 jwgl.zznu.edu.cn。密码只用于这一次登录，不会保存。请使用教务系统密码，连续输错会被学校锁定。</p>
+      <p class="fine">课表来自学习通，和 Android 版同一套接口。密码只用于这一次登录，不会保存。上课时间用学习通返回的节次表。</p>
     </section>
   </main>`;
 }
@@ -306,7 +307,7 @@ function gridView(days, start, today, courses, palette) {
     return `<div class="day-head${isToday ? " today" : ""}${weekend}"><b>${isToday ? "今" : DAY[day - 1]}</b><span>${date.d}</span><i></i></div>`;
   }).join("");
   const times = Array.from({ length: maxPeriod }, (_, index) => {
-    const period = PERIODS[index];
+    const period = (state.schedule?.periods || [])[index] || PERIODS[index];
     return `<div class="ptime" style="grid-row:${index + 2}"><b>${index + 1}</b><span>${period?.start || ""}</span><span>${period?.end || ""}</span></div>`;
   }).join("");
   const blocks = courses.map((course) => {
@@ -327,8 +328,9 @@ function courseKey(course) {
 }
 
 function courseSheet(course) {
-  const period = PERIODS[course.startPeriod - 1];
-  const end = PERIODS[course.endPeriod - 1];
+  const periods = state.schedule?.periods?.length ? state.schedule.periods : PERIODS;
+  const period = periods[course.startPeriod - 1];
+  const end = periods[course.endPeriod - 1];
   const time = period && end ? `${period.start}–${end.end}` : "";
   return `<div class="sheet-wrap" data-action="close-course"><section class="sheet" data-stop>
     <h3>${esc(course.name)}</h3>
@@ -352,8 +354,9 @@ function homeView(schedule, today, week) {
   const name = schedule.student?.name || "同学";
   const courses = todayCourses(schedule, today, week);
   const next = courses[0];
-  const period = next ? PERIODS[next.startPeriod - 1] : null;
-  const end = next ? PERIODS[next.endPeriod - 1] : null;
+  const periods = schedule.periods?.length ? schedule.periods : PERIODS;
+  const period = next ? periods[next.startPeriod - 1] : null;
+  const end = next ? periods[next.endPeriod - 1] : null;
   const powerText = state.power?.remaining != null ? `${state.power.remaining} 度` : "查看剩余电量";
   return `<main class="home">
     <p class="hello">${greeting(Number(hour))}，${esc(name)}</p>
@@ -454,7 +457,7 @@ function learnView() {
 function mineView() {
   const student = state.schedule?.student || {};
   return `${pageTitle("我的")}
-    <button class="row" type="button" data-action="learn" data-kind="grades"><div><b>${esc(student.name || state.account || "当前用户")}</b><span>学号 ${esc(student.studentId || state.account || "暂无信息")}</span></div></button>
+    <button class="row" type="button" data-action="learn" data-kind="grades"><div><b>${esc(student.name || state.account || "当前用户")}</b><span>账号 ${esc(student.studentId || state.account || "暂无信息")}</span></div></button>
     <section class="group">
       <div class="row"><div><b>显示周末</b><span>在课程表中显示周六 / 周日</span></div><button class="ghost tiny" type="button" data-action="weekend">${state.showWeekend ? "开" : "关"}</button></div>
       <div class="row"><div><b>${esc(student.major || "专业")}</b><span>${esc(student.department || "")} ${esc(student.className || "")}</span></div></div>

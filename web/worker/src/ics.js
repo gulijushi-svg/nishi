@@ -32,6 +32,12 @@ function escapeText(value) {
     .replace(/;/g, "\\;");
 }
 
+function lookupPeriod(schedule, number) {
+  const custom = schedule.periods?.find((item) => item.period === number) || schedule.periods?.[number - 1];
+  if (custom?.start && custom?.end) return custom;
+  return periodByNumber(number);
+}
+
 function utcStamp(date) {
   return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
 }
@@ -46,13 +52,17 @@ async function sha256Hex(text) {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function termStartOf(schedule) {
+  return schedule.termStart ? parseIso(schedule.termStart) : defaultTermStart(schedule.xnm, schedule.term);
+}
+
 export async function buildIcs(schedule, { updatedAt = new Date(), calendarName = "泥石课表" } = {}) {
-  const termStart = defaultTermStart(schedule.xnm, schedule.term);
+  const termStart = termStartOf(schedule);
   const sequence = Math.floor(new Date(updatedAt).getTime() / 1000);
   const events = [];
   for (const course of schedule.courses || []) {
-    const startPeriod = periodByNumber(course.startPeriod);
-    const endPeriod = periodByNumber(course.endPeriod);
+    const startPeriod = lookupPeriod(schedule, course.startPeriod);
+    const endPeriod = lookupPeriod(schedule, course.endPeriod);
     if (!startPeriod || !endPeriod) continue;
     for (const week of course.weeks || []) {
       if (week < 1 || week > 30) continue;
@@ -119,7 +129,7 @@ export function icsLineBytes(ics) {
 }
 
 export function courseDate(schedule, course, week) {
-  const termStart = defaultTermStart(schedule.xnm, schedule.term);
+  const termStart = termStartOf(schedule);
   return formatIso(addDays(weekStart(termStart, week), course.dayOfWeek - 1));
 }
 
