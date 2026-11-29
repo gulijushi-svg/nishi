@@ -186,7 +186,7 @@ fun MainScaffold(viewModel: MainViewModel) {
                             ) {
                                 when (tab) {
                                     0 -> HomeScreen(viewModel, waterModel, washModel, xuexitongModel)
-                                    1 -> AgendaScreen(viewModel, xuexitongModel)
+                                    1 -> AgendaScreen(viewModel)
                                     2 -> LearningScreen(viewModel)
                                     else -> ProfileScreen(viewModel, waterModel, washModel, xuexitongModel)
                                 }

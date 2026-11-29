@@ -48,13 +48,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.CourseNote
@@ -71,29 +69,18 @@ import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.SheetColor
 import com.fengkao.timetable.ui.theme.appBackground
 import com.fengkao.timetable.ui.theme.paletteFor
-import com.fengkao.timetable.ui.xuexitong.NoticeCenterSheet
-import com.fengkao.timetable.ui.xuexitong.XuexitongLauncher
-import com.fengkao.timetable.ui.xuexitong.XuexitongLogin
-import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
-import com.fengkao.timetable.ui.water.ServiceMessage
 import java.time.LocalDate
 import java.time.YearMonth
 
 private enum class AgendaMode(val label: String) {
     LIST("日程"),
     MONTH("月历"),
-    WEEK("周课表"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AgendaScreen(
-    viewModel: MainViewModel,
-    xuexitongModel: XuexitongViewModel,
-) {
+fun AgendaScreen(viewModel: MainViewModel) {
     val state = viewModel.collectMainPageState()
-    val xuexitong by xuexitongModel.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     var modeName by rememberSaveable { mutableStateOf(AgendaMode.LIST.name) }
     val mode = AgendaMode.valueOf(modeName)
     var anchorText by rememberSaveable { mutableStateOf(TermCalculator.today().toString()) }
@@ -102,8 +89,6 @@ fun AgendaScreen(
     val selected = runCatching { LocalDate.parse(selectedText) }.getOrElse { anchor }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showAdd by rememberSaveable { mutableStateOf(false) }
-    var showNoticeCenter by rememberSaveable { mutableStateOf(false) }
-    var showXuexitongLogin by rememberSaveable { mutableStateOf(false) }
     var detailCourse by remember { mutableStateOf<CourseBlock?>(null) }
     var daySheetDate by remember { mutableStateOf<LocalDate?>(null) }
     var noteEditorOpen by remember { mutableStateOf(false) }
@@ -130,15 +115,14 @@ fun AgendaScreen(
             AgendaNavigation.targetMode = null
         }
     }
-    LaunchedEffect(state.openNoticesRequested) {
-        if (state.openNoticesRequested) {
-            showNoticeCenter = true
-            viewModel.consumeOpenNotices()
+    LaunchedEffect(state.widgetCourseKey, state.noteCourseRequested, courses) {
+        state.widgetCourseKey?.let { key ->
+            detailCourse = courses.firstOrNull { it.stableKey == key }
+            viewModel.consumeWidgetCourseKey()
         }
-    }
-    LaunchedEffect(state.noteCourseRequested, state.widgetCourseKey) {
-        if (state.noteCourseRequested != null || state.widgetCourseKey != null) {
-            modeName = AgendaMode.WEEK.name
+        state.noteCourseRequested?.let { courseName ->
+            detailCourse = courses.firstOrNull { it.name == courseName }
+            viewModel.consumeNoteCourseRequest()
         }
     }
 
@@ -179,7 +163,6 @@ fun AgendaScreen(
                         daySheetDate = it
                     },
                 )
-                AgendaMode.WEEK -> ScheduleScreen(viewModel, xuexitongModel, embedded = true)
             }
         }
     }
@@ -267,55 +250,7 @@ fun AgendaScreen(
             onImportImage = { bytes -> viewModel.importNoteImage(bytes) },
         )
     }
-    if (showNoticeCenter) {
-        NoticeCenterSheet(
-            notices = xuexitong.notices,
-            locallyReadIds = xuexitong.locallyReadIds,
-            archivedIds = xuexitong.archivedIds,
-            doneTaskKeys = xuexitong.doneTaskKeys,
-            unreadCount = xuexitong.unreadCount,
-            lastFetchAt = xuexitong.lastFetchAt,
-            loggedIn = xuexitong.loggedIn,
-            sessionExpired = xuexitong.sessionExpired,
-            busy = xuexitong.busy,
-            courses = courses,
-            onDismiss = { showNoticeCenter = false },
-            onRefresh = { xuexitongModel.refresh() },
-            onMarkAllRead = { xuexitongModel.markAllRead() },
-            onMarkRead = xuexitongModel::markRead,
-            onArchive = xuexitongModel::archive,
-            onUnarchive = xuexitongModel::unarchive,
-            onArchiveRead = { xuexitongModel.archiveRead() },
-            onTaskDone = { key, done -> xuexitongModel.setTaskDone(key, done) },
-            onConnect = {
-                showNoticeCenter = false
-                showXuexitongLogin = true
-            },
-            onOpenChaoxing = { XuexitongLauncher.open(context) },
-            now = System.currentTimeMillis(),
-            onApplyChange = {
-                showNoticeCenter = false
-                modeName = AgendaMode.WEEK.name
-            },
-        )
-    }
-    if (showXuexitongLogin) {
-        ModalBottomSheet(
-            onDismissRequest = { showXuexitongLogin = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = SheetColor,
-        ) {
-            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
-                XuexitongLogin(
-                    state = xuexitong,
-                    model = xuexitongModel,
-                    showHeading = true,
-                    submitLabel = if (xuexitong.sessionExpired) "重新登录学习通" else "登录学习通",
-                )
-                ServiceMessage(xuexitong.message, xuexitong.error)
-            }
-        }
-    }
+
 }
 
 @Composable

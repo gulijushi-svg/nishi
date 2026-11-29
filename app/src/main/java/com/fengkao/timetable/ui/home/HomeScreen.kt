@@ -82,6 +82,14 @@ import com.fengkao.timetable.ui.theme.appBackground
 import com.fengkao.timetable.ui.wash.WashViewModel
 import com.fengkao.timetable.ui.water.WaterViewModel
 import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import com.fengkao.timetable.ui.xuexitong.NoticeCenterSheet
+import com.fengkao.timetable.ui.xuexitong.XuexitongLauncher
+import com.fengkao.timetable.ui.xuexitong.XuexitongLogin
+import com.fengkao.timetable.ui.water.ServiceMessage
+import com.fengkao.timetable.ui.theme.SheetColor
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -127,6 +135,7 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeDashboard(
     viewModel: MainViewModel,
@@ -149,6 +158,15 @@ private fun HomeDashboard(
     val tools by toolsModel.state.collectAsStateWithLifecycle()
     val active = LocalPageActive.current
     val context = LocalContext.current
+    var showNoticeCenter by rememberSaveable { mutableStateOf(false) }
+    var showXuexitongLogin by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(state.openNoticesRequested) {
+        if (state.openNoticesRequested) {
+            showNoticeCenter = true
+            viewModel.consumeOpenNotices()
+        }
+    }
 
     LaunchedEffect(active) {
         if (active) {
@@ -260,9 +278,55 @@ private fun HomeDashboard(
                 Icons.Outlined.Notifications,
                 "学习通",
                 if (xuexitong.unreadCount > 0) "${xuexitong.unreadCount} 条待办" else "作业、通知与课表异动",
-                onClick = { viewModel.requestOpenNotices() },
+                onClick = { showNoticeCenter = true },
                 divider = false,
             )
+        }
+    }
+    if (showNoticeCenter) {
+        NoticeCenterSheet(
+            notices = xuexitong.notices,
+            locallyReadIds = xuexitong.locallyReadIds,
+            archivedIds = xuexitong.archivedIds,
+            doneTaskKeys = xuexitong.doneTaskKeys,
+            unreadCount = xuexitong.unreadCount,
+            lastFetchAt = xuexitong.lastFetchAt,
+            loggedIn = xuexitong.loggedIn,
+            sessionExpired = xuexitong.sessionExpired,
+            busy = xuexitong.busy,
+            courses = courses,
+            onDismiss = { showNoticeCenter = false },
+            onRefresh = { xuexitongModel.refresh() },
+            onMarkAllRead = { xuexitongModel.markAllRead() },
+            onMarkRead = xuexitongModel::markRead,
+            onArchive = xuexitongModel::archive,
+            onUnarchive = xuexitongModel::unarchive,
+            onArchiveRead = { xuexitongModel.archiveRead() },
+            onTaskDone = { key, done -> xuexitongModel.setTaskDone(key, done) },
+            onConnect = {
+                showNoticeCenter = false
+                showXuexitongLogin = true
+            },
+            onOpenChaoxing = { XuexitongLauncher.open(context) },
+            now = System.currentTimeMillis(),
+            onApplyChange = { showNoticeCenter = false },
+        )
+    }
+    if (showXuexitongLogin) {
+        ModalBottomSheet(
+            onDismissRequest = { showXuexitongLogin = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = SheetColor,
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+                XuexitongLogin(
+                    state = xuexitong,
+                    model = xuexitongModel,
+                    showHeading = true,
+                    submitLabel = if (xuexitong.sessionExpired) "重新登录学习通" else "登录学习通",
+                )
+                ServiceMessage(xuexitong.message, xuexitong.error)
+            }
         }
     }
 }

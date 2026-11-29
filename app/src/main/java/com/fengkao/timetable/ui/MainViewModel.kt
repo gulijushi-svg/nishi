@@ -551,7 +551,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 系统通知点击 → 首页打开学习通通知中心 */
     fun requestOpenNotices() = _state.update {
-        it.copy(selectedTab = 1, visitedTabs = it.visitedTabs + 1, openNoticesRequested = true)
+        it.copy(selectedTab = 0, visitedTabs = it.visitedTabs + 0, openNoticesRequested = true)
     }
 
     fun consumeOpenNotices() = _state.update { it.copy(openNoticesRequested = false) }
