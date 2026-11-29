@@ -228,11 +228,6 @@ function shell() {
     }).join("");
   return `<main class="screen">
     <header class="top">
-      <div class="top-row">
-        <img src="icons/icon-192.png" alt="">
-        <div class="grow"><h2>泥石</h2><p>${esc(schedule.student?.name || state.account || "已导入课表")}</p></div>
-        <button class="ghost tiny" type="button" data-action="${state.session ? "sync" : "relogin"}" ${state.busy ? "disabled" : ""}>${state.busy ? "导入中…" : "导入课表"}</button>
-      </div>
       ${state.tab === "schedule" ? `<div class="week-row">
         <button class="icon-btn" type="button" data-action="prev-week" aria-label="上一周">‹</button>
         <strong>第${week}周 · ${formatMonthDay(formatIso(start))}–${formatMonthDay(formatIso(addDays(start, days.length - 1)))}</strong>
@@ -240,7 +235,7 @@ function shell() {
       </div>
       <div class="week-row">
         <select id="term" class="term" aria-label="学期">${termOptions}</select>
-        <button class="ghost tiny" type="button" data-action="weekend">${state.showWeekend ? "隐藏周末" : "显示周末"}</button>
+        <button class="ghost tiny" type="button" data-action="${state.session ? "sync" : "relogin"}" ${state.busy ? "disabled" : ""}>${state.busy ? "导入中…" : "导入课表"}</button>
       </div>` : ""}
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}
       ${state.offline ? `<p class="offline">当前显示的是保存在这台设备上的课表。</p>` : ""}
