@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -76,20 +78,35 @@ object ServiceSelection {
 fun ServiceScreen(
     waterModel: WaterViewModel,
     washModel: WashViewModel,
+    initialService: Int? = null,
+    onBack: (() -> Unit)? = null,
 ) {
+    LaunchedEffect(initialService) {
+        if (initialService != null) ServiceSelection.index = initialService.coerceIn(0, 2)
+    }
     val backdrop = rememberLayerBackdrop()
     Box(Modifier.fillMaxSize()) {
         // 折射源只包含页面底色：分段栏用它做玻璃垫层，避免和自身内容互相采样。
         Box(Modifier.fillMaxSize().background(appBackground()))
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Text(
-                "校园服务",
-                modifier = Modifier.padding(horizontal = 20.dp).padding(top = 8.dp),
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Bold,
-                color = InkDark,
-                letterSpacing = 0.3.sp,
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 20.dp, top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = InkDark)
+                    }
+                }
+                Text(
+                    "校园服务",
+                    modifier = Modifier.padding(start = if (onBack == null) 16.dp else 2.dp, top = 4.dp, bottom = 4.dp),
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = InkDark,
+                    letterSpacing = 0.3.sp,
+                )
+            }
             ServiceSwitcher(
                 selected = ServiceSelection.index,
                 onSelect = { ServiceSelection.index = it },

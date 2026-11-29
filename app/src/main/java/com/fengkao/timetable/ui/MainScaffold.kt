@@ -1,6 +1,7 @@
 package com.fengkao.timetable.ui
 
 import android.annotation.SuppressLint
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
@@ -27,11 +28,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.School
 import com.fengkao.timetable.ui.grades.LearningScreen
-import com.fengkao.timetable.ui.service.ServiceScreen
+import com.fengkao.timetable.ui.home.HomeScreen
 import com.fengkao.timetable.ui.wash.WashViewModel
 import com.fengkao.timetable.ui.water.WaterViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -76,7 +77,7 @@ import com.fengkao.timetable.ui.glass.liquidGlassSurface
 import com.fengkao.timetable.ui.profile.ProfileScreen
 import com.fengkao.timetable.ui.navigation.LocalPredictiveBack
 import com.fengkao.timetable.ui.navigation.LocalPageActive
-import com.fengkao.timetable.ui.schedule.ScheduleScreen
+import com.fengkao.timetable.ui.schedule.AgendaScreen
 import com.fengkao.timetable.ui.theme.BarCenterVeil
 import com.fengkao.timetable.ui.theme.BarScrim
 import com.fengkao.timetable.ui.theme.BarTopGlint
@@ -109,8 +110,8 @@ private val PillHeight = 56.dp
 private const val TabsCount = 4
 
 private val TabDefs = listOf(
-    Triple(0, Icons.Outlined.CalendarMonth, "课程"),
-    Triple(1, Icons.Outlined.Dashboard, "服务"),
+    Triple(0, Icons.Outlined.Home, "首页"),
+    Triple(1, Icons.Outlined.CalendarMonth, "日程"),
     Triple(2, Icons.Outlined.School, "学习"),
     Triple(3, Icons.Outlined.Person, "我的"),
 )
@@ -118,6 +119,7 @@ private val TabDefs = listOf(
 private data class ScaffoldState(
     val selectedTab: Int,
     val visitedTabs: Set<Int>,
+    val tabResetVersion: Int,
     val predictiveBack: Boolean,
     val updateAvailable: com.fengkao.timetable.data.update.UpdateInfo?,
 )
@@ -137,15 +139,19 @@ fun MainScaffold(viewModel: MainViewModel) {
             ScaffoldState(
                 selectedTab = it.selectedTab,
                 visitedTabs = it.visitedTabs,
+                tabResetVersion = it.tabResetVersion,
                 predictiveBack = it.settings.predictiveBack,
                 updateAvailable = it.updateAvailable,
             )
         }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
         initialValue = viewModel.state.value.let {
-            ScaffoldState(it.selectedTab, it.visitedTabs, it.settings.predictiveBack, it.updateAvailable)
+            ScaffoldState(it.selectedTab, it.visitedTabs, it.tabResetVersion, it.settings.predictiveBack, it.updateAvailable)
         },
     )
+    BackHandler(enabled = scaffoldState.selectedTab != 0) {
+        viewModel.setTab(0)
+    }
     val waterModel: WaterViewModel = viewModel()
     val washModel: WashViewModel = viewModel()
     val xuexitongModel: com.fengkao.timetable.ui.xuexitong.XuexitongViewModel = viewModel()
@@ -164,7 +170,7 @@ fun MainScaffold(viewModel: MainViewModel) {
         // 已访问页面保留在组合树中，切回时只切换可见层，不再销毁并重建课表。
         Box(Modifier.fillMaxSize()) {
             scaffoldState.visitedTabs.sorted().forEach { tab ->
-                key(tab) {
+                key(tab, scaffoldState.tabResetVersion) {
                     val active = tab == scaffoldState.selectedTab
                     Box(
                         Modifier
@@ -178,15 +184,15 @@ fun MainScaffold(viewModel: MainViewModel) {
                                     .blockPointerInput()
                             ),
                     ) {
-                        tabStateHolder.SaveableStateProvider(tab) {
+                        tabStateHolder.SaveableStateProvider("$tab-${scaffoldState.tabResetVersion}") {
                             CompositionLocalProvider(
                                 LocalPredictiveBack provides scaffoldState.predictiveBack,
                                 LocalPageActive provides active,
                                 LocalArrangeMode provides updateArrangeMode,
                             ) {
                                 when (tab) {
-                                    0 -> ScheduleScreen(viewModel, xuexitongModel)
-                                    1 -> ServiceScreen(waterModel, washModel)
+                                    0 -> HomeScreen(viewModel, waterModel, washModel, xuexitongModel)
+                                    1 -> AgendaScreen(viewModel)
                                     2 -> LearningScreen(viewModel)
                                     else -> ProfileScreen(viewModel, waterModel, washModel, xuexitongModel)
                                 }

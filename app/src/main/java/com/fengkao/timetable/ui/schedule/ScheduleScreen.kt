@@ -154,7 +154,11 @@ private val CardTopShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel) {
+fun ScheduleScreen(
+    viewModel: MainViewModel,
+    xuexitongModel: XuexitongViewModel,
+    embedded: Boolean = false,
+) {
     val state = viewModel.collectMainPageState()
     val xuexitong by xuexitongModel.state.collectAsStateWithLifecycle()
     val active = LocalPageActive.current
@@ -268,7 +272,7 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
         Modifier
             .fillMaxSize()
             .background(appBackground())
-            .statusBarsPadding()
+            .then(if (embedded) Modifier else Modifier.statusBarsPadding())
     ) {
         if (arrange == null) {
         Spacer(Modifier.height(10.dp))
@@ -594,6 +598,10 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
                 },
                 onOpenNote = { noteView = it },
                 onToggleNoteDone = { viewModel.setCourseNoteDone(it.id, !it.done) },
+                onHide = {
+                    viewModel.toggleCourseHidden(course.stableKey)
+                    detailCourse = null
+                },
             )
         }
         noteView?.let { viewed ->
@@ -784,7 +792,7 @@ private fun Modifier.pointerDragWeekSwitch(onSwitch: (Int) -> Unit): Modifier =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CourseDetailSheet(
+internal fun CourseDetailSheet(
     course: CourseBlock,
     periodTimes: List<PeriodTime>,
     notes: List<CourseNote>,
@@ -792,6 +800,7 @@ private fun CourseDetailSheet(
     onAddNote: () -> Unit,
     onOpenNote: (CourseNote) -> Unit,
     onToggleNoteDone: (CourseNote) -> Unit,
+    onHide: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -840,6 +849,13 @@ private fun CourseDetailSheet(
             DetailInfoRow(Icons.Outlined.Person, "教师", course.teacher.ifBlank { "—" })
             DetailInfoRow(Icons.Outlined.LocationCity, "校区", course.campus.ifBlank { "—" })
             DetailInfoRow(Icons.Outlined.School, "教学班", course.className.ifBlank { "—" })
+
+            if (onHide != null) {
+                Spacer(Modifier.height(6.dp))
+                TextButton(onClick = onHide) {
+                    Text("隐藏这门课", color = InkGray, fontSize = 13.sp)
+                }
+            }
 
             Spacer(Modifier.height(18.dp))
             CourseNotesSection(
