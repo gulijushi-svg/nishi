@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,10 +41,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,10 +86,13 @@ fun AgendaScreen(viewModel: MainViewModel) {
     val state = viewModel.collectMainPageState()
     var modeName by rememberSaveable { mutableStateOf(AgendaMode.LIST.name) }
     val mode = AgendaMode.valueOf(modeName)
-    var anchorText by rememberSaveable { mutableStateOf(TermCalculator.today().toString()) }
-    val anchor = runCatching { LocalDate.parse(anchorText) }.getOrElse { TermCalculator.today() }
-    var selectedText by rememberSaveable { mutableStateOf(anchorText) }
-    val selected = runCatching { LocalDate.parse(selectedText) }.getOrElse { anchor }
+    var listStartText by rememberSaveable { mutableStateOf(TermCalculator.today().toString()) }
+    val listStart = runCatching { LocalDate.parse(listStartText) }.getOrElse { TermCalculator.today() }
+    var monthText by rememberSaveable { mutableStateOf(TermCalculator.today().toString()) }
+    val monthAnchor = runCatching { LocalDate.parse(monthText) }.getOrElse { TermCalculator.today() }
+    var selectedText by rememberSaveable { mutableStateOf(listStartText) }
+    val selected = runCatching { LocalDate.parse(selectedText) }.getOrElse { monthAnchor }
+    var listResetKey by rememberSaveable { mutableIntStateOf(0) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showAdd by rememberSaveable { mutableStateOf(false) }
     var detailCourse by remember { mutableStateOf<CourseBlock?>(null) }
@@ -108,8 +114,10 @@ fun AgendaScreen(viewModel: MainViewModel) {
 
     LaunchedEffect(AgendaNavigation.targetDate, AgendaNavigation.targetMode) {
         AgendaNavigation.targetDate?.let { target ->
-            anchorText = target
+            listStartText = target
+            monthText = target
             selectedText = target
+            listResetKey++
             modeName = AgendaNavigation.targetMode ?: AgendaMode.LIST.name
             AgendaNavigation.targetDate = null
             AgendaNavigation.targetMode = null
@@ -131,12 +139,24 @@ fun AgendaScreen(viewModel: MainViewModel) {
     ) {
         AgendaTopBar(
             mode = mode,
-            anchor = anchor,
-            onPrevious = { anchorText = anchor.minusMonths(1).withDayOfMonth(1).toString() },
-            onNext = { anchorText = anchor.plusMonths(1).withDayOfMonth(1).toString() },
+            anchor = monthAnchor,
+            onPrevious = {
+                val target = monthAnchor.minusMonths(1).withDayOfMonth(1)
+                monthText = target.toString()
+                listStartText = target.toString()
+                selectedText = target.toString()
+            },
+            onNext = {
+                val target = monthAnchor.plusMonths(1).withDayOfMonth(1)
+                monthText = target.toString()
+                listStartText = target.toString()
+                selectedText = target.toString()
+            },
             onToday = {
-                anchorText = today.toString()
+                listStartText = today.toString()
+                monthText = today.toString()
                 selectedText = today.toString()
+                listResetKey++
             },
             onMode = { modeName = it.name },
             onSearch = { showSearch = true },
@@ -145,16 +165,20 @@ fun AgendaScreen(viewModel: MainViewModel) {
         Box(Modifier.weight(1f)) {
             when (mode) {
                 AgendaMode.LIST -> AgendaList(
-                    anchor = anchor,
+                    anchor = listStart,
                     today = today,
                     termStart = termStart,
                     termWeeks = settings.termWeeks,
                     occurrences = occurrences,
                     periodTimes = periodTimes,
+                    resetKey = listResetKey,
+                    onVisibleDate = { visible ->
+                        monthText = visible.withDayOfMonth(1).toString()
+                    },
                     onCourseClick = { detailCourse = it },
                 )
                 AgendaMode.MONTH -> AgendaMonth(
-                    anchor = anchor,
+                    anchor = monthAnchor,
                     selected = selected,
                     today = today,
                     occurrences = occurrences,
@@ -187,8 +211,10 @@ fun AgendaScreen(viewModel: MainViewModel) {
             onDismiss = { showSearch = false },
             onPick = { course, date ->
                 if (date != null) {
-                    anchorText = date.toString()
+                    listStartText = date.toString()
+                    monthText = date.toString()
                     selectedText = date.toString()
+                    listResetKey++
                 }
                 modeName = AgendaMode.LIST.name
                 showSearch = false
@@ -198,14 +224,17 @@ fun AgendaScreen(viewModel: MainViewModel) {
     }
     if (showAdd) {
         AddAgendaCourseDialog(
-            defaultDay = anchor.dayOfWeek.value,
+            defaultDay = listStart.dayOfWeek.value,
             termWeeks = settings.termWeeks,
             onDismiss = { showAdd = false },
             onSave = {
                 viewModel.addCustomCourse(it)
-                anchorText = TermCalculator.weekStart(termStart, it.startWeek)
+                val target = TermCalculator.weekStart(termStart, it.startWeek)
                     .plusDays((it.dayOfWeek - 1).toLong()).toString()
-                selectedText = anchorText
+                listStartText = target
+                monthText = target
+                selectedText = target
+                listResetKey++
                 modeName = AgendaMode.LIST.name
                 showAdd = false
             },
@@ -314,8 +343,11 @@ private fun AgendaList(
     termWeeks: Int,
     occurrences: Map<LocalDate, List<CourseBlock>>,
     periodTimes: List<PeriodTime>,
+    resetKey: Int,
+    onVisibleDate: (LocalDate) -> Unit,
     onCourseClick: (CourseBlock) -> Unit,
 ) {
+    val listState = rememberLazyListState()
     val days = remember(anchor, termStart, termWeeks, occurrences) {
         val termEnd = termStart.plusWeeks(termWeeks.toLong()).minusDays(1)
         val end = if (termEnd.isBefore(anchor)) anchor else termEnd
@@ -323,8 +355,15 @@ private fun AgendaList(
             if (date.isBefore(end)) date.plusDays(1) else null
         }.map { date -> date to occurrences[date].orEmpty() }.toList()
     }
+    LaunchedEffect(anchor, resetKey) { listState.scrollToItem(0) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
+            days.getOrNull(index)?.first?.let(onVisibleDate)
+        }
+    }
     LazyColumn(
-        Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(bottom = 126.dp),
     ) {
         items(days, key = { it.first.toString() }) { (date, dayCourses) ->
