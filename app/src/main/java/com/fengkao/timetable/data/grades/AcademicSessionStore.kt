@@ -9,48 +9,84 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** WebView 与 OkHttp 共用的教务 Cookie；落盘部分使用 Android Keystore 加密。 */
-class AcademicSessionStore(
-    context: Context,
-    private val settings: SettingsStore,
+open class AcademicSessionStore(
+    context: Context?,
+    private val settings: SettingsStore?,
 ) {
-    private val appContext = context.applicationContext
+    @Suppress("unused")
+    private val appContext = context?.applicationContext
 
     @Volatile
     private var memoryCookieHeader: String? = null
 
-    suspend fun cookieHeader(): String? {
+    open suspend fun cookieHeader(): String? {
         memoryCookieHeader?.let { return it }
-        val encrypted = settings.academicCookies() ?: return null
+        val store = settings ?: return null
+        val encrypted = store.academicCookies() ?: return null
         val decrypted = runCatching { Crypto.decrypt(encrypted) }.getOrNull() ?: return null
-        memoryCookieHeader = decrypted
-        return decrypted
+        val normalized = normalizeCookieHeader(decrypted)
+        memoryCookieHeader = normalized
+        return normalized
     }
 
-    suspend fun saveCookieHeader(raw: String?) {
-        val normalized = raw?.split(';')
-            ?.map(String::trim)
-            ?.filter(String::isNotEmpty)
-            ?.joinToString("; ")
-            ?.takeIf(String::isNotEmpty)
+    open suspend fun saveCookieHeader(raw: String?) {
+        val normalized = normalizeCookieHeader(raw)
         memoryCookieHeader = normalized
+        val store = settings ?: return
         if (normalized == null) {
-            settings.clearAcademicCookies()
+            store.clearAcademicCookies()
             return
         }
         val encrypted = runCatching { Crypto.encrypt(normalized) }.getOrNull() ?: return
-        settings.saveAcademicCookies(encrypted)
+        store.saveAcademicCookies(encrypted)
     }
 
-    suspend fun captureFromWebView(url: String = DEFAULT_BASE_URL) = withContext(Dispatchers.Main) {
-        val raw = CookieManager.getInstance().getCookie(url)
-        if (!raw.isNullOrBlank()) saveCookieHeader(raw)
+    suspend fun captureFromWebView(url: String = DEFAULT_JWGLXT_URL) = withContext(Dispatchers.Main) {
+        val cm = CookieManager.getInstance()
+        runCatching { cm.flush() }
+        val merged = listOf(
+            DEFAULT_BASE_URL,
+            DEFAULT_JWGLXT_URL,
+            url,
+        ).distinct()
+            .mapNotNull { target -> runCatching { cm.getCookie(target) }.getOrNull() }
+            .filter { it.isNotBlank() }
+            .joinToString("; ")
+        if (merged.isNotBlank()) {
+            saveCookieHeader(merged)
+        }
     }
 
-    suspend fun clear() {
+    open suspend fun clear() {
         memoryCookieHeader = null
-        settings.clearAcademicCookies()
-        withContext(Dispatchers.Main) {
-            CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
+        settings?.clearAcademicCookies()
+        runCatching {
+            withContext(Dispatchers.Main) {
+                CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
+            }
+        }
+    }
+
+    companion object {
+        const val DEFAULT_JWGLXT_URL = "https://jwgl.zznu.edu.cn/jwglxt/"
+
+        internal fun normalizeCookieHeader(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val map = linkedMapOf<String, String>()
+            raw.split(';').forEach { part ->
+                val trimmed = part.trim()
+                if (trimmed.isEmpty()) return@forEach
+                val eq = trimmed.indexOf('=')
+                if (eq <= 0) return@forEach
+                val name = trimmed.substring(0, eq).trim()
+                val value = trimmed.substring(eq + 1).trim()
+                if (name.isEmpty() || value.isEmpty() || value.equals("deleteMe", ignoreCase = true)) {
+                    map.remove(name)
+                } else {
+                    map[name] = value
+                }
+            }
+            return map.entries.joinToString("; ") { "${it.key}=${it.value}" }.takeIf { it.isNotEmpty() }
         }
     }
 }
