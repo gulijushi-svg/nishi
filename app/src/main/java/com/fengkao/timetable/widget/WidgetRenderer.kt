@@ -277,7 +277,7 @@ object WidgetRenderer {
         // 行内固定开销：标记槽 16dp + 时间左边距 4dp + 时间列(tnum 等宽，wrap 实测约 34dp)
         // + 课名左边距 5dp = 59dp；再扣行自身 paddingRight 8dp → 67dp。
         // 时间列 wrap_content + tnum：各 "HH:mm" 等宽且完整显示，起点固定 → 全行平齐。
-        val nameAvail = (rightCol - dp(context, 67)).coerceAtLeast(dp(context, 44))
+        val nameAvail = (rightCol - dp(context, 103)).coerceAtLeast(dp(context, 44))
 
         for (i in 0 until 4) {
             val rowId = ROW_IDS[i]
@@ -301,6 +301,14 @@ object WidgetRenderer {
             if (highlighted) views.setInt(PLAY_IDS[i], "setColorFilter", hlColor)
 
             views.setTextViewText(TIME_IDS[i], c.start.toString())
+
+            val room = c.place.trim()
+            if (room.isBlank()) {
+                views.setViewVisibility(ROOM_IDS[i], View.GONE)
+            } else {
+                views.setTextViewText(ROOM_IDS[i], room)
+                views.setViewVisibility(ROOM_IDS[i], View.VISIBLE)
+            }
 
             // 课名：flex 全宽；AutoSize 13→12→11 保底 44dp（教室列已按需求移除，宽度全给课名）
             var nameText = c.name
@@ -385,6 +393,7 @@ object WidgetRenderer {
     private val DOT_IDS = intArrayOf(R.id.row_dot1, R.id.row_dot2, R.id.row_dot3, R.id.row_dot4)
     private val TIME_IDS = intArrayOf(R.id.row_time1, R.id.row_time2, R.id.row_time3, R.id.row_time4)
     private val NAME_IDS = intArrayOf(R.id.row_name1, R.id.row_name2, R.id.row_name3, R.id.row_name4)
+    private val ROOM_IDS = intArrayOf(R.id.row_room1, R.id.row_room2, R.id.row_room3, R.id.row_room4)
     private val DOT_COLORS = intArrayOf(R.color.w_dot0, R.color.w_dot1, R.color.w_dot2, R.color.w_dot3)
 
     private fun Context.color(id: Int): Int = ContextCompat.getColor(this, id)

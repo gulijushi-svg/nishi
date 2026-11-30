@@ -72,17 +72,22 @@ import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.SheetColor
 import com.fengkao.timetable.ui.theme.appBackground
 import com.fengkao.timetable.ui.theme.paletteFor
+import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
 import java.time.LocalDate
 import java.time.YearMonth
 
 private enum class AgendaMode(val label: String) {
     LIST("日程"),
     MONTH("月历"),
+    WEEK("旧版"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AgendaScreen(viewModel: MainViewModel) {
+fun AgendaScreen(
+    viewModel: MainViewModel,
+    xuexitongModel: XuexitongViewModel,
+) {
     val state = viewModel.collectMainPageState()
     var modeName by rememberSaveable { mutableStateOf(AgendaMode.LIST.name) }
     val mode = AgendaMode.valueOf(modeName)
@@ -194,6 +199,7 @@ fun AgendaScreen(viewModel: MainViewModel) {
                         daySheetDate = it
                     },
                 )
+                AgendaMode.WEEK -> ScheduleScreen(viewModel, xuexitongModel, embedded = true)
             }
         }
     }
