@@ -1,5 +1,8 @@
 package com.fengkao.timetable.data.electricity
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Base64
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -13,54 +16,104 @@ import kotlin.random.Random
 
 const val SCHOOL_CODE_ZZNU = "510"
 const val DEFAULT_ELECTRICITY_BASE_URL = "https://xqh5.17wanxiao.com"
+const val DEFAULT_ELECTRICITY_COMMAND = "JBSWaterElecService"
+const val ALT_ELECTRICITY_COMMAND = "OWNWaterElecService"
 
 class ElectricityApi(
     private val client: OkHttpClient = defaultElectricityClient(),
     private val baseUrl: String = DEFAULT_ELECTRICITY_BASE_URL,
 ) {
-    fun fetch(account: String): String =
-        post("getbindroom", JSONObject().put("account", account), account)
+    fun fetch(account: String, command: String = DEFAULT_ELECTRICITY_COMMAND): String =
+        post("getbindroom", JSONObject().put("account", account), account, command)
 
-    fun zones(account: String): String = post("getzonelist", JSONObject(), account)
+    fun roomDetail(
+        account: String,
+        roomVerify: String,
+        command: String = DEFAULT_ELECTRICITY_COMMAND,
+    ): String = post(
+        "h5_getstuindexpage",
+        JSONObject()
+            .put("roomverify", roomVerify)
+            .put("timestamp", timestamp17()),
+        account.ifBlank { FALLBACK_QUERY_ACCOUNT },
+        command,
+        preserveTimestamp = true,
+    )
 
-    fun builds(account: String, zoneId: Int): String =
-        post("getbuildlist", JSONObject().put("zoneid", zoneId), account)
+    fun zones(account: String, command: String = DEFAULT_ELECTRICITY_COMMAND): String =
+        post("getzonelist", JSONObject(), account.ifBlank { FALLBACK_QUERY_ACCOUNT }, command)
 
-    fun floors(account: String, buildId: Int): String =
-        post("getfloorlist", JSONObject().put("buildid", buildId), account)
+    fun builds(account: String, zoneId: Int, command: String = DEFAULT_ELECTRICITY_COMMAND): String =
+        post("getbuildlist", JSONObject().put("zoneid", zoneId), account.ifBlank { FALLBACK_QUERY_ACCOUNT }, command)
 
-    fun rooms(account: String, floorId: Int): String =
-        post("getroomnumlist", JSONObject().put("floorid", floorId), account)
+    fun floors(account: String, buildId: Int, command: String = DEFAULT_ELECTRICITY_COMMAND): String =
+        post("getfloorlist", JSONObject().put("buildid", buildId), account.ifBlank { FALLBACK_QUERY_ACCOUNT }, command)
 
-    fun bindRoom(account: String, zoneId: Int, buildId: Int, floorId: Int, roomNum: Int): String =
-        post(
-            "bindroom",
-            JSONObject()
-                .put("zoneid", zoneId)
-                .put("buildid", buildId)
-                .put("floorid", floorId)
-                .put("roomnum", roomNum),
-            account,
-        )
+    fun rooms(account: String, floorId: Int, command: String = DEFAULT_ELECTRICITY_COMMAND): String =
+        post("getroomnumlist", JSONObject().put("floorid", floorId), account.ifBlank { FALLBACK_QUERY_ACCOUNT }, command)
 
-    fun unbindRoom(account: String, roomVerify: String): String =
-        post("unbindroom", JSONObject().put("roomverify", roomVerify), account)
+    fun bindRoom(
+        account: String,
+        zoneId: Int,
+        buildId: Int,
+        floorId: Int,
+        roomNum: Int,
+        command: String = DEFAULT_ELECTRICITY_COMMAND,
+    ): String = post(
+        "bindroom",
+        JSONObject()
+            .put("zoneid", zoneId)
+            .put("buildid", buildId)
+            .put("floorid", floorId)
+            .put("roomnum", roomNum),
+        account,
+        command,
+    )
 
-    fun roomByAccount(account: String, accountNum: String): String =
-        post("getroombyaccountnum", JSONObject().put("account_num", accountNum), account)
+    fun unbindRoom(
+        account: String,
+        roomVerify: String,
+        command: String = DEFAULT_ELECTRICITY_COMMAND,
+    ): String = post(
+        "unbindroom",
+        JSONObject()
+            .put("roomverifylist", roomVerify)
+            .put("roomverify", roomVerify),
+        account,
+        command,
+    )
 
-    private fun post(method: String, param: JSONObject, account: String): String {
+    fun roomByAccount(
+        account: String,
+        accountNum: String,
+        command: String = DEFAULT_ELECTRICITY_COMMAND,
+    ): String = post(
+        "getroombyaccountnum",
+        JSONObject().put("account_num", accountNum),
+        account.ifBlank { FALLBACK_QUERY_ACCOUNT },
+        command,
+    )
+
+    private fun post(
+        method: String,
+        param: JSONObject,
+        account: String,
+        command: String = DEFAULT_ELECTRICITY_COMMAND,
+        preserveTimestamp: Boolean = false,
+    ): String {
         val timestamp = System.currentTimeMillis().toString()
         val randomStr = randomString(10)
         param.put("cmd", method)
         param.put("account", account)
-        param.put("timestamp", timestamp)
+        if (!preserveTimestamp || !param.has("timestamp")) {
+            param.put("timestamp", timestamp)
+        }
         val key = requestKey(timestamp, randomStr)
         val plainEnvelope = JSONObject()
             .put("param", param.toString())
             .put("customercode", SCHOOL_CODE_ZZNU)
             .put("method", method)
-            .put("command", "JBSWaterElecService")
+            .put("command", command)
             .toString()
         val form = FormBody.Builder()
             .add("encryptData", encrypt(plainEnvelope, key))
@@ -70,7 +123,9 @@ class ElectricityApi(
             .build()
         val request = Request.Builder()
             .url(baseUrl.trimEnd('/') + SERVLET_PATH)
-            .header("Accept", "application/json")
+            .header("User-Agent", WANXIAO_USER_AGENT)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Origin", DEFAULT_ELECTRICITY_BASE_URL)
             .header("X-Requested-With", "com.newcapec.mobile.ncp")
             .header("Referer", "https://xqh5.17wanxiao.com/userwaterelecmini/index.html")
             .post(form)
@@ -139,8 +194,17 @@ class ElectricityApi(
         return String(cipher.doFinal(Base64.getDecoder().decode(value)), Charsets.UTF_8)
     }
 
+    private fun timestamp17(): String =
+        Instant.now().atZone(SHANGHAI_ZONE).format(TS17_FMT) + "000"
+
     private companion object {
         const val SERVLET_PATH = "/smartWaterAndElectricityService/SWAEEncryptServlet"
+        const val FALLBACK_QUERY_ACCOUNT = "00000000"
+        const val WANXIAO_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Version/4.0 Chrome/127.0.0.0 Mobile Safari/537.36 Wanxiao/5.8.6"
+        val SHANGHAI_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
+        val TS17_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
     }
 }
 

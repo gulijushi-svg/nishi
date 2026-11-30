@@ -57,14 +57,17 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
                     container.settings.setElectricityAccount(account)
                 }
                 _state.update { it.copy(account = account) }
-                if (account.isBlank()) {
+                val hasWatched = withContext(Dispatchers.IO) {
+                    container.electricityStore.loadWatchedRooms().isNotEmpty()
+                }
+                if (account.isBlank() && !hasWatched) {
                     _state.update {
                         it.copy(
                             account = "",
                             busy = false,
                             recoveringAccount = false,
                             needsAccount = true,
-                            message = "教务系统未登录，请单独填写电费学号",
+                            message = "教务系统未登录，请单独填写电费学号，或直接点击右上角「绑定房间」按楼栋查询",
                             error = false,
                         )
                     }
@@ -131,10 +134,6 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         val account = _state.value.account
-        if (account.isBlank()) {
-            _state.update { it.copy(message = "请先在电费页补录学号后再解绑", error = true) }
-            return
-        }
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, message = null, error = false) }
         viewModelScope.launch {

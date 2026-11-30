@@ -26,8 +26,10 @@ class ElectricityAlertWorker(
         } catch (_: Exception) {
             return Result.retry()
         }
-        val account = ElectricityAccount.normalize(settings.account)
-        if (account.isBlank()) return Result.success()
+        val account = ElectricityAccount.normalize(settings.electricityAccount)
+            .ifBlank { ElectricityAccount.normalize(settings.account) }
+        val hasWatched = ElectricityStore(app).loadWatchedRooms().isNotEmpty()
+        if (account.isBlank() && !hasWatched) return Result.success()
         val requestedDay = LocalDate.now().toEpochDay()
         if (settings.electricityAlertDay == requestedDay) return Result.success()
 

@@ -1,5 +1,6 @@
 package com.fengkao.timetable.data.electricity
 
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -60,6 +61,9 @@ object ElectricityParser {
                 ElectricitySnapshot(rooms = rooms, fetchedAt = fetchedAt),
             )
         }
+        if (text(payload, "existflag") == "0" && !payload.has("detaillist") && !payload.has("modlist")) {
+            return ElectricityParseResult.NotBound
+        }
         val room = parseRoom(payload) ?: return unrecognizedOrNotFound(message)
         return ElectricityParseResult.Success(
             ElectricitySnapshot(rooms = listOf(room), fetchedAt = fetchedAt),
@@ -68,23 +72,61 @@ object ElectricityParser {
 
     private fun parseRoom(room: JSONObject?): ElectricityRoom? {
         if (room == null) return null
-        val name = text(room, "roomfullname")
+        val name = text(room, "roomfullname").ifBlank { text(room, "roomnum") }
         if (name.isBlank()) return null
-        val detail = room.optJSONArray("detaillist")?.optJSONObject(0) ?: return null
-        val used = number(detail, "use") ?: return null
-        val remaining = number(detail, "odd") ?: return null
-        val poweredOn = when (val status = detail.opt("status")) {
-            is Number -> status.toDouble() == 1.0
-            is String -> status.trim() == "1"
-            else -> false
+        val detail = selectElectricMeter(room.optJSONArray("detaillist"))
+        if (detail != null) {
+            val used = if (detail.has("use")) {
+                number(detail, "use") ?: return null
+            } else {
+                number(detail, "todayuse") ?: 0.0
+            }
+            val remaining = number(detail, "odd") ?: return null
+            return ElectricityRoom(
+                roomName = name,
+                usedKwh = used,
+                remainingKwh = remaining,
+                isPoweredOn = isStatusPoweredOn(detail.opt("status")),
+                roomVerify = text(room, "roomverify"),
+            )
         }
+        // 兼容 WMXY `h5_getstuindexpage` 单房间详情返回的 `modlist`
+        val mod = selectElectricMeter(room.optJSONArray("modlist") ?: room.optJSONArray("modList"))
+            ?: return null
+        val used = if (mod.has("use")) {
+            number(mod, "use") ?: return null
+        } else {
+            number(mod, "todayuse") ?: number(mod, "todayUse") ?: 0.0
+        }
+        val remaining = number(mod, "odd") ?: number(mod, "remaining") ?: return null
         return ElectricityRoom(
             roomName = name,
             usedKwh = used,
             remainingKwh = remaining,
-            isPoweredOn = poweredOn,
+            isPoweredOn = isStatusPoweredOn(mod.opt("status")),
             roomVerify = text(room, "roomverify"),
         )
+    }
+
+    private fun selectElectricMeter(array: JSONArray?): JSONObject? {
+        if (array == null || array.length() == 0) return null
+        val items = (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+        if (items.isEmpty()) return null
+        return items.firstOrNull { item ->
+            val bt = text(item, "businesstype").ifBlank { text(item, "businessType") }
+            val dev = text(item, "devicename").ifBlank { text(item, "deviceName") }
+            bt == "0" && !dev.contains("空调")
+        } ?: items.firstOrNull { item ->
+            val bt = text(item, "businesstype").ifBlank { text(item, "businessType") }
+            val acc = text(item, "accode").ifBlank { text(item, "ecardacccode") }
+            bt == "0" || acc.startsWith("51101") || acc.startsWith("51102")
+        } ?: items.first()
+    }
+
+    private fun isStatusPoweredOn(status: Any?): Boolean = when (status) {
+        is Number -> status.toDouble() == 1.0
+        is String -> status.trim() == "1"
+        else -> false
     }
 
     private fun decodeDocument(raw: String): Any {
