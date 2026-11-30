@@ -60,14 +60,23 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.busy) return
         _state.update { it.copy(selectedTerm = term, busy = true, message = null, error = false) }
         viewModelScope.launch {
-            if (!repository.hasSession() && academicSession.cookieHeader().isNullOrBlank()) {
-                val s = settings.first()
-                val password = runCatching { Crypto.decrypt(s.passwordEnc) }.getOrNull().orEmpty()
-                if (s.account.isNotBlank() && password.isNotBlank()) {
-                    repository.ensureSession(s.account, password)
+            val s = settings.first()
+            val password = runCatching { Crypto.decrypt(s.passwordEnc) }.getOrNull().orEmpty()
+            val canRelogin = s.account.isNotBlank() && password.isNotBlank()
+            if (!repository.hasSession() && academicSession.cookieHeader().isNullOrBlank() && canRelogin) {
+                repository.ensureSession(s.account, password)
+            }
+            var result = repository.fetchGrades(term)
+            // 落盘 Cookie 可能已过期（正方返回 901），有保存的账号密码时自动静默重登并重试一次
+            if (result is GradeRepository.Outcome.Failure &&
+                (result.message.contains("登录") || result.message.contains("失效")) &&
+                canRelogin
+            ) {
+                if (repository.ensureSession(s.account, password) is GradeRepository.ApiResult.Ok) {
+                    result = repository.fetchGrades(term)
                 }
             }
-            when (val result = repository.fetchGrades(term)) {
+            when (result) {
                 is GradeRepository.Outcome.Success -> {
                     val snapshot = result.snapshot
                     if (snapshot != null) {
@@ -89,7 +98,7 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 is GradeRepository.Outcome.Failure -> {
                     val hasCache = _state.value.snapshots[term] != null
-                    val sessionMissing = result.message.contains("登录")
+                    val sessionMissing = result.message.contains("登录") || result.message.contains("失效")
                     _state.update {
                         it.copy(
                             busy = false,
@@ -107,8 +116,7 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
     private fun load() {
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) {
-                store.terms().associateWith { term -> store.load(term) ?: store.loadLatest() }
-                    .filterValues { it != null }
+                store.terms().associateWith { term -> store.load(term) }
                     .mapNotNull { (term, snapshot) -> snapshot?.let { term to it } }
                     .toMap()
             }
@@ -121,7 +129,7 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
                     snapshots = cached,
                     selectedTerm = selected,
                     offline = cached.isNotEmpty(),
-                    loggedIn = repository.hasSession(),
+                    loggedIn = repository.hasSession() || !academicSession.cookieHeader().isNullOrBlank(),
                 )
             }
             refresh(selected)

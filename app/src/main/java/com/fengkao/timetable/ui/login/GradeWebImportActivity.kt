@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -39,7 +41,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +57,7 @@ import com.fengkao.timetable.ui.theme.TimetableTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 class GradeWebImportActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,6 +85,13 @@ class GradeWebImportActivity : ComponentActivity() {
     }
 }
 
+private class NishiGradeBridge(private val callback: (String) -> Unit) {
+    @JavascriptInterface
+    fun onResult(raw: String) {
+        callback(raw)
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,6 +105,46 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
     var status by remember { mutableStateOf("正在打开郑州师范学院教务系统…") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    fun fallbackOkHttpImport() {
+        scope.launch {
+            when (val result = container.gradeRepository.fetchGrades(term)) {
+                is GradeRepository.Outcome.Success -> {
+                    val snapshot = result.snapshot
+                    if (snapshot == null) {
+                        error = "没有读取到成绩，请确认教务页面当前学期有成绩"
+                        importing = false
+                    } else {
+                        withContext(Dispatchers.IO) { container.grades.save(snapshot) }
+                        onDone()
+                    }
+                }
+                is GradeRepository.Outcome.Failure -> {
+                    error = result.message
+                    importing = false
+                }
+            }
+        }
+    }
+
+    val bridge = remember {
+        NishiGradeBridge { raw ->
+            scope.launch(Dispatchers.Main) {
+                val payload = runCatching { JSONObject(raw) }.getOrNull()
+                if (payload?.optBoolean("ok") == true) {
+                    val body = payload.optString("body")
+                    val xqm = payload.optString("xqm")
+                    val snapshot = container.gradeRepository.parseGradePayload(body, term, xqm)
+                    if (snapshot != null) {
+                        withContext(Dispatchers.IO) { container.grades.save(snapshot) }
+                        onDone()
+                        return@launch
+                    }
+                }
+                fallbackOkHttpImport()
+            }
+        }
+    }
+
     val webView = remember {
         WebView(context).apply {
             settings.javaScriptEnabled = true
@@ -104,21 +153,36 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
             settings.useWideViewPort = true
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
+            addJavascriptInterface(bridge, "NishiGradeBridge")
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     loading = true
                     error = null
                 }
 
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    if (request?.isForMainFrame != true) return false
+                    val allowed = request.url.scheme == "https" && request.url.host == HOST
+                    if (!allowed) {
+                        loading = false
+                        status = "已阻止离开教务系统的页面"
+                        error = "为保护登录信息，仅允许访问学校教务页面"
+                    }
+                    return !allowed
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     loading = false
                     val cookie = url?.let { CookieManager.getInstance().getCookie(it) }.orEmpty()
                     hasCookie = cookie.isNotBlank() &&
-                        url.orEmpty().startsWith("https://jwgl.zznu.edu.cn/jwglxt/") &&
+                        url.orEmpty().startsWith("https://$HOST/jwglxt/") &&
                         !url.orEmpty().contains("login_slogin")
                     if (hasCookie) {
                         status = "已获取教务登录状态，可以读取 ${term.label} 成绩"
-                        scope.launch { container.academicSession.captureFromWebView(url.orEmpty()) }
+                        scope.launch {
+                            container.gradeRepository.clearSession()
+                            container.academicSession.captureFromWebView(url.orEmpty())
+                        }
                     } else {
                         status = "请在网页中登录教务系统"
                     }
@@ -166,22 +230,9 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
                                 importing = true
                                 status = "正在读取 ${term.label} 成绩…"
                                 scope.launch {
-                                    when (val result = container.gradeRepository.fetchGrades(term)) {
-                                        is GradeRepository.Outcome.Success -> {
-                                            val snapshot = result.snapshot
-                                            if (snapshot == null) {
-                                                error = "没有读取到成绩，请确认教务页面当前学期有成绩"
-                                                importing = false
-                                            } else {
-                                                withContext(Dispatchers.IO) { container.grades.save(snapshot) }
-                                                onDone()
-                                            }
-                                        }
-                                        is GradeRepository.Outcome.Failure -> {
-                                            error = result.message
-                                            importing = false
-                                        }
-                                    }
+                                    container.gradeRepository.clearSession()
+                                    container.academicSession.captureFromWebView(webView.url.orEmpty())
+                                    webView.evaluateJavascript(buildFetchGradesJs(term)) { }
                                 }
                             },
                             modifier = Modifier.weight(1f),
@@ -207,4 +258,50 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
     }
 }
 
-private const val START_URL = "https://jwgl.zznu.edu.cn/jwglxt/xtgl/login_slogin.html"
+private const val HOST = "jwgl.zznu.edu.cn"
+private const val START_URL = "https://$HOST/jwglxt/xtgl/login_slogin.html"
+
+private fun buildFetchGradesJs(term: TermSpec): String {
+    val xqm = when (term.term) {
+        1 -> "3"
+        2 -> "12"
+        3 -> "16"
+        else -> "3"
+    }
+    return """(function(){
+  var xnm = '${term.xnm}';
+  var xqm = '$xqm';
+  var form = 'xnm=' + encodeURIComponent(xnm) +
+    '&xqm=' + encodeURIComponent(xqm) +
+    '&_search=false&nd=' + Date.now() +
+    '&queryModel.showCount=100&queryModel.currentPage=1&queryModel.sortName=&queryModel.sortOrder=asc&time=0';
+  var urls = [
+    '/jwglxt/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005',
+    '/jwglxt/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005'
+  ];
+  function tryAt(idx) {
+    if (idx >= urls.length) {
+      NishiGradeBridge.onResult(JSON.stringify({ok:false}));
+      return;
+    }
+    fetch(urls[idx], {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
+      },
+      body: form
+    }).then(function(r){
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    }).then(function(txt){
+      if (!txt || txt.indexOf('login_slogin') >= 0) throw new Error('expired');
+      NishiGradeBridge.onResult(JSON.stringify({ok:true, body:txt, xqm:xqm}));
+    }).catch(function(){
+      tryAt(idx + 1);
+    });
+  }
+  tryAt(0);
+})();"""
+}
