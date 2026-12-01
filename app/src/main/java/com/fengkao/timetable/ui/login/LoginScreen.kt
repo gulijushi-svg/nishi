@@ -157,8 +157,14 @@ internal fun AcademicLoginForm(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var account by rememberSaveable { mutableStateOf(state.settings.account) }
     var password by rememberSaveable { mutableStateOf("") }
-    var remember by rememberSaveable { mutableStateOf(true) }
+    var remember by rememberSaveable { mutableStateOf(state.settings.rememberPassword) }
     var showPassword by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(state.settings.rememberPassword, state.settings.passwordEnc) {
+        if (state.settings.rememberPassword && password.isEmpty()) {
+            password = viewModel.loadRememberedPassword()
+        }
+    }
 
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardWhite).padding(20.dp),
@@ -202,7 +208,7 @@ internal fun AcademicLoginForm(
                 onCheckedChange = { remember = it },
                 colors = CheckboxDefaults.colors(checkedColor = BrandGreen),
             )
-            Text("记住密码并自动更新课表", fontSize = 13.sp, color = InkMid)
+            Text("记住密码", fontSize = 13.sp, color = InkMid)
         }
         Spacer(Modifier.height(8.dp))
         Button(

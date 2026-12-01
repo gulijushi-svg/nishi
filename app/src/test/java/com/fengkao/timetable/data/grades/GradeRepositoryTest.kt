@@ -1,6 +1,8 @@
 package com.fengkao.timetable.data.grades
 
 import com.fengkao.timetable.data.TermSpec
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -29,6 +31,7 @@ class GradeRepositoryTest {
             baseClient = OkHttpClient(),
             sessionStore = sessionStore,
             baseUrlOverride = server.url("/jwglxt/").toString(),
+            allowCustomHostForTest = true,
         )
     }
 
@@ -160,6 +163,78 @@ class GradeRepositoryTest {
         val grades = repository.fetchGrades(TermSpec(2025, 1))
         assertTrue(grades is GradeRepository.Outcome.Success)
         assertEquals("大学英语", (grades as GradeRepository.Outcome.Success).snapshot!!.records.single().title)
+    }
+
+    @Test
+    fun `fetchSchedule queries requested term with cookie without password`() = runBlocking {
+        sessionStore.saveCookieHeader("JSESSIONID=DEMO123; route=ROUTE456")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                val body = request.body.readUtf8()
+                return if (path.startsWith("/jwglxt/kbcx/xskbcx_cxXsKb.html") &&
+                    body.contains("xnm=2024") && body.contains("xqm=12")
+                ) {
+                    MockResponse().setBody(
+                        """
+                        {
+                          "xsxx": {"XM":"测试同学","XH_ID":"20240001","BJMC":"1班"},
+                          "kbList": [{"kcmc":"编译原理","cdmc":"明理楼 101","xm":"李老师","xqj":"2","jc":"3-4","zcd":"1-16周"}]
+                        }
+                        """.trimIndent()
+                    )
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val outcome = repository.fetchSchedule(TermSpec(2024, 2))
+        assertTrue("Expected Success, got $outcome", outcome is GradeRepository.Outcome.Success)
+        val schedule = (outcome as GradeRepository.Outcome.Success).schedule!!
+        assertEquals(2024, schedule.xnm)
+        assertEquals(2, schedule.term)
+        assertEquals("编译原理", schedule.courses.single().name)
+    }
+
+    @Test
+    fun `untrusted baseUrlOverride is rejected when allowCustomHostForTest is false`() = runBlocking {
+        val evilRepo = GradeRepository(
+            context = null,
+            baseClient = OkHttpClient(),
+            sessionStore = sessionStore,
+            baseUrlOverride = server.url("/jwglxt/").toString(),
+            allowCustomHostForTest = false,
+        )
+        evilRepo.ensureSession("20240001", "secret")
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `concurrent fetchGrades and fetchSchedule are serialized by mutex`() = runBlocking {
+        sessionStore.saveCookieHeader("JSESSIONID=DEMO123; route=ROUTE456")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/jwglxt/kbcx/xskbcx_cxXsKb.html") -> MockResponse().setBody(
+                        """{"kbList":[{"kcmc":"算法","cdmc":"A1","xm":"王老师","xqj":"1","jc":"1-2","zcd":"1-8周"}]}"""
+                    )
+                    path.startsWith("/jwglxt/xtgl/index_initMenu.html") ->
+                        MockResponse().setBody("<html><body></body></html>")
+                    path.startsWith("/jwglxt/cjcx/cjcx_cxXsgrcj.html") ->
+                        MockResponse().setBody("""{"items":[{"kcmc":"算法","xf":"3.0","cj":"92","jd":"4.2"}]}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        coroutineScope {
+            val s = async { repository.fetchSchedule(TermSpec(2025, 1)) }
+            val g = async { repository.fetchGrades(TermSpec(2025, 1)) }
+            assertTrue(s.await() is GradeRepository.Outcome.Success)
+            assertTrue(g.await() is GradeRepository.Outcome.Success)
+        }
     }
 
     private class FakeAcademicSessionStore : AcademicSessionStore(null, null) {

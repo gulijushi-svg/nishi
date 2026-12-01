@@ -69,6 +69,54 @@ internal fun nextCourseAfter(
         .firstOrNull()
 }
 
+internal fun deduplicateSearchCourses(courses: List<CourseBlock>): List<CourseBlock> =
+    courses.distinctBy { listOf(it.name, it.teacher, it.place, it.dayOfWeek, it.startPeriod) }
+
+internal fun filterSearchCourses(
+    distinctCourses: List<CourseBlock>,
+    query: String,
+): List<CourseBlock> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return distinctCourses.take(50)
+    return distinctCourses.asSequence()
+        .filter {
+            it.name.contains(trimmed, ignoreCase = true) ||
+                it.teacher.contains(trimmed, ignoreCase = true) ||
+                it.place.contains(trimmed, ignoreCase = true)
+        }
+        .take(50)
+        .toList()
+}
+
+internal fun indexNextCourseDates(
+    occurrences: Map<LocalDate, List<CourseBlock>>,
+    today: LocalDate,
+): Map<String, LocalDate> {
+    val earliestUpcoming = mutableMapOf<String, LocalDate>()
+    val earliestOverall = mutableMapOf<String, LocalDate>()
+    for ((date, dayCourses) in occurrences) {
+        val upcoming = !date.isBefore(today)
+        for (course in dayCourses) {
+            val key = course.stableKey
+            val prevOverall = earliestOverall[key]
+            if (prevOverall == null || date.isBefore(prevOverall)) {
+                earliestOverall[key] = date
+            }
+            if (upcoming) {
+                val prevUpcoming = earliestUpcoming[key]
+                if (prevUpcoming == null || date.isBefore(prevUpcoming)) {
+                    earliestUpcoming[key] = date
+                }
+            }
+        }
+    }
+    return buildMap(earliestOverall.size) {
+        for ((key, fallback) in earliestOverall) {
+            put(key, earliestUpcoming[key] ?: fallback)
+        }
+    }
+}
+
 internal fun chineseMonth(month: Int): String =
     listOf("一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月")
         .getOrElse(month - 1) { "${month}月" }

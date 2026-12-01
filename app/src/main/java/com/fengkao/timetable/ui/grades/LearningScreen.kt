@@ -96,7 +96,7 @@ fun LearningScreen(
                             }
                             AcademicToolsScreen(
                                 loggedIn = state.loggedIn || state.schedule?.courses.isNullOrEmpty() == false,
-                                onLogin = { onNeedLogin?.invoke() ?: viewModel.setTab(3) },
+                                onLogin = { onNeedLogin?.invoke() ?: viewModel.setTab(3, resetIfReselected = false) },
                                 onOverview = { go(LearningPage.OVERVIEW) },
                                 onExams = { go(LearningPage.EXAMS) },
                                 onNotices = { go(LearningPage.NOTICES) },

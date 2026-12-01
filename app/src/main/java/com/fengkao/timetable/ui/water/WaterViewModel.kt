@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.data.water.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +24,7 @@ data class WaterUiState(
     val phone: String = "",
     val graphCode: String = "",
     val smsCode: String = "",
-    val captcha: Bitmap? = null,
+    val hasCaptcha: Boolean = false,
     val busy: Boolean = false,
     val smsSeconds: Int = 0,
     val devices: List<WaterDevice> = emptyList(),
@@ -38,11 +39,14 @@ data class WaterUiState(
 }
 
 class WaterViewModel(application: Application) : AndroidViewModel(application) {
-    private val api = WaterApi()
-    private val store = WaterStore(application)
+    private val container get() = (getApplication() as TimetableApp).container
+    private val api get() = container.waterApi
+    private val store get() = container.waterStore
     private var token = store.token()
     private var captchaKey = ""
     private var smsPhone = ""
+    private val _captcha = MutableStateFlow<Bitmap?>(null)
+    val captcha = _captcha.asStateFlow()
     private val _state = MutableStateFlow(WaterUiState(
         loggedIn = token.isNotBlank(), configured = api.configured, phone = store.phone(),
         devices = store.devices(), selectedId = store.selectedId(),
@@ -60,7 +64,8 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
         runAction {
             withContext(Dispatchers.IO) { store.expire() }
             token = ""; captchaKey = ""; smsPhone = ""
-            _state.update { it.copy(loggedIn = false, captcha = null, graphCode = "", smsCode = "", message = "已退出喝水账户") }
+            _captcha.value = null
+            _state.update { it.copy(loggedIn = false, hasCaptcha = false, graphCode = "", smsCode = "", message = "已退出喝水账户") }
         }
     }
 
@@ -77,7 +82,8 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
             catch (e: CancellationException) { throw e }
             catch (e: WaterSessionExpired) {
                 store.expire(); token = ""
-                _state.update { it.copy(loggedIn = false, captcha = null, graphCode = "", smsCode = "") }
+                _captcha.value = null
+                _state.update { it.copy(loggedIn = false, hasCaptcha = false, graphCode = "", smsCode = "") }
             }
             catch (e: Exception) { /* refreshFailed 已由 refreshDevices 记录 */ }
         }
@@ -85,7 +91,8 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
     fun phone(value: String) {
         captchaKey = ""
         smsPhone = ""
-        _state.update { it.copy(phone = value.filter(Char::isDigit).take(11), captcha = null, graphCode = "", smsCode = "", message = null) }
+        _captcha.value = null
+        _state.update { it.copy(phone = value.filter(Char::isDigit).take(11), hasCaptcha = false, graphCode = "", smsCode = "", message = null) }
     }
     fun graph(value: String) { _state.update { it.copy(graphCode = value.trim().take(12)) } }
     fun sms(value: String) { _state.update { it.copy(smsCode = value.filter(Char::isDigit).take(8)) } }
@@ -102,7 +109,8 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
                 if (e is WaterSessionExpired) {
                     store.expire(); token = ""
                     captchaKey = ""; smsPhone = ""
-                    _state.update { it.copy(loggedIn = false, captcha = null, graphCode = "", smsCode = "") }
+                    _captcha.value = null
+                    _state.update { it.copy(loggedIn = false, hasCaptcha = false, graphCode = "", smsCode = "") }
                 }
                 _state.update { it.copy(message = e.message ?: "网络连接失败，请重试", error = true) }
             } finally {
@@ -117,14 +125,16 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
         if (!_state.value.validPhone) return message("请输入正确的手机号")
         runAction {
             captchaKey = ""
-            _state.update { it.copy(captcha = null, graphCode = "") }
+            _captcha.value = null
+            _state.update { it.copy(hasCaptcha = false, graphCode = "") }
             val key = UUID.randomUUID().toString().replace("-", "").take(10)
             val bitmap = withContext(Dispatchers.IO) {
                 val bytes = api.captcha(key)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("图形验证码解析失败")
             }
             captchaKey = key
-            _state.update { it.copy(captcha = bitmap) }
+            _captcha.value = bitmap
+            _state.update { it.copy(hasCaptcha = true) }
         }
     }
 
@@ -147,7 +157,8 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
             val newToken = withContext(Dispatchers.IO) { api.login(s.phone, s.smsCode) }
             withContext(Dispatchers.IO) { store.saveLogin(newToken, s.phone) }
             token = newToken
-            _state.update { it.copy(loggedIn = true, captcha = null, graphCode = "", smsCode = "",
+            _captcha.value = null
+            _state.update { it.copy(loggedIn = true, hasCaptcha = false, graphCode = "", smsCode = "",
                 devices = store.devices(), selectedId = store.selectedId()) }
             refreshDevices()
         }

@@ -53,7 +53,10 @@ class ServiceWidgetActivity : ComponentActivity() {
 @Composable
 private fun WidgetBindingPage(id: Int, waterModel: WaterViewModel, close: () -> Unit) {
     val context = LocalContext.current
-    val water = remember { WaterStore(context) }
+    val water = remember {
+        (context.applicationContext as? com.fengkao.timetable.TimetableApp)?.container?.waterStore
+            ?: WaterStore(context)
+    }
     val widget = remember { ServiceWidgetStore(context) }
     var revision by remember { mutableIntStateOf(0) }
     var showService by rememberSaveable { mutableStateOf(false) }

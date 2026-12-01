@@ -45,6 +45,7 @@ private fun GradesPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val model: GradeViewModel = viewModel()
     val state by model.state.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(Unit) { model.enter() }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) model.reload()
     }

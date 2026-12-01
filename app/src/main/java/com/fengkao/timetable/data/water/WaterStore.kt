@@ -8,9 +8,18 @@ import org.json.JSONObject
 /** Stored separately from teaching-system credentials. */
 class WaterStore(context: Context) {
     private val prefs = context.getSharedPreferences("water_account", Context.MODE_PRIVATE)
-    fun token(): String = prefs.getString("token", null)?.let { runCatching { Crypto.decrypt(it) }.getOrNull() }.orEmpty()
+    fun token(): String {
+        val stored = prefs.getString("token", null).orEmpty()
+        if (stored.isBlank()) return ""
+        return runCatching { Crypto.decrypt(stored) }.getOrElse {
+            prefs.edit().remove("token").apply()
+            ""
+        }
+    }
     fun saveLogin(token: String, phone: String) {
-        val editor = prefs.edit().putString("token", Crypto.encrypt(token)).putString("phone", phone)
+        val encrypted = runCatching { Crypto.encrypt(token) }.getOrElse { "" }
+        check(encrypted.isNotBlank()) { "登录信息保存失败，请重试" }
+        val editor = prefs.edit().putString("token", encrypted).putString("phone", phone)
         if (phone != phone()) editor.remove("devices").remove("selected")
         check(editor.commit()) { "登录信息保存失败，请重试" }
     }

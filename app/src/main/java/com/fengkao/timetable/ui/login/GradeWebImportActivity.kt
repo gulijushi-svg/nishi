@@ -57,7 +57,6 @@ import com.fengkao.timetable.ui.theme.TimetableTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 class GradeWebImportActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,10 +84,10 @@ class GradeWebImportActivity : ComponentActivity() {
     }
 }
 
-private class NishiGradeBridge(private val callback: (String) -> Unit) {
+private class NishiGradeBridge(private val onReady: () -> Unit) {
     @JavascriptInterface
-    fun onResult(raw: String) {
-        callback(raw)
+    fun onPageReady() {
+        onReady()
     }
 }
 
@@ -105,7 +104,7 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
     var status by remember { mutableStateOf("正在打开郑州师范学院教务系统…") }
     var error by remember { mutableStateOf<String?>(null) }
 
-    fun fallbackOkHttpImport() {
+    fun importGradesViaOkHttp() {
         scope.launch {
             when (val result = container.gradeRepository.fetchGrades(term)) {
                 is GradeRepository.Outcome.Success -> {
@@ -127,21 +126,8 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
     }
 
     val bridge = remember {
-        NishiGradeBridge { raw ->
-            scope.launch(Dispatchers.Main) {
-                val payload = runCatching { JSONObject(raw) }.getOrNull()
-                if (payload?.optBoolean("ok") == true) {
-                    val body = payload.optString("body")
-                    val xqm = payload.optString("xqm")
-                    val snapshot = container.gradeRepository.parseGradePayload(body, term, xqm)
-                    if (snapshot != null) {
-                        withContext(Dispatchers.IO) { container.grades.save(snapshot) }
-                        onDone()
-                        return@launch
-                    }
-                }
-                fallbackOkHttpImport()
-            }
+        NishiGradeBridge {
+            scope.launch(Dispatchers.Main) { hasCookie = true }
         }
     }
 
@@ -183,6 +169,7 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
                             container.gradeRepository.clearSession()
                             container.academicSession.captureFromWebView(url.orEmpty())
                         }
+                        view?.evaluateJavascript("if(window.NishiGradeBridge){window.NishiGradeBridge.onPageReady();}", null)
                     } else {
                         status = "请在网页中登录教务系统"
                     }
@@ -232,7 +219,7 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
                                 scope.launch {
                                     container.gradeRepository.clearSession()
                                     container.academicSession.captureFromWebView(webView.url.orEmpty())
-                                    webView.evaluateJavascript(buildFetchGradesJs(term)) { }
+                                    importGradesViaOkHttp()
                                 }
                             },
                             modifier = Modifier.weight(1f),
@@ -260,48 +247,3 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
 
 private const val HOST = "jwgl.zznu.edu.cn"
 private const val START_URL = "https://$HOST/jwglxt/xtgl/login_slogin.html"
-
-private fun buildFetchGradesJs(term: TermSpec): String {
-    val xqm = when (term.term) {
-        1 -> "3"
-        2 -> "12"
-        3 -> "16"
-        else -> "3"
-    }
-    return """(function(){
-  var xnm = '${term.xnm}';
-  var xqm = '$xqm';
-  var form = 'xnm=' + encodeURIComponent(xnm) +
-    '&xqm=' + encodeURIComponent(xqm) +
-    '&_search=false&nd=' + Date.now() +
-    '&queryModel.showCount=100&queryModel.currentPage=1&queryModel.sortName=&queryModel.sortOrder=asc&time=0';
-  var urls = [
-    '/jwglxt/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005',
-    '/jwglxt/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005'
-  ];
-  function tryAt(idx) {
-    if (idx >= urls.length) {
-      NishiGradeBridge.onResult(JSON.stringify({ok:false}));
-      return;
-    }
-    fetch(urls[idx], {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'X-Requested-With': 'XMLHttpRequest',
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
-      },
-      body: form
-    }).then(function(r){
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.text();
-    }).then(function(txt){
-      if (!txt || txt.indexOf('login_slogin') >= 0) throw new Error('expired');
-      NishiGradeBridge.onResult(JSON.stringify({ok:true, body:txt, xqm:xqm}));
-    }).catch(function(){
-      tryAt(idx + 1);
-    });
-  }
-  tryAt(0);
-})();"""
-}

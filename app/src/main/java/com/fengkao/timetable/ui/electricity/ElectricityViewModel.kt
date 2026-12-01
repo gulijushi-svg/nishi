@@ -10,6 +10,7 @@ import com.fengkao.timetable.data.electricity.ElectricityResult
 import com.fengkao.timetable.data.electricity.ElectricityRoom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -33,9 +34,20 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
     private val container get() = (getApplication() as TimetableApp).container
     private val _state = MutableStateFlow(ElectricityUiState())
     val state = _state.asStateFlow()
+    private var loadJob: Job? = null
+    private var entered = false
 
     init {
-        load()
+        loadCached()
+    }
+
+    fun enter() {
+        if (entered) return
+        entered = true
+        viewModelScope.launch {
+            loadJob?.join()
+            refresh()
+        }
     }
 
     fun refresh() {
@@ -158,8 +170,8 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun load() {
-        viewModelScope.launch {
+    private fun loadCached() {
+        loadJob = viewModelScope.launch {
             val settings = container.settings.first()
             val cached = withContext(Dispatchers.IO) { container.electricityStore.load() }
             _state.update {
@@ -167,10 +179,9 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
                     rooms = cached?.rooms.orEmpty(),
                     fetchedAt = cached?.fetchedAt ?: 0L,
                     threshold = settings.electricityThreshold,
-                    offline = cached != null,
+                    offline = false,
                 )
             }
-            refresh()
         }
     }
 

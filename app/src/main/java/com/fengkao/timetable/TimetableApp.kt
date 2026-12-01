@@ -23,6 +23,10 @@ import com.fengkao.timetable.data.electricity.ElectricityAlertScheduler
 import com.fengkao.timetable.data.electricity.ElectricityNotifier
 import com.fengkao.timetable.data.electricity.ElectricityRepository
 import com.fengkao.timetable.data.electricity.ElectricityStore
+import com.fengkao.timetable.data.wash.WashRepository
+import com.fengkao.timetable.data.wash.WashStore
+import com.fengkao.timetable.data.water.WaterApi
+import com.fengkao.timetable.data.water.WaterStore
 import com.fengkao.timetable.data.xuexitong.XuexitongRepository
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -45,6 +49,16 @@ class AppContainer(context: Context) {
         .writeTimeout(20, TimeUnit.SECONDS)
         .callTimeout(30, TimeUnit.SECONDS)
         .build()
+    val waterStore = WaterStore(appContext)
+    val waterApi = WaterApi(
+        client = httpClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    )
+    val washStore = WashStore(appContext)
+    val washRepository = WashRepository(appContext, baseClient = httpClient, store = washStore)
     val electricityRepository = ElectricityRepository(
         appContext,
         api = ElectricityApi(httpClient),
@@ -91,29 +105,45 @@ class SyncWorker(
         val container = app.container
         val s = runCatching { container.settings.first() }.getOrNull()
             ?: return Result.retry()
-        if (!s.autoSync || s.account.isBlank() || s.passwordEnc.isBlank()) {
+        if (!s.autoSync || s.account.isBlank()) {
             return Result.success()
         }
-        val password = runCatching { Crypto.decrypt(s.passwordEnc) }.getOrNull()
-            ?: return Result.success()
-        return when (val outcome = container.gradeRepository.loginAndFetch(s.account, password, includeSchedule = true)) {
+        val cookie = container.academicSession.cookieHeader()
+        if (cookie.isNullOrBlank()) {
+            return handleSyncFailure(container, "教务登录状态已失效，请重新登录")
+        }
+        val term = com.fengkao.timetable.data.TermCalculator.autoTerm()
+        return when (val outcome = container.gradeRepository.syncWithSession(term, includeGrades = true)) {
             is com.fengkao.timetable.data.grades.GradeRepository.Outcome.Success -> {
                 val schedule = outcome.schedule
                 if (schedule == null) {
-                    container.backgroundSyncError.value = "自动同步没有读取到课表"
-                    Result.retry()
+                    handleSyncFailure(container, "自动同步没有读取到课表")
                 } else {
                     container.cache.save(schedule)
                     outcome.snapshot?.let { container.grades.save(it) }
                     container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())
+                    container.settings.resetAcademicSyncFailures()
                     container.backgroundSyncError.value = null
                     Result.success()
                 }
             }
             is com.fengkao.timetable.data.grades.GradeRepository.Outcome.Failure -> {
-                container.backgroundSyncError.value = outcome.message
-                if (runAttemptCount < 3) Result.retry() else Result.success()
+                handleSyncFailure(container, outcome.message)
             }
+        }
+    }
+
+    private suspend fun handleSyncFailure(container: AppContainer, message: String): Result {
+        val failures = container.settings.incrementAcademicSyncFailures()
+        return if (failures >= 3 || runAttemptCount >= 2) {
+            container.settings.setAutoSync(false)
+            container.settings.resetAcademicSyncFailures()
+            SyncScheduler.cancel(applicationContext)
+            container.backgroundSyncError.value = "$message（已连续失败 3 次，已停止自动同步）"
+            Result.failure()
+        } else {
+            container.backgroundSyncError.value = message
+            Result.retry()
         }
     }
 }

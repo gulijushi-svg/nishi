@@ -1,17 +1,21 @@
 package com.fengkao.timetable.data.wash
 
+import androidx.annotation.Keep
+
 /**
  * 「胖乖生活」洗衣服务的网络模型。
  *
  * 接口字段沿用原项目，读取时全部按可空处理：第三方接口在不同学校部署下会
  * 少返回字段，不能让一个缺失字段把整页数据打崩。
  */
+@Keep
 data class WashResponse<T>(
     val code: Int = 1,
     val msg: String? = null,
     val data: T? = null,
 )
 
+@Keep
 data class WashDevice(
     val goodsId: Int = 0,
     val goodsName: String? = null,
@@ -22,11 +26,13 @@ data class WashDevice(
     val shopId: String? = null,
 )
 
+@Keep
 data class WashMessageRow(
     val message: WashMessage? = null,
     val order: WashMessageOrder? = null,
 )
 
+@Keep
 data class WashMessageOrder(
     val orderNo: String? = null,
     val goodsCategory: String? = null,
@@ -36,6 +42,7 @@ data class WashMessageOrder(
     val finishTime: String? = null,
 )
 
+@Keep
 data class WashMessage(
     val id: Int = 0,
     val content: String? = null,
@@ -43,6 +50,7 @@ data class WashMessage(
     val read: Int = 0,
 )
 
+@Keep
 data class WashGoodsDetail(
     val goodsId: Int = 0,
     val name: String? = null,
@@ -57,6 +65,7 @@ data class WashGoodsDetail(
 )
 
 /** 官方 App 的「洗护用品」加购商品。 */
+@Keep
 data class WashAddon(
     val goodsId: String = "",
     val skuId: String = "",
@@ -74,6 +83,7 @@ data class WashAddon(
             ?: copies.coerceAtLeast(1)
 }
 
+@Keep
 data class WashSku(
     val skuId: Int = 0,
     val name: String? = null,
@@ -97,6 +107,7 @@ data class WashSku(
         }
 }
 
+@Keep
 data class WashGoodsScan(
     val id: String? = null,
     val categoryCode: String? = null,
@@ -104,12 +115,14 @@ data class WashGoodsScan(
     val type: String? = null,
 )
 
+@Keep
 data class WashCreateTrade(
     val tradeType: Int = 0,
     val tradeNo: String? = null,
     val orderId: String? = null,
 )
 
+@Keep
 data class WashPrePay(
     val exist: Boolean = false,
     val messageId: String? = null,
@@ -117,11 +130,13 @@ data class WashPrePay(
     val prepayParam: String? = null,
 )
 
+@Keep
 data class WashOrderPage(
     val total: Int = 0,
     val items: List<WashOrderItem>? = null,
 )
 
+@Keep
 data class WashOrderItem(
     val id: String? = null,
     val orderNo: String? = null,
@@ -141,6 +156,7 @@ data class WashOrderItem(
     val parentTypeId: String? = null,
 )
 
+@Keep
 data class WashOrderDetail(
     val id: String? = null,
     val orderNo: String? = null,
@@ -155,6 +171,7 @@ data class WashOrderDetail(
     val lineItems: List<WashOrderLineItem>? = null,
 )
 
+@Keep
 data class WashOrderLineItem(
     val goodsId: Int = 0,
     val skuId: Int = 0,
@@ -162,10 +179,12 @@ data class WashOrderLineItem(
     val realPrice: String? = null,
 )
 
+@Keep
 data class WashUserReg(
     val token: String? = null,
 )
 
+@Keep
 data class WashUserInfo(
     val id: String? = null,
     val phone: String? = null,

@@ -174,10 +174,10 @@ fun ProfileScreen(
                     SettingsSection {
                         SettingsValue("学习通账号", maskAccount(xuexitong.phone))
                         SettingsValue("数据来源", "学习通课程表")
-                        SettingsItem("教务系统地址", Icons.Outlined.Language, value = hostOf(s.baseUrl)) { editor = "url" }
+                        SettingsValue("教务系统地址", "jwgl.zznu.edu.cn")
                     }
                     SettingsHint("默认登录学习通后自动同步课表；网页导入仅作为备用，不保存教务密码。")
-                    SettingsHint("当前学校适配引擎固定连接郑州师范学院教务系统 jwgl.zznu.edu.cn；地址设置保留原有保存行为，修改不会切换学校适配。")
+                    SettingsHint("固定通过 HTTPS 连接郑州师范学院教务系统 jwgl.zznu.edu.cn。")
                 }
                 ProfilePage.SERVICES -> {
                     SettingsSection {
@@ -239,5 +239,3 @@ fun ProfileScreen(
         }
     }
 }
-
-private fun hostOf(url: String) = runCatching { java.net.URI(url).host ?: url }.getOrDefault(url)

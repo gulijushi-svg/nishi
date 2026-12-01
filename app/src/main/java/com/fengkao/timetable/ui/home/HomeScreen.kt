@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.ui.MainViewModel
@@ -128,7 +129,7 @@ fun HomeScreen(
             xuexitongModel = xuexitongModel,
             onOpenAgenda = { date ->
                 AgendaNavigation.open(date, "LIST")
-                viewModel.setTab(1)
+                viewModel.setTab(1, resetIfReselected = false)
             },
             onOpenService = {
                 serviceIndex = it
@@ -177,14 +178,29 @@ private fun HomeDashboard(
             waterModel.enter()
             washModel.enter()
             xuexitongModel.enter()
-            if (state.loggedIn && tools.exams.isEmpty()) toolsModel.loadExams()
+        }
+    }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val now by androidx.compose.runtime.produceState(
+        initialValue = LocalDateTime.now(),
+        active,
+        lifecycleOwner,
+    ) {
+        if (!active) return@produceState
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            value = LocalDateTime.now()
+            while (true) {
+                kotlinx.coroutines.delay(30_000)
+                value = LocalDateTime.now()
+            }
         }
     }
 
     val settings = state.settings
     val term = state.term ?: TermCalculator.autoTerm()
     val termStart = viewModel.termStartOf(settings, term)
-    val today = TermCalculator.today()
+    val today = now.toLocalDate()
     val week = TermCalculator.weekOf(termStart, today).coerceIn(1, settings.termWeeks)
     val periodTimes = remember(settings.periodTimesJson) { settings.periodTimes() }
     val courses = remember(state.schedule?.courses, settings.customCourses) {
@@ -194,8 +210,8 @@ private fun HomeDashboard(
         expandCourseDates(courses, settings.hiddenCourses, termStart, settings.termWeeks)
     }
     val todayCourses = occurrences[today].orEmpty()
-    val next = remember(occurrences, periodTimes) { nextCourseAfter(occurrences, periodTimes, LocalDateTime.now()) }
-    val hour = LocalTime.now().hour
+    val next = remember(occurrences, periodTimes, now) { nextCourseAfter(occurrences, periodTimes, now) }
+    val hour = now.hour
     val greeting = when (hour) {
         in 5..10 -> "早上好"
         in 11..13 -> "中午好"
@@ -274,7 +290,11 @@ private fun HomeDashboard(
             HomeListRow(
                 Icons.Outlined.EventAvailable,
                 "考试",
-                if (tools.exams.isEmpty()) "暂无安排" else "${tools.exams.size} 场安排",
+                when {
+                    !tools.examsLoaded -> "查看考试安排"
+                    tools.exams.isEmpty() -> "暂无安排"
+                    else -> "${tools.exams.size} 场安排"
+                },
                 onClick = onOpenExams,
             )
             HorizontalDivider(Modifier.padding(start = 60.dp), color = Hairline)

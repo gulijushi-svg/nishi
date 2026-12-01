@@ -4,7 +4,6 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fengkao.timetable.TimetableApp
-import com.fengkao.timetable.data.local.Crypto
 import com.fengkao.timetable.data.grades.AcademicNotice
 import com.fengkao.timetable.data.grades.AcademicOverview
 import com.fengkao.timetable.data.grades.AcademicPdfExporter
@@ -21,6 +20,7 @@ import kotlinx.coroutines.launch
 
 data class AcademicToolsState(
     val exams: List<ExamRecord> = emptyList(),
+    val examsLoaded: Boolean = false,
     val notices: List<AcademicNotice> = emptyList(),
     val selected: List<SelectedCourse> = emptyList(),
     val blocks: List<BlockCourse> = emptyList(),
@@ -38,7 +38,7 @@ class AcademicToolsViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<AcademicToolsState> = _state.asStateFlow()
 
     fun loadExams() = request("考试信息", { repository.fetchExams() }) {
-        _state.update { state -> state.copy(exams = it) }
+        _state.update { state -> state.copy(exams = it, examsLoaded = true) }
     }
 
     fun loadNotices() = request("通知消息", { repository.fetchNotifications() }) {
@@ -93,17 +93,6 @@ class AcademicToolsViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.loading != null) return
         _state.update { it.copy(loading = label, message = null, error = false) }
         viewModelScope.launch {
-            if (!repository.hasSession()) {
-                val settings = container.settings.first()
-                val password = runCatching { Crypto.decrypt(settings.passwordEnc) }.getOrNull().orEmpty()
-                when (val restored = repository.ensureSession(settings.account, password)) {
-                    is GradeRepository.ApiResult.Err -> {
-                        fail(restored.message)
-                        return@launch
-                    }
-                    is GradeRepository.ApiResult.Ok -> Unit
-                }
-            }
             when (val result = runCatching { block() }.getOrElse {
                 fail(it.message ?: "读取失败")
                 return@launch

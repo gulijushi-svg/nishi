@@ -6,10 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.TermSpec
-import com.fengkao.timetable.data.local.Crypto
 import com.fengkao.timetable.data.grades.GradeRepository
 import com.fengkao.timetable.data.grades.GradeSnapshot
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,20 +34,30 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
     private val container get() = (getApplication() as TimetableApp).container
     private val store get() = container.grades
     private val repository get() = container.gradeRepository
-    private val settings get() = container.settings
     private val academicSession get() = container.academicSession
 
     private val _state = MutableStateFlow(
         GradeUiState(loggedIn = repository.hasSession())
     )
     val state: StateFlow<GradeUiState> = _state.asStateFlow()
+    private var loadJob: Job? = null
+    private var entered = false
 
     init {
-        load()
+        loadCached()
+    }
+
+    fun enter() {
+        if (entered) return
+        entered = true
+        viewModelScope.launch {
+            loadJob?.join()
+            refresh(_state.value.selectedTerm)
+        }
     }
 
     fun reload() {
-        load()
+        loadCached()
     }
 
     fun selectTerm(term: TermSpec) {
@@ -60,22 +70,7 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.busy) return
         _state.update { it.copy(selectedTerm = term, busy = true, message = null, error = false) }
         viewModelScope.launch {
-            val s = settings.first()
-            val password = runCatching { Crypto.decrypt(s.passwordEnc) }.getOrNull().orEmpty()
-            val canRelogin = s.account.isNotBlank() && password.isNotBlank()
-            if (!repository.hasSession() && academicSession.cookieHeader().isNullOrBlank() && canRelogin) {
-                repository.ensureSession(s.account, password)
-            }
-            var result = repository.fetchGrades(term)
-            // 落盘 Cookie 可能已过期（正方返回 901），有保存的账号密码时自动静默重登并重试一次
-            if (result is GradeRepository.Outcome.Failure &&
-                (result.message.contains("登录") || result.message.contains("失效")) &&
-                canRelogin
-            ) {
-                if (repository.ensureSession(s.account, password) is GradeRepository.ApiResult.Ok) {
-                    result = repository.fetchGrades(term)
-                }
-            }
+            val result = repository.fetchGrades(term)
             when (result) {
                 is GradeRepository.Outcome.Success -> {
                     val snapshot = result.snapshot
@@ -113,8 +108,8 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun load() {
-        viewModelScope.launch {
+    private fun loadCached() {
+        loadJob = viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) {
                 store.terms().associateWith { term -> store.load(term) }
                     .mapNotNull { (term, snapshot) -> snapshot?.let { term to it } }
@@ -132,7 +127,6 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
                     loggedIn = repository.hasSession() || !academicSession.cookieHeader().isNullOrBlank(),
                 )
             }
-            refresh(selected)
         }
     }
 }

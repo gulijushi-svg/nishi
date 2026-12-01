@@ -22,9 +22,19 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.time.LocalDate
 
-const val DEFAULT_BASE_URL = "https://jwgl.zznu.edu.cn"
+const val ALLOWED_ACADEMIC_HOST = "jwgl.zznu.edu.cn"
+const val DEFAULT_BASE_URL = "https://$ALLOWED_ACADEMIC_HOST"
+
+internal fun normalizeAcademicBaseUrl(raw: String?): String {
+    val parsed = raw?.trim()?.toHttpUrlOrNull() ?: return DEFAULT_BASE_URL
+    if (parsed.scheme != "https" || !parsed.host.equals(ALLOWED_ACADEMIC_HOST, ignoreCase = true)) {
+        return DEFAULT_BASE_URL
+    }
+    return DEFAULT_BASE_URL
+}
 
 data class AppSettings(
     val account: String = "",
@@ -32,7 +42,7 @@ data class AppSettings(
     val electricityAccount: String = "",
     val passwordEnc: String = "",
     val baseUrl: String = DEFAULT_BASE_URL,
-    val rememberPassword: Boolean = true,
+    val rememberPassword: Boolean = false,
     val autoSync: Boolean = false,
     val predictiveBack: Boolean = false,
     /** 外观：system / light / dark */
@@ -134,6 +144,7 @@ class SettingsStore(private val context: Context) {
         val skippedUpdateVersion = stringPreferencesKey("skipped_update_version")
         val lastUpdateCheckAt = longPreferencesKey("last_update_check_at")
         val academicCookiesEnc = stringPreferencesKey("academic_cookies_enc")
+        val academicSyncFailures = intPreferencesKey("academic_sync_failures")
         val electricityThreshold = intPreferencesKey("electricity_threshold")
         val electricityAlertDay = longPreferencesKey("electricity_alert_day")
     }
@@ -143,11 +154,8 @@ class SettingsStore(private val context: Context) {
             account = p[Keys.account].orEmpty(),
             electricityAccount = p[Keys.electricityAccount].orEmpty(),
             passwordEnc = p[Keys.passwordEnc].orEmpty(),
-            // 旧版本安装包可能把梧州学院地址写进了 DataStore，升级后自动迁移到郑州师范学院。
-            baseUrl = p[Keys.baseUrl]
-                ?.takeIf { it.isNotBlank() && !it.contains("gxuwz.edu.cn", ignoreCase = true) }
-                ?: DEFAULT_BASE_URL,
-            rememberPassword = p[Keys.rememberPassword] ?: true,
+            baseUrl = normalizeAcademicBaseUrl(p[Keys.baseUrl]),
+            rememberPassword = p[Keys.rememberPassword] ?: false,
             autoSync = p[Keys.autoSync] ?: false,
             predictiveBack = p[Keys.predictiveBack] ?: false,
             themeMode = p[Keys.themeMode] ?: "system",
@@ -238,12 +246,22 @@ class SettingsStore(private val context: Context) {
             } else {
                 p.remove(Keys.passwordEnc)
             }
-            p[Keys.baseUrl] = baseUrl
+            p[Keys.baseUrl] = normalizeAcademicBaseUrl(baseUrl)
             p[Keys.rememberPassword] = remember
         }
     }
 
-    suspend fun setBaseUrl(value: String) = context.dataStore.edit { it[Keys.baseUrl] = value }
+    suspend fun rememberedPassword(): String? {
+        val prefs = context.dataStore.data.first()
+        if (prefs[Keys.rememberPassword] != true) return null
+        val enc = prefs[Keys.passwordEnc].orEmpty()
+        if (enc.isBlank()) return null
+        return runCatching { Crypto.decrypt(enc) }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun setBaseUrl(value: String) = context.dataStore.edit {
+        it[Keys.baseUrl] = normalizeAcademicBaseUrl(value)
+    }
     suspend fun setAccount(value: String) = context.dataStore.edit { it[Keys.account] = value.trim() }
     suspend fun setElectricityAccount(value: String) = context.dataStore.edit {
         it[Keys.electricityAccount] = value.trim()
@@ -251,15 +269,30 @@ class SettingsStore(private val context: Context) {
     suspend fun academicCookies(): String? = context.dataStore.data.first()[Keys.academicCookiesEnc]
     suspend fun saveAcademicCookies(encrypted: String) = context.dataStore.edit {
         it[Keys.academicCookiesEnc] = encrypted
+        it.remove(Keys.academicSyncFailures)
     }
     suspend fun clearAcademicCookies() = context.dataStore.edit { it.remove(Keys.academicCookiesEnc) }
+    suspend fun incrementAcademicSyncFailures(): Int {
+        var next = 0
+        context.dataStore.edit { p ->
+            next = (p[Keys.academicSyncFailures] ?: 0) + 1
+            p[Keys.academicSyncFailures] = next
+        }
+        return next
+    }
+    suspend fun resetAcademicSyncFailures() {
+        context.dataStore.edit { it.remove(Keys.academicSyncFailures) }
+    }
     suspend fun setElectricityThreshold(value: Int) = context.dataStore.edit {
         it[Keys.electricityThreshold] = value.coerceIn(1, 100)
     }
     suspend fun setElectricityAlertDay(value: Long) = context.dataStore.edit {
         it[Keys.electricityAlertDay] = value
     }
-    suspend fun setAutoSync(value: Boolean) = context.dataStore.edit { it[Keys.autoSync] = value }
+    suspend fun setAutoSync(value: Boolean) = context.dataStore.edit {
+        it[Keys.autoSync] = value
+        if (value) it.remove(Keys.academicSyncFailures)
+    }
     suspend fun setPredictiveBack(value: Boolean) = context.dataStore.edit { it[Keys.predictiveBack] = value }
     suspend fun setThemeMode(value: String) = context.dataStore.edit { it[Keys.themeMode] = value }
     suspend fun setTermStartEpochDay(value: Long, term: TermSpec) = context.dataStore.edit {
@@ -388,6 +421,7 @@ class SettingsStore(private val context: Context) {
         it.remove(Keys.account)
         it.remove(Keys.passwordEnc)
         it.remove(Keys.academicCookiesEnc)
+        it.remove(Keys.academicSyncFailures)
         it.remove(Keys.electricityThreshold)
         it.remove(Keys.electricityAlertDay)
         it.remove(Keys.lastXnm)

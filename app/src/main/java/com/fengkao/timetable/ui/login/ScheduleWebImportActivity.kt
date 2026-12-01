@@ -28,14 +28,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.TermSpec
+import com.fengkao.timetable.data.grades.GradeRepository
 import com.fengkao.timetable.data.local.DEFAULT_BASE_URL
 import com.fengkao.timetable.data.model.CachedSchedule
-import com.fengkao.timetable.data.schedule.WebScheduleParser
 import com.fengkao.timetable.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /**
  * 郑州师范学院教务网页导入。
@@ -62,11 +61,26 @@ class ScheduleWebImportActivity : ComponentActivity() {
     }
 }
 
-internal class NishiBridge(private val callback: (String) -> Unit) {
+internal class NishiBridge(private val onReady: () -> Unit) {
     @JavascriptInterface
-    fun onResult(raw: String) {
-        callback(raw)
+    fun onPageReady() {
+        onReady()
     }
+}
+
+private val TERM_PAIR_REGEX = Regex("""^\s*"?(\d{4}):(3|12|16)"?\s*$""")
+
+private fun parseSelectedTermOrFallback(raw: String?): TermSpec {
+    val match = raw?.let { TERM_PAIR_REGEX.matchEntire(it) }
+    val year = match?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 2000..2100 }
+    val xqm = match?.groupValues?.getOrNull(2)
+    val term = when (xqm) {
+        "3" -> 1
+        "12" -> 2
+        "16" -> 3
+        else -> null
+    }
+    return if (year != null && term != null) TermSpec(year, term) else TermCalculator.autoTerm()
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -80,61 +94,63 @@ private fun WebImportScreen(
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf("正在打开郑州师范学院教务系统…") }
     var loading by remember { mutableStateOf(true) }
+    var hasSessionPage by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var imported by remember { mutableStateOf<CachedSchedule?>(null) }
 
-    fun handleResult(raw: String) {
-        val result = runCatching { JSONObject(raw) }.getOrNull()
-        if (result == null) {
-            status = "读取失败"
-            error = "教务页面返回了无法识别的数据"
-            return
-        }
-        if (!result.optBoolean("ok")) {
-            status = "读取失败"
-            val detail = result.optString("err")
-            error = when {
-                result.optString("kind") == "SESSION_EXPIRED" -> "登录状态已失效，请重新登录后再导入"
-                result.optString("kind") == "NOT_ON_TIMETABLE" -> "请先打开个人课表页面，再点击读取课表"
-                detail.contains("未找到学期") || detail.contains("请先登录") ->
-                    "请先在网页中登录，并打开个人课表页面"
-                else -> detail.ifBlank { "读取课表失败，请重试" }
-            }
-            return
-        }
-        val schedule = WebScheduleParser.parse(result)
-        if (schedule == null || schedule.courses.isEmpty()) {
-            error = "没有读取到课程，请确认已打开个人课表页并选择了正确学期"
-            return
-        }
+    fun importViaOkHttp(currentUrl: String, term: TermSpec) {
         scope.launch {
             try {
-                val account = withContext(Dispatchers.IO) {
-                    val existingAccount = container.settings.first().account.trim()
-                    val id = schedule.student.studentId.trim()
-                    val savedAccount = id.ifBlank { existingAccount }
-                    container.settings.saveCredentials(savedAccount, null, DEFAULT_BASE_URL, false)
-                    container.settings.setAutoSync(false)
-                    container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())
-                    container.settings.setTermStartEpochDay(
-                        TermCalculator.defaultTermStart(schedule.xnm, schedule.term).toEpochDay(),
-                        TermSpec(schedule.xnm, schedule.term),
-                    )
-                    container.cache.save(schedule)
-                    savedAccount
+                container.gradeRepository.clearSession()
+                container.academicSession.captureFromWebView(currentUrl)
+                when (val outcome = container.gradeRepository.fetchSchedule(term)) {
+                    is GradeRepository.Outcome.Success -> {
+                        val schedule = outcome.schedule
+                        if (schedule == null || schedule.courses.isEmpty()) {
+                            error = "没有读取到课程，请确认已打开个人课表页并选择了正确学期"
+                            importing = false
+                            return@launch
+                        }
+                        val account = withContext(Dispatchers.IO) {
+                            val existingSettings = container.settings.first()
+                            val existingAccount = existingSettings.account.trim()
+                            val id = schedule.student.studentId.trim()
+                            val savedAccount = id.ifBlank { existingAccount }
+                            container.settings.saveCredentials(savedAccount, null, DEFAULT_BASE_URL, false)
+                            container.settings.setAutoSync(false)
+                            container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())
+                            val scheduleTerm = TermSpec(schedule.xnm, schedule.term)
+                            if (!existingSettings.hasTermStartFor(scheduleTerm)) {
+                                container.settings.setTermStartEpochDay(
+                                    TermCalculator.defaultTermStart(schedule.xnm, schedule.term).toEpochDay(),
+                                    scheduleTerm,
+                                )
+                            }
+                            container.cache.save(schedule)
+                            savedAccount
+                        }
+                        error = null
+                        importing = false
+                        status = "已读取 ${account.ifBlank { "教务网页" }} 的 ${schedule.courses.size} 个课程格子"
+                        imported = schedule
+                    }
+                    is GradeRepository.Outcome.Failure -> {
+                        importing = false
+                        status = "读取失败"
+                        error = outcome.message
+                    }
                 }
-                error = null
-                status = "已读取 ${account.ifBlank { "教务网页" }} 的 ${schedule.courses.size} 个课程格子"
-                imported = schedule
             } catch (e: Exception) {
-                error = e.message ?: "课表保存失败，请重试"
+                importing = false
+                error = e.message ?: "课表读取失败，请重试"
             }
         }
     }
 
     val bridge = remember {
-        NishiBridge { raw ->
-            scope.launch(Dispatchers.Main) { handleResult(raw) }
+        NishiBridge {
+            scope.launch(Dispatchers.Main) { hasSessionPage = true }
         }
     }
     val webView = remember {
@@ -165,10 +181,13 @@ private fun WebImportScreen(
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     loading = false
-                    if (url?.startsWith("https://jwgl.zznu.edu.cn/jwglxt/") == true &&
+                    if (url?.startsWith("https://$HOST/jwglxt/") == true &&
                         !url.contains("login_slogin")
                     ) {
                         scope.launch { container.academicSession.captureFromWebView(url) }
+                        view?.evaluateJavascript("if(window.NishiBridge){window.NishiBridge.onPageReady();}", null)
+                    } else {
+                        hasSessionPage = false
                     }
                     status = if (url?.contains("xskbcx") == true) {
                         "已进入个人课表页，点击“读取当前课表”"
@@ -230,16 +249,26 @@ private fun WebImportScreen(
                                 webView.loadUrl(SCHEDULE_URL)
                             },
                             modifier = Modifier.weight(1f),
-                            enabled = !loading,
+                            enabled = !loading && !importing,
                         ) { Text("打开课表页", fontSize = 13.sp) }
                         Button(
                             onClick = {
+                                val currentUrl = webView.url.orEmpty()
+                                if (!currentUrl.startsWith("https://$HOST/jwglxt/") || currentUrl.contains("login_slogin")) {
+                                    error = "请先在网页中登录教务系统"
+                                    return@Button
+                                }
                                 error = null
+                                importing = true
                                 status = "正在读取当前课表…"
-                                webView.evaluateJavascript(FETCH_JS) { }
+                                webView.evaluateJavascript(
+                                    "(function(){var a=document.querySelector('#xnm'),b=document.querySelector('#xqm');return (a?a.value:'')+':'+(b?b.value:'');})()",
+                                ) { rawTerm ->
+                                    importViaOkHttp(currentUrl, parseSelectedTermOrFallback(rawTerm))
+                                }
                             },
                             modifier = Modifier.weight(1f),
-                            enabled = !loading,
+                            enabled = hasSessionPage && !loading && !importing,
                         ) {
                             Icon(Icons.Outlined.CloudDownload, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -274,112 +303,3 @@ private const val HOST = "jwgl.zznu.edu.cn"
 private const val BASE_PATH = "/jwglxt"
 private const val START_URL = "https://$HOST$BASE_PATH/xtgl/login_slogin.html"
 private const val SCHEDULE_URL = "https://$HOST$BASE_PATH/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
-
-/**
- * Classy 的 zf_new 抓取逻辑精简版：只保留郑州师范学院的新正方路径，
- * 使用 WebView 中的登录 Cookie 请求 kbList，不引入学校列表或其它协议。
- */
-private const val FETCH_JS = """(function(){
-  function fail(kind, err){
-    NishiBridge.onResult(JSON.stringify({ok:false,kind:kind,err:err||''}));
-  }
-  function ok(data, xnm, xqm){
-    NishiBridge.onResult(JSON.stringify({ok:true,data:JSON.stringify(data),xnm:xnm,xqm:xqm}));
-  }
-  try {
-    if (location.protocol !== 'https:' || location.host !== 'jwgl.zznu.edu.cn') {
-      fail('NOT_ON_TIMETABLE', '请先打开学校教务页面');
-      return;
-    }
-    var path = location.pathname;
-    var onJwglxt = path.indexOf('/jwglxt/') >= 0;
-    var onKbcx = path.indexOf('/kbcx/') >= 0;
-    if (!onJwglxt && !onKbcx) {
-      fail('NOT_ON_TIMETABLE', '请先打开个人课表页面');
-      return;
-    }
-    var pathPrefix = onJwglxt ? '/jwglxt' : '';
-    var search = location.search.substring(1);
-    var params = {};
-    search.split('&').forEach(function(p){
-      if (!p) return;
-      var kv = p.split('=');
-      params[kv[0]] = decodeURIComponent(kv[1] || '');
-    });
-    var gnmkdm = params['gnmkdm'] || 'N2151';
-
-    function pickTerm(){
-      return new Promise(function(resolve, reject){
-        if (params['xnm'] && params['xqm']) { resolve({xnm:params['xnm'],xqm:params['xqm']}); return; }
-        var sel = document.querySelector('#xnm');
-        var sel2 = document.querySelector('#xqm');
-        if (sel && sel.value && sel2 && sel2.value) {
-          resolve({xnm:String(sel.value).trim(), xqm:String(sel2.value).trim()});
-          return;
-        }
-        var idxPath = pathPrefix + '/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=' + encodeURIComponent(gnmkdm) + '&layout=default';
-        fetch(idxPath, {credentials:'include', headers:{'X-Requested-With':'XMLHttpRequest'}})
-          .then(function(r){ return r.text(); })
-          .then(function(html){
-            function selectedTerm(id) {
-              var doc = new DOMParser().parseFromString(html, 'text/html');
-              var select = doc.getElementById(id);
-              if (!select) throw new Error('未找到学期，请先在教务页面选择学期');
-              var options = Array.prototype.filter.call(select.options, function(o){ return o.value.trim() !== ''; });
-              var chosen = options.filter(function(o){ return o.hasAttribute('selected'); });
-              if (chosen.length === 1) return chosen[0].value.trim();
-              if (options.length === 1) return options[0].value.trim();
-              throw new Error('无法确认默认学期，请先在教务页面选择学期后导入');
-            }
-            resolve({xnm:selectedTerm('xnm'), xqm:selectedTerm('xqm')});
-          }).catch(function(e){ reject(e); });
-      });
-    }
-
-    function req(url, method, body){
-      return fetch(url, {
-        method: method,
-        credentials: 'include',
-        headers: {
-          'X-Requested-With': 'XMLHttpRequest',
-          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
-        },
-        body: body
-      }).then(function(r){ return r.text(); });
-    }
-
-    pickTerm().then(function(t){
-      var apiPath = pathPrefix + '/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=' + encodeURIComponent(gnmkdm);
-      var body = 'xnm=' + encodeURIComponent(t.xnm) +
-        '&xqm=' + encodeURIComponent(t.xqm) + '&kzlx=ck&xsdm=&kclbdm=&kclxdm=';
-      return req(apiPath, 'POST', body).then(function(text){ return {t:t,text:text}; });
-    }).then(function(o){
-      var text = o.text, t = o.t;
-      var looksLikeLogin = text.indexOf('login_slogin') >= 0 &&
-        text.indexOf('csrftoken') >= 0 &&
-        (text.indexOf('请输入密码') >= 0 || text.indexOf('name="mm"') >= 0 || text.indexOf('name="password"') >= 0);
-      if (looksLikeLogin) { fail('SESSION_EXPIRED', '登录状态已失效'); return; }
-      var data;
-      try { data = JSON.parse(text); } catch(e){ fail('SESSION_EXPIRED', '接口返回非 JSON，可能已过期'); return; }
-      function findKbList(obj, depth){
-        if (depth > 5 || !obj || typeof obj !== 'object') return null;
-        if (Array.isArray(obj)) {
-          for (var i=0;i<obj.length;i++) { var r=findKbList(obj[i], depth+1); if (r) return r; }
-          return null;
-        }
-        if (obj.kbList && Array.isArray(obj.kbList)) return obj.kbList;
-        for (var k in obj) { var r=findKbList(obj[k], depth+1); if (r) return r; }
-        return null;
-      }
-      var kbList = findKbList(data, 0);
-      if (!kbList || kbList.length === 0) {
-        ok({kbList:[]}, t.xnm, t.xqm);
-        return;
-      }
-      var payload = Array.isArray(data) ? {kbList:data} : data;
-      ok(payload, t.xnm, t.xqm);
-    }).catch(function(e){ fail('FORMAT_ERROR', String(e)); });
-  } catch(err) {
-    fail('FORMAT_ERROR', String(err));
-  }
-})();"""

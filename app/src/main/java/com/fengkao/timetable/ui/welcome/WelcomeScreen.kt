@@ -208,7 +208,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                             SettingsItem("上课时间", Icons.Outlined.Schedule,
                                                 "查看并调整每一节课的时间") { editor = "periods" }
                                         }
-                                        SettingsHint("登录教务账户并勾选“记住密码”后，会自动同步课表和成绩。")
+                                        SettingsHint("登录教务账户后，在会话有效期内可自动同步课表和成绩。")
                                     }
                                     WelcomeStep.READY -> {
                                         ReadyMark()

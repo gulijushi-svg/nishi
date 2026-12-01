@@ -6,6 +6,8 @@ import com.fengkao.timetable.data.TermSpec
 import com.fengkao.timetable.data.model.CachedSchedule
 import com.fengkao.timetable.data.schedule.WebScheduleParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -36,6 +38,7 @@ class GradeRepository(
     baseClient: OkHttpClient = OkHttpClient.Builder().build(),
     private val sessionStore: AcademicSessionStore? = null,
     baseUrlOverride: String = AcademicSessionStore.DEFAULT_JWGLXT_URL,
+    private val allowCustomHostForTest: Boolean = false,
 ) {
 
     sealed interface Outcome {
@@ -46,8 +49,15 @@ class GradeRepository(
         data class Failure(val message: String) : Outcome
     }
 
-    private val baseUrl: String = baseUrlOverride.trimEnd('/') + "/"
+    private val baseUrl: String = run {
+        val candidate = baseUrlOverride.trim().trimEnd('/') + "/"
+        val parsed = candidate.toHttpUrlOrNull()
+        val allowed = allowCustomHostForTest ||
+            (parsed != null && parsed.scheme == "https" && parsed.host.equals("jwgl.zznu.edu.cn", ignoreCase = true))
+        if (allowed && parsed != null) candidate else AcademicSessionStore.DEFAULT_JWGLXT_URL
+    }
     private val targetHost: String = baseUrl.toHttpUrl().host
+    private val mutex = Mutex()
 
     @Volatile
     private var sessionReady = false
@@ -70,23 +80,27 @@ class GradeRepository(
 
     /** 进程重启或 Cookie 过期后，使用本机加密保存的凭据静默恢复教务会话。 */
     suspend fun ensureSession(account: String, password: String): ApiResult<Unit> = withContext(Dispatchers.IO) {
-        if (sessionReady && cookieJar.header(targetHost).isNotBlank()) return@withContext ApiResult.Ok(Unit)
+        mutex.withLock { ensureSessionUnlocked(account, password) }
+    }
+
+    private suspend fun ensureSessionUnlocked(account: String, password: String): ApiResult<Unit> {
+        if (sessionReady && cookieJar.header(targetHost).isNotBlank()) return ApiResult.Ok(Unit)
         val storedCookie = sessionStore?.cookieHeader().orEmpty()
         if (storedCookie.isNotBlank() && (account.isBlank() || password.isBlank())) {
             cookieJar.seedFromHeader(baseUrl.toHttpUrl(), storedCookie)
             sessionReady = true
-            return@withContext ApiResult.Ok(Unit)
+            return ApiResult.Ok(Unit)
         }
         if (account.isBlank() || password.isBlank()) {
-            return@withContext ApiResult.Err("请先在“我的 → 校园服务账户 → 教务系统账户”登录教务系统")
+            return ApiResult.Err("请先在“我的 → 校园服务账户 → 教务系统账户”登录教务系统")
         }
-        when (val err = loginSessionOnly(account, password)) {
+        return when (val err = loginSessionOnlyUnlocked(account, password)) {
             null -> ApiResult.Ok(Unit)
             else -> ApiResult.Err(err)
         }
     }
 
-    private suspend fun loginSessionOnly(account: String, password: String): String? {
+    private suspend fun loginSessionOnlyUnlocked(account: String, password: String): String? {
         if (account.isBlank() || password.isBlank()) return "请输入学号和密码"
         return try {
             cookieJar.clear()
@@ -188,54 +202,97 @@ class GradeRepository(
         account: String,
         password: String,
         includeSchedule: Boolean = false,
+        term: TermSpec = TermCalculator.autoTerm(),
     ): Outcome = withContext(Dispatchers.IO) {
-        val loginErr = loginSessionOnly(account, password)
-        if (loginErr != null) return@withContext Outcome.Failure(loginErr)
+        mutex.withLock {
+            val loginErr = loginSessionOnlyUnlocked(account, password)
+            if (loginErr != null) return@withLock Outcome.Failure(loginErr)
+            try {
+                var schedule: CachedSchedule? = null
+                if (includeSchedule) {
+                    when (val scheduleOutcome = fetchScheduleUnlocked(term)) {
+                        is Outcome.Success -> schedule = scheduleOutcome.schedule
+                        is Outcome.Failure -> return@withLock scheduleOutcome
+                    }
+                }
+                val snapshot = (fetchGradesUnlocked(term) as? Outcome.Success)?.snapshot
+                if (snapshot == null && schedule == null) {
+                    return@withLock Outcome.Failure("当前学期暂无成绩，或成绩尚未公布")
+                }
+                Outcome.Success(snapshot = snapshot, schedule = schedule)
+            } catch (e: Exception) {
+                Outcome.Failure(e.message ?: "登录或读取成绩失败")
+            }
+        }
+    }
+
+    /** 仅使用当前已保存的教务会话 Cookie 读取指定学期课表，不读取或解密密码。 */
+    suspend fun fetchSchedule(term: TermSpec = TermCalculator.autoTerm()): Outcome = withContext(Dispatchers.IO) {
+        mutex.withLock { fetchScheduleUnlocked(term) }
+    }
+
+    /** 仅使用当前已保存的教务会话 Cookie 同步课表与成绩。 */
+    suspend fun syncWithSession(
+        term: TermSpec = TermCalculator.autoTerm(),
+        includeGrades: Boolean = true,
+    ): Outcome = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val scheduleOutcome = fetchScheduleUnlocked(term)
+            if (scheduleOutcome is Outcome.Failure) return@withLock scheduleOutcome
+            val schedule = (scheduleOutcome as Outcome.Success).schedule
+            val snapshot = if (includeGrades) (fetchGradesUnlocked(term) as? Outcome.Success)?.snapshot else null
+            Outcome.Success(snapshot = snapshot, schedule = schedule)
+        }
+    }
+
+    private suspend fun fetchScheduleUnlocked(term: TermSpec): Outcome {
+        val cookie = resolveCookieHeader()
+        if (cookie.isBlank()) return Outcome.Failure("请先登录教务系统")
+        val xqm = xqmOf(term.term)
+        val endpoints = listOf(
+            baseUrl + "kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151",
+            baseUrl + "kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151",
+        )
+        val scheduleForm = FormBody.Builder()
+            .add("xnm", term.xnm.toString())
+            .add("xqm", xqm)
+            .add("kzlx", "ck")
+            .build()
         try {
-            val term = TermCalculator.autoTerm()
-            val xqm = xqmOf(term.term)
-            var schedule: CachedSchedule? = null
-            if (includeSchedule) {
-                val scheduleForm = FormBody.Builder()
-                    .add("xnm", term.xnm.toString())
-                    .add("xqm", xqm)
-                    .build()
-                val scheduleBody = client.newCall(
+            for (endpoint in endpoints) {
+                val (code, finalUrl, body) = sharedClient.newCall(
                     Request.Builder()
-                        .url(baseUrl + "kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151")
+                        .url(endpoint)
+                        .header("Cookie", cookie)
                         .header("User-Agent", BROWSER_USER_AGENT)
                         .header("Referer", baseUrl + "kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151")
                         .header("X-Requested-With", "XMLHttpRequest")
                         .post(scheduleForm)
                         .build()
                 ).execute().use { resp ->
-                    if (isSessionExpiredCode(resp.code) || isLoginRedirect(resp.request.url)) {
-                        invalidateSession()
-                        return@withContext Outcome.Failure("教务会话已失效，请重新登录")
-                    }
-                    resp.body?.string().orEmpty()
+                    Triple(resp.code, resp.request.url, resp.body?.string().orEmpty())
                 }
-                if (loginPage(scheduleBody)) {
+                if (isSessionExpiredCode(code) || isLoginRedirect(finalUrl) || loginPage(body)) {
                     invalidateSession()
-                    return@withContext Outcome.Failure("教务会话已失效，请重新登录")
+                    return Outcome.Failure("教务会话已失效，请重新登录")
                 }
-                val scheduleJson = runCatching { JSONObject(scheduleBody) }.getOrNull()
-                if (scheduleJson != null) {
-                    val wrappedSchedule = JSONObject()
-                        .put("xnm", term.xnm)
-                        .put("xqm", xqm)
-                        .put("data", scheduleJson.toString())
-                    schedule = WebScheduleParser.parse(wrappedSchedule)
+                if (code !in 200..299) continue
+                val scheduleJson = runCatching { JSONObject(body) }.getOrNull() ?: continue
+                val wrappedSchedule = JSONObject()
+                    .put("xnm", term.xnm)
+                    .put("xqm", xqm)
+                    .put("data", scheduleJson.toString())
+                val schedule = WebScheduleParser.parse(wrappedSchedule)
+                if (schedule != null && schedule.courses.isNotEmpty()) {
+                    sessionReady = true
+                    return Outcome.Success(schedule = schedule)
                 }
-                if (schedule == null) return@withContext Outcome.Failure("没有读取到课表，请稍后重试")
             }
-            val snapshot = (fetchGrades(term) as? Outcome.Success)?.snapshot
-            if (snapshot == null && schedule == null) {
-                return@withContext Outcome.Failure("当前学期暂无成绩，或成绩尚未公布")
-            }
-            Outcome.Success(snapshot = snapshot, schedule = schedule)
+            return Outcome.Failure("没有读取到课表，请稍后重试")
+        } catch (_: IOException) {
+            return Outcome.Failure("连接教务系统失败，请检查网络后重试")
         } catch (e: Exception) {
-            Outcome.Failure(e.message ?: "登录或读取成绩失败")
+            return Outcome.Failure(e.message ?: "读取课表失败")
         }
     }
 
@@ -301,7 +358,8 @@ class GradeRepository(
 
     /** 考试信息。 */
     suspend fun fetchExams(): ApiResult<List<ExamRecord>> = withContext(Dispatchers.IO) {
-        if (!ensureCookieInJar()) return@withContext sessionError()
+        mutex.withLock {
+            if (!ensureCookieInJar()) return@withLock sessionError()
         val term = TermCalculator.autoTerm()
         val xqm = xqmOf(term.term)
         val body = try {
@@ -344,11 +402,13 @@ class GradeRepository(
                 )
             })
         }.getOrElse { ApiResult.Err(it.message ?: "考试信息解析失败") }
+        }
     }
 
     /** 教务通知 / 停补换课消息。 */
     suspend fun fetchNotifications(): ApiResult<List<AcademicNotice>> = withContext(Dispatchers.IO) {
-        if (!ensureCookieInJar()) return@withContext sessionError()
+        mutex.withLock {
+            if (!ensureCookieInJar()) return@withLock sessionError()
         val body = try {
             post(
                 baseUrl + "xtgl/index_cxDbsy.html?doType=query",
@@ -388,11 +448,13 @@ class GradeRepository(
                 )
             })
         }.getOrElse { ApiResult.Err(it.message ?: "通知解析失败") }
+        }
     }
 
     /** 已选课程。 */
     suspend fun fetchSelectedCourses(): ApiResult<List<SelectedCourse>> = withContext(Dispatchers.IO) {
-        if (!ensureCookieInJar()) return@withContext sessionError()
+        mutex.withLock {
+            if (!ensureCookieInJar()) return@withLock sessionError()
         val term = TermCalculator.autoTerm()
         val xqm = xqmOf(term.term)
         val body = try {
@@ -430,11 +492,13 @@ class GradeRepository(
                 )
             })
         }.getOrElse { ApiResult.Err(it.message ?: "已选课程解析失败") }
+        }
     }
 
     /** 板块课列表。 */
     suspend fun fetchBlockCourses(block: Int): ApiResult<List<BlockCourse>> = withContext(Dispatchers.IO) {
-        if (!ensureCookieInJar()) return@withContext sessionError()
+        mutex.withLock {
+            if (!ensureCookieInJar()) return@withLock sessionError()
         if (block !in 1..3) return@withContext ApiResult.Err("板块只能是 1、2、3")
         try {
             val head = getPage(baseUrl + "xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default")
@@ -506,11 +570,13 @@ class GradeRepository(
         } catch (e: Exception) {
             ApiResult.Err(e.message ?: "读取板块课失败")
         }
+        }
     }
 
     /** 选课。 */
     suspend fun selectCourse(course: BlockCourse, studentId: String): ApiResult<String> = withContext(Dispatchers.IO) {
-        if (!ensureCookieInJar()) return@withContext sessionError()
+        mutex.withLock {
+            if (!ensureCookieInJar()) return@withLock sessionError()
         val term = TermCalculator.autoTerm()
         val xqm = xqmOf(term.term)
         val body = try {
@@ -536,11 +602,13 @@ class GradeRepository(
         val flag = json?.optString("flag") ?: json?.optString("status") ?: body
         if (flag.contains("1") || body.contains("成功")) ApiResult.Ok("选课成功")
         else ApiResult.Err(json?.optString("msg").orEmpty().ifBlank { "选课失败：$body" })
+        }
     }
 
     /** 学业生涯概览（GPA、学分统计）。 */
     suspend fun fetchAcademiaOverview(): ApiResult<AcademicOverview> = withContext(Dispatchers.IO) {
-        if (!ensureCookieInJar()) return@withContext sessionError()
+        mutex.withLock {
+            if (!ensureCookieInJar()) return@withLock sessionError()
         val body = try {
             getPage(baseUrl + "xsxy/xsxyqk_cxXsxyqkIndex.html?gnmkdm=N105515&layout=default")
         } catch (_: SessionExpiredException) {
@@ -571,6 +639,7 @@ class GradeRepository(
                 rawText = text.take(300),
             )
         )
+        }
     }
 
     private fun parseHidden(html: String): MutableMap<String, String> {
@@ -590,10 +659,14 @@ class GradeRepository(
     suspend fun fetchGradesWithSession(): Outcome = fetchGrades(TermCalculator.autoTerm())
 
     suspend fun fetchGrades(term: TermSpec): Outcome = withContext(Dispatchers.IO) {
+        mutex.withLock { fetchGradesUnlocked(term) }
+    }
+
+    private suspend fun fetchGradesUnlocked(term: TermSpec): Outcome {
         val cookie = resolveCookieHeader()
-        if (cookie.isBlank()) return@withContext Outcome.Failure("请先登录教务系统")
+        if (cookie.isBlank()) return Outcome.Failure("请先登录教务系统")
         val xqm = xqmOf(term.term)
-        try {
+        return try {
             val endpoints = discoverGradeEndpoints(cookie)
             var lastHttpFailure: IOException? = null
             for (endpoint in endpoints) {
@@ -602,7 +675,7 @@ class GradeRepository(
                     if (snapshot != null) {
                         lastGradeEndpoint = endpoint.queryUrl
                         sessionReady = true
-                        return@withContext Outcome.Success(snapshot = snapshot)
+                        return Outcome.Success(snapshot = snapshot)
                     }
                 } catch (e: SessionExpiredException) {
                     throw e
@@ -843,30 +916,32 @@ class GradeRepository(
 
     /** 老版本缺少学号时，从已登录的个人信息页补抓。 */
     suspend fun fetchStudentIdWithSession(): String? = withContext(Dispatchers.IO) {
-        val cookie = resolveCookieHeader()
-        if (cookie.isBlank()) return@withContext null
-        val body = try {
-            sharedGetPage(baseUrl + "xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801", cookie)
-        } catch (_: SessionExpiredException) {
-            invalidateSession()
-            return@withContext null
-        } catch (_: Exception) {
-            return@withContext null
+        mutex.withLock {
+            val cookie = resolveCookieHeader()
+            if (cookie.isBlank()) return@withLock null
+            val body = try {
+                sharedGetPage(baseUrl + "xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801", cookie)
+            } catch (_: SessionExpiredException) {
+                invalidateSession()
+                return@withLock null
+            } catch (_: Exception) {
+                return@withLock null
+            }
+            if (loginPage(body)) {
+                invalidateSession()
+                return@withLock null
+            }
+            val jsonId = runCatching { JSONObject(body) }.getOrNull()?.let { json ->
+                listOf("xh", "xs_id", "studentId", "student_id").firstOrNull { json.optString(it).isNotBlank() }
+                    ?.let(json::optString)
+            }
+            if (!jsonId.isNullOrBlank()) return@withLock jsonId.trim()
+            val document = Jsoup.parse(body, baseUrl)
+            document.select("label").firstOrNull { it.text().trim().trimEnd('：', ':') == "学号" }
+                ?.parent()?.select("p, span, div")
+                ?.map { it.text().trim() }
+                ?.firstOrNull { it.matches(Regex("\\d{4,32}")) }
         }
-        if (loginPage(body)) {
-            invalidateSession()
-            return@withContext null
-        }
-        val jsonId = runCatching { JSONObject(body) }.getOrNull()?.let { json ->
-            listOf("xh", "xs_id", "studentId", "student_id").firstOrNull { json.optString(it).isNotBlank() }
-                ?.let(json::optString)
-        }
-        if (!jsonId.isNullOrBlank()) return@withContext jsonId.trim()
-        val document = Jsoup.parse(body, baseUrl)
-        document.select("label").firstOrNull { it.text().trim().trimEnd('：', ':') == "学号" }
-            ?.parent()?.select("p, span, div")
-            ?.map { it.text().trim() }
-            ?.firstOrNull { it.matches(Regex("\\d{4,32}")) }
     }
 
     fun clearSession() {

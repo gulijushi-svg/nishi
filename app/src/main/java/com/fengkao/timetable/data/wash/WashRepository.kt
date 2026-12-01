@@ -16,12 +16,15 @@ class WashApiException(message: String) : IOException(message)
  * 洗衣服务仓库。把原项目的 Retrofit + 签名拦截器收拢成一个普通类，
  * 由 ViewModel 持有；项目其余部分仍然使用手工依赖容器。
  */
-class WashRepository(context: Context) {
-    private val store = WashStore(context)
+class WashRepository(
+    context: Context,
+    baseClient: OkHttpClient? = null,
+    private val store: WashStore = WashStore(context),
+) {
     private val api: WashApiService
 
     init {
-        val client = OkHttpClient.Builder()
+        val client = (baseClient?.newBuilder() ?: OkHttpClient.Builder())
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(25, TimeUnit.SECONDS)

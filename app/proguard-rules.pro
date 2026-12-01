@@ -14,12 +14,11 @@
 
 # Retrofit / Gson model retention
 -keepattributes Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
--keep,allowobfuscation interface com.fengkao.timetable.data.** { *; }
+-keep,allowobfuscation interface com.fengkao.timetable.data.wash.WashApiService { *; }
 -keepclassmembers,allowobfuscation class * {
     @retrofit2.http.* <methods>;
 }
--keep class com.fengkao.timetable.data.** { *; }
--keepclassmembers class com.fengkao.timetable.data.** { *; }
+-keep @androidx.annotation.Keep class com.fengkao.timetable.data.wash.** { *; }
 -dontwarn retrofit2.**
 -dontwarn okhttp3.**
 -dontwarn javax.annotation.**

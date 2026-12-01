@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -73,6 +74,8 @@ import com.fengkao.timetable.ui.theme.SheetColor
 import com.fengkao.timetable.ui.theme.appBackground
 import com.fengkao.timetable.ui.theme.paletteFor
 import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -611,9 +614,26 @@ private fun AgendaSearchDialog(
     onPick: (CourseBlock, LocalDate?) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    val results = courses.filter {
-        query.isBlank() || it.name.contains(query, true) || it.teacher.contains(query, true) || it.place.contains(query, true)
-    }.distinctBy { listOf(it.name, it.teacher, it.place, it.dayOfWeek, it.startPeriod) }.take(50)
+    val searchIndex by produceState(
+        initialValue = emptyList<CourseBlock>() to emptyMap<String, LocalDate>(),
+        courses,
+        occurrences,
+        today,
+    ) {
+        value = withContext(Dispatchers.Default) {
+            deduplicateSearchCourses(courses) to indexNextCourseDates(occurrences, today)
+        }
+    }
+    val (distinctCourses, nextDateByKey) = searchIndex
+    val results by produceState(
+        initialValue = emptyList<CourseBlock>(),
+        distinctCourses,
+        query,
+    ) {
+        value = withContext(Dispatchers.Default) {
+            filterSearchCourses(distinctCourses, query)
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("搜索课程") },
@@ -627,11 +647,8 @@ private fun AgendaSearchDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 LazyColumn(Modifier.height(360.dp).padding(top = 8.dp)) {
-                    items(results) { course ->
-                        val nextDate = occurrences.entries
-                            .filter { (_, list) -> list.any { it.stableKey == course.stableKey } }
-                            .map { it.key }.sorted().firstOrNull { !it.isBefore(today) }
-                            ?: occurrences.entries.firstOrNull { (_, list) -> list.any { it.stableKey == course.stableKey } }?.key
+                    items(results, key = { it.stableKey }) { course ->
+                        val nextDate = nextDateByKey[course.stableKey]
                         Column(
                             Modifier.fillMaxWidth().clickable { onPick(course, nextDate) }.padding(vertical = 12.dp),
                         ) {

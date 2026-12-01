@@ -49,7 +49,8 @@ object ServiceWidgetUpdater {
         val service = service(context, id) ?: return
         val store = ServiceWidgetStore(context)
         val binding = store.binding(id)?.takeIf { it.service == service }
-        val water = WaterStore(context)
+        val water = (context.applicationContext as? com.fengkao.timetable.TimetableApp)?.container?.waterStore
+            ?: WaterStore(context)
         val device = water.devices().firstOrNull { it.id == binding?.deviceId }?.name
         val valid = binding != null && device != null &&
             water.phone() == binding.accountPhone && water.token().isNotBlank()

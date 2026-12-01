@@ -109,6 +109,7 @@ private fun WaterBindingActions(s: WaterUiState, model: WaterViewModel, scan: ()
 @Composable
 internal fun WaterLogin(s: WaterUiState, model: WaterViewModel, showHeading: Boolean = true,
     submitLabel: String = "登录喝水账户") {
+    val captcha by model.captcha.collectAsStateWithLifecycle()
     LifeCard {
         if (showHeading) {
             Text("登录喝水账户", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = InkDark)
@@ -124,7 +125,8 @@ internal fun WaterLogin(s: WaterUiState, model: WaterViewModel, showHeading: Boo
                 enabled = !s.busy, modifier = Modifier.weight(1f))
             TextButton(onClick = model::loadCaptcha, enabled = !s.busy && s.validPhone && s.configured,
                 modifier = Modifier.width(112.dp).height(56.dp)) {
-                if (s.captcha != null) Image(s.captcha.asImageBitmap(), "点击刷新图形验证码", Modifier.fillMaxSize())
+                val bmp = captcha
+                if (bmp != null) Image(bmp.asImageBitmap(), "点击刷新图形验证码", Modifier.fillMaxSize())
                 else Text("获取图形码", fontSize = 12.sp)
             }
         }
@@ -133,7 +135,7 @@ internal fun WaterLogin(s: WaterUiState, model: WaterViewModel, showHeading: Boo
             OutlinedTextField(s.smsCode, model::sms, label = { Text("短信验证码") }, singleLine = true, enabled = !s.busy,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
             TextButton(onClick = model::sendSms,
-                enabled = !s.busy && s.validPhone && s.captcha != null && s.graphCode.isNotBlank() && s.smsSeconds == 0,
+                enabled = !s.busy && s.validPhone && s.hasCaptcha && s.graphCode.isNotBlank() && s.smsSeconds == 0,
                 modifier = Modifier.width(112.dp)) { Text(if (s.smsSeconds > 0) "${s.smsSeconds}s 后重发" else "发送验证码", fontSize = 12.sp) }
         }
         Spacer(Modifier.height(22.dp))

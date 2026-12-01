@@ -93,7 +93,8 @@ internal fun TeachingAccountPage(state: MainUiState, model: MainViewModel, onWeb
     SettingsSection {
         SettingsValue("账号", maskAccount(state.settings.account))
         SettingsValue("账户状态", if (state.loggedIn) "已登录" else "未登录")
-        SettingsValue("同步凭据", if (state.settings.passwordEnc.isNotBlank()) "已加密保存" else "未保存，自动同步不可用")
+        SettingsValue("会话状态", if (state.hasAcademicSession) "已建立（加密保存）" else "未建立或已过期")
+        SettingsValue("记住密码", if (state.settings.rememberPassword && state.settings.passwordEnc.isNotBlank()) "已开启" else "已关闭")
         if (!showLogin) {
             SettingsItem(
                 if (state.loggedIn) "重新登录" else "登录",

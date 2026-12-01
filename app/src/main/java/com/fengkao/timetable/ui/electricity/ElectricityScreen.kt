@@ -65,6 +65,7 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ElectricityScreen(model: ElectricityViewModel, modifier: Modifier = Modifier) {
+    androidx.compose.runtime.LaunchedEffect(Unit) { model.enter() }
     val state by model.state.collectAsStateWithLifecycle()
     var thresholdDialog by rememberSaveable { mutableStateOf(false) }
     var accountDialogDismissed by rememberSaveable { mutableStateOf(false) }

@@ -119,7 +119,7 @@ private val TabDefs = listOf(
 private data class ScaffoldState(
     val selectedTab: Int,
     val visitedTabs: Set<Int>,
-    val tabResetVersion: Int,
+    val tabResetVersions: Map<Int, Int>,
     val predictiveBack: Boolean,
     val updateAvailable: com.fengkao.timetable.data.update.UpdateInfo?,
 )
@@ -139,18 +139,18 @@ fun MainScaffold(viewModel: MainViewModel) {
             ScaffoldState(
                 selectedTab = it.selectedTab,
                 visitedTabs = it.visitedTabs,
-                tabResetVersion = it.tabResetVersion,
+                tabResetVersions = it.tabResetVersions,
                 predictiveBack = it.settings.predictiveBack,
                 updateAvailable = it.updateAvailable,
             )
         }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
         initialValue = viewModel.state.value.let {
-            ScaffoldState(it.selectedTab, it.visitedTabs, it.tabResetVersion, it.settings.predictiveBack, it.updateAvailable)
+            ScaffoldState(it.selectedTab, it.visitedTabs, it.tabResetVersions, it.settings.predictiveBack, it.updateAvailable)
         },
     )
     BackHandler(enabled = scaffoldState.selectedTab != 0) {
-        viewModel.setTab(0)
+        viewModel.setTab(0, resetIfReselected = false)
     }
     val waterModel: WaterViewModel = viewModel()
     val washModel: WashViewModel = viewModel()
@@ -170,7 +170,11 @@ fun MainScaffold(viewModel: MainViewModel) {
         // 已访问页面保留在组合树中，切回时只切换可见层，不再销毁并重建课表。
         Box(Modifier.fillMaxSize()) {
             scaffoldState.visitedTabs.sorted().forEach { tab ->
-                key(tab, scaffoldState.tabResetVersion) {
+                val resetVer = scaffoldState.tabResetVersions[tab] ?: 0
+                LaunchedEffect(tab, resetVer) {
+                    if (resetVer > 0) tabStateHolder.removeState("$tab-${resetVer - 1}")
+                }
+                key(tab, resetVer) {
                     val active = tab == scaffoldState.selectedTab
                     Box(
                         Modifier
@@ -184,7 +188,7 @@ fun MainScaffold(viewModel: MainViewModel) {
                                     .blockPointerInput()
                             ),
                     ) {
-                        tabStateHolder.SaveableStateProvider("$tab-${scaffoldState.tabResetVersion}") {
+                        tabStateHolder.SaveableStateProvider("$tab-$resetVer") {
                             CompositionLocalProvider(
                                 LocalPredictiveBack provides scaffoldState.predictiveBack,
                                 LocalPageActive provides active,
@@ -247,7 +251,7 @@ fun MainScaffold(viewModel: MainViewModel) {
 @Composable
 private fun GlassBottomBar(
     selected: Int,
-    onTabSelected: (Int) -> Unit,
+    onTabSelected: (Int, Boolean) -> Unit,
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
 ) {
@@ -284,7 +288,7 @@ private fun GlassBottomBar(
                     animationScope.launch {
                         offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f))
                     }
-                    onTabSelected(targetIndex)
+                    if (targetIndex != selected) onTabSelected(targetIndex, false)
                 },
                 onDrag = { _, dragAmount ->
                     updateValue(
@@ -387,7 +391,7 @@ private fun GlassBottomBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TabDefs.forEach { (i, icon, label) ->
-                        SelectableTab(i, icon, label, onTabSelected, Modifier.weight(1f))
+                        SelectableTab(i, icon, label, { onTabSelected(it, true) }, Modifier.weight(1f))
                     }
                 }
 

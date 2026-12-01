@@ -39,9 +39,10 @@ import java.time.LocalDate
 data class MainUiState(
     val bootstrapped: Boolean = false,
     val loggedIn: Boolean = false,
+    val hasAcademicSession: Boolean = false,
     val selectedTab: Int = 0,
-    /** 每次点击底部导航递增，用于把对应 Tab 重置到根页面。 */
-    val tabResetVersion: Int = 0,
+    /** 每个 Tab 独立的重置版本号，仅在再次点击当前 Tab 时递增对应那一个。 */
+    val tabResetVersions: Map<Int, Int> = emptyMap(),
     /** 已经打开过的首页 Tab；保活已访问页面，同时避免冷启动初始化全部服务。 */
     val visitedTabs: Set<Int> = setOf(0),
     val settings: AppSettings = AppSettings(),
@@ -86,15 +87,31 @@ data class MainUiState(
     val updateHintError: Boolean = false,
 )
 
+internal fun computeNextTabState(
+    currentTab: Int,
+    visitedTabs: Set<Int>,
+    resetVersions: Map<Int, Int>,
+    targetIndex: Int,
+    resetIfReselected: Boolean = true,
+): Triple<Int, Set<Int>, Map<Int, Int>> {
+    val tab = targetIndex.coerceIn(0, 3)
+    val nextReset = if (resetIfReselected && tab == currentTab) {
+        resetVersions + (tab to ((resetVersions[tab] ?: 0) + 1))
+    } else {
+        resetVersions
+    }
+    return Triple(tab, visitedTabs + tab, nextReset)
+}
+
 /** 首页保活期间，Tab 切换不应让已经保留的页面再整体重组一次。 */
 @Composable
 fun MainViewModel.collectMainPageState(): MainUiState {
     val flow = remember(this) {
-        state.map { it.copy(selectedTab = 0, visitedTabs = emptySet()) }
+        state.map { it.copy(selectedTab = 0, visitedTabs = emptySet(), tabResetVersions = emptyMap()) }
             .distinctUntilChanged()
     }
     val initial = remember(this) {
-        state.value.copy(selectedTab = 0, visitedTabs = emptySet())
+        state.value.copy(selectedTab = 0, visitedTabs = emptySet(), tabResetVersions = emptyMap())
     }
     return flow.collectAsStateWithLifecycle(initialValue = initial).value
 }
@@ -108,6 +125,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val today: LocalDate = TermCalculator.today()
     private var manualTermSelection = false
+    private var pendingFirstFetchLogin: Triple<String, String, Boolean>? = null
 
     init {
         bootstrap()
@@ -207,17 +225,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val schedule = listOfNotNull(currentCache?.takeIf { it.courses.isNotEmpty() }, cached)
             .maxWithOrNull(compareBy { schedule: CachedSchedule -> TermSpec(schedule.xnm, schedule.term).rank })
         val term = schedule?.let { TermSpec(it.xnm, it.term) } ?: calendarTerm
+        val hasCookie = !container.academicSession.cookieHeader().isNullOrBlank()
         _state.update {
             it.copy(
                 bootstrapped = true,
                 loggedIn = s.account.isNotBlank() || !schedule?.courses.isNullOrEmpty(),
+                hasAcademicSession = hasCookie,
                 settings = s,
                 term = term,
                 week = TermCalculator.weekOf(termStartOf(s, term), today).coerceIn(1, s.termWeeks),
                 schedule = schedule,
             )
         }
-        if (s.account.isNotBlank() && s.autoSync && s.passwordEnc.isNotBlank()) {
+        if (s.account.isNotBlank() && s.autoSync && hasCookie) {
             // 自动同步只交给 30 分钟周期的后台任务，不在每次进入前台时同步。
             SyncScheduler.ensure(getApplication())
         } else {
@@ -262,12 +282,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------ 登录/登出
 
+    suspend fun loadRememberedPassword(): String =
+        container.settings.rememberedPassword().orEmpty()
+
     fun login(account: String, password: String, baseUrl: String, remember: Boolean) {
         if (_state.value.loginBusy || _state.value.firstFetchActive || _state.value.syncing) return
         if (account.isBlank() || password.isBlank()) {
             _state.update { it.copy(loginError = "请输入学号和密码") }
             return
         }
+        pendingFirstFetchLogin = Triple(account.trim(), password, remember)
         _state.update {
             it.copy(
                 loginBusy = true, loginError = null,
@@ -284,17 +308,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         _state.update { it.copy(loginBusy = false, firstFetchActive = false, firstFetchFailed = true) }
                         return@launch
                     }
+                    pendingFirstFetchLogin = null
                     withContext(Dispatchers.IO) {
                         container.cache.save(schedule)
                         outcome.snapshot?.let { container.grades.save(it) }
                     }
                     container.settings.saveCredentials(account.trim(), password.takeIf { remember }, baseUrl, remember)
                     container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())
+                    container.settings.resetAcademicSyncFailures()
                     val s = container.settings.first()
+                    val hasCookie = container.gradeRepository.hasSession() || !container.academicSession.cookieHeader().isNullOrBlank()
                     val term = TermSpec(schedule.xnm, schedule.term)
                     _state.update {
                         it.copy(
                             loggedIn = true,
+                            hasAcademicSession = hasCookie,
                             loginBusy = false,
                             settings = s,
                             term = term,
@@ -306,7 +334,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             syncMessage = if (outcome.snapshot == null) "课表已导入，成绩暂未公布" else "课表和成绩已导入",
                         )
                     }
-                    if (s.autoSync && s.passwordEnc.isNotBlank()) {
+                    if (s.autoSync && hasCookie) {
                         SyncScheduler.ensure(getApplication())
                     } else {
                         SyncScheduler.cancel(getApplication())
@@ -328,23 +356,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 首次获取失败后重试：使用本地保存的教务凭据重新直连导入。 */
+    /** 首次获取失败后重试：仅重放本次手动登录尝试，或使用已有会话重试。 */
     fun retryFirstFetch() {
         if (_state.value.firstFetchActive) return
-        refresh()
+        val pending = pendingFirstFetchLogin
+        if (pending != null) {
+            login(pending.first, pending.second, _state.value.settings.baseUrl, pending.third)
+        } else {
+            refresh()
+        }
     }
 
     /** 首次获取失败后跳过（使用本地缓存/空数据进入应用） */
-    fun skipFirstFetch() = _state.update { it.copy(firstFetchActive = false, firstFetchFailed = false) }
+    fun skipFirstFetch() {
+        pendingFirstFetchLogin = null
+        _state.update { it.copy(firstFetchActive = false, firstFetchFailed = false) }
+    }
 
     /** 网页登录导入完成后，从已经写入的缓存重新装载状态。 */
     fun reloadAfterWebImport() = viewModelScope.launch {
         val settings = container.settings.first()
         val schedule = withContext(Dispatchers.IO) { container.cache.load() }
+        val hasCookie = !container.academicSession.cookieHeader().isNullOrBlank()
         val term = schedule?.let { TermSpec(it.xnm, it.term) } ?: TermCalculator.autoTerm(today)
         _state.update {
             it.copy(
-                loggedIn = settings.account.isNotBlank(),
+                loggedIn = settings.account.isNotBlank() || !schedule?.courses.isNullOrEmpty(),
+                hasAcademicSession = hasCookie,
                 settings = settings,
                 term = term,
                 week = TermCalculator.weekOf(termStartOf(settings, term), today)
@@ -357,7 +395,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 syncMessage = "课表已从教务网页导入",
             )
         }
-        SyncScheduler.cancel(getApplication())
+        if (settings.autoSync && settings.account.isNotBlank() && hasCookie) {
+            SyncScheduler.ensure(getApplication())
+        } else {
+            SyncScheduler.cancel(getApplication())
+        }
         refreshWidgets()
     }
 
@@ -475,8 +517,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
+        pendingFirstFetchLogin = null
         viewModelScope.launch {
             container.backgroundSyncError.value = null
+            SyncScheduler.cancel(getApplication())
             container.settings.logout()
             container.gradeRepository.clearSession()
             container.academicSession.clear()
@@ -487,6 +531,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 MainUiState(
                     bootstrapped = true,
                     loggedIn = false,
+                    hasAcademicSession = false,
                     settings = it.settings.copy(account = "", passwordEnc = ""),
                 )
             }
@@ -496,18 +541,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------ 同步
 
-    /** 刷新课表：有保存的教务凭据时走直连，否则使用学习通。 */
-    fun refresh() {
-        viewModelScope.launch {
-            val s = container.settings.first()
-            val password = runCatching { Crypto.decrypt(s.passwordEnc) }.getOrNull()
-            if (s.account.isNotBlank() && !password.isNullOrBlank()) {
-                login(s.account, password, s.baseUrl, s.rememberPassword)
-            } else {
-                importXuexitongSchedule()
-            }
-        }
-    }
+    /** 刷新课表：仅使用已保存的加密会话 Cookie（或学习通），不读取保存密码。 */
+    fun refresh() = sync(_state.value.term)
 
     fun selectTerm(term: TermSpec) {
         if (term == _state.value.term) return
@@ -515,36 +550,101 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val s = _state.value.settings
             val cached = withContext(Dispatchers.IO) { container.cache.load(term) }
-            if (cached == null) {
-                // Do not blank a working timetable while an uncached term is loading.
-                sync(term)
+            if (cached != null) {
+                _state.update {
+                    it.copy(
+                        term = term,
+                        week = TermCalculator.weekOf(termStartOf(s, term), today).coerceIn(1, s.termWeeks),
+                        schedule = cached,
+                        syncMessage = null,
+                    )
+                }
+                refreshWidgets()
                 return@launch
             }
-            _state.update {
-                it.copy(
-                    term = term,
-                    week = TermCalculator.weekOf(termStartOf(s, term), today),
-                    schedule = cached,
-                    syncMessage = null,
-                )
-            }
+            // Do not blank a working timetable while an uncached term is loading.
             sync(term)
         }
     }
 
-    /** 后台静默同步（定期/手动刷新）：有教务凭据时直连，否则使用学习通。 */
+    /** 同步指定学期或当前学期：优先使用已保存的教务 Cookie，其次回退学习通。 */
     fun sync(term: TermSpec? = null) {
-        refresh()
+        if (_state.value.syncing || _state.value.loginBusy) return
+        val targetTerm = term ?: _state.value.term ?: TermCalculator.autoTerm(today)
+        _state.update { it.copy(syncing = true, syncMessage = null) }
+        viewModelScope.launch {
+            val hasCookie = container.gradeRepository.hasSession() ||
+                !container.academicSession.cookieHeader().isNullOrBlank()
+            val canFallbackXuexitong = (term == null || targetTerm == TermCalculator.autoTerm(today)) &&
+                container.xuexitong.hasSession()
+            if (!hasCookie) {
+                _state.update { it.copy(syncing = false, hasAcademicSession = false) }
+                if (canFallbackXuexitong) {
+                    importXuexitongSchedule()
+                } else {
+                    _state.update { it.copy(syncMessage = "教务会话未建立，请重新登录或使用学习通导入") }
+                }
+                return@launch
+            }
+            val includeGrades = targetTerm == TermCalculator.autoTerm(today)
+            when (val outcome = container.gradeRepository.syncWithSession(targetTerm, includeGrades = includeGrades)) {
+                is GradeRepository.Outcome.Success -> {
+                    val schedule = outcome.schedule
+                    if (schedule == null) {
+                        _state.update { it.copy(syncing = false, syncMessage = "没有读取到该学期课表") }
+                        return@launch
+                    }
+                    withContext(Dispatchers.IO) {
+                        container.cache.save(schedule)
+                        outcome.snapshot?.let { container.grades.save(it) }
+                    }
+                    container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())
+                    container.settings.resetAcademicSyncFailures()
+                    val s = container.settings.first()
+                    val cookieStillValid = container.gradeRepository.hasSession() ||
+                        !container.academicSession.cookieHeader().isNullOrBlank()
+                    _state.update {
+                        it.copy(
+                            syncing = false,
+                            loggedIn = true,
+                            hasAcademicSession = cookieStillValid,
+                            settings = s,
+                            term = targetTerm,
+                            week = TermCalculator.weekOf(termStartOf(s, targetTerm), today).coerceIn(1, s.termWeeks),
+                            schedule = schedule,
+                            syncMessage = null,
+                        )
+                    }
+                    refreshWidgets()
+                }
+                is GradeRepository.Outcome.Failure -> {
+                    val cookieStillValid = container.gradeRepository.hasSession() ||
+                        !container.academicSession.cookieHeader().isNullOrBlank()
+                    _state.update { it.copy(syncing = false, hasAcademicSession = cookieStillValid) }
+                    if (canFallbackXuexitong) {
+                        importXuexitongSchedule()
+                    } else {
+                        _state.update { it.copy(syncMessage = outcome.message) }
+                    }
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------ UI 状态操作
 
-    fun setTab(index: Int) = _state.update {
-        val tab = index.coerceIn(0, 3)
+    fun setTab(index: Int, resetIfReselected: Boolean = true) = _state.update {
+        val (nextTab, nextVisited, nextReset) = computeNextTabState(
+            currentTab = it.selectedTab,
+            visitedTabs = it.visitedTabs,
+            resetVersions = it.tabResetVersions,
+            targetIndex = index,
+            resetIfReselected = resetIfReselected,
+        )
         it.copy(
-            selectedTab = tab,
-            visitedTabs = it.visitedTabs + tab,
-            tabResetVersion = it.tabResetVersion + 1,
+            selectedTab = nextTab,
+            visitedTabs = nextVisited,
+            tabResetVersions = nextReset,
         )
     }
 
@@ -557,9 +657,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 系统通知点击 → 首页打开学习通通知中心 */
     fun requestOpenNotices() = _state.update {
+        val nextReset = it.tabResetVersions + (0 to ((it.tabResetVersions[0] ?: 0) + 1))
         it.copy(
             selectedTab = 0,
-            tabResetVersion = it.tabResetVersion + 1,
+            visitedTabs = it.visitedTabs + 0,
+            tabResetVersions = nextReset,
             openNoticesRequested = true,
         )
     }
@@ -592,7 +694,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             container.settings.setAutoSync(value)
             val s = container.settings.first()
-            if (value && s.account.isNotBlank() && s.passwordEnc.isNotBlank()) {
+            val hasCookie = !container.academicSession.cookieHeader().isNullOrBlank()
+            if (value && s.account.isNotBlank() && hasCookie) {
                 SyncScheduler.ensure(getApplication())
             } else {
                 SyncScheduler.cancel(getApplication())
