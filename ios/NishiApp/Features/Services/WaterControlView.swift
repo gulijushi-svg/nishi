@@ -20,27 +20,45 @@ struct WaterControlView: View {
     @State private var isBusy = false
     @State private var message: String?
     @State private var messageIsError = false
+    @State private var messageToken = 0
+    @State private var showScanner = false
+    @State private var showManual = false
+
+    private var selectedDevice: WaterDevice? {
+        if let match = devices.first(where: { $0.id == env.settings.waterSelectedId }) {
+            return match
+        }
+        return devices.first
+    }
 
     var body: some View {
-        List {
-            if let message {
-                Section {
-                    NishiBanner(text: message, tint: messageIsError ? NishiTheme.signalRed : NishiTheme.signalGreen)
-                }
-            }
-            if token.isEmpty {
-                loginSection
-            } else {
-                deviceSection
-                bindSection
-                Section {
-                    Button("退出饮水账号", role: .destructive) {
-                        logout()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let message {
+                    Button {
+                        self.message = nil
+                    } label: {
+                        NishiBanner(text: message, tint: messageIsError ? NishiTheme.signalRed : NishiTheme.signalGreen)
                     }
+                    .buttonStyle(.plain)
+                }
+                if token.isEmpty {
+                    loginCard
+                } else {
+                    heroCard
+                    actionRows
+                    if devices.count > 1 {
+                        devicePicker
+                    }
+                    Button("退出饮水账号", role: .destructive) { logout() }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 4)
                 }
             }
+            .padding(16)
         }
-        .navigationTitle("校园饮水")
+        .background(NishiTheme.canvasBackground)
+        .navigationTitle("喝水")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: phone) { _, _ in
             captchaKey = ""
@@ -49,57 +67,75 @@ struct WaterControlView: View {
             smsCode = ""
             smsPhone = ""
         }
+        .sheet(isPresented: $showScanner) {
+            DeviceQrScanSheet(
+                onCode: { code in
+                    bindText = code
+                    Task { await bindDevice() }
+                },
+                onFailure: { text in show(text, error: true) }
+            )
+        }
+        .sheet(isPresented: $showManual) {
+            WaterManualSheet(text: $bindText, isBusy: isBusy) {
+                Task { await bindDevice() }
+            }
+        }
         .task { await restore() }
         .task { await restoreCooldown() }
     }
 
-    private var loginSection: some View {
-        Section("短信登录") {
-            TextField("手机号", text: $phone)
-                .keyboardType(.phonePad)
-                .textContentType(.telephoneNumber)
-            captchaRow
-            TextField("图形验证码", text: $graphCode)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button(smsSeconds > 0 ? "\(smsSeconds) 秒后可重发" : "获取短信验证码") {
-                Task { await sendSMS() }
+    private var loginCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("登录喝水账户")
+                    .font(.title2.weight(.bold))
+                Text("首次使用完成登录，之后即可直接接水")
+                    .font(.subheadline)
+                    .foregroundStyle(NishiTheme.inkSecondary)
             }
-            .disabled(!canSendSMS)
-            TextField("短信验证码", text: $smsCode)
-                .keyboardType(.numberPad)
-            Button(isBusy ? "正在登录" : "登录") {
+            serviceField("手机号", text: $phone, keyboard: .phonePad, content: .telephoneNumber)
+            HStack(alignment: .center, spacing: 10) {
+                serviceField("图形验证码", text: $graphCode, capitalization: .never)
+                Button {
+                    Task { await loadCaptcha() }
+                } label: {
+                    captchaImage
+                        .frame(width: 112, height: 52)
+                        .background(NishiTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(!phoneOK || isBusy)
+                .accessibilityLabel(captchaData == nil ? "获取图形验证码" : "刷新图形验证码")
+            }
+            HStack(alignment: .center, spacing: 10) {
+                serviceField("短信验证码", text: $smsCode, keyboard: .numberPad)
+                Button(smsSeconds > 0 ? "\(smsSeconds)s 后重发" : "发送验证码") {
+                    Task { await sendSMS() }
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 112)
+                .disabled(!canSendSMS)
+            }
+            Button(isBusy ? "正在登录" : "登录喝水账户") {
                 Task { await login() }
             }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .frame(maxWidth: .infinity)
             .disabled(isBusy || !phoneOK || smsCode.isEmpty)
             if env.isDemoMode {
                 Button("使用演示账号") {
                     Task { await loginDemo() }
                 }
+                .frame(maxWidth: .infinity)
             }
+            Text(env.isDemoMode ? "演示模式可任意填写图形码" : "登录信息加密保存在本机")
+                .font(.caption)
+                .foregroundStyle(NishiTheme.inkTertiary)
         }
-    }
-
-    private var captchaRow: some View {
-        Button {
-            Task { await loadCaptcha() }
-        } label: {
-            HStack(spacing: 12) {
-                captchaImage
-                    .frame(width: 120, height: 44)
-                    .background(NishiTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(captchaData == nil ? "获取图形验证码" : "看不清？点击刷新")
-                        .font(.subheadline.weight(.medium))
-                    Text(env.isDemoMode ? "演示模式可任意填写" : "验证码与这次刷新绑定")
-                        .font(.caption2)
-                        .foregroundStyle(NishiTheme.inkSecondary)
-                }
-                Spacer()
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(!phoneOK || isBusy)
+        .padding(20)
+        .nishiCard(cornerRadius: 22)
     }
 
     @ViewBuilder
@@ -109,67 +145,154 @@ struct WaterControlView: View {
                 .resizable()
                 .scaledToFit()
         } else {
-            Image(systemName: "photo")
-                .foregroundStyle(NishiTheme.inkTertiary)
+            Text(phoneOK ? "获取图形码" : "先填手机号")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(NishiTheme.inkSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 6)
         }
     }
 
-    private var deviceSection: some View {
-        Section(devices.isEmpty ? "设备" : "常用设备 \(devices.count)") {
-            if devices.isEmpty {
-                Text("登录后还没有常用饮水机，可以在下面绑定设备编号。")
-                    .font(.caption)
+    private var heroCard: some View {
+        let device = selectedDevice
+        return VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 14) {
+                NishiIconBadge(systemName: "drop.fill", tint: Color(uiColor: .systemBlue), size: 64)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("校园饮水机")
+                        .font(.subheadline)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                    Text(device?.name ?? "添加饮水设备")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(NishiTheme.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let device {
+                        Text(statusLine(device.id))
+                            .font(.subheadline)
+                            .foregroundStyle(NishiTheme.inkSecondary)
+                    }
+                }
+            }
+            if let device {
+                Button {
+                    Task { await start(device) }
+                } label: {
+                    Label(
+                        startSeconds > 0 ? "已发送启动指令 \(startSeconds)s" : "启动饮水设备",
+                        systemImage: "power"
+                    )
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(isBusy || !canStart(device))
+                Text("启动后，在设备上选择水温并接水")
+                    .font(.footnote)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+            } else {
+                Text("扫描机身二维码，或输入设备编号")
+                    .font(.subheadline)
                     .foregroundStyle(NishiTheme.inkSecondary)
             }
-            ForEach(devices) { device in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(device.name)
-                                .font(.body.weight(.semibold))
-                            Text(statusLine(device.id))
-                                .font(.caption)
-                                .foregroundStyle(NishiTheme.inkSecondary)
-                        }
-                        Spacer()
-                        if env.settings.waterSelectedId == device.id {
-                            NishiStatusPill(text: "默认", tint: NishiTheme.signalTeal)
-                        }
-                    }
-                    HStack {
-                        Button("刷新状态") {
-                            Task { await refreshStatus(device) }
-                        }
-                        .buttonStyle(.bordered)
-                        Button(startSeconds > 0 && env.settings.waterSelectedId == device.id ? "已发送 \(startSeconds)s" : "启动取水") {
-                            Task { await start(device) }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(isBusy || !canStart(device))
-                        Button("设为默认") {
-                            NishiFeatureStore.updateSettings(env) { settings in
-                                settings.waterSelectedId = device.id
-                            }
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                    .font(.caption)
-                }
-                .padding(.vertical, 4)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nishiCard(cornerRadius: 24)
+    }
+
+    private var actionRows: some View {
+        VStack(spacing: 10) {
+            serviceAction(icon: "qrcode.viewfinder", title: "扫码绑定", subtitle: "扫描饮水机二维码") {
+                showScanner = true
+            }
+            serviceAction(icon: "pencil", title: "手动输入设备编号", subtitle: "输入设备编号或二维码内容") {
+                showManual = true
             }
         }
     }
 
-    private var bindSection: some View {
-        Section("扫码或编号绑定") {
-            TextField("设备编号或二维码内容", text: $bindText)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button(isBusy ? "正在绑定" : "绑定设备") {
-                Task { await bindDevice() }
+    private var devicePicker: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("我的设备")
+                .font(.title3.weight(.bold))
+            VStack(spacing: 0) {
+                ForEach(devices) { device in
+                    Button {
+                        NishiFeatureStore.updateSettings(env) { settings in
+                            settings.waterSelectedId = device.id
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            NishiIconBadge(systemName: "drop.fill", tint: Color(uiColor: .systemBlue), size: 36)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(device.name)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(NishiTheme.inkPrimary)
+                                Text(statusLine(device.id))
+                                    .font(.caption)
+                                    .foregroundStyle(NishiTheme.inkSecondary)
+                            }
+                            Spacer()
+                            if selectedDevice?.id == device.id {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(Color(uiColor: .systemBlue))
+                            }
+                        }
+                        .padding(14)
+                    }
+                    .buttonStyle(.plain)
+                    if device.id != devices.last?.id {
+                        Divider().padding(.leading, 62)
+                    }
+                }
             }
-            .disabled(isBusy || bindText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .nishiCard(cornerRadius: 18)
         }
+    }
+
+    private func serviceField(
+        _ title: String,
+        text: Binding<String>,
+        keyboard: UIKeyboardType = .default,
+        content: UITextContentType? = nil,
+        capitalization: TextInputAutocapitalization = .sentences
+    ) -> some View {
+        TextField(title, text: text)
+            .keyboardType(keyboard)
+            .textContentType(content)
+            .textInputAutocapitalization(capitalization)
+            .autocorrectionDisabled()
+            .padding(.horizontal, 14)
+            .padding(.vertical, 14)
+            .background(NishiTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func serviceAction(icon: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .systemBlue))
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(NishiTheme.inkPrimary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkTertiary)
+            }
+            .padding(16)
+            .nishiCard(cornerRadius: 18)
+        }
+        .buttonStyle(.plain)
     }
 
     private var phoneOK: Bool {
@@ -245,7 +368,9 @@ struct WaterControlView: View {
             captchaKey = key
             captchaData = data.isEmpty ? nil : data
             graphCode = ""
-            show(data.isEmpty ? "演示模式无需识别图形码，任意填写即可" : "图形验证码已刷新", error: false)
+            if data.isEmpty {
+                show("演示模式无需识别图形码，任意填写即可", error: false)
+            }
         } catch {
             captchaKey = ""
             captchaData = nil
@@ -297,7 +422,11 @@ struct WaterControlView: View {
                 warning = NishiKeychainWrite.save(env, newToken, forKey: KeychainKey.waterToken)
                     ?? NishiKeychainWrite.save(env, target, forKey: KeychainKey.waterPhone)
             }
-            show(warning ?? "饮水账号已登录", error: warning != nil)
+            if let warning {
+                show(warning, error: true)
+            } else {
+                message = nil
+            }
             await loadDevices()
         } catch {
             if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
@@ -442,9 +571,11 @@ struct WaterControlView: View {
         do {
             try await env.waterService.bindDevice(token: token, rawId: raw)
             bindText = ""
+            showManual = false
             show("设备已绑定", error: false)
             await loadDevices()
         } catch {
+            showManual = false
             show(error.localizedDescription, error: true)
         }
     }
@@ -488,8 +619,55 @@ struct WaterControlView: View {
     }
 
     private func show(_ text: String, error: Bool) {
+        messageToken += 1
+        let token = messageToken
         message = text
         messageIsError = error
+        guard !error else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if messageToken == token {
+                message = nil
+            }
+        }
+    }
+}
+
+private struct WaterManualSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var text: String
+    var isBusy: Bool
+    var submit: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("输入饮水机上的设备编号，或粘贴二维码里的内容。")
+                    .font(.subheadline)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+                TextField("设备编号或二维码内容", text: $text)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(14)
+                    .background(NishiTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Button(isBusy ? "正在绑定" : "绑定设备") {
+                    submit()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(isBusy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Spacer()
+            }
+            .padding(20)
+            .navigationTitle("手动输入")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }
 

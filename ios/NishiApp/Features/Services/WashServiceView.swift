@@ -1,6 +1,7 @@
 // CURSOR-OWNED: laundry login, devices, SKUs, add-ons, and orders.
 import NishiCore
 import SwiftUI
+import UIKit
 
 struct WashServiceView: View {
     @Environment(AppEnvironment.self) private var env
@@ -24,51 +25,100 @@ struct WashServiceView: View {
     @State private var isBusy = false
     @State private var message: String?
     @State private var messageIsError = false
+    @State private var messageToken = 0
+    @State private var page: WashPage = .nearby
+    @State private var showScanner = false
+    @State private var showManual = false
+    @State private var manualCode = ""
+    @State private var showDetail = false
+    @State private var payingSkuID: Int?
 
     var body: some View {
-        List {
-            if let message {
-                Section {
-                    NishiBanner(text: message, tint: messageIsError ? NishiTheme.signalRed : NishiTheme.signalGreen)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let message {
+                    Button {
+                        self.message = nil
+                    } label: {
+                        NishiBanner(text: message, tint: messageIsError ? NishiTheme.signalRed : NishiTheme.signalGreen)
+                    }
+                    .buttonStyle(.plain)
                 }
-            }
-            if token.isEmpty {
-                loginSection
-            } else {
-                accountSection
-                deviceSection
-                if selectedID != nil {
-                    packageSection
-                }
-                orderSection
-                Section {
+                if token.isEmpty {
+                    loginCard
+                } else {
+                    pagePicker
+                    if page == .nearby {
+                        nearbyPage
+                    } else {
+                        ordersPage
+                    }
                     Button("退出洗衣账号", role: .destructive) { logout() }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            .padding(16)
         }
-        .navigationTitle("校园洗衣")
+        .background(NishiTheme.canvasBackground)
+        .navigationTitle("洗衣")
         .navigationBarTitleDisplayMode(.inline)
         .task { await restore() }
         .task(id: selectedID) { await loadSelection() }
+        .sheet(isPresented: $showScanner) {
+            DeviceQrScanSheet(
+                onCode: { code in Task { await scan(code) } },
+                onFailure: { text in show(text, error: true) }
+            )
+        }
+        .sheet(isPresented: $showManual) {
+            WashManualSheet(text: $manualCode, isBusy: isBusy) {
+                let code = manualCode
+                manualCode = ""
+                showManual = false
+                Task { await scan(code) }
+            }
+        }
+        .sheet(isPresented: $showDetail, onDismiss: { selectedID = nil }) {
+            WashDetailSheet(
+                detail: detail,
+                skus: skus.filter { !$0.isAddon },
+                extras: skus.filter(\.isAddon),
+                addons: addons,
+                isBusy: isBusy || payingSkuID != nil,
+                payingSkuID: payingSkuID,
+                onPay: { sku in Task { await pay(sku) } }
+            )
+        }
         .sheet(item: $openedOrder) { selection in
             WashOrderSheet(order: selection.order, detail: orderDetail)
         }
     }
 
-    private var loginSection: some View {
-        Section("短信登录") {
-            TextField("手机号", text: $phone)
-                .keyboardType(.phonePad)
-                .textContentType(.telephoneNumber)
-            Button(smsSeconds > 0 ? "\(smsSeconds) 秒后可重发" : "获取短信验证码") {
-                Task { await sendSMS() }
+    private var loginCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("登录洗衣账户")
+                    .font(.title2.weight(.bold))
+                Text("使用手机号和短信验证码登录，扫码即可查看洗衣机与订单")
+                    .font(.subheadline)
+                    .foregroundStyle(NishiTheme.inkSecondary)
             }
-            .disabled(!phoneOK || smsSeconds > 0 || isBusy)
-            TextField("短信验证码", text: $smsCode)
-                .keyboardType(.numberPad)
-            Button(isBusy ? "正在登录" : "登录") {
+            washField("手机号", text: $phone, keyboard: .phonePad, content: .telephoneNumber)
+            HStack(spacing: 10) {
+                washField("短信验证码", text: $smsCode, keyboard: .numberPad)
+                Button(smsSeconds > 0 ? "\(smsSeconds)s 后重发" : "发送验证码") {
+                    Task { await sendSMS() }
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 112)
+                .disabled(!phoneOK || smsSeconds > 0 || isBusy)
+            }
+            Button(isBusy ? "正在登录" : "登录洗衣账户") {
                 Task { await login() }
             }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .frame(maxWidth: .infinity)
             .disabled(!phoneOK || smsCode.isEmpty || isBusy)
             if env.isDemoMode {
                 Button("使用演示账号") {
@@ -76,156 +126,205 @@ struct WashServiceView: View {
                     smsCode = "000000"
                     Task { await login() }
                 }
+                .frame(maxWidth: .infinity)
             }
         }
+        .padding(20)
+        .nishiCard(cornerRadius: 22)
     }
 
-    private var accountSection: some View {
-        Section("账户") {
-            LabeledContent("手机号", value: user?.phone ?? phone)
-            LabeledContent("余额", value: user?.balance.map { "\($0) 元" } ?? "--")
+    private var pagePicker: some View {
+        HStack(spacing: 8) {
+            pageButton(.nearby, title: "附近设备", icon: "washer")
+            pageButton(.orders, title: "历史订单", icon: "list.bullet.rectangle")
         }
     }
 
-    private var deviceSection: some View {
-        Section(devices.isEmpty ? "常用设备" : "常用设备 \(devices.count)") {
-            if devices.isEmpty {
-                Text("还没有常用设备。")
+    private func pageButton(_ target: WashPage, title: String, icon: String) -> some View {
+        let selected = page == target
+        return Button {
+            page = target
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(selected ? .semibold : .regular))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .foregroundStyle(selected ? Color(uiColor: .systemBlue) : NishiTheme.inkSecondary)
+                .background(
+                    selected ? Color(uiColor: .systemBlue).opacity(0.12) : NishiTheme.cardBackground,
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var nearbyPage: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 14) {
+                    NishiIconBadge(systemName: "washer.fill", tint: Color(uiColor: .systemBlue), size: 64)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("自助洗衣")
+                            .font(.subheadline)
+                            .foregroundStyle(NishiTheme.inkSecondary)
+                        Text(devices.first?.orgName ?? "扫码或选择常用洗衣机")
+                            .font(.title3.weight(.bold))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Button {
+                    showScanner = true
+                } label: {
+                    Label(isBusy ? "正在识别设备…" : "扫码使用洗衣机", systemImage: "qrcode.viewfinder")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(isBusy)
+                Button("模拟器无法扫码？手动输入设备编号") {
+                    showManual = true
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity)
+                Text("扫码后在设备详情里选择洗衣模式并支付；洗衣机由校园洗衣平台控制。")
+                    .font(.footnote)
                     .foregroundStyle(NishiTheme.inkSecondary)
             }
-            ForEach(devices) { device in
-                Button {
-                    selectedID = device.goodsId
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(device.goodsName ?? "洗衣设备 \(device.goodsId)")
+            .padding(20)
+            .nishiCard(cornerRadius: 24)
+
+            HStack {
+                Text("最近使用")
+                    .font(.title3.weight(.bold))
+                Spacer()
+                Button("刷新") {
+                    Task { await loadAccountData() }
+                }
+                .font(.subheadline.weight(.semibold))
+                .disabled(isBusy)
+            }
+            if devices.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("还没有最近使用的洗衣机")
+                        .font(.body.weight(.semibold))
+                    Text("扫描机身二维码即可查看设备并开始洗衣。")
+                        .font(.subheadline)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .nishiCard(cornerRadius: 20)
+            } else {
+                ForEach(devices) { device in
+                    Button {
+                        openDevice(device.goodsId)
+                    } label: {
+                        HStack(spacing: 14) {
+                            NishiIconBadge(systemName: "washer.fill", tint: Color(uiColor: .systemBlue), size: 50)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(device.goodsName ?? "洗衣机 \(device.goodsId)")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(NishiTheme.inkPrimary)
+                                Text(device.orgName ?? "校园洗衣房")
+                                    .font(.caption)
+                                    .foregroundStyle(NishiTheme.inkSecondary)
+                                if let clock = running[device.goodsId] {
+                                    WashRemainLabel(finishAt: clock.finishAt)
+                                }
+                            }
+                            Spacer()
+                            Text(device.isIdle && running[device.goodsId] == nil ? "空闲" : "使用中")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(device.isIdle && running[device.goodsId] == nil ? NishiTheme.signalGreen : NishiTheme.inkSecondary)
+                        }
+                        .padding(16)
+                        .nishiCard(cornerRadius: 20)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy || !(device.isIdle && running[device.goodsId] == nil))
+                }
+            }
+            if let user {
+                Text("账户 \(user.phone ?? phone) · 余额 \(user.balance.map { "\($0) 元" } ?? "--")")
+                    .font(.caption)
+                    .foregroundStyle(NishiTheme.inkTertiary)
+            }
+        }
+    }
+
+    private var ordersPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("历史订单")
+                .font(.title3.weight(.bold))
+            if orders.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("暂无洗衣订单")
+                        .font(.body.weight(.semibold))
+                    Text("完成一次扫码洗衣后，订单会出现在这里。")
+                        .font(.subheadline)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .nishiCard(cornerRadius: 20)
+            } else {
+                ForEach(orders, id: \.stableId) { order in
+                    Button {
+                        Task { await open(order) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(order.createTime ?? "")
+                                    .font(.caption)
+                                    .foregroundStyle(NishiTheme.inkSecondary)
+                                Spacer()
+                                Text(washStatus(order.orderStatus))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(washStatusTint(order.orderStatus))
+                            }
+                            Text(order.machineName ?? order.shopName ?? "校园洗衣机")
                                 .font(.body.weight(.semibold))
                                 .foregroundStyle(NishiTheme.inkPrimary)
-                            Text(device.orgName ?? "洗衣房")
-                                .font(.caption)
-                                .foregroundStyle(NishiTheme.inkSecondary)
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 4) {
-                            NishiStatusPill(
-                                text: device.isIdle ? "空闲" : "使用中",
-                                tint: device.isIdle ? NishiTheme.signalGreen : NishiTheme.signalOrange
-                            )
-                            if let clock = running[device.goodsId] {
-                                WashRemainLabel(finishAt: clock.finishAt)
+                            HStack {
+                                Text(order.machineFunctionName ?? "自助洗衣")
+                                    .font(.subheadline)
+                                    .foregroundStyle(NishiTheme.inkSecondary)
+                                Spacer()
+                                Text(priceText(order.payPrice ?? order.markPrice))
+                                    .font(.subheadline.weight(.semibold))
+                                    .monospacedDigit()
                             }
                         }
-                        if selectedID == device.goodsId {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(NishiTheme.accentBlue)
-                        }
+                        .padding(16)
+                        .nishiCard(cornerRadius: 20)
                     }
+                    .buttonStyle(.plain)
+                }
+                if orderHasMore {
+                    Button(ordersLoading ? "正在加载" : "加载更多") {
+                        Task { await loadOrders(reset: false) }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .disabled(ordersLoading)
                 }
             }
         }
     }
 
-    private var packageSection: some View {
-        Section {
-            if let detail {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(detail.name ?? "设备详情")
-                        .font(.body.weight(.semibold))
-                    Text([detail.orgName, detail.brandName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(NishiTheme.inkSecondary)
-                    if let phone = detail.serviceTelephone, !phone.isEmpty {
-                        Text("客服 \(phone)")
-                            .font(.caption2)
-                            .foregroundStyle(NishiTheme.inkTertiary)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-            if skus.isEmpty {
-                Text(isBusy ? "正在读取套餐" : "这台设备没有返回套餐")
-                    .foregroundStyle(NishiTheme.inkSecondary)
-            } else {
-                ForEach(skus) { sku in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(sku.name ?? "套餐 \(sku.skuId)")
-                                .font(.subheadline.weight(.semibold))
-                            Text([sku.feature, sku.unit].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.caption)
-                                .foregroundStyle(NishiTheme.inkSecondary)
-                        }
-                        Spacer()
-                        Text(priceText(sku.price))
-                            .font(.subheadline.weight(.semibold))
-                            .monospacedDigit()
-                    }
-                }
-            }
-            if !addons.isEmpty {
-                ForEach(addons) { addon in
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text(addon.name.isEmpty ? "加购" : addon.name)
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text(priceText(addon.price))
-                                .monospacedDigit()
-                        }
-                        Text([addon.feature, addon.description].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundStyle(NishiTheme.inkSecondary)
-                    }
-                }
-            }
-        } header: {
-            Text("套餐与加购")
-        }
-    }
-
-    private var orderSection: some View {
-        Section("订单") {
-            if orders.isEmpty {
-                Text("还没有洗衣订单")
-                    .foregroundStyle(NishiTheme.inkSecondary)
-            }
-            ForEach(orders, id: \.stableId) { order in
-                Button {
-                    Task { await open(order) }
-                } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(order.machineName ?? "洗衣订单")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(NishiTheme.inkPrimary)
-                            Spacer()
-                            NishiStatusPill(text: washStatus(order.orderStatus), tint: washStatusTint(order.orderStatus))
-                        }
-                        Text([order.machineFunctionName, order.shopName, order.createTime].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundStyle(NishiTheme.inkSecondary)
-                        HStack {
-                            if let price = order.payPrice, !price.isEmpty {
-                                Text("实付 \(price) 元")
-                            }
-                            Spacer()
-                            if order.markMinutes > 0 {
-                                Text("\(order.markMinutes) 分钟")
-                                    .foregroundStyle(NishiTheme.inkTertiary)
-                            }
-                        }
-                        .font(.caption.monospacedDigit())
-                    }
-                }
-            }
-            if orderHasMore {
-                Button(ordersLoading ? "正在加载" : "加载更多") {
-                    Task { await loadOrders(reset: false) }
-                }
-                .disabled(ordersLoading)
-            }
-        }
+    private func washField(
+        _ title: String,
+        text: Binding<String>,
+        keyboard: UIKeyboardType,
+        content: UITextContentType? = nil
+    ) -> some View {
+        TextField(title, text: text)
+            .keyboardType(keyboard)
+            .textContentType(content)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 14)
+            .background(NishiTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var phoneOK: Bool {
@@ -288,7 +387,11 @@ struct WashServiceView: View {
                 warning = NishiKeychainWrite.save(env, newToken, forKey: KeychainKey.washToken)
                     ?? NishiKeychainWrite.save(env, target, forKey: KeychainKey.washPhone)
             }
-            show(warning ?? "洗衣账号已登录", error: warning != nil)
+            if let warning {
+                show(warning, error: true)
+            } else {
+                message = nil
+            }
             await loadAccountData()
         } catch {
             if nishiIsCancellation(error) { return }
@@ -314,9 +417,6 @@ struct WashServiceView: View {
             let list = try await env.washService.latestUsed(token: token)
             guard epoch == env.sessionEpoch else { return }
             devices = list
-            if selectedID == nil || !list.contains(where: { $0.goodsId == selectedID }) {
-                selectedID = list.first?.goodsId
-            }
         } catch {
             if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
             if nishiIsSessionExpired(error) { expireWashSession() }
@@ -453,9 +553,122 @@ struct WashServiceView: View {
         }
     }
 
+    private func openDevice(_ goodsID: Int) {
+        guard goodsID > 0 else { return }
+        selectedID = goodsID
+        showDetail = true
+    }
+
+    private func scan(_ raw: String) async {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nqt = washNQT(trimmed)
+        guard !nqt.isEmpty else {
+            show("未识别到二维码内容，请重试", error: true)
+            return
+        }
+        guard !token.isEmpty else {
+            show("请先登录洗衣账户", error: true)
+            return
+        }
+        let epoch = env.sessionEpoch
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let scanned = try await env.washService.goodsScan(token: token, code: nqt)
+            guard epoch == env.sessionEpoch else { return }
+            guard let goodsID = Int(scanned.id ?? ""), goodsID > 0 else {
+                show("无效设备二维码", error: true)
+                return
+            }
+            message = nil
+            openDevice(goodsID)
+        } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            if nishiIsSessionExpired(error) { expireWashSession() }
+            show(error.localizedDescription, error: true)
+        }
+    }
+
+    private func pay(_ sku: WashSku) async {
+        guard let detail else {
+            show("设备信息尚未加载完成", error: true)
+            return
+        }
+        guard payingSkuID == nil else { return }
+        if env.isDemoMode {
+            show("演示模式已选中\(sku.name ?? "套餐")，不会发起真实支付", error: false)
+            return
+        }
+        let epoch = env.sessionEpoch
+        payingSkuID = sku.skuId
+        defer { payingSkuID = nil }
+        do {
+            let promotions = [[
+                "assetId": "0",
+                "oldPromotionId": "3482",
+                "orgId": String(detail.orgId),
+                "promotionId": "0",
+                "promotionType": "4",
+            ]]
+            var items: [[String: String]] = [[
+                "amount": "1",
+                "goodsId": String(detail.goodsId),
+                "num": "1",
+                "skuId": String(sku.skuId),
+                "soldType": "1",
+            ]]
+            let promotionsJSON = String(data: try JSONSerialization.data(withJSONObject: promotions), encoding: .utf8) ?? "[]"
+            let itemsJSON = String(data: try JSONSerialization.data(withJSONObject: items), encoding: .utf8) ?? "[]"
+            let trade = try await env.washService.createTrade(token: token, promotions: promotionsJSON, items: itemsJSON)
+            guard epoch == env.sessionEpoch else { return }
+            let orderNo = trade.orderId.flatMap { $0.isEmpty ? nil : $0 } ?? trade.tradeNo.flatMap { $0.isEmpty ? nil : $0 }
+            guard let orderNo else {
+                show("创建订单失败", error: true)
+                return
+            }
+            let prepay = try await env.washService.prePay(token: token, orderNo: orderNo, payType: 13)
+            guard epoch == env.sessionEpoch else { return }
+            guard let param = prepay.prepayParam, !param.isEmpty else {
+                show("支付参数为空", error: true)
+                return
+            }
+            let opened = await openAlipay(param)
+            if opened {
+                show("已打开支付宝，支付完成后请按洗衣机面板提示开始洗衣", error: false)
+                await loadAccountData()
+            } else {
+                show("未安装支付宝，订单已创建", error: true)
+            }
+        } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            if nishiIsSessionExpired(error) { expireWashSession() }
+            show(error.localizedDescription, error: true)
+        }
+    }
+
+    private func openAlipay(_ param: String) async -> Bool {
+        let trimmed = param.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+           ["http", "https", "alipay", "alipays"].contains(scheme) {
+            return await UIApplication.shared.open(url)
+        }
+        let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? trimmed
+        guard let url = URL(string: "alipay://alipayclient/?\(encoded)") else { return false }
+        return await UIApplication.shared.open(url)
+    }
+
     private func show(_ text: String, error: Bool) {
+        messageToken += 1
+        let token = messageToken
         message = text
         messageIsError = error
+        guard !error else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if messageToken == token {
+                message = nil
+            }
+        }
     }
 
     private func priceText(_ raw: String?) -> String {
@@ -570,6 +783,189 @@ private func washDate(_ raw: String?) -> Date? {
         if let date = formatter.date(from: text) { return date }
     }
     return nil
+}
+
+private func washNQT(_ raw: String) -> String {
+    guard let components = URLComponents(string: raw),
+          let value = components.queryItems?.first(where: { $0.name.caseInsensitiveCompare("NQT") == .orderedSame })?.value,
+          !value.isEmpty else {
+        return raw
+    }
+    return value
+}
+
+private enum WashPage {
+    case nearby
+    case orders
+}
+
+private struct WashManualSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var text: String
+    var isBusy: Bool
+    var submit: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("输入洗衣机二维码里的 NQT 或设备编号。")
+                    .font(.subheadline)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+                TextField("设备编号 / NQT", text: $text)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(14)
+                    .background(NishiTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Button(isBusy ? "正在识别" : "查看设备") {
+                    submit()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(isBusy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Spacer()
+            }
+            .padding(20)
+            .navigationTitle("手动输入")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+private struct WashDetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let detail: WashGoodsDetail?
+    let skus: [WashSku]
+    let extras: [WashSku]
+    let addons: [WashAddon]
+    let isBusy: Bool
+    let payingSkuID: Int?
+    var onPay: (WashSku) -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let detail {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(detail.name ?? "洗衣机 \(detail.goodsId)")
+                                .font(.title2.weight(.bold))
+                            Text([detail.orgName, detail.brandName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.subheadline)
+                                .foregroundStyle(NishiTheme.inkSecondary)
+                            if let phone = detail.serviceTelephone, !phone.isEmpty {
+                                Text("客服 \(phone)")
+                                    .font(.caption)
+                                    .foregroundStyle(NishiTheme.inkTertiary)
+                            }
+                        }
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .nishiCard(cornerRadius: 20)
+                    } else {
+                        ProgressView("正在读取洗衣机")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 40)
+                    }
+                    if skus.isEmpty {
+                        if detail != nil {
+                            Text(isBusy ? "正在读取套餐" : "这台设备没有返回套餐")
+                                .foregroundStyle(NishiTheme.inkSecondary)
+                        }
+                    } else {
+                        Text("选择洗衣模式")
+                            .font(.title3.weight(.bold))
+                        ForEach(skus) { sku in
+                            Button {
+                                onPay(sku)
+                            } label: {
+                                HStack(alignment: .center, spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(sku.name ?? "套餐 \(sku.skuId)")
+                                            .font(.body.weight(.semibold))
+                                            .foregroundStyle(NishiTheme.inkPrimary)
+                                        let note = [sku.feature, sku.unit].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                                        if !note.isEmpty {
+                                            Text(note)
+                                                .font(.caption)
+                                                .foregroundStyle(NishiTheme.inkSecondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if payingSkuID == sku.skuId {
+                                        ProgressView()
+                                    } else {
+                                        Text(priceLabel(sku.price))
+                                            .font(.title3.weight(.bold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(Color(uiColor: .systemBlue))
+                                    }
+                                }
+                                .padding(16)
+                                .nishiCard(cornerRadius: 18)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isBusy)
+                        }
+                    }
+                    if !extras.isEmpty || !addons.isEmpty {
+                        Text("洗护用品")
+                            .font(.title3.weight(.bold))
+                        ForEach(extras) { sku in
+                            HStack {
+                                Text(sku.name ?? "加购")
+                                    .font(.body.weight(.semibold))
+                                Spacer()
+                                Text(priceLabel(sku.price))
+                                    .monospacedDigit()
+                            }
+                            .padding(14)
+                            .nishiCard(cornerRadius: 16)
+                        }
+                        ForEach(addons) { addon in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(addon.name.isEmpty ? "加购" : addon.name)
+                                        .font(.body.weight(.semibold))
+                                    Spacer()
+                                    Text(priceLabel(addon.price))
+                                        .monospacedDigit()
+                                }
+                                let note = [addon.feature, addon.description].filter { !$0.isEmpty }.joined(separator: " · ")
+                                if !note.isEmpty {
+                                    Text(note)
+                                        .font(.caption)
+                                        .foregroundStyle(NishiTheme.inkSecondary)
+                                }
+                            }
+                            .padding(14)
+                            .nishiCard(cornerRadius: 16)
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(NishiTheme.canvasBackground)
+            .navigationTitle("洗衣机详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func priceLabel(_ raw: String?) -> String {
+        guard let raw, !raw.isEmpty else { return "--" }
+        if raw.hasPrefix("¥") || raw.hasPrefix("￥") || raw.hasSuffix("元") { return raw }
+        return "¥\(raw)"
+    }
 }
 
 private struct OpenedWashOrder: Identifiable {
