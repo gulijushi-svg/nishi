@@ -227,19 +227,24 @@ public struct ServicesEntryView: View {
         let stored = env.keychain.loadString(forKey: KeychainKey.electricityAccount) ?? ""
         let account = stored.isEmpty ? (env.schedule?.student.studentId ?? "") : stored
         let normalized = ElectricityAccount.normalize(account)
-        guard !normalized.isEmpty else { return }
-        do {
-            let parsed = try await env.electricityService.fetchRooms(account: normalized)
-            guard epoch == env.sessionEpoch else { return }
-            if case .success(let snapshot) = parsed {
-                NishiFeatureStore.saveElectricity(env, snapshot)
-                if !env.isDemoMode, let warning = NishiKeychainWrite.save(env, normalized, forKey: KeychainKey.electricityAccount) {
-                    statusMessage = warning
-                }
-            }
-        } catch {
-            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
-            statusMessage = error.localizedDescription
+        let watched = env.isDemoMode ? [] : WatchedElectricityStore.all()
+        guard !normalized.isEmpty || !watched.isEmpty else { return }
+        guard let merged = await ElectricityRoomRefresh.merged(
+            service: env.electricityService,
+            account: normalized,
+            previous: env.electricitySnapshot?.rooms ?? [],
+            watched: watched,
+            queryServer: !normalized.isEmpty,
+            stillCurrent: { epoch == env.sessionEpoch && !Task.isCancelled }
+        ) else { return }
+        NishiFeatureStore.saveElectricity(
+            env,
+            ElectricitySnapshot(rooms: merged.rooms, fetchedAt: Int64(Date().timeIntervalSince1970 * 1000))
+        )
+        if !env.isDemoMode, !normalized.isEmpty, let warning = NishiKeychainWrite.save(env, normalized, forKey: KeychainKey.electricityAccount) {
+            statusMessage = warning
+        } else if merged.server == nil, let text = merged.serverError, merged.rooms.isEmpty {
+            statusMessage = text
         }
     }
 

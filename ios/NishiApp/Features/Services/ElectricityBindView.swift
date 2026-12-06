@@ -88,30 +88,46 @@ struct ElectricityBindView: View {
     private func refreshBoundRooms() async {
         let epoch = env.sessionEpoch
         let normalized = ElectricityAccount.normalize(account)
-        guard !normalized.isEmpty else {
+        let watched = env.isDemoMode ? [] : WatchedElectricityStore.all()
+        guard !normalized.isEmpty || !watched.isEmpty else {
             show("请输入 4–32 位数字户号", error: true)
             return
         }
         isLoading = true
         defer { isLoading = false }
-        do {
-            let parsed = try await env.electricityService.fetchRooms(account: normalized)
-            guard epoch == env.sessionEpoch else { return }
-            switch parsed {
-            case .success(let snapshot):
-                NishiFeatureStore.saveElectricity(env, snapshot)
-                let warning = persistAccount(normalized)
-                show(warning ?? "已更新 \(snapshot.rooms.count) 间宿舍的电量", error: warning != nil)
-            case .notBound:
-                show("这个户号还没有绑定房间", error: true)
-            case .roomNotFound:
-                show("没有找到房间", error: true)
-            case .malformed, .unrecognized:
-                show("电费数据暂时无法识别", error: true)
+        guard let merged = await ElectricityRoomRefresh.merged(
+            service: env.electricityService,
+            account: normalized,
+            previous: env.electricitySnapshot?.rooms ?? [],
+            watched: watched,
+            queryServer: !normalized.isEmpty,
+            stillCurrent: { epoch == env.sessionEpoch && !Task.isCancelled }
+        ) else { return }
+        NishiFeatureStore.saveElectricity(
+            env,
+            ElectricitySnapshot(rooms: merged.rooms, fetchedAt: Int64(Date().timeIntervalSince1970 * 1000))
+        )
+        if !normalized.isEmpty, let warning = persistAccount(normalized) {
+            show(warning, error: true)
+            return
+        }
+        switch merged.server {
+        case .some(.success):
+            show("已更新 \(merged.rooms.count) 间宿舍的电量", error: false)
+        case .some(.notBound) where merged.rooms.isEmpty:
+            show("这个户号还没有绑定房间", error: true)
+        case .some(.roomNotFound) where merged.rooms.isEmpty:
+            show("没有找到房间", error: true)
+        case .some(.malformed), .some(.unrecognized):
+            show(merged.rooms.isEmpty ? "电费数据暂时无法识别" : "已更新本地关注的 \(merged.rooms.count) 间宿舍", error: merged.rooms.isEmpty)
+        case .some(.notBound), .some(.roomNotFound), .none:
+            if merged.rooms.isEmpty, let text = merged.serverError {
+                show(text, error: true)
+            } else if !watched.isEmpty {
+                show("已更新本地关注的 \(merged.rooms.count) 间宿舍", error: false)
+            } else if let text = merged.serverError {
+                show(text, error: true)
             }
-        } catch {
-            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
-            show(error.localizedDescription, error: true)
         }
     }
 
@@ -358,6 +374,9 @@ private struct ElectricityRoomList: View {
                 isPoweredOn: matched.isPoweredOn,
                 roomVerify: verify
             )
+            if !env.isDemoMode {
+                WatchedElectricityStore.remember(verify: verify, name: stored.roomName)
+            }
             rooms.append(stored)
             guard epoch == env.sessionEpoch else { return false }
             NishiFeatureStore.saveElectricity(
@@ -389,15 +408,21 @@ private struct ElectricityRoomList: View {
     }
 
     private func refreshAfterBind(account: String, room: ElectricityArea, epoch: Int) async {
-        do {
-            let listed = try await env.electricityService.fetchRooms(account: account)
-            guard epoch == env.sessionEpoch else { return }
-            if case .success(let snapshot) = listed {
-                NishiFeatureStore.saveElectricity(env, snapshot)
-                return
-            }
-        } catch {
-            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+        let watched = env.isDemoMode ? [] : WatchedElectricityStore.all()
+        guard let merged = await ElectricityRoomRefresh.merged(
+            service: env.electricityService,
+            account: account,
+            previous: env.electricitySnapshot?.rooms ?? [],
+            watched: watched,
+            queryServer: true,
+            stillCurrent: { epoch == env.sessionEpoch && !Task.isCancelled }
+        ) else { return }
+        if case .some(.success) = merged.server {
+            NishiFeatureStore.saveElectricity(
+                env,
+                ElectricitySnapshot(rooms: merged.rooms, fetchedAt: Int64(Date().timeIntervalSince1970 * 1000))
+            )
+            return
         }
         _ = await watchRoom(account: account, room: room, epoch: epoch)
     }
@@ -410,5 +435,102 @@ private struct ElectricityRoomList: View {
     private var commandName: String {
         let command = floor.command.isEmpty ? building.building.command : floor.command
         return command.isEmpty ? ElectricityClient.defaultCommand : command
+    }
+}
+
+struct WatchedElectricityRoom: Equatable {
+    var verify: String
+    var name: String
+}
+
+enum WatchedElectricityStore {
+    private struct Record: Codable {
+        var roomVerify: String
+        var roomName: String
+    }
+
+    private static let key = "nishi.electricity.watchedRooms"
+
+    static func all() -> [WatchedElectricityRoom] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let records = try? JSONDecoder().decode([Record].self, from: data) else { return [] }
+        return records.map { WatchedElectricityRoom(verify: $0.roomVerify, name: $0.roomName) }
+    }
+
+    static func remember(verify: String, name: String) {
+        let trimmed = verify.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var records = all().map { Record(roomVerify: $0.verify, roomName: $0.name) }
+        records.removeAll { $0.roomVerify == trimmed }
+        records.append(Record(roomVerify: trimmed, roomName: name))
+        if let data = try? JSONEncoder().encode(records) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+}
+
+enum ElectricityRoomRefresh {
+    struct Outcome {
+        var rooms: [ElectricityRoom]
+        var server: ElectricityParseResult?
+        var serverError: String?
+    }
+
+    static func merged(
+        service: any ElectricityServicing,
+        account: String,
+        previous: [ElectricityRoom],
+        watched: [WatchedElectricityRoom],
+        queryServer: Bool,
+        stillCurrent: () -> Bool
+    ) async -> Outcome? {
+        var base = previous
+        var server: ElectricityParseResult?
+        var serverError: String?
+        if queryServer && !account.isEmpty {
+            do {
+                let parsed = try await service.fetchRooms(account: account)
+                guard stillCurrent() else { return nil }
+                server = parsed
+                if case .success(let snapshot) = parsed {
+                    base = snapshot.rooms
+                }
+            } catch {
+                if nishiIsCancellation(error) || !stillCurrent() { return nil }
+                serverError = error.localizedDescription
+            }
+        }
+        var missed: [String] = []
+        for item in watched {
+            guard stillCurrent() else { return nil }
+            let parsed = try? await service.roomDetail(account: account, roomVerify: item.verify)
+            guard stillCurrent() else { return nil }
+            if case .success(let snapshot)? = parsed, let matched = snapshot.rooms.first {
+                let verify = matched.roomVerify.isEmpty ? item.verify : matched.roomVerify
+                let room = ElectricityRoom(
+                    roomName: matched.roomName.isEmpty ? item.name : matched.roomName,
+                    usedKwh: matched.usedKwh,
+                    remainingKwh: matched.remainingKwh,
+                    isPoweredOn: matched.isPoweredOn,
+                    roomVerify: verify
+                )
+                if let index = base.firstIndex(where: { $0.roomVerify == verify || $0.roomVerify == item.verify }) {
+                    base[index] = room
+                } else {
+                    base.append(room)
+                }
+            } else {
+                missed.append(item.verify)
+            }
+        }
+        if case .some(.success) = server {
+            for verify in missed where !base.contains(where: { $0.roomVerify == verify }) {
+                if let old = previous.first(where: { $0.roomVerify == verify }) {
+                    base.append(old)
+                }
+            }
+        }
+        guard stillCurrent() else { return nil }
+        return Outcome(rooms: base, server: server, serverError: serverError)
     }
 }

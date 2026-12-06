@@ -471,10 +471,15 @@ public struct LearningEntryView: View {
 
     private func prepareAndReload(_ term: TermSpec) async {
         let epoch = env.sessionEpoch
-        if !env.isDemoMode,
-           let header = env.keychain.loadString(forKey: KeychainKey.academicCookies),
-           !header.isEmpty {
-            await env.academicService.seedSessionCookie(header)
+        if !env.isDemoMode, let client = env.academicService as? AcademicClient {
+            let existing = await client.dumpCookieHeader()
+            guard !Task.isCancelled, epoch == env.sessionEpoch, term.id == self.term.id else { return }
+            let header = existing.trimmingCharacters(in: .whitespacesAndNewlines)
+            if header.isEmpty,
+               let saved = env.keychain.loadString(forKey: KeychainKey.academicCookies),
+               !saved.isEmpty {
+                await env.academicService.seedSessionCookie(saved)
+            }
         }
         guard !Task.isCancelled, epoch == env.sessionEpoch, term.id == self.term.id else { return }
         await reload(term, userInitiated: false)

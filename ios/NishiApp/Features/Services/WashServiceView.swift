@@ -383,19 +383,34 @@ struct WashServiceView: View {
         detail = nil
         skus = []
         addons = []
+        func stillHere() -> Bool {
+            epoch == env.sessionEpoch && selectedID == goodsID && !Task.isCancelled
+        }
         do {
             let fetchedDetail = try await env.washService.goodsDetails(token: token, goodsId: goodsID)
-            guard epoch == env.sessionEpoch, selectedID == goodsID else { return }
-            let fetchedSkus = try await env.washService.goodsSkus(token: token, goodsId: goodsID)
-            guard epoch == env.sessionEpoch, selectedID == goodsID else { return }
-            let fetchedAddons = try await env.washService.attachList(token: token, goodsId: goodsID)
-            guard epoch == env.sessionEpoch, selectedID == goodsID else { return }
+            guard stillHere() else { return }
             detail = fetchedDetail
+        } catch {
+            if nishiIsCancellation(error) || !stillHere() { return }
+            show(error.localizedDescription, error: true)
+            return
+        }
+        do {
+            let fetchedSkus = try await env.washService.goodsSkus(token: token, goodsId: goodsID)
+            guard stillHere() else { return }
             skus = fetchedSkus
+        } catch {
+            if nishiIsCancellation(error) || !stillHere() { return }
+            show(error.localizedDescription, error: true)
+            return
+        }
+        do {
+            let fetchedAddons = try await env.washService.attachList(token: token, goodsId: goodsID)
+            guard stillHere() else { return }
             addons = fetchedAddons
         } catch {
-            if nishiIsCancellation(error) || epoch != env.sessionEpoch || selectedID != goodsID { return }
-            show(error.localizedDescription, error: true)
+            if nishiIsCancellation(error) || !stillHere() { return }
+            show("加购加载失败，套餐仍可查看", error: true)
         }
     }
 
