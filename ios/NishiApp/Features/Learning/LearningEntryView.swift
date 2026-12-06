@@ -20,7 +20,18 @@ public struct LearningEntryView: View {
     public init() {}
 
     private var term: TermSpec {
-        selectedTerm ?? env.settings.currentTerm
+        if let selectedTerm { return selectedTerm }
+        let current = env.settings.currentTerm
+        if let currentSnap = snapshot(for: current), !currentSnap.records.isEmpty {
+            return current
+        }
+        if let latestWithGrades = env.gradeSnapshots
+            .filter({ !$0.records.isEmpty })
+            .map({ TermSpec(xnm: $0.xnm, term: $0.term) })
+            .max(by: { $0.rank < $1.rank }) {
+            return latestWithGrades
+        }
+        return current
     }
 
     public var body: some View {
@@ -544,12 +555,33 @@ public struct LearningEntryView: View {
         var failures: [String] = []
 
         do {
-            let grades = try await env.academicService.fetchGrades(term: term)
-            guard current() else { return }
-            NishiFeatureStore.upsertGrades(env, grades)
+            let needBulk = userInitiated || env.gradeSnapshots.allSatisfy(\.records.isEmpty)
+            if needBulk {
+                let allGrades = try await env.academicService.fetchAllGrades(preferredTerm: term)
+                guard current() else { return }
+                NishiFeatureStore.upsertManyGrades(env, allGrades)
+            } else {
+                let grades = try await env.academicService.fetchGrades(term: term)
+                guard current() else { return }
+                NishiFeatureStore.upsertGrades(env, grades)
+            }
         } catch {
             if nishiIsCancellation(error) || !current() { return }
             failures.append("成绩：\(error.localizedDescription)")
+        }
+        if (env.schedule?.courses.isEmpty ?? true) || (env.schedule?.student.name.isEmpty ?? true) {
+            let backfilledSchedule = try? await env.academicService.fetchSchedule(term: nil)
+            let backfilledStudent = try? await env.academicService.fetchStudentInfo()
+            if current(),
+               (!(backfilledSchedule?.courses.isEmpty ?? true) || backfilledStudent != nil || !(backfilledSchedule?.student.name.isEmpty ?? true)) {
+                NishiSessionActions.commitAcademicBundle(
+                    env: env,
+                    schedule: backfilledSchedule,
+                    student: backfilledStudent,
+                    gradeSnapshots: [],
+                    account: nil
+                )
+            }
         }
         do {
             let fetchedExams = try await env.academicService.fetchExams(term: term)

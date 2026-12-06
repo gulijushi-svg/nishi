@@ -135,9 +135,11 @@ public actor MemoryCookieStore {
         let now = Date().timeIntervalSince1970
         cookies.removeAll { ($0.expiresAt ?? .infinity) <= now }
         let path = Self.cookiePath(for: url)
+        var seen = Set<String>()
         return cookies
             .filter { $0.matches(host: host, path: path, https: scheme == "https") }
             .sorted { $0.path.count > $1.path.count }
+            .filter { seen.insert($0.name).inserted }
             .map { "\($0.name)=\($0.value)" }
             .joined(separator: "; ")
     }

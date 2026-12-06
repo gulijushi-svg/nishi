@@ -126,8 +126,26 @@ enum NishiFeatureStore {
     }
 
     static func upsertGrades(_ env: AppEnvironment, _ snapshot: GradeSnapshot) {
-        var snapshots = env.gradeSnapshots.filter { $0.xnm != snapshot.xnm || $0.term != snapshot.term }
-        snapshots.append(snapshot)
+        upsertManyGrades(env, [snapshot], allowEmptyOverwrite: true)
+    }
+
+    static func upsertManyGrades(
+        _ env: AppEnvironment,
+        _ incoming: [GradeSnapshot],
+        allowEmptyOverwrite: Bool = false
+    ) {
+        guard !incoming.isEmpty else { return }
+        var snapshots = env.gradeSnapshots
+        for snapshot in incoming {
+            if let existingIndex = snapshots.firstIndex(where: { $0.xnm == snapshot.xnm && $0.term == snapshot.term }) {
+                if !allowEmptyOverwrite && snapshot.records.isEmpty && !snapshots[existingIndex].records.isEmpty {
+                    continue
+                }
+                snapshots[existingIndex] = snapshot
+            } else {
+                snapshots.append(snapshot)
+            }
+        }
         snapshots.sort { lhs, rhs in
             if lhs.xnm != rhs.xnm { return lhs.xnm > rhs.xnm }
             return lhs.term > rhs.term
@@ -277,13 +295,19 @@ enum NishiSessionActions {
         }
         try await env.persistAcademicCookies()
 
-        let snapshot = try await env.academicService.fetchGrades(term: env.settings.currentTerm)
+        let fetched = try await fetchAcademicBundle(using: env.academicService, preferredTerm: env.settings.currentTerm)
         try Task.checkCancellation()
         guard env.isValidSession(epoch: startEpoch, demo: startDemo) else {
             throw CancellationError()
         }
-        NishiFeatureStore.upsertGrades(env, snapshot)
-        return snapshot
+
+        return commitAcademicBundle(
+            env: env,
+            schedule: fetched.schedule,
+            student: fetched.student,
+            gradeSnapshots: fetched.grades,
+            account: trimmed
+        )
     }
 
     @discardableResult
@@ -292,27 +316,72 @@ enum NishiSessionActions {
         header: String,
         account: String? = nil
     ) async throws -> GradeSnapshot {
+        try await importAcademicSession(env: env, header: header, webBundle: nil, account: account)
+    }
+
+    @discardableResult
+    static func importAcademicSession(
+        env: AppEnvironment,
+        header: String,
+        webBundle: AcademicWebInPageBundle?,
+        account: String? = nil
+    ) async throws -> GradeSnapshot {
         let startEpoch = env.sessionEpoch
         let startDemo = env.isDemoMode
         var cookie = header.trimmingCharacters(in: .whitespacesAndNewlines)
         if cookie.isEmpty, startDemo {
             cookie = "JSESSIONID=demo-session"
         }
-        guard cookie.contains("=") else {
-            throw NishiError.invalidInput("没有读取到教务 Cookie，请先在网页中完成登录")
-        }
-        if !startDemo, !cookie.uppercased().contains("JSESSIONID") {
-            throw NishiError.invalidInput("页面里还没有 JSESSIONID，请先完成教务登录")
+
+        let preferredTerm = env.settings.currentTerm
+        var schedule: CachedSchedule?
+        var student: StudentInfo?
+        var gradeSnapshots: [GradeSnapshot] = []
+
+        if let webBundle {
+            let parsed = parseWebInPageBundle(webBundle, fallbackTerm: preferredTerm)
+            schedule = parsed.schedule
+            student = parsed.student
+            gradeSnapshots = parsed.grades
         }
 
-        // Validate candidate cookie BEFORE persisting it to Keychain or replacing the active session.
-        let snapshot: GradeSnapshot
+        let hasWebData = !(schedule?.courses.isEmpty ?? true)
+            || hasNonEmptyStudent(student)
+            || !gradeSnapshots.isEmpty
+
         if startDemo {
-            snapshot = try await env.academicService.fetchGrades(term: env.settings.currentTerm)
-        } else {
+            let fetched = try await fetchAcademicBundle(using: env.academicService, preferredTerm: preferredTerm)
+            schedule = fetched.schedule
+            student = fetched.student
+            gradeSnapshots = fetched.grades
+        } else if !hasWebData {
+            guard cookie.contains("=") else {
+                throw NishiError.invalidInput("没有读取到教务会话，请先在网页中完成登录")
+            }
+            if !cookie.uppercased().contains("JSESSIONID") {
+                throw NishiError.invalidInput("页面里还没有 JSESSIONID，请先完成教务登录")
+            }
             let verifier = AcademicClient()
             await verifier.seedSessionCookie(cookie)
-            snapshot = try await verifier.fetchGrades(term: env.settings.currentTerm)
+            let fetched = try await fetchAcademicBundle(using: verifier, preferredTerm: preferredTerm)
+            schedule = fetched.schedule
+            student = fetched.student
+            gradeSnapshots = fetched.grades
+        } else if cookie.contains("=") {
+            // Supplement any missing pieces (e.g., schedule or multi-term grades) if cookie works externally too.
+            let verifier = AcademicClient()
+            await verifier.seedSessionCookie(cookie)
+            if schedule?.courses.isEmpty != false, let netSchedule = try? await verifier.fetchSchedule(term: nil) {
+                schedule = netSchedule
+            }
+            if !hasNonEmptyStudent(student), let netStudent = try? await verifier.fetchStudentInfo() {
+                student = netStudent
+            }
+            if gradeSnapshots.allSatisfy(\.records.isEmpty), let netGrades = try? await verifier.fetchAllGrades(preferredTerm: preferredTerm) {
+                if !netGrades.isEmpty {
+                    gradeSnapshots = netGrades
+                }
+            }
         }
 
         try Task.checkCancellation()
@@ -320,15 +389,216 @@ enum NishiSessionActions {
             throw CancellationError()
         }
 
-        try await env.persistAcademicCookies(cookie)
-        if !startDemo, let account {
+        if !cookie.isEmpty {
+            try await env.persistAcademicCookies(cookie)
+        } else {
+            env.hasAcademicSession = true
+        }
+
+        return commitAcademicBundle(
+            env: env,
+            schedule: schedule,
+            student: student,
+            gradeSnapshots: gradeSnapshots,
+            account: account
+        )
+    }
+
+    private static func fetchAcademicBundle(
+        using service: any AcademicServicing,
+        preferredTerm: TermSpec
+    ) async throws -> (schedule: CachedSchedule?, student: StudentInfo?, grades: [GradeSnapshot]) {
+        var schedule: CachedSchedule?
+        var student: StudentInfo?
+        var grades: [GradeSnapshot] = []
+        var firstError: Error?
+
+        do {
+            schedule = try await service.fetchSchedule(term: nil)
+        } catch NishiError.sessionExpired(let msg) {
+            throw NishiError.sessionExpired(msg)
+        } catch {
+            if error is CancellationError { throw error }
+            firstError = firstError ?? error
+        }
+
+        do {
+            student = try await service.fetchStudentInfo()
+        } catch NishiError.sessionExpired(let msg) {
+            throw NishiError.sessionExpired(msg)
+        } catch {
+            if error is CancellationError { throw error }
+            firstError = firstError ?? error
+        }
+
+        let gradeTarget = (schedule?.xnm ?? 0) > 0
+            ? TermSpec(xnm: schedule!.xnm, term: schedule!.term)
+            : preferredTerm
+        do {
+            grades = try await service.fetchAllGrades(preferredTerm: gradeTarget)
+        } catch NishiError.sessionExpired(let msg) {
+            throw NishiError.sessionExpired(msg)
+        } catch {
+            if error is CancellationError { throw error }
+            firstError = firstError ?? error
+        }
+
+        let gotAnything = !(schedule?.courses.isEmpty ?? true)
+            || hasNonEmptyStudent(schedule?.student)
+            || hasNonEmptyStudent(student)
+            || !grades.isEmpty
+        if !gotAnything, let firstError {
+            throw firstError
+        }
+        return (schedule, student, grades)
+    }
+
+    static func parseWebInPageBundle(
+        _ bundle: AcademicWebInPageBundle,
+        fallbackTerm: TermSpec
+    ) -> (schedule: CachedSchedule?, student: StudentInfo?, grades: [GradeSnapshot]) {
+        let resolvedTerm: TermSpec = {
+            if let xnm = Int(bundle.xnm.trimmingCharacters(in: .whitespacesAndNewlines)), xnm >= 2000 {
+                let t: Int
+                switch bundle.xqm.trimmingCharacters(in: .whitespacesAndNewlines) {
+                case "3": t = 1
+                case "12": t = 2
+                case "16": t = 3
+                default: t = Int(bundle.xqm) ?? fallbackTerm.term
+                }
+                return TermSpec(xnm: xnm, term: (1...3).contains(t) ? t : 1)
+            }
+            return fallbackTerm
+        }()
+
+        var schedule: CachedSchedule?
+        var student: StudentInfo?
+        var grades: [GradeSnapshot] = []
+
+        if !bundle.scheduleBody.isEmpty {
+            let wrapped: [String: Any] = [
+                "xnm": String(resolvedTerm.xnm),
+                "xqm": bundle.xqm.isEmpty ? (resolvedTerm.term == 2 ? "12" : (resolvedTerm.term == 3 ? "16" : "3")) : bundle.xqm,
+                "data": bundle.scheduleBody,
+            ]
+            schedule = WebScheduleParser.parse(raw: wrapped)
+            student = mergeStudent(student ?? StudentInfo(), WebScheduleParser.parseStudent(from: Data(bundle.scheduleBody.utf8)))
+        }
+
+        if !bundle.studentBody.isEmpty {
+            let parsedStudent = WebScheduleParser.parseStudent(from: Data(bundle.studentBody.utf8))
+                ?? WebScheduleParser.parseStudentHTML(bundle.studentBody)
+            student = mergeStudent(student ?? StudentInfo(), parsedStudent)
+        }
+
+        if !bundle.allGradesBody.isEmpty {
+            let data = Data(bundle.allGradesBody.utf8)
+            let multi = GradeParser.parseMultiTermJSON(data: data, fallbackTerm: resolvedTerm)
+            if !multi.isEmpty {
+                grades = multi
+            }
+            student = mergeStudent(student ?? StudentInfo(), GradeParser.parseStudentFromGradeJSON(data: data))
+        }
+
+        if grades.isEmpty, !bundle.termGradesBody.isEmpty {
+            let data = Data(bundle.termGradesBody.utf8)
+            let xqmStr = bundle.xqm.isEmpty ? (resolvedTerm.term == 2 ? "12" : (resolvedTerm.term == 3 ? "16" : "3")) : bundle.xqm
+            if var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                json["xnm"] = resolvedTerm.xnm
+                json["xqm"] = xqmStr
+                if let snap = GradeParser.parseJSON(raw: json) {
+                    grades = [snap]
+                }
+            } else if let htmlSnap = GradeParser.parseHTML(html: bundle.termGradesBody, xnm: resolvedTerm.xnm, term: resolvedTerm.term) {
+                grades = [htmlSnap]
+            }
+            student = mergeStudent(student ?? StudentInfo(), GradeParser.parseStudentFromGradeJSON(data: data))
+        }
+
+        if let s = student, !hasNonEmptyStudent(s) {
+            student = nil
+        }
+        return (schedule, student, grades)
+    }
+
+    @discardableResult
+    static func commitAcademicBundle(
+        env: AppEnvironment,
+        schedule: CachedSchedule?,
+        student: StudentInfo?,
+        gradeSnapshots: [GradeSnapshot],
+        account: String?
+    ) -> GradeSnapshot {
+        let gradeStudentName = gradeSnapshots.first(where: { !$0.studentName.isEmpty })?.studentName ?? ""
+        var mergedStudent = mergeStudent(env.schedule?.student ?? StudentInfo(), schedule?.student)
+        mergedStudent = mergeStudent(mergedStudent, student)
+        if mergedStudent.name.isEmpty && !gradeStudentName.isEmpty {
+            mergedStudent.name = gradeStudentName
+        }
+        if mergedStudent.studentId.isEmpty, let account {
             let trimmed = account.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                try env.keychain.saveString(trimmed, forKey: KeychainKey.academicAccount)
+                mergedStudent.studentId = trimmed
             }
         }
-        NishiFeatureStore.upsertGrades(env, snapshot)
-        return snapshot
+
+        if var importedSchedule = schedule, !importedSchedule.courses.isEmpty {
+            importedSchedule.student = mergedStudent
+            env.schedule = importedSchedule
+            if !env.isDemoMode {
+                env.localStore.saveSchedule(importedSchedule)
+            }
+            NishiFeatureStore.updateSettings(env, syncWidget: !env.isDemoMode, realignWeek: true) { settings in
+                applySyncedScheduleMetadata(importedSchedule, to: &settings)
+            }
+        } else if hasNonEmptyStudent(mergedStudent) {
+            var updated = env.schedule ?? CachedSchedule(
+                xnm: schedule?.xnm ?? env.settings.xnm,
+                term: schedule?.term ?? env.settings.term,
+                fetchedAt: Int64(Date().timeIntervalSince1970 * 1000)
+            )
+            updated.student = mergedStudent
+            env.schedule = updated
+            if !env.isDemoMode {
+                env.localStore.saveSchedule(updated)
+            }
+        }
+
+        if !env.isDemoMode {
+            let resolvedAccount = !mergedStudent.studentId.isEmpty
+                ? mergedStudent.studentId
+                : (account?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            if !resolvedAccount.isEmpty {
+                try? env.keychain.saveString(resolvedAccount, forKey: KeychainKey.academicAccount)
+            }
+        }
+
+        if !gradeSnapshots.isEmpty {
+            NishiFeatureStore.upsertManyGrades(env, gradeSnapshots)
+        }
+        env.hasAcademicSession = true
+
+        return gradeSnapshots.first(where: { !$0.records.isEmpty })
+            ?? gradeSnapshots.first
+            ?? GradeSnapshot(xnm: env.settings.xnm, term: env.settings.term, fetchedAt: Int64(Date().timeIntervalSince1970 * 1000))
+    }
+
+    static func mergeStudent(_ base: StudentInfo, _ extra: StudentInfo?) -> StudentInfo {
+        guard let extra else { return base }
+        return StudentInfo(
+            name: !extra.name.isEmpty ? extra.name : base.name,
+            studentId: !extra.studentId.isEmpty ? extra.studentId : base.studentId,
+            className: !extra.className.isEmpty ? extra.className : base.className,
+            department: !extra.department.isEmpty ? extra.department : base.department,
+            major: !extra.major.isEmpty ? extra.major : base.major,
+            grade: !extra.grade.isEmpty ? extra.grade : base.grade
+        )
+    }
+
+    private static func hasNonEmptyStudent(_ info: StudentInfo?) -> Bool {
+        guard let info else { return false }
+        return !info.name.isEmpty || !info.studentId.isEmpty || !info.className.isEmpty
+            || !info.department.isEmpty || !info.major.isEmpty || !info.grade.isEmpty
     }
 
     static func applySyncedScheduleMetadata(

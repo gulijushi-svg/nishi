@@ -28,7 +28,10 @@ public protocol XuexitongServicing: Sendable {
 public protocol AcademicServicing: Sendable {
     func login(account: String, password: String) async throws
     func seedSessionCookie(_ cookieHeader: String) async
+    func fetchSchedule(term: TermSpec?) async throws -> CachedSchedule
+    func fetchStudentInfo() async throws -> StudentInfo?
     func fetchGrades(term: TermSpec) async throws -> GradeSnapshot
+    func fetchAllGrades(preferredTerm: TermSpec) async throws -> [GradeSnapshot]
     func fetchExams(term: TermSpec) async throws -> [ExamRecord]
     func fetchNotifications() async throws -> [AcademicNotice]
     func fetchSelectedCourses(term: TermSpec) async throws -> [SelectedCourse]

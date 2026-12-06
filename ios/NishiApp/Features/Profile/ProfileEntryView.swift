@@ -38,11 +38,16 @@ public struct ProfileEntryView: View {
                         }
                     }
                     if let student = env.schedule?.student {
-                        if !student.studentId.isEmpty { LabeledContent("学号", value: student.studentId) }
+                        let resolvedId = !student.studentId.isEmpty
+                            ? student.studentId
+                            : (env.keychain.loadString(forKey: KeychainKey.academicAccount) ?? "")
+                        if !resolvedId.isEmpty { LabeledContent("学号", value: resolvedId) }
                         if !student.className.isEmpty { LabeledContent("班级", value: student.className) }
                         if !student.department.isEmpty { LabeledContent("学院", value: student.department) }
                         if !student.major.isEmpty { LabeledContent("专业", value: student.major) }
                         if !student.grade.isEmpty { LabeledContent("年级", value: student.grade) }
+                    } else if let savedId = env.keychain.loadString(forKey: KeychainKey.academicAccount), !savedId.isEmpty {
+                        LabeledContent("学号", value: savedId)
                     }
                     if env.isDemoMode {
                         Button("退出演示模式", role: .destructive) {
@@ -135,7 +140,7 @@ public struct ProfileEntryView: View {
                 NavigationStack {
                     ScrollView {
                         AcademicCredentialForm {
-                            banner = "教务成绩已更新"
+                            banner = "教务课表、学籍与成绩已更新"
                             bannerIsError = false
                             showAcademic = false
                         }
@@ -193,7 +198,7 @@ public struct ProfileEntryView: View {
         if env.isDemoMode { return "离线演示模式" }
         let className = env.schedule?.student.className ?? ""
         if !className.isEmpty { return className }
-        return "登录学习通后显示班级"
+        return "登录教务或学习通后同步班级与学籍"
     }
 
     private var hasAcademicState: Bool {

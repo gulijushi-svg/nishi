@@ -15,9 +15,18 @@ public struct DemoAcademicService: AcademicServicing {
     public init() {}
     public func login(account: String, password: String) async throws {}
     public func seedSessionCookie(_ cookieHeader: String) async {}
+    public func fetchSchedule(term: TermSpec?) async throws -> CachedSchedule {
+        DemoFixtures.schedule(term: term ?? TermCalculator.autoTerm())
+    }
+    public func fetchStudentInfo() async throws -> StudentInfo? {
+        DemoFixtures.schedule().student
+    }
     public func fetchGrades(term: TermSpec) async throws -> GradeSnapshot {
         let snapshots = DemoFixtures.gradeSnapshots(term: term)
         return snapshots.first ?? GradeSnapshot(xnm: term.xnm, term: term.term)
+    }
+    public func fetchAllGrades(preferredTerm: TermSpec) async throws -> [GradeSnapshot] {
+        DemoFixtures.gradeSnapshots(term: preferredTerm)
     }
     public func fetchExams(term: TermSpec) async throws -> [ExamRecord] {
         DemoFixtures.exams()

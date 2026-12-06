@@ -175,4 +175,51 @@ final class NishiAppShellTests: XCTestCase {
         try await env.persistAcademicCookies()
         XCTAssertTrue(env.hasAcademicSession)
     }
+
+    func testAcademicCookieFilterSupportsLeadingDotAndDeduplicatesJSessionID() {
+        let now = Date()
+        let rootSession = HTTPCookie(properties: [
+            .name: "JSESSIONID",
+            .value: "stale_root",
+            .domain: ".jwgl.zznu.edu.cn",
+            .path: "/",
+            .expires: now.addingTimeInterval(3600),
+        ])!
+        let appSession = HTTPCookie(properties: [
+            .name: "JSESSIONID",
+            .value: "fresh_app",
+            .domain: ".jwgl.zznu.edu.cn",
+            .path: "/jwglxt/",
+            .expires: now.addingTimeInterval(3600),
+        ])!
+        let route = HTTPCookie(properties: [
+            .name: "route",
+            .value: "node2",
+            .domain: ".jwgl.zznu.edu.cn",
+            .path: "/",
+            .expires: now.addingTimeInterval(3600),
+        ])!
+
+        let header = AcademicCookieFilter.header(from: [rootSession, appSession, route], now: now)
+        XCTAssertEqual(header, "JSESSIONID=fresh_app; route=node2")
+    }
+
+    func testTargetAcademicHomeUrlAcceptsMatrixJSessionId() {
+        XCTAssertTrue(AcademicWebLoginView.isTargetAcademicHomeURL(
+            URL(string: "https://jwgl.zznu.edu.cn/jwglxt/xtgl/index_initMenu.html;jsessionid=ABCDEF123?gnmkdm=index")!
+        ))
+    }
+
+    func testLoginAcademicImportsScheduleStudentAndMultiTermGradesInDemoMode() async throws {
+        let store = makeTempStore()
+        let keychain = InMemoryKeychainStore()
+        let env = AppEnvironment(localStore: store, keychain: keychain, launchDemo: true)
+        env.schedule = nil
+        env.gradeSnapshots = []
+
+        _ = try await NishiSessionActions.loginAcademic(env: env, account: "2024001", password: "secret")
+        XCTAssertFalse(env.schedule?.courses.isEmpty ?? true)
+        XCTAssertFalse(env.schedule?.student.name.isEmpty ?? true)
+        XCTAssertFalse(env.gradeSnapshots.isEmpty)
+    }
 }

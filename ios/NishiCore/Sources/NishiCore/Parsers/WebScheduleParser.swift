@@ -25,15 +25,8 @@ public enum WebScheduleParser {
         let xnm = intString(raw["xnm"]) ?? TermCalculator.autoTerm().xnm
         let term = termOf(stringValue(raw["xqm"]))
         let xsxx = (data["xsxx"] as? [String: Any]) ?? findStudent(in: data)
-        let className = stringValue(xsxx?["BJMC"])
-        let student = StudentInfo(
-            name: stringValue(xsxx?["XM"]),
-            studentId: first(xsxx, keys: ["XH_ID", "XH", "xh_id"]),
-            className: className,
-            department: first(xsxx, keys: ["JGMC", "YXMC", "department"]),
-            major: first(xsxx, keys: ["ZYMCM", "ZYMC", "major"]),
-            grade: first(xsxx, keys: ["NJDM_ID", "NJMC", "grade"])
-        )
+        let student = parseStudent(from: xsxx ?? [:]) ?? StudentInfo()
+        let className = student.className
 
         var blocks: [CourseBlock] = []
         for itemAny in kbList {
@@ -250,6 +243,132 @@ public enum WebScheduleParser {
         if let n = any as? Int { return n }
         if let n = any as? NSNumber { return n.intValue }
         return Int(stringValue(any))
+    }
+
+    public static func parseSelectedTerm(in html: String) -> TermSpec? {
+        guard let xnmRaw = selectedOptionValue(in: html, selectId: "xnm"),
+              let xqmRaw = selectedOptionValue(in: html, selectId: "xqm") else {
+            return nil
+        }
+        let yearDigits = extractInts(from: xnmRaw).first { $0 >= 2000 && $0 <= 2100 }
+        guard let xnm = yearDigits else { return nil }
+        return TermSpec(xnm: xnm, term: termOf(xqmRaw))
+    }
+
+    public static func parseStudent(from data: Data) -> StudentInfo? {
+        guard let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return parseStudent(from: raw)
+    }
+
+    public static func parseStudent(from raw: [String: Any]) -> StudentInfo? {
+        let container: [String: Any]
+        if let dict = raw["data"] as? [String: Any] {
+            container = dict
+        } else if let str = raw["data"] as? String,
+                  let d = str.data(using: .utf8),
+                  let dict = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            container = dict
+        } else {
+            container = raw
+        }
+        let obj = (container["xsxx"] as? [String: Any])
+            ?? findStudent(in: container)
+            ?? container
+        let info = StudentInfo(
+            name: first(obj, keys: ["XM", "xm", "name", "studentName"]),
+            studentId: first(obj, keys: ["XH_ID", "XH", "xh_id", "xh", "studentId", "student_id"]),
+            className: first(obj, keys: ["BJMC", "bjmc", "bj", "className", "class_name"]),
+            department: first(obj, keys: ["JGMC", "jgmc", "YXMC", "yxmc", "department"]),
+            major: first(obj, keys: ["ZYMCM", "zymcm", "ZYMC", "zymc", "major"]),
+            grade: first(obj, keys: ["NJDM_ID", "njdm_id", "NJMC", "njmc", "grade"])
+        )
+        let hasAny = !info.name.isEmpty || !info.studentId.isEmpty || !info.className.isEmpty
+            || !info.department.isEmpty || !info.major.isEmpty || !info.grade.isEmpty
+        return hasAny ? info : nil
+    }
+
+    public static func parseStudentHTML(_ html: String) -> StudentInfo? {
+        guard html.contains("<") else { return nil }
+        let name = htmlElementText(in: html, id: "col_xm") ?? htmlLabelValue(in: html, labels: ["姓名"]) ?? ""
+        let studentId = htmlElementText(in: html, id: "col_xh") ?? htmlLabelValue(in: html, labels: ["学号"]) ?? ""
+        let className = htmlElementText(in: html, id: "col_bjmc") ?? htmlElementText(in: html, id: "col_bh_id") ?? htmlLabelValue(in: html, labels: ["班级", "行政班"]) ?? ""
+        let department = htmlElementText(in: html, id: "col_jg_id") ?? htmlLabelValue(in: html, labels: ["学院", "院系", "学院名称"]) ?? ""
+        let major = htmlElementText(in: html, id: "col_zyh_id") ?? htmlLabelValue(in: html, labels: ["专业", "专业名称"]) ?? ""
+        let grade = htmlElementText(in: html, id: "col_njdm_id") ?? htmlLabelValue(in: html, labels: ["年级"]) ?? ""
+        let info = StudentInfo(
+            name: name,
+            studentId: studentId,
+            className: className,
+            department: department,
+            major: major,
+            grade: grade
+        )
+        let hasAny = !info.name.isEmpty || !info.studentId.isEmpty || !info.className.isEmpty
+            || !info.department.isEmpty || !info.major.isEmpty || !info.grade.isEmpty
+        return hasAny ? info : nil
+    }
+
+    private static func selectedOptionValue(in html: String, selectId: String) -> String? {
+        let escaped = NSRegularExpression.escapedPattern(for: selectId)
+        let selectPattern = #"(?is)<select\b[^>]*\bid\s*=\s*(?:"\#(escaped)"|'\#(escaped)'|\#(escaped)(?=\s|>))[^>]*>([\s\S]*?)</select>"#
+        guard let selectRegex = try? NSRegularExpression(pattern: selectPattern),
+              let selectMatch = selectRegex.firstMatch(in: html, range: NSRange(location: 0, length: (html as NSString).length)) else {
+            return nil
+        }
+        let body = (html as NSString).substring(with: selectMatch.range(at: 1))
+        let optionPattern = #"(?is)<option\b([^>]*)>"#
+        guard let optRegex = try? NSRegularExpression(pattern: optionPattern) else { return nil }
+        let bodyNs = body as NSString
+        var nonEmptyValues: [String] = []
+        var selectedValues: [String] = []
+        for m in optRegex.matches(in: body, range: NSRange(location: 0, length: bodyNs.length)) {
+            let attrs = bodyNs.substring(with: m.range(at: 1))
+            guard let value = attributeValue("value", in: attrs)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !value.isEmpty else { continue }
+            nonEmptyValues.append(value)
+            if attrs.range(of: #"(?i)(?:^|\s)selected(?:\s*=|\s|$|/)"#, options: .regularExpression) != nil {
+                selectedValues.append(value)
+            }
+        }
+        if let chosen = selectedValues.first { return chosen }
+        if nonEmptyValues.count == 1 { return nonEmptyValues.first }
+        return nil
+    }
+
+    private static func attributeValue(_ name: String, in attrs: String) -> String? {
+        let pattern = #"(?i)\b\#(name)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let m = regex.firstMatch(in: attrs, range: NSRange(location: 0, length: (attrs as NSString).length)) else {
+            return nil
+        }
+        let ns = attrs as NSString
+        for i in 1..<m.numberOfRanges where m.range(at: i).location != NSNotFound {
+            let s = ns.substring(with: m.range(at: i))
+            if !s.isEmpty { return s }
+        }
+        return ""
+    }
+
+    private static func htmlElementText(in html: String, id: String) -> String? {
+        let escaped = NSRegularExpression.escapedPattern(for: id)
+        let pattern = #"(?is)<(?:p|span|div|td)\b[^>]*\bid\s*=\s*(?:"\#(escaped)"|'\#(escaped)'|\#(escaped)(?=\s|>))[^>]*>([\s\S]*?)</(?:p|span|div|td)>"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let m = regex.firstMatch(in: html, range: NSRange(location: 0, length: (html as NSString).length)) else {
+            return nil
+        }
+        let value = NoticeFormat.stripHtml((html as NSString).substring(with: m.range(at: 1)))
+        return value.isEmpty || value == "null" ? nil : value
+    }
+
+    private static func htmlLabelValue(in html: String, labels: [String]) -> String? {
+        let joined = labels.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+        let pattern = #"(?is)<label\b[^>]*>\s*(?:\#(joined))\s*[:：]?\s*</label>[\s\S]{0,240}?<(?:p|span|div)\b[^>]*>([\s\S]*?)</(?:p|span|div)>"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let m = regex.firstMatch(in: html, range: NSRange(location: 0, length: (html as NSString).length)) else {
+            return nil
+        }
+        let value = NoticeFormat.stripHtml((html as NSString).substring(with: m.range(at: 1)))
+        return value.isEmpty || value == "null" ? nil : value
     }
 
     private static func extractInts(from text: String) -> [Int] {

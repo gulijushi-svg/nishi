@@ -66,6 +66,138 @@ public enum GradeParser {
         ).withFallbackGradePoints()
     }
 
+    public static func parseMultiTermJSON(
+        data rawData: Data,
+        fallbackTerm: TermSpec = TermCalculator.autoTerm(),
+        nowMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> [GradeSnapshot] {
+        guard let raw = try? JSONSerialization.jsonObject(with: rawData) as? [String: Any] else { return [] }
+        return parseMultiTermJSON(raw: raw, fallbackTerm: fallbackTerm, nowMillis: nowMillis)
+    }
+
+    public static func parseMultiTermJSON(
+        raw: [String: Any],
+        fallbackTerm: TermSpec = TermCalculator.autoTerm(),
+        nowMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> [GradeSnapshot] {
+        let dataObj: [String: Any]
+        if let dict = raw["data"] as? [String: Any] {
+            dataObj = dict
+        } else if let str = raw["data"] as? String,
+                  let d = str.data(using: .utf8),
+                  let dict = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            dataObj = dict
+        } else {
+            dataObj = raw
+        }
+
+        guard let items = findItems(in: dataObj) ?? findItems(in: raw), !items.isEmpty else { return [] }
+        let topXnm = extractYear(first(raw, keys: ["xnm", "XNM"]))
+            ?? extractYear(first(dataObj, keys: ["xnm", "XNM"]))
+            ?? fallbackTerm.xnm
+        let topTermRaw = first(raw, keys: ["xqm", "XQM", "term"]).isEmpty
+            ? first(dataObj, keys: ["xqm", "XQM", "term"])
+            : first(raw, keys: ["xqm", "XQM", "term"])
+        let topTerm = topTermRaw.isEmpty ? fallbackTerm.term : termOf(topTermRaw)
+
+        let globalStudent = (dataObj["xsxx"] as? [String: Any])
+            ?? (dataObj["student"] as? [String: Any])
+            ?? (items.first as? [String: Any])
+        let globalStudentName = first(globalStudent, keys: ["xm", "studentName", "name", "XM"])
+
+        var grouped: [TermSpec: [GradeRecord]] = [:]
+        var namesByTerm: [TermSpec: String] = [:]
+
+        for itemAny in items {
+            guard let item = itemAny as? [String: Any] else { continue }
+            let title = first(item, keys: ["kcmc", "courseName", "title", "KCMC"])
+            if title.isEmpty { continue }
+
+            let itemXnm = extractYear(first(item, keys: ["xnm", "XNM", "xnmmc", "XNMMC"])) ?? topXnm
+            let itemTerm: Int
+            let rawXqm = first(item, keys: ["xqm", "XQM", "term"])
+            if !rawXqm.isEmpty {
+                itemTerm = termOf(rawXqm)
+            } else {
+                let xqmmc = first(item, keys: ["xqmmc", "XQMMC"])
+                if xqmmc == "2" { itemTerm = 2 }
+                else if xqmmc == "3" { itemTerm = 3 }
+                else if xqmmc == "1" { itemTerm = 1 }
+                else { itemTerm = topTerm }
+            }
+            let spec = TermSpec(xnm: itemXnm, term: itemTerm)
+            let grade = first(item, keys: ["cj", "grade", "CJ", "score"])
+            let score = ["cj", "grade", "score", "CJ"].lazy.compactMap { numberOrNil(first(item, keys: [$0])) }.first
+            grouped[spec, default: []].append(
+                GradeRecord(
+                    courseId: first(item, keys: ["kch_id", "kch", "course_id", "KCH", "KCH_ID"]),
+                    title: title,
+                    teacher: first(item, keys: ["jsxm", "jsxx", "teacher", "JSXM"]),
+                    className: first(item, keys: ["jxbmc", "bjmc", "class_name", "JXBMC"]),
+                    credit: numberOrNil(first(item, keys: ["xf", "credit", "XF"])) ?? 0.0,
+                    category: first(item, keys: ["kclbmc", "kklxmc", "category", "KCLBMC"]),
+                    nature: first(item, keys: ["kcxzmc", "kcxz", "nature", "KCXZMC"]),
+                    grade: grade,
+                    score: score,
+                    gradePoint: numberOrNil(first(item, keys: ["jd", "gradePoint", "grade_point", "JD"])),
+                    gradeNature: first(item, keys: ["ksxz", "grade_nature", "KSXZ"]),
+                    college: first(item, keys: ["kkbmmc", "college", "KKBMMC"])
+                )
+            )
+            if namesByTerm[spec] == nil {
+                let itemName = first(item, keys: ["xm", "studentName", "name", "XM"])
+                if !itemName.isEmpty { namesByTerm[spec] = itemName }
+            }
+        }
+
+        return grouped
+            .map { spec, records in
+                GradeSnapshot(
+                    xnm: spec.xnm,
+                    term: spec.term,
+                    fetchedAt: nowMillis,
+                    studentName: namesByTerm[spec] ?? globalStudentName,
+                    records: records
+                ).withFallbackGradePoints()
+            }
+            .sorted { TermSpec(xnm: $0.xnm, term: $0.term).rank > TermSpec(xnm: $1.xnm, term: $1.term).rank }
+    }
+
+    public static func parseStudentFromGradeJSON(data rawData: Data) -> StudentInfo? {
+        guard let raw = try? JSONSerialization.jsonObject(with: rawData) as? [String: Any] else { return nil }
+        let dataObj: [String: Any]
+        if let dict = raw["data"] as? [String: Any] {
+            dataObj = dict
+        } else if let str = raw["data"] as? String,
+                  let d = str.data(using: .utf8),
+                  let dict = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            dataObj = dict
+        } else {
+            dataObj = raw
+        }
+        let items = findItems(in: dataObj) ?? findItems(in: raw) ?? []
+        let source = (dataObj["xsxx"] as? [String: Any])
+            ?? (dataObj["student"] as? [String: Any])
+            ?? (items.first as? [String: Any])
+        guard let source else { return nil }
+        let info = StudentInfo(
+            name: first(source, keys: ["xm", "XM", "studentName", "name"]),
+            studentId: first(source, keys: ["xh_id", "xh", "XH_ID", "XH", "studentId"]),
+            className: first(source, keys: ["bj", "bjmc", "BJMC", "className"]),
+            department: first(source, keys: ["jgmc", "JGMC", "yxmc", "YXMC"]),
+            major: first(source, keys: ["zymc", "ZYMC", "zymcm", "ZYMCM"]),
+            grade: first(source, keys: ["njdm_id", "NJDM_ID", "njmc", "NJMC"])
+        )
+        let hasAny = !info.name.isEmpty || !info.studentId.isEmpty || !info.className.isEmpty
+            || !info.department.isEmpty || !info.major.isEmpty || !info.grade.isEmpty
+        return hasAny ? info : nil
+    }
+
+    private static func extractYear(_ raw: String) -> Int? {
+        guard let range = raw.range(of: #"\b20\d{2}\b"#, options: .regularExpression) else { return nil }
+        return Int(raw[range])
+    }
+
     public static func parseHTML(html: String, xnm: Int, term: Int, nowMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> GradeSnapshot? {
         if html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
         let tables = extractMatches(pattern: "<table\\b[^>]*>([\\s\\S]*?)</table>", in: html)

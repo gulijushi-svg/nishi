@@ -25,7 +25,7 @@ struct AcademicCredentialForm: View {
                 .textFieldStyle(.roundedBorder)
                 .textContentType(.password)
 
-            Text("需要验证码或密码登录失败时，改用网页登录，泥石会读取教务 Cookie 并验证后导入。")
+            Text("需要验证码或密码登录失败时，改用网页登录，泥石会在页面内直接同步教务课表、学籍与历年成绩。")
                 .font(.caption)
                 .foregroundStyle(NishiTheme.inkSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -43,13 +43,13 @@ struct AcademicCredentialForm: View {
                 if isLoading {
                     ProgressView().frame(maxWidth: .infinity)
                 } else {
-                    Text("登录教务并同步成绩").frame(maxWidth: .infinity)
+                    Text("登录教务并同步课表与成绩").frame(maxWidth: .infinity)
                 }
             }
             .buttonStyle(.borderedProminent)
             .disabled(isLoading || account.isEmpty || password.isEmpty)
 
-            Button("网页登录并导入 Cookie") {
+            Button("网页登录并导入课表与成绩") {
                 showWeb = true
             }
             .buttonStyle(.bordered)
@@ -62,7 +62,7 @@ struct AcademicCredentialForm: View {
         }
         .sheet(isPresented: $showWeb) {
             AcademicWebLoginView(account: account) {
-                successMessage = "教务会话已导入，本学期成绩已更新"
+                successMessage = "教务课表、学籍与成绩已导入"
                 errorMessage = nil
                 onLoggedIn()
             }
@@ -77,7 +77,7 @@ struct AcademicCredentialForm: View {
         defer { isLoading = false }
         do {
             _ = try await NishiSessionActions.loginAcademic(env: env, account: account, password: password)
-            successMessage = "教务登录成功，本学期成绩已更新"
+            successMessage = "教务登录成功，课表、学籍与成绩已更新"
             onLoggedIn()
         } catch {
             errorMessage = error.localizedDescription
@@ -120,7 +120,7 @@ struct AcademicWebLoginView: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isImporting ? "导入中" : "导入会话") {
+                    Button(isImporting ? "导入中" : "导入数据") {
                         gate.resetForManualRetry()
                         startImport()
                     }
@@ -138,7 +138,7 @@ struct AcademicWebLoginView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(env.isDemoMode ? "离线演示不会打开真实教务站。点「导入会话」会写入演示 Cookie 并拉取演示成绩。" : "在页面中完成登录。进入教务首页后会自动校验并导入 Cookie。")
+                    Text(env.isDemoMode ? "离线演示不会打开真实教务站。点「导入数据」会写入演示课表与成绩。" : "在页面中完成登录。进入教务首页后会自动同步课表、学籍与历年成绩；也可随时点右上角「导入数据」。")
                         .font(.caption)
                         .foregroundStyle(NishiTheme.inkSecondary)
                     if let message {
@@ -178,11 +178,17 @@ struct AcademicWebLoginView: View {
         isImporting = true
         defer { isImporting = false }
         let header = env.isDemoMode ? "JSESSIONID=demo-session" : await probe.header()
+        let webBundle = env.isDemoMode ? nil : await probe.fetchInPageBundle(preferredTerm: env.settings.currentTerm)
         guard !Task.isCancelled else { return }
         do {
-            _ = try await NishiSessionActions.importAcademicCookie(env: env, header: header, account: account)
+            _ = try await NishiSessionActions.importAcademicSession(
+                env: env,
+                header: header,
+                webBundle: webBundle,
+                account: account
+            )
             guard !Task.isCancelled else { return }
-            message = "已导入教务会话，并更新了本学期成绩"
+            message = "已导入教务课表、学籍与成绩"
             messageIsError = false
             onFinished()
             dismiss()
@@ -199,9 +205,21 @@ struct AcademicWebLoginView: View {
               url.host?.lowercased() == "jwgl.zznu.edu.cn" else {
             return false
         }
-        let path = url.path.lowercased()
-        return path == "/jwglxt/xtgl/index_initmenu.html" || path == "/jwglxt/xtgl/index.html"
+        let rawPath = url.path.split(separator: ";", maxSplits: 1).first.map(String.init) ?? url.path
+        let path = rawPath.lowercased()
+        return path == "/jwglxt/xtgl/index_initmenu.html"
+            || path == "/jwglxt/xtgl/index.html"
+            || path == "/jwglxt/xtgl/dl_loginforward.html"
     }
+}
+
+struct AcademicWebInPageBundle: Decodable, Sendable {
+    var xnm: String = ""
+    var xqm: String = ""
+    var scheduleBody: String = ""
+    var studentBody: String = ""
+    var allGradesBody: String = ""
+    var termGradesBody: String = ""
 }
 
 private final class ImportGate {
@@ -218,10 +236,12 @@ private final class ImportGate {
 
 public enum AcademicCookieFilter {
     public static func header(from cookies: [HTTPCookie], now: Date = Date()) -> String {
-        cookies.compactMap { cookie in
+        let valid: [(index: Int, pathLen: Int, name: String, value: String)] = cookies.enumerated().compactMap { idx, cookie in
             if let exp = cookie.expiresDate, exp <= now { return nil }
             let domain = cookie.domain.lowercased()
-            let matchesHost = (domain == "jwgl.zznu.edu.cn") || (domain == ".zznu.edu.cn")
+            let matchesHost = (domain == "jwgl.zznu.edu.cn")
+                || (domain == ".jwgl.zznu.edu.cn")
+                || (domain == ".zznu.edu.cn")
             guard matchesHost else { return nil }
             let path = cookie.path
             let matchesPath = (path == "/") || (path == "/jwglxt") || path.hasPrefix("/jwglxt/")
@@ -231,12 +251,22 @@ public enum AcademicCookieFilter {
             guard !name.isEmpty, !value.isEmpty, value.caseInsensitiveCompare("deleteMe") != .orderedSame else {
                 return nil
             }
-            return "\(name)=\(value)"
+            return (idx, path.count, name, value)
+        }
+        let prioritized = valid.sorted { lhs, rhs in
+            if lhs.pathLen != rhs.pathLen { return lhs.pathLen > rhs.pathLen }
+            return lhs.index < rhs.index
+        }
+        var seen = Set<String>()
+        return prioritized.compactMap { item in
+            guard seen.insert(item.name).inserted else { return nil }
+            return "\(item.name)=\(item.value)"
         }
         .joined(separator: "; ")
     }
 }
 
+@MainActor
 final class AcademicCookieProbe {
     weak var webView: WKWebView?
 
@@ -247,6 +277,133 @@ final class AcademicCookieProbe {
         }
         return AcademicCookieFilter.header(from: cookies)
     }
+
+    func fetchInPageBundle(preferredTerm: TermSpec) async -> AcademicWebInPageBundle? {
+        guard let webView,
+              let url = webView.url,
+              url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "jwgl.zznu.edu.cn" else {
+            return nil
+        }
+        let cleanPath = (url.path.split(separator: ";", maxSplits: 1).first.map(String.init) ?? url.path).lowercased()
+        guard cleanPath.hasPrefix("/jwglxt/"), !cleanPath.contains("login_slogin") else {
+            return nil
+        }
+        let defaultXqm: String
+        switch preferredTerm.term {
+        case 2: defaultXqm = "12"
+        case 3: defaultXqm = "16"
+        default: defaultXqm = "3"
+        }
+        guard let result = try? await webView.callAsyncJavaScript(
+            Self.inPageImportJS,
+            arguments: ["defaultXnm": String(preferredTerm.xnm), "defaultXqm": defaultXqm],
+            in: nil,
+            contentWorld: .page
+        ) as? String,
+              let data = result.data(using: .utf8),
+              let bundle = try? JSONDecoder().decode(AcademicWebInPageBundle.self, from: data) else {
+            return nil
+        }
+        return bundle
+    }
+
+    private static let inPageImportJS = """
+    const looksLikeLogin = (txt) => {
+      if (!txt) return false;
+      return (txt.indexOf('login_slogin') >= 0 && txt.indexOf('csrftoken') >= 0)
+        || txt.indexOf('<h5>用户登录</h5>') >= 0
+        || txt.indexOf('统一身份认证平台') >= 0;
+    };
+    const xhrGet = async (url) => {
+      try {
+        const r = await fetch(url, { credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+        if (!r.ok) return '';
+        const t = await r.text();
+        return looksLikeLogin(t) ? '' : t;
+      } catch (_) { return ''; }
+    };
+    const xhrPost = async (url, body) => {
+      try {
+        const r = await fetch(url, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
+          },
+          body
+        });
+        if (!r.ok) return '';
+        const t = await r.text();
+        return looksLikeLogin(t) ? '' : t;
+      } catch (_) { return ''; }
+    };
+
+    let xnm = String(defaultXnm || '');
+    let xqm = String(defaultXqm || '3');
+    try {
+      const idxHtml = await xhrGet('/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default');
+      if (idxHtml) {
+        const doc = new DOMParser().parseFromString(idxHtml, 'text/html');
+        const pick = (id) => {
+          const sel = doc.getElementById(id);
+          if (!sel) return '';
+          const opts = Array.from(sel.options).filter((o) => String(o.value || '').trim() !== '');
+          const chosen = opts.filter((o) => o.hasAttribute('selected'));
+          if (chosen.length >= 1) return String(chosen[0].value).trim();
+          if (opts.length === 1) return String(opts[0].value).trim();
+          return '';
+        };
+        const dxnm = pick('xnm');
+        const dxqm = pick('xqm');
+        if (dxnm) xnm = dxnm;
+        if (dxqm) xqm = dxqm;
+      }
+    } catch (_) {}
+
+    let scheduleBody = await xhrPost(
+      '/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151',
+      'xnm=' + encodeURIComponent(xnm) + '&xqm=' + encodeURIComponent(xqm) + '&kzlx=ck&xsdm=&kclbdm=&kclxdm='
+    );
+    if (!scheduleBody || (scheduleBody.indexOf('kbList') < 0 && scheduleBody.indexOf('xsxx') < 0)) {
+      const alt = await xhrPost(
+        '/jwglxt/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151',
+        'xnm=' + encodeURIComponent(xnm) + '&xqm=' + encodeURIComponent(xqm)
+      );
+      if (alt) scheduleBody = alt;
+    }
+
+    let studentBody = await xhrGet('/jwglxt/xsxxxggl/xsxxwh_cxCkDgxsxx.html?doType=query&gnmkdm=N100801');
+    if (!studentBody) {
+      studentBody = await xhrGet('/jwglxt/xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801');
+    }
+
+    const gradeUrls = [
+      '/jwglxt/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005',
+      '/jwglxt/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005'
+    ];
+    const allForm = 'xnm=&xqm=&_search=false&nd=' + Date.now()
+      + '&queryModel.showCount=500&queryModel.currentPage=1&queryModel.sortName=&queryModel.sortOrder=asc&time=0';
+    let allGradesBody = '';
+    for (const u of gradeUrls) {
+      const txt = await xhrPost(u, allForm);
+      if (txt && txt.indexOf('items') >= 0) { allGradesBody = txt; break; }
+    }
+
+    let termGradesBody = '';
+    if (!allGradesBody) {
+      const termForm = 'xnm=' + encodeURIComponent(xnm) + '&xqm=' + encodeURIComponent(xqm)
+        + '&_search=false&nd=' + Date.now()
+        + '&queryModel.showCount=100&queryModel.currentPage=1&queryModel.sortName=&queryModel.sortOrder=asc&time=0';
+      for (const u of gradeUrls) {
+        const txt = await xhrPost(u, termForm);
+        if (txt && (txt.indexOf('items') >= 0 || txt.indexOf('<table') >= 0)) { termGradesBody = txt; break; }
+      }
+    }
+
+    return JSON.stringify({ xnm, xqm, scheduleBody, studentBody, allGradesBody, termGradesBody });
+    """
 }
 
 private struct AcademicWebView: UIViewRepresentable {

@@ -129,8 +129,10 @@ public struct AuthEntryView: View {
                     xuexitongForm
                 } else {
                     AcademicCredentialForm(onLoggedIn: {
-                        academicBanner = "教务登录成功，本学期成绩已更新。继续登录学习通，或先进入离线演示。"
-                        if env.schedule?.courses.isEmpty != false {
+                        academicBanner = "教务登录成功，课表、学籍与成绩已同步。"
+                        if env.schedule?.courses.isEmpty == false {
+                            env.selectedTab = .home
+                        } else {
                             env.selectedTab = .learning
                         }
                     })

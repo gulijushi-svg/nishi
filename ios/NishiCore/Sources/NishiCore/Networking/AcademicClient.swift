@@ -101,6 +101,193 @@ public final class AcademicClient: AcademicServicing, @unchecked Sendable {
         }
     }
 
+    public func fetchSchedule(term: TermSpec? = nil) async throws -> CachedSchedule {
+        guard let base = URL(string: baseUrl) else {
+            throw NishiError.invalidInput("无效教务地址")
+        }
+        var discoveredTerm: TermSpec?
+        if let indexUrl = URL(string: "kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default", relativeTo: base)?.absoluteURL {
+            do {
+                let (data, resp) = try await perform(
+                    url: indexUrl,
+                    method: "GET",
+                    body: nil,
+                    referer: baseUrl + "xtgl/index_initMenu.html",
+                    xhr: false
+                )
+                try validateSessionResponse(resp, bodyData: data)
+                let html = String(data: data, encoding: .utf8) ?? ""
+                discoveredTerm = WebScheduleParser.parseSelectedTerm(in: html)
+            } catch NishiError.sessionExpired(let msg) {
+                throw NishiError.sessionExpired(msg)
+            } catch {
+                try Task.checkCancellation()
+                if (error as? URLError)?.code == .cancelled { throw error }
+            }
+        }
+
+        var candidateTerms: [TermSpec] = []
+        var seenTerms = Set<String>()
+        for candidate in [discoveredTerm, term, TermCalculator.autoTerm()].compactMap({ $0 }) {
+            if seenTerms.insert(candidate.id).inserted {
+                candidateTerms.append(candidate)
+            }
+        }
+        let primaryTerm = candidateTerms.first ?? TermCalculator.autoTerm()
+        var fallbackStudent: StudentInfo?
+
+        for candidate in candidateTerms {
+            try Task.checkCancellation()
+            let xqm = xqmOf(candidate.term)
+            let endpoints: [(path: String, referer: String, fields: [(String, String)])] = [
+                (
+                    "kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151",
+                    baseUrl + "kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default",
+                    [("xnm", String(candidate.xnm)), ("xqm", xqm), ("kzlx", "ck"), ("xsdm", ""), ("kclbdm", ""), ("kclxdm", "")]
+                ),
+                (
+                    "kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151",
+                    baseUrl + "kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151",
+                    [("xnm", String(candidate.xnm)), ("xqm", xqm)]
+                ),
+            ]
+            for endpoint in endpoints {
+                guard let url = URL(string: endpoint.path, relativeTo: base)?.absoluteURL else { continue }
+                do {
+                    let (data, resp) = try await perform(
+                        url: url,
+                        method: "POST",
+                        body: FormEncoding.encode(endpoint.fields),
+                        referer: endpoint.referer,
+                        xhr: true
+                    )
+                    try validateSessionResponse(resp, bodyData: data)
+                    if fallbackStudent == nil {
+                        fallbackStudent = WebScheduleParser.parseStudent(from: data)
+                    }
+                    let bodyText = String(data: data, encoding: .utf8) ?? ""
+                    let wrapped: [String: Any] = [
+                        "xnm": String(candidate.xnm),
+                        "xqm": xqm,
+                        "data": bodyText,
+                    ]
+                    if let parsed = WebScheduleParser.parse(raw: wrapped), !parsed.courses.isEmpty {
+                        return parsed
+                    }
+                } catch NishiError.sessionExpired(let msg) {
+                    throw NishiError.sessionExpired(msg)
+                } catch {
+                    try Task.checkCancellation()
+                    if (error as? URLError)?.code == .cancelled { throw error }
+                }
+            }
+        }
+
+        if let fallbackStudent {
+            return CachedSchedule(
+                xnm: primaryTerm.xnm,
+                term: primaryTerm.term,
+                fetchedAt: Int64(Date().timeIntervalSince1970 * 1000),
+                student: fallbackStudent,
+                courses: []
+            )
+        }
+        throw NishiError.server("当前学期教务系统暂无课表")
+    }
+
+    public func fetchStudentInfo() async throws -> StudentInfo? {
+        guard let base = URL(string: baseUrl) else {
+            throw NishiError.invalidInput("无效教务地址")
+        }
+        let attempts: [(path: String, xhr: Bool)] = [
+            ("xsxxxggl/xsxxwh_cxCkDgxsxx.html?doType=query&gnmkdm=N100801", true),
+            ("xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801", false),
+        ]
+        for attempt in attempts {
+            guard let url = URL(string: attempt.path, relativeTo: base)?.absoluteURL else { continue }
+            do {
+                let (data, resp) = try await perform(
+                    url: url,
+                    method: "GET",
+                    body: nil,
+                    referer: baseUrl + "xtgl/index_initMenu.html",
+                    xhr: attempt.xhr
+                )
+                try validateSessionResponse(resp, bodyData: data)
+                if let jsonStudent = WebScheduleParser.parseStudent(from: data) {
+                    return jsonStudent
+                }
+                let html = String(data: data, encoding: .utf8) ?? ""
+                if let htmlStudent = WebScheduleParser.parseStudentHTML(html) {
+                    return htmlStudent
+                }
+            } catch NishiError.sessionExpired(let msg) {
+                throw NishiError.sessionExpired(msg)
+            } catch {
+                try Task.checkCancellation()
+                if (error as? URLError)?.code == .cancelled { throw error }
+            }
+        }
+        return nil
+    }
+
+    public func fetchAllGrades(preferredTerm: TermSpec) async throws -> [GradeSnapshot] {
+        guard let base = URL(string: baseUrl),
+              let menu = URL(string: "xtgl/index_initMenu.html", relativeTo: base)?.absoluteURL else {
+            throw NishiError.invalidInput("无效教务地址")
+        }
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let bulkForm = FormEncoding.encode([
+            ("xnm", ""), ("xqm", ""), ("_search", "false"),
+            ("nd", String(ts)), ("queryModel.showCount", "500"), ("queryModel.currentPage", "1"),
+            ("queryModel.sortName", ""), ("queryModel.sortOrder", "asc"), ("time", "0"),
+        ])
+
+        let menuHTML = try await gradeText(at: menu)
+        let endpoints = AcademicGradeEndpoint.candidates(menuHTML: menuHTML, base: base)
+        for endpoint in endpoints {
+            if let body = try await gradeText(at: endpoint.query, form: bulkForm, referer: endpoint.page) {
+                let snapshots = GradeParser.parseMultiTermJSON(data: Data(body.utf8), fallbackTerm: preferredTerm)
+                if !snapshots.isEmpty {
+                    return snapshots
+                }
+            }
+        }
+
+        // Fallback to recent explicit terms if bulk empty-filter query returned nothing.
+        var recent: [TermSpec] = []
+        var cursor = preferredTerm
+        for _ in 0..<4 {
+            recent.append(cursor)
+            if cursor.term > 1 {
+                cursor = TermSpec(xnm: cursor.xnm, term: cursor.term - 1)
+            } else {
+                cursor = TermSpec(xnm: cursor.xnm - 1, term: 2)
+            }
+        }
+
+        var collected: [GradeSnapshot] = []
+        var firstError: Error?
+        for t in recent {
+            try Task.checkCancellation()
+            do {
+                let snap = try await fetchGrades(term: t)
+                if !snap.records.isEmpty || t == preferredTerm {
+                    collected.append(snap)
+                }
+            } catch NishiError.sessionExpired(let msg) {
+                throw NishiError.sessionExpired(msg)
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+        if !collected.isEmpty {
+            return collected.sorted { TermSpec(xnm: $0.xnm, term: $0.term).rank > TermSpec(xnm: $1.xnm, term: $1.term).rank }
+        }
+        if let firstError { throw firstError }
+        throw NishiError.server("当前学期暂无成绩，或成绩接口暂未适配")
+    }
+
     public func fetchGrades(term: TermSpec) async throws -> GradeSnapshot {
         guard let base = URL(string: baseUrl),
               let menu = URL(string: "xtgl/index_initMenu.html", relativeTo: base)?.absoluteURL else {

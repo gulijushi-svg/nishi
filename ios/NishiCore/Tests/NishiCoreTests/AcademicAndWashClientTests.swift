@@ -150,6 +150,73 @@ final class AcademicAndWashClientTests: XCTestCase {
         XCTAssertTrue(courses.isEmpty)
     }
 
+    func testAcademicFetchScheduleDiscoversSelectedTermAndParsesStudentAndCourses() async throws {
+        let client = academicClient { request in
+            switch (request.httpMethod, request.url?.path) {
+            case ("GET", "/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html"):
+                return .ok("""
+                <select id="xnm"><option value="2024">2024-2025</option><option value="2025" selected="selected">2025-2026</option></select>
+                <select id="xqm"><option value="3">1</option><option value="12" selected>2</option></select>
+                """)
+            case ("POST", "/jwglxt/kbcx/xskbcx_cxXsgrkb.html"):
+                return .ok(#"""
+                {
+                  "xsxx": {"XM":"张三","XH_ID":"20231001","BJMC":"计科2301","JGMC":"信息科学与技术学院","ZYMC":"计算机科学与技术","NJDM_ID":"2023"},
+                  "kbList": [
+                    {"kcmc":"数据结构","xqj":"1","jcs":"1-2","zcd":"1-16周","cdmc":"明理楼A101","xm":"李老师","xqmc":"东校区"}
+                  ]
+                }
+                """#)
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        let schedule = try await client.fetchSchedule(term: nil)
+        XCTAssertEqual(schedule.xnm, 2025)
+        XCTAssertEqual(schedule.term, 2)
+        XCTAssertEqual(schedule.student.name, "张三")
+        XCTAssertEqual(schedule.student.studentId, "20231001")
+        XCTAssertEqual(schedule.student.className, "计科2301")
+        XCTAssertEqual(schedule.student.department, "信息科学与技术学院")
+        XCTAssertEqual(schedule.student.major, "计算机科学与技术")
+        XCTAssertEqual(schedule.student.grade, "2023")
+        XCTAssertEqual(schedule.courses.count, 1)
+        XCTAssertEqual(schedule.courses.first?.name, "数据结构")
+    }
+
+    func testAcademicFetchStudentInfoAndMultiTermGrades() async throws {
+        let client = academicClient { request in
+            switch (request.httpMethod, request.url?.path) {
+            case ("GET", "/jwglxt/xsxxxggl/xsxxwh_cxCkDgxsxx.html"):
+                return .ok(#"{"xm":"王五","xh":"20231009","bjmc":"软工2302","jgmc":"信息学院","zymc":"软件工程","njdm_id":"2023"}"#)
+            case ("GET", "/jwglxt/xtgl/index_initMenu.html"):
+                return .ok("<html></html>")
+            case ("POST", "/jwglxt/cjcx/cjcx_cxXsgrcj.html"):
+                return .ok(#"""
+                {"items":[
+                  {"xnm":"2025","xqm":"3","kcmc":"操作系统","cj":"92","xf":"3.5","jd":"4.2","xm":"王五"},
+                  {"xnm":"2024","xqm":"12","kcmc":"高等数学","cj":"85","xf":"4.0","jd":"3.5","xm":"王五"}
+                ]}
+                """#)
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        let student = try await client.fetchStudentInfo()
+        XCTAssertEqual(student?.name, "王五")
+        XCTAssertEqual(student?.studentId, "20231009")
+        XCTAssertEqual(student?.major, "软件工程")
+
+        let allGrades = try await client.fetchAllGrades(preferredTerm: TermSpec(xnm: 2025, term: 2))
+        XCTAssertEqual(allGrades.count, 2)
+        XCTAssertEqual(allGrades[0].xnm, 2025)
+        XCTAssertEqual(allGrades[0].term, 1)
+        XCTAssertEqual(allGrades[0].records.first?.title, "操作系统")
+        XCTAssertEqual(allGrades[1].xnm, 2024)
+        XCTAssertEqual(allGrades[1].term, 2)
+        XCTAssertEqual(allGrades[1].records.first?.title, "高等数学")
+    }
+
     func testWashSMSAcceptsAbsentNullAndUntypedData() async throws {
         for json in [#"{"code":0}"#, #"{"code":0,"data":null}"#, #"{"code":0,"data":true}"#] {
             StubHTTPProtocol.handler = { request in

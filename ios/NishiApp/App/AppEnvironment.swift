@@ -70,6 +70,21 @@ private final class RestoringAcademicService: AcademicServicing, @unchecked Send
         await gate.replaceSessionCookie(cookieHeader)
     }
 
+    func fetchSchedule(term: TermSpec?) async throws -> CachedSchedule {
+        await gate.seedIfNeeded()
+        return try await client.fetchSchedule(term: term)
+    }
+
+    func fetchStudentInfo() async throws -> StudentInfo? {
+        await gate.seedIfNeeded()
+        return try await client.fetchStudentInfo()
+    }
+
+    func fetchAllGrades(preferredTerm: TermSpec) async throws -> [GradeSnapshot] {
+        await gate.seedIfNeeded()
+        return try await client.fetchAllGrades(preferredTerm: preferredTerm)
+    }
+
     func fetchGrades(term: TermSpec) async throws -> GradeSnapshot {
         await gate.seedIfNeeded()
         return try await client.fetchGrades(term: term)
