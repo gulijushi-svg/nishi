@@ -221,11 +221,13 @@ enum NishiSessionActions {
         if !startDemo {
             env.localStore.saveSchedule(schedule)
         }
-        if schedule.xnm > 0 {
+        let hasMetadata = schedule.xnm > 0
+            || (schedule.firstWeekDate ?? 0) > 0
+            || (schedule.maxWeek ?? 0) > 0
+            || !(schedule.sectionTimes?.isEmpty ?? true)
+        if hasMetadata {
             NishiFeatureStore.updateSettings(env, syncWidget: !startDemo, realignWeek: true) { settings in
-                settings.xnm = schedule.xnm
-                settings.term = schedule.term
-                settings.lastScheduleSyncAt = Int64(Date().timeIntervalSince1970 * 1000)
+                applySyncedScheduleMetadata(schedule, to: &settings)
             }
         } else if !startDemo {
             env.syncWidgetSnapshot()
@@ -327,5 +329,36 @@ enum NishiSessionActions {
         }
         NishiFeatureStore.upsertGrades(env, snapshot)
         return snapshot
+    }
+
+    static func applySyncedScheduleMetadata(
+        _ schedule: CachedSchedule,
+        to settings: inout AppSettings,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        let termChanged = schedule.xnm > 0 && (settings.xnm != schedule.xnm || settings.term != schedule.term)
+        if schedule.xnm > 0 {
+            settings.xnm = schedule.xnm
+            settings.term = schedule.term
+        }
+        if let firstWeekRaw = schedule.firstWeekDate, firstWeekRaw > 0 {
+            let seconds = firstWeekRaw > 10_000_000_000 ? Double(firstWeekRaw) / 1000.0 : Double(firstWeekRaw)
+            let anchor = TermCalculator.weekStart(termStart: Date(timeIntervalSince1970: seconds), week: 1)
+            settings.termStartTimestamp = anchor.timeIntervalSince1970
+        } else if termChanged {
+            settings.termStartTimestamp = TermCalculator.defaultTermStart(xnm: schedule.xnm, term: schedule.term).timeIntervalSince1970
+        }
+        if let maxWeek = schedule.maxWeek, maxWeek > 0 {
+            settings.termWeeks = min(max(maxWeek, 1), 30)
+        }
+        if let fetchedTimes = schedule.sectionTimes, !fetchedTimes.isEmpty {
+            let seed = settings.periodTimes.isEmpty ? defaultPeriodTimes() : settings.periodTimes
+            var byPeriod = Dictionary(uniqueKeysWithValues: seed.map { ($0.period, $0) })
+            for item in fetchedTimes where item.period > 0 {
+                byPeriod[item.period] = item
+            }
+            settings.periodTimes = byPeriod.values.sorted { $0.period < $1.period }
+        }
+        settings.lastScheduleSyncAt = nowMs
     }
 }

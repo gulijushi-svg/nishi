@@ -262,13 +262,16 @@ public final class AppEnvironment {
             hasAcademicSession = true
             return
         }
-        let header = await academicCookieStore.headerForHost("jwgl.zznu.edu.cn")
+        if isDemoMode {
+            hasAcademicSession = true
+            return
+        }
+        let baseUrl = URL(string: AcademicClient.defaultBaseUrl) ?? URL(string: "https://jwgl.zznu.edu.cn/jwglxt/")!
+        let header = await academicCookieStore.header(for: baseUrl)
         guard !header.isEmpty else {
             throw NishiError.server("教务登录未返回有效 Cookie，请改用网页登录导入")
         }
-        if !isDemoMode {
-            try keychain.saveString(header, forKey: KeychainKey.academicCookies)
-        }
+        try keychain.saveString(header, forKey: KeychainKey.academicCookies)
         hasAcademicSession = true
     }
 

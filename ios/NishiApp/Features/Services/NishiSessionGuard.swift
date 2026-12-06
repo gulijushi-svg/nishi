@@ -2,12 +2,6 @@
 import Foundation
 import NishiCore
 
-extension AppEnvironment {
-    /// Demo and live mode are different sessions. Feature screens capture this
-    /// before an await and refuse to write when it changes.
-    var sessionEpoch: Int { isDemoMode ? 1 : 0 }
-}
-
 enum NishiKeychainWrite {
     /// Returns a message when the new value could not be stored.
     static func save(_ env: AppEnvironment, _ value: String, forKey key: String) -> String? {

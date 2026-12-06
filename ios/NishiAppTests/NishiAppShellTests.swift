@@ -129,4 +129,50 @@ final class NishiAppShellTests: XCTestCase {
         XCTAssertEqual(comps.day, 7)
         XCTAssertEqual(comps.hour, 0)
     }
+
+    func testApplySyncedScheduleMetadataUpdatesTermStartMaxWeekAndSectionTimes() {
+        var settings = AppSettings(xnm: 2025, term: 1)
+        let customFirstDay = NishiFormat.shanghaiCalendar.date(from: DateComponents(year: 2026, month: 3, day: 2, hour: 8))!
+        let customFirstMs = Int64(customFirstDay.timeIntervalSince1970 * 1000)
+        let customPeriod = PeriodTime(period: 1, startHour: 8, startMinute: 0, endHour: 8, endMinute: 45)
+        let schedule = CachedSchedule(
+            xnm: 2025,
+            term: 2,
+            fetchedAt: 1_700_000_000_000,
+            courses: [],
+            firstWeekDate: customFirstMs,
+            sectionTimes: [customPeriod],
+            maxWeek: 24
+        )
+
+        NishiSessionActions.applySyncedScheduleMetadata(schedule, to: &settings, nowMs: 123_456)
+        XCTAssertEqual(settings.xnm, 2025)
+        XCTAssertEqual(settings.term, 2)
+        XCTAssertEqual(settings.termWeeks, 24)
+        XCTAssertEqual(settings.lastScheduleSyncAt, 123_456)
+        XCTAssertEqual(settings.periodTimes.count, 13)
+        XCTAssertEqual(settings.periodTimes.first, customPeriod)
+        let comps = NishiFormat.shanghaiCalendar.dateComponents([.year, .month, .day, .hour], from: settings.termStartDate)
+        XCTAssertEqual(comps.year, 2026)
+        XCTAssertEqual(comps.month, 3)
+        XCTAssertEqual(comps.day, 2)
+        XCTAssertEqual(comps.hour, 0)
+
+        let nextTermSchedule = CachedSchedule(xnm: 2026, term: 1, fetchedAt: 1_700_000_001_000, courses: [], maxWeek: 40)
+        NishiSessionActions.applySyncedScheduleMetadata(nextTermSchedule, to: &settings, nowMs: 222_222)
+        XCTAssertEqual(settings.termWeeks, 30)
+        XCTAssertEqual(
+            settings.termStartTimestamp,
+            TermCalculator.defaultTermStart(xnm: 2026, term: 1).timeIntervalSince1970
+        )
+    }
+
+    func testPersistAcademicCookiesSucceedsInDemoMode() async throws {
+        let store = makeTempStore()
+        let keychain = InMemoryKeychainStore()
+        let env = AppEnvironment(localStore: store, keychain: keychain, launchDemo: true)
+        env.hasAcademicSession = false
+        try await env.persistAcademicCookies()
+        XCTAssertTrue(env.hasAcademicSession)
+    }
 }
