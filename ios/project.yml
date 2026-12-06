@@ -55,7 +55,7 @@ targets:
       - package: NishiCore
 
   NishiAppUITests:
-    type: ui-testing
+    type: bundle.ui-testing
     platform: iOS
     sources:
       - path: NishiAppUITests
