@@ -147,15 +147,19 @@ public final class WashClient: WashServicing, @unchecked Sendable {
     private let session: URLSession
     private let decoder = JSONDecoder()
 
-    public init() {
+    public convenience init() {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 15
         cfg.timeoutIntervalForResource = 25
-        self.session = URLSession(configuration: cfg)
+        self.init(configuration: cfg)
+    }
+
+    init(configuration: URLSessionConfiguration) {
+        self.session = URLSession(configuration: configuration)
     }
 
     public func sendSmsCode(phone: String) async throws {
-        _ = try await post(path: "/common/sms/sendCode", params: [("phone", phone), ("template", "reg")], token: "", responseType: WashAnyDecodable.self)
+        _ = try await request(path: "/common/sms/sendCode", params: [("phone", phone), ("template", "reg")], token: "")
     }
 
     public func login(phone: String, code: String) async throws -> String {
@@ -195,15 +199,21 @@ public final class WashClient: WashServicing, @unchecked Sendable {
     }
 
     private func post<T: Decodable>(path: String, params: [(String, String)], token: String, responseType: T.Type) async throws -> T {
+        let data = try await request(path: path, params: params, token: token)
+        guard let payload = try decoder.decode(WashPayload<T>.self, from: data).data else {
+            throw NishiError.server("返回数据为空")
+        }
+        return payload
+    }
+
+    private func request(path: String, params: [(String, String)], token: String) async throws -> Data {
         guard let url = URL(string: baseUrl + path) else { throw NishiError.invalidInput("无效洗衣地址") }
         let timestamp = String(Int64(Date().timeIntervalSince1970 * 1000))
         let sign = WashCrypto.signature(path: path, token: token, timestamp: timestamp)
 
-        var comps = URLComponents()
-        comps.queryItems = params.map { URLQueryItem(name: $0.0, value: $0.1) }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.httpBody = (comps.percentEncodedQuery ?? "").data(using: .utf8)
+        req.httpBody = FormEncoding.encode(params)
         req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         req.setValue(token, forHTTPHeaderField: "Authorization")
         req.setValue(WashCrypto.version, forHTTPHeaderField: "Version")
@@ -219,7 +229,7 @@ public final class WashClient: WashServicing, @unchecked Sendable {
         guard (200..<300).contains(http.statusCode) else {
             throw NishiError.server("洗衣服务连接失败（\(http.statusCode)）")
         }
-        let wrapper = try decoder.decode(WashResponseDTO<T>.self, from: data)
+        let wrapper = try decoder.decode(WashResponseStatus.self, from: data)
         if wrapper.code == 2 {
             throw NishiError.sessionExpired("洗衣账户登录已失效，请重新登录")
         }
@@ -230,24 +240,22 @@ public final class WashClient: WashServicing, @unchecked Sendable {
             }
             throw NishiError.server(msg)
         }
-        guard let payload = wrapper.data else {
-            throw NishiError.server("返回数据为空")
-        }
-        return payload
+        return data
     }
 }
 
-private struct WashResponseDTO<T: Decodable>: Decodable {
+private struct WashResponseStatus: Decodable {
     let code: Int
     let msg: String?
+}
+
+private struct WashPayload<T: Decodable>: Decodable {
     let data: T?
 }
 
 private struct WashUserRegDTO: Decodable {
     let token: String?
 }
-
-private struct WashAnyDecodable: Decodable {}
 
 // MARK: - GitHub Update Checker
 

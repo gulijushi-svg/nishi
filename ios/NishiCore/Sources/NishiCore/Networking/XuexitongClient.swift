@@ -35,7 +35,7 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
     public func login(account: String, password: String) async throws {
         let encryptedAccount = try XuexitongCrypto.encrypt(account)
         let encryptedPassword = try XuexitongCrypto.encrypt(password)
-        let bodyData = formBody([
+        let bodyData = FormEncoding.encode([
             ("fid", "-1"),
             ("uname", encryptedAccount),
             ("password", encryptedPassword),
@@ -74,7 +74,7 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
         let limitPages = max(1, maxPages)
 
         while page < limitPages {
-            let form = formBody([
+            let form = FormEncoding.encode([
                 ("type", "0"), ("notice_type", "0"), ("lastValue", lastId), ("sort", "0"),
                 ("folderUUID", ""), ("kw", ""), ("startTime", ""), ("endTime", ""),
                 ("gKw", ""), ("gName", ""), ("year", ""), ("tag", ""),
@@ -122,7 +122,7 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
     public func fetchSchedule(week: Int? = nil) async throws -> XuexitongTimetable {
         var pairs: [(String, String)] = []
         if let week { pairs.append(("week", String(week))) }
-        let form = formBody(pairs)
+        let form = FormEncoding.encode(pairs)
         let base = scheduleBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: base + "/pc/curriculum/getMyLessons") else {
             throw NishiError.invalidInput("无效的课表地址")
@@ -173,20 +173,55 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
     }
 
     public func fetchFullSchedule() async throws -> CachedSchedule {
-        let initial = try await fetchSchedule(week: nil)
-        let maxWeek = max(1, min(initial.maxWeek, 25))
-        var mergedMap: [String: (lesson: XuexitongLesson, weeks: Set<Int>)] = [:]
-        for w in 1...maxWeek {
-            let tt = (w == initial.currentWeek && !initial.lessons.isEmpty) ? initial : (try await fetchSchedule(week: w))
-            for l in tt.lessons {
-                let key = "\(l.name)|\(l.dayOfWeek)|\(l.beginNumber)|\(l.length)|\(l.location)|\(l.teacher)"
-                var existing = mergedMap[key] ?? (l, [])
-                existing.weeks.formUnion(l.weeks)
-                mergedMap[key] = existing
+        try await Self.fullSchedule { week in try await self.fetchSchedule(week: week) }
+    }
+
+    private struct LessonKey: Hashable {
+        let id: String
+        let name: String
+        let weekday: Int
+        let period: Int
+        let length: Int
+        let place: String
+        let teacher: String
+
+        init(_ lesson: XuexitongLesson) {
+            id = lesson.lessonId
+            name = lesson.name
+            weekday = lesson.dayOfWeek
+            period = lesson.beginNumber
+            length = lesson.length
+            place = lesson.location
+            teacher = lesson.teacher
+        }
+    }
+
+    static func fullSchedule(
+        fetchWeek: (Int?) async throws -> XuexitongTimetable
+    ) async throws -> CachedSchedule {
+        let initial = try await fetchWeek(nil)
+        let maxWeek = min(max(1, initial.maxWeek), 30)
+        var lessons: [LessonKey: (lesson: XuexitongLesson, weeks: Set<Int>)] = [:]
+        var emptyWeeks = 0
+        for week in 1...maxWeek {
+            try Task.checkCancellation()
+            let timetable = (week == initial.currentWeek) ? initial : (try await fetchWeek(week))
+            if timetable.lessons.isEmpty {
+                emptyWeeks += 1
+                if emptyWeeks == 4 { break }
+                continue
+            }
+            emptyWeeks = 0
+            for lesson in timetable.lessons {
+                let key = LessonKey(lesson)
+                var entry = lessons[key] ?? (lesson, [])
+                entry.weeks.formUnion(lesson.weeks)
+                entry.weeks.insert(week)
+                lessons[key] = entry
             }
         }
-        let blocks = mergedMap.values.map { entry in
-            let sortedWeeks = entry.weeks.sorted()
+        let blocks = lessons.values.map { entry in
+            let sortedWeeks = entry.weeks.filter { $0 > 0 }.sorted()
             return CourseBlock(
                 name: entry.lesson.name,
                 place: entry.lesson.location,
@@ -197,21 +232,28 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
                 endPeriod: entry.lesson.beginNumber + entry.lesson.length - 1,
                 weeks: sortedWeeks,
                 weeksText: compressWeeks(sortedWeeks),
-                className: initial.className
+                className: initial.className,
+                lessonId: entry.lesson.lessonId
             )
         }.sorted {
             if $0.dayOfWeek != $1.dayOfWeek { return $0.dayOfWeek < $1.dayOfWeek }
-            return $0.startPeriod < $1.startPeriod
+            if $0.startPeriod != $1.startPeriod { return $0.startPeriod < $1.startPeriod }
+            return $0.id < $1.id
         }
         let term = TermCalculator.autoTerm()
-        let xnm = Int(initial.schoolYear.prefix(4)) ?? term.xnm
-        let sem = Int(initial.semester) ?? term.term
+        let xnm = initial.schoolYear.range(of: "[0-9]{4}", options: .regularExpression)
+            .flatMap { Int(initial.schoolYear[$0]) } ?? term.xnm
+        let semester = initial.semester.range(of: "[0-9]+", options: .regularExpression)
+            .flatMap { Int(initial.semester[$0]) }
         return CachedSchedule(
             xnm: xnm,
-            term: sem,
+            term: semester.flatMap { (1...3).contains($0) ? $0 : nil } ?? 1,
             fetchedAt: Int64(Date().timeIntervalSince1970 * 1000),
             student: StudentInfo(name: initial.userName, className: initial.className),
-            courses: blocks
+            courses: blocks,
+            firstWeekDate: initial.firstWeekDate > 0 ? initial.firstWeekDate : nil,
+            sectionTimes: initial.sectionTimes,
+            maxWeek: maxWeek
         )
     }
 
@@ -234,12 +276,6 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
         }
         await cookieStore.saveFromResponse(httpResp, url: httpResp.url ?? url)
         return (data, httpResp)
-    }
-
-    private func formBody(_ pairs: [(String, String)]) -> Data {
-        var comps = URLComponents()
-        comps.queryItems = pairs.map { URLQueryItem(name: $0.0, value: $0.1) }
-        return (comps.percentEncodedQuery ?? "").data(using: .utf8) ?? Data()
     }
 
     private func parseLesson(_ item: [String: Any], fallbackWeek: Int?) -> XuexitongLesson {

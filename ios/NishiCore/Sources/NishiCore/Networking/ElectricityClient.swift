@@ -103,20 +103,17 @@ public final class ElectricityClient: ElectricityServicing, @unchecked Sendable 
         let key = ElectricityCrypto.requestKey(timestamp: timestamp, randomStr: randomStr)
         let encrypted = try ElectricityCrypto.encrypt(envStr, key: key)
 
-        var comps = URLComponents()
-        comps.queryItems = [
-            URLQueryItem(name: "encryptData", value: encrypted),
-            URLQueryItem(name: "randomStr", value: randomStr),
-            URLQueryItem(name: "timestamp", value: timestamp),
-            URLQueryItem(name: "method", value: method),
-        ]
         guard let url = URL(string: baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + Self.servletPath) else {
             throw NishiError.invalidInput("无效电费服务地址")
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.httpBody = (comps.percentEncodedQuery ?? "").data(using: .utf8)
+        req.httpBody = FormEncoding.encode([
+            ("encryptData", encrypted), ("randomStr", randomStr),
+            ("timestamp", timestamp), ("method", method),
+        ])
         req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        req.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         req.setValue(Self.defaultBaseUrl, forHTTPHeaderField: "Origin")
         req.setValue("com.newcapec.mobile.ncp", forHTTPHeaderField: "X-Requested-With")
@@ -128,24 +125,25 @@ public final class ElectricityClient: ElectricityServicing, @unchecked Sendable 
         }
         let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if raw.isEmpty { throw NishiError.server("宿舍电费接口返回为空") }
-        return decryptEnvelope(raw)
+        return Self.decryptEnvelope(raw)
     }
 
-    private func decryptEnvelope(_ raw: String) -> String {
+    static func decryptEnvelope(_ raw: String) -> String {
         guard let data = raw.data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let encrypted = root["encryptData"] as? String, !encrypted.isEmpty,
-              let ts = root["timestamp"] as? String,
+              let ts = (root["timestamp"] as? String) ?? (root["timestamp"] as? NSNumber)?.stringValue,
               let rs = root["randomStr"] as? String else {
             return raw
         }
         let key = ElectricityCrypto.requestKey(timestamp: ts, randomStr: rs)
-        guard let clear = try? ElectricityCrypto.decrypt(encrypted, key: key),
-              let clearData = clear.data(using: .utf8),
-              let env = try? JSONSerialization.jsonObject(with: clearData) as? [String: Any] else {
+        guard let clear = try? ElectricityCrypto.decrypt(encrypted, key: key) else {
             return raw
         }
-        if (env["result_"] as? String) != "true" { return clear }
+        guard let env = try? JSONSerialization.jsonObject(with: Data(clear.utf8)) as? [String: Any],
+              (env["result_"] as? String) == "true" || (env["result_"] as? Bool) == true else {
+            return clear
+        }
         if let s = env["body"] as? String { return s }
         if let d = env["body"] as? [String: Any], let bd = try? JSONSerialization.data(withJSONObject: d),
            let bs = String(data: bd, encoding: .utf8) {
@@ -168,13 +166,13 @@ public final class ElectricityClient: ElectricityServicing, @unchecked Sendable 
     }
 
     private func parseBind(_ raw: String) -> ElectricityBindOutcome {
-        guard let root = unwrap(raw) else { return .unavailable }
+        guard let root = unwrap(raw), root["encryptData"] == nil else { return .unavailable }
         let code = intVal(root["result"]) ?? intVal(root["code_"])
         let msg = strVal(root["message"]) ?? strVal(root["msg"]) ?? strVal(root["message_"]) ?? ""
         if let code, code != 0 {
             return .failed(message: msg.isEmpty ? "绑定失败，请检查房间信息" : msg)
         }
-        if strVal(root["result_"])?.caseInsensitiveCompare("false") == .orderedSame {
+        if (root["result_"] as? Bool) == false || strVal(root["result_"])?.caseInsensitiveCompare("false") == .orderedSame {
             return .failed(message: msg.isEmpty ? "绑定失败，请检查房间信息" : msg)
         }
         let roomName = strVal(root["roomfullname"]) ?? "房间"
@@ -187,6 +185,9 @@ public final class ElectricityClient: ElectricityServicing, @unchecked Sendable 
             if let str = current as? String, let d = str.data(using: .utf8) {
                 current = try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed])
             } else if let dict = current as? [String: Any] {
+                if (dict["result_"] as? Bool) == false || strVal(dict["result_"])?.caseInsensitiveCompare("false") == .orderedSame {
+                    return dict
+                }
                 if let bodyStr = dict["body"] as? String, !bodyStr.isEmpty, let d = bodyStr.data(using: .utf8) {
                     current = try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed])
                 } else if let bodyDict = dict["body"] as? [String: Any] {
@@ -223,4 +224,6 @@ public final class ElectricityClient: ElectricityServicing, @unchecked Sendable 
         df.dateFormat = "yyyyMMddHHmmss"
         return df.string(from: Date()) + "000"
     }
+
+    private static let userAgent = "Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/127.0.0.0 Mobile Safari/537.36 Wanxiao/5.8.6"
 }
