@@ -154,7 +154,7 @@ public struct WeekGridView: View {
     }
 
     private func dayHeaderRow(weekStartDate: Date, todayWeekday: Int) -> some View {
-        let cal = Calendar(identifier: .gregorian)
+        let cal = NishiFormat.shanghaiCalendar
         return HStack(spacing: 0) {
             Color.clear.frame(width: timeColWidth, height: 1)
             ForEach(0..<7, id: \.self) { idx in

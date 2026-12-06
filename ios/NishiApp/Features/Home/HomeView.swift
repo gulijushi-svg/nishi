@@ -11,24 +11,27 @@ public struct HomeView: View {
     public var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
-                    headerMetaRow
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    let todayList = todayCourses(at: context.date)
+                    VStack(spacing: 16) {
+                        headerMetaRow(at: context.date)
 
-                    TimelineView(.periodic(from: .now, by: 60)) { context in
-                        heroCard(at: context.date)
+                        heroCard(at: context.date, todayList: todayList)
+
+                        metricRow
+
+                        if !todayList.isEmpty {
+                            todayCoursesSection(todayList: todayList)
+                        }
+
+                        if !env.pendingTasks.isEmpty || !env.changes.isEmpty {
+                            noticesPreviewSection
+                        }
                     }
-
-                    metricRow
-
-                    todayCoursesSection
-
-                    if !env.pendingTasks.isEmpty || !env.changes.isEmpty {
-                        noticesPreviewSection
-                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
             }
             .background(NishiTheme.canvasBackground)
             .navigationTitle("泥石")
@@ -38,9 +41,18 @@ public struct HomeView: View {
         }
     }
 
-    private var headerMetaRow: some View {
+    private func todayCourses(at date: Date) -> [CourseBlock] {
+        let week = TermCalculator.clampWeek(
+            TermCalculator.weekOf(termStart: env.settings.termStartDate, today: date),
+            termWeeks: env.settings.termWeeks
+        )
+        let weekday = TermCalculator.isoWeekday(of: date)
+        return env.courses(forWeek: week, dayOfWeek: weekday)
+    }
+
+    private func headerMetaRow(at date: Date) -> some View {
         let currentWeek = TermCalculator.clampWeek(
-            TermCalculator.weekOf(termStart: env.settings.termStartDate),
+            TermCalculator.weekOf(termStart: env.settings.termStartDate, today: date),
             termWeeks: env.settings.termWeeks
         )
         return HStack(spacing: 8) {
@@ -55,7 +67,7 @@ public struct HomeView: View {
     }
 
     @ViewBuilder
-    private func heroCard(at date: Date) -> some View {
+    private func heroCard(at date: Date, todayList: [CourseBlock]) -> some View {
         if let info = env.currentOrNextClass(at: date) {
             let pal = NishiCoursePalette.paletteMap(for: env.allMergedCourses, dark: colorScheme == .dark)[info.course.name]
                 ?? NishiCoursePalette.palette(at: 0, dark: colorScheme == .dark)
@@ -106,19 +118,41 @@ public struct HomeView: View {
             }
             .buttonStyle(.plain)
         } else {
+            let tomorrowFirst = tomorrowFirstClass(after: date)
             VStack(alignment: .leading, spacing: 8) {
-                NishiStatusPill(text: "今日课程已结束", tint: NishiTheme.signalTeal)
-                Text("好好休息，明天继续")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(NishiTheme.inkPrimary)
-                Text("点下方「课表」可查看本周全部课程安排。")
-                    .font(.subheadline)
-                    .foregroundStyle(NishiTheme.inkSecondary)
+                NishiStatusPill(
+                    text: todayList.isEmpty ? "今日无课" : "今日课程已结束",
+                    tint: NishiTheme.signalTeal
+                )
+                if let tomorrowFirst {
+                    let startText = env.settings.periodTimes.first { $0.period == tomorrowFirst.startPeriod }?.startText ?? ""
+                    Text("明日第一节：\(tomorrowFirst.name)")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(NishiTheme.inkPrimary)
+                    Text([startText, tomorrowFirst.place, "第\(tomorrowFirst.startPeriod)-\(tomorrowFirst.endPeriod)节"].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.subheadline)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                } else {
+                    Text("好好休息，明天继续")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(NishiTheme.inkPrimary)
+                    Text("点下方「课表」可查看本周全部课程安排。")
+                        .font(.subheadline)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                }
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .nishiCard(cornerRadius: 18)
         }
+    }
+
+    private func tomorrowFirstClass(after date: Date) -> CourseBlock? {
+        guard let tomorrow = NishiFormat.shanghaiCalendar.date(byAdding: .day, value: 1, to: date) else { return nil }
+        let week = TermCalculator.weekOf(termStart: env.settings.termStartDate, today: tomorrow)
+        guard week >= 1, week <= env.settings.termWeeks else { return nil }
+        let weekday = TermCalculator.isoWeekday(of: tomorrow)
+        return env.courses(forWeek: week, dayOfWeek: weekday).first
     }
 
     private var metricRow: some View {
@@ -164,72 +198,55 @@ public struct HomeView: View {
         }
     }
 
-    private var todayCoursesSection: some View {
-        let week = TermCalculator.clampWeek(
-            TermCalculator.weekOf(termStart: env.settings.termStartDate),
-            termWeeks: env.settings.termWeeks
-        )
-        let weekday = TermCalculator.isoWeekday(of: Date())
-        let todayList = env.courses(forWeek: week, dayOfWeek: weekday)
+    private func todayCoursesSection(todayList: [CourseBlock]) -> some View {
         let paletteMap = NishiCoursePalette.paletteMap(for: env.allMergedCourses, dark: colorScheme == .dark)
         let periods = Dictionary(uniqueKeysWithValues: env.settings.periodTimes.map { ($0.period, $0) })
 
         return VStack(alignment: .leading, spacing: 10) {
             NishiSectionHeader(title: "今日课程", trailing: "\(todayList.count) 节")
-            if todayList.isEmpty {
-                VStack(spacing: 6) {
-                    Text("今天没有安排课程")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(NishiTheme.inkSecondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .nishiCard(cornerRadius: 16)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(todayList.enumerated()), id: \.element.id) { index, course in
-                        let pal = paletteMap[course.name] ?? NishiCoursePalette.palette(at: index, dark: colorScheme == .dark)
-                        let startP = periods[course.startPeriod]?.startText ?? "--:--"
-                        let endP = periods[course.endPeriod]?.endText ?? "--:--"
-                        Button {
-                            selectedCourse = course
-                        } label: {
-                            HStack(spacing: 12) {
-                                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                    .fill(pal.dot)
-                                    .frame(width: 4, height: 36)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(course.name)
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(NishiTheme.inkPrimary)
-                                    Text([course.place, course.teacher].filter { !$0.isEmpty }.joined(separator: " · "))
-                                        .font(.caption)
-                                        .foregroundStyle(NishiTheme.inkSecondary)
-                                }
-                                Spacer()
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    Text("\(startP)–\(endP)")
-                                        .font(.caption.weight(.medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(NishiTheme.inkPrimary)
-                                    Text("第\(course.startPeriod)-\(course.endPeriod)节")
-                                        .font(.caption2)
-                                        .monospacedDigit()
-                                        .foregroundStyle(NishiTheme.inkSecondary)
-                                }
+            VStack(spacing: 0) {
+                ForEach(Array(todayList.enumerated()), id: \.element.id) { index, course in
+                    let pal = paletteMap[course.name] ?? NishiCoursePalette.palette(at: index, dark: colorScheme == .dark)
+                    let startP = periods[course.startPeriod]?.startText ?? "--:--"
+                    let endP = periods[course.endPeriod]?.endText ?? "--:--"
+                    Button {
+                        selectedCourse = course
+                    } label: {
+                        HStack(spacing: 12) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(pal.dot)
+                                .frame(width: 4, height: 36)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(course.name)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(NishiTheme.inkPrimary)
+                                Text([course.place, course.teacher].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption)
+                                    .foregroundStyle(NishiTheme.inkSecondary)
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("\(startP)–\(endP)")
+                                    .font(.caption.weight(.medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(NishiTheme.inkPrimary)
+                                Text("第\(course.startPeriod)-\(course.endPeriod)节")
+                                    .font(.caption2)
+                                    .monospacedDigit()
+                                    .foregroundStyle(NishiTheme.inkSecondary)
+                            }
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.plain)
 
-                        if index < todayList.count - 1 {
-                            Divider().padding(.leading, 30)
-                        }
+                    if index < todayList.count - 1 {
+                        Divider().padding(.leading, 30)
                     }
                 }
-                .nishiCard(cornerRadius: 16)
             }
+            .nishiCard(cornerRadius: 16)
         }
     }
 

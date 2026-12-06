@@ -66,8 +66,51 @@ struct NextClassProvider: TimelineProvider {
         completion(Timeline(entries: [entry], policy: .after(refresh)))
     }
 
+    private enum SharedSnapshotLoad {
+        case unconfiguredGroup
+        case empty
+        case loaded(WidgetScheduleSnapshot)
+    }
+
+    private func loadSharedWidgetSnapshot() -> SharedSnapshotLoad {
+        let groupId = (Bundle.main.object(forInfoDictionaryKey: "NishiAppGroupId") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedGroupId = (groupId?.isEmpty == false ? groupId! : NishiLocalStore.sharedAppGroupId)
+        guard let containerUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: resolvedGroupId) else {
+            return .unconfiguredGroup
+        }
+        let fileUrl = containerUrl.appendingPathComponent("widget_schedule_snapshot.json")
+        if let data = try? Data(contentsOf: fileUrl),
+           let decoded = try? JSONDecoder().decode(WidgetScheduleSnapshot.self, from: data) {
+            return .loaded(decoded)
+        }
+        if let groupDefaults = UserDefaults(suiteName: resolvedGroupId),
+           let data = groupDefaults.data(forKey: "widget_schedule_snapshot"),
+           let decoded = try? JSONDecoder().decode(WidgetScheduleSnapshot.self, from: data) {
+            return .loaded(decoded)
+        }
+        return .empty
+    }
+
     private func loadEntry(at date: Date) -> NextClassEntry {
-        guard let snapshot = NishiLocalStore.loadWidgetSnapshot() else {
+        let snapshot: WidgetScheduleSnapshot
+        switch loadSharedWidgetSnapshot() {
+        case .unconfiguredGroup:
+            return NextClassEntry(
+                date: date,
+                week: 1,
+                weekdayLabel: weekdayLabel(TermCalculator.isoWeekday(of: date)),
+                status: "待配置共享组",
+                courseName: "重签 App Group 后同步课表",
+                place: "",
+                timeRange: "",
+                periodText: "",
+                periodShort: "未共享",
+                isInProgress: false,
+                refreshAt: date.addingTimeInterval(1800),
+                lines: []
+            )
+        case .empty:
             return NextClassEntry(
                 date: date,
                 week: 1,
@@ -82,6 +125,8 @@ struct NextClassProvider: TimelineProvider {
                 refreshAt: date.addingTimeInterval(1800),
                 lines: []
             )
+        case .loaded(let loaded):
+            snapshot = loaded
         }
         let termStart = Date(timeIntervalSince1970: snapshot.termStartTimestamp)
         let week = TermCalculator.weekOf(termStart: termStart, today: date)

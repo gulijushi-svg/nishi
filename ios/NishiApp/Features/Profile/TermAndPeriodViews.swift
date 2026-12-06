@@ -52,6 +52,8 @@ struct TermSettingsView: View {
             }
         }
         .onAppear(perform: loadIfNeeded)
+        .environment(\.calendar, NishiFormat.shanghaiCalendar)
+        .environment(\.timeZone, NishiFormat.shanghai)
     }
 
     private var previewWeek: Int {
@@ -75,7 +77,7 @@ struct TermSettingsView: View {
 
     private func save() {
         let chosenWeek = weeks
-        let chosenStart = startDate
+        let chosenStart = NishiFormat.shanghaiCalendar.startOfDay(for: startDate)
         let chosenYear = xnm
         let chosenTerm = term
         NishiFeatureStore.updateSettings(env, syncWidget: true, realignWeek: true) { settings in
@@ -121,6 +123,8 @@ struct PeriodSettingsView: View {
         }
         .onAppear(perform: loadIfNeeded)
         .environment(\.locale, Locale(identifier: "zh_CN"))
+        .environment(\.calendar, NishiFormat.shanghaiCalendar)
+        .environment(\.timeZone, NishiFormat.shanghai)
     }
 
     private var invalidPeriods: [Int] {

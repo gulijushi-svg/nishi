@@ -95,7 +95,7 @@ public struct ScheduleRootView: View {
 
     private func weekNavigatorBar(currentWeek: Int) -> some View {
         let weekStart = TermCalculator.weekStart(termStart: env.settings.termStartDate, week: env.selectedWeek)
-        let weekEnd = Calendar(identifier: .gregorian).date(byAdding: .day, value: 6, to: weekStart) ?? weekStart
+        let weekEnd = NishiFormat.shanghaiCalendar.date(byAdding: .day, value: 6, to: weekStart) ?? weekStart
         let rangeText = "\(shortMD(weekStart)) – \(shortMD(weekEnd))"
 
         return HStack {
