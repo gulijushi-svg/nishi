@@ -40,8 +40,8 @@ data class MainUiState(
     val bootstrapped: Boolean = false,
     val loggedIn: Boolean = false,
     val selectedTab: Int = 0,
-    /** 每次点击底部导航递增，用于把对应 Tab 重置到根页面。 */
-    val tabResetVersion: Int = 0,
+    /** 重选当前 Tab 或打开首页通知时，仅重置目标页面。 */
+    val tabResetVersions: Map<Int, Int> = emptyMap(),
     /** 已经打开过的首页 Tab；保活已访问页面，同时避免冷启动初始化全部服务。 */
     val visitedTabs: Set<Int> = setOf(0),
     val settings: AppSettings = AppSettings(),
@@ -84,17 +84,32 @@ data class MainUiState(
     val updateHint: String? = null,
     /** 一次性提示是否为错误色 */
     val updateHintError: Boolean = false,
-)
-
-/** 首页保活期间，Tab 切换不应让已经保留的页面再整体重组一次。 */
-@Composable
-fun MainViewModel.collectMainPageState(): MainUiState {
-    val flow = remember(this) {
-        state.map { it.copy(selectedTab = 0, visitedTabs = emptySet()) }
-            .distinctUntilChanged()
+) {
+    internal fun selectTab(index: Int): MainUiState {
+        val tab = index.coerceIn(0, 3)
+        return if (tab == selectedTab) resetTab(tab)
+        else copy(selectedTab = tab, visitedTabs = visitedTabs + tab)
     }
-    val initial = remember(this) {
-        state.value.copy(selectedTab = 0, visitedTabs = emptySet())
+
+    internal fun resetTab(tab: Int): MainUiState =
+        copy(tabResetVersions = tabResetVersions + (tab to ((tabResetVersions[tab] ?: 0) + 1)))
+}
+
+/**
+ * 首页保活期间，Tab 切换不应让已经保留的页面再整体重组一次。
+ * 不看教学周的页面（首页）传 observeWeek = false，避免切周时把整页再走一遍。
+ */
+@Composable
+fun MainViewModel.collectMainPageState(observeWeek: Boolean = true): MainUiState {
+    val flow = remember(this, observeWeek) {
+        state.map {
+            val stripped = it.copy(selectedTab = 0, visitedTabs = emptySet(), tabResetVersions = emptyMap())
+            if (observeWeek) stripped else stripped.copy(week = 1)
+        }.distinctUntilChanged()
+    }
+    val initial = remember(this, observeWeek) {
+        val stripped = state.value.copy(selectedTab = 0, visitedTabs = emptySet(), tabResetVersions = emptyMap())
+        if (observeWeek) stripped else stripped.copy(week = 1)
     }
     return flow.collectAsStateWithLifecycle(initialValue = initial).value
 }
@@ -539,14 +554,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------ UI 状态操作
 
-    fun setTab(index: Int) = _state.update {
-        val tab = index.coerceIn(0, 3)
-        it.copy(
-            selectedTab = tab,
-            visitedTabs = it.visitedTabs + tab,
-            tabResetVersion = it.tabResetVersion + 1,
-        )
-    }
+    fun setTab(index: Int) = _state.update { it.selectTab(index) }
 
     /** 桌面 Widget 点击课程 → 打开详情 */
     fun openCourseFromWidget(key: String) =
@@ -557,9 +565,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 系统通知点击 → 首页打开学习通通知中心 */
     fun requestOpenNotices() = _state.update {
-        it.copy(
+        it.resetTab(0).copy(
             selectedTab = 0,
-            tabResetVersion = it.tabResetVersion + 1,
+            visitedTabs = it.visitedTabs + 0,
             openNoticesRequested = true,
         )
     }
@@ -576,7 +584,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(noteCourseRequested = null) }
 
     fun selectWeek(week: Int) =
-        _state.update { it.copy(week = week.coerceIn(1, it.settings.termWeeks), syncMessage = null) }
+        _state.update { it.copy(week = TermCalculator.clampWeek(week, it.settings.termWeeks), syncMessage = null) }
 
     fun changeWeek(delta: Int) = selectWeek(_state.value.week + delta)
 

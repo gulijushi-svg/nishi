@@ -24,52 +24,6 @@ import com.fengkao.timetable.ui.profile.SettingsSection
 import com.fengkao.timetable.ui.theme.*
 
 @Composable
-internal fun ServiceDeviceCard(name: String?, icon: ImageVector, status: String, busy: Boolean,
-    action: String, enabled: Boolean, tip: String, onAction: () -> Unit,
-    kind: ServiceKind = ServiceKind.Drinking, beforeAction: @Composable ColumnScope.() -> Unit = {}) {
-    LifeCard {
-        ServiceDeviceSummary(name, icon, kind)
-        if (status.isNotBlank()) {
-            Spacer(Modifier.height(20.dp))
-            Text(status, color = InkMid, fontSize = 14.sp)
-        }
-        beforeAction()
-        Spacer(Modifier.height(22.dp))
-        ServiceActionButton(action, Icons.Outlined.PowerSettingsNew, enabled, onAction, kind, busy)
-        Spacer(Modifier.height(12.dp))
-        Text(tip, color = InkMid, fontSize = 14.sp)
-    }
-}
-
-@Composable
-internal fun ServiceDeviceSummary(name: String?, icon: ImageVector, kind: ServiceKind = ServiceKind.Drinking) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(kind.soft),
-                contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(32.dp), tint = kind.ink)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    when (kind) {
-                        ServiceKind.Drinking -> "校园饮水机"
-                        ServiceKind.Laundry -> "自助洗衣机"
-                    },
-                    color = InkMid, fontSize = 14.sp,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    name ?: when (kind) {
-                        ServiceKind.Drinking -> "还未绑定饮水机"
-                        ServiceKind.Laundry -> "扫码选择洗衣机"
-                    },
-                    fontSize = 21.sp, fontWeight = FontWeight.Bold, color = InkDark,
-                )
-            }
-        }
-}
-
-@Composable
 internal fun ServiceActionButton(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit,
     kind: ServiceKind = ServiceKind.Drinking, busy: Boolean = false) {
     val interactionSource = remember { MutableInteractionSource() }

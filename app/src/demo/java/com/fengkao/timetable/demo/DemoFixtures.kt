@@ -1,5 +1,8 @@
 package com.fengkao.timetable.demo
 
+import com.fengkao.timetable.data.TermSpec
+import com.fengkao.timetable.data.grades.GradeRecord
+import com.fengkao.timetable.data.grades.GradeSnapshot
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.CourseNote
 import com.fengkao.timetable.data.model.NoteKind
@@ -15,6 +18,34 @@ import java.util.UUID
  * （同一门课一周两次、实验课连堂 3 节、上午满下午空），否则截图一眼假。
  */
 object DemoFixtures {
+
+    fun grades(term: TermSpec, now: Long): List<GradeSnapshot> {
+        val past = if (term.term == 1) TermSpec(term.xnm - 1, 2) else TermSpec(term.xnm, term.term - 1)
+        return listOf(
+            GradeSnapshot(
+                xnm = term.xnm,
+                term = term.term,
+                fetchedAt = now,
+                records = listOf(
+                    GradeRecord("DEMO-01", "数据结构", "韦国强", credit = 4.0, nature = "专业必修", grade = "94", score = 94.0, gradePoint = 4.4),
+                    GradeRecord("DEMO-02", "高等数学（上）", "陈立群", credit = 5.0, nature = "公共必修", grade = "88", score = 88.0, gradePoint = 3.8),
+                    GradeRecord("DEMO-03", "计算机系统结构与程序设计综合实验", "覃海燕", credit = 2.0, nature = "专业必修", grade = "优秀", gradePoint = 4.5),
+                    GradeRecord("DEMO-04", "大学英语（三）", "黄晓梅", credit = 3.0, nature = "公共必修", grade = "82", score = 82.0, gradePoint = 3.2),
+                    GradeRecord("DEMO-05", "大学体育（三）", "李振华", credit = 1.0, grade = "通过"),
+                ),
+            ),
+            GradeSnapshot(
+                xnm = past.xnm,
+                term = past.term,
+                fetchedAt = now,
+                records = listOf(
+                    GradeRecord("DEMO-06", "程序设计基础", credit = 4.0, nature = "专业必修", grade = "90", score = 90.0, gradePoint = 4.0),
+                    GradeRecord("DEMO-07", "大学英语（二）", credit = 3.0, nature = "公共必修", grade = "81", score = 81.0, gradePoint = 3.1),
+                    GradeRecord("DEMO-08", "大学体育（二）", credit = 1.0, grade = "通过"),
+                ),
+            ),
+        )
+    }
 
     private fun course(
         name: String,

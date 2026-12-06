@@ -70,8 +70,7 @@ private val TodayAccent: Color
     get() = if (IsDark) Color(0xFFF08A8A) else Color(0xFFD95F5F)
 
 /** 白色网格底 + 浅灰网格线 */
-private val GridBg: Color
-    get() = if (IsDark) Color(0xFF1B1B20) else Color.White
+private val GridBg: Color get() = com.fengkao.timetable.ui.theme.CampusCard
 private val GridLine: Color
     get() = if (IsDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF1F1F3)
 
@@ -102,8 +101,8 @@ fun ScheduleGrid(
         shownDays.associateWith { day -> weekCourses.filter { it.dayOfWeek == day } }
     }
     val narrow = shownDays.last > 5
-    val headerBg = if (IsDark) Color(0xFF1C1C20) else Color.White
-    val weekendColor = BrandGreen
+    val headerBg = GridBg
+    val weekendColor = if (IsDark) Color(0xFFA8CFFF) else BrandGreen
 
     Column(modifier) {
         // ---- 横轴：交叉角月份（强调色）+ 单字星期 + 日期 + 圆点 ----

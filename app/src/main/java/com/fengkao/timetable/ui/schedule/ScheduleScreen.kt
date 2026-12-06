@@ -1,21 +1,10 @@
 package com.fengkao.timetable.ui.schedule
 
 import android.widget.Toast
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +46,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import com.fengkao.timetable.ui.theme.CampusCard
+import com.fengkao.timetable.ui.theme.CampusCardEdge
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -65,7 +59,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -85,7 +78,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -101,7 +93,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import com.fengkao.timetable.ui.glass.GlassElevation
 import com.fengkao.timetable.ui.glass.liquidGlassSurface
-import com.fengkao.timetable.ui.GlassBarState
 import com.fengkao.timetable.ui.theme.BrandGreen
 import com.fengkao.timetable.ui.theme.IsDark
 import com.fengkao.timetable.ui.theme.GlassControlColor
@@ -129,7 +120,6 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.time.LocalDate
 import java.time.LocalTime
-import kotlinx.coroutines.flow.collectLatest
 
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
@@ -158,6 +148,10 @@ fun ScheduleScreen(
     viewModel: MainViewModel,
     xuexitongModel: XuexitongViewModel,
     embedded: Boolean = false,
+    focusedDate: LocalDate? = null,
+    noticeTick: Int = 0,
+    addTick: Int = 0,
+    weekSheetTick: Int = 0,
 ) {
     val state = viewModel.collectMainPageState()
     val xuexitong by xuexitongModel.state.collectAsStateWithLifecycle()
@@ -179,7 +173,6 @@ fun ScheduleScreen(
     var showXuexitongLogin by remember { mutableStateOf(false) }
     var detailCourse by remember { mutableStateOf<CourseBlock?>(null) }
     // 「改课表」预填：从课表异动卡把新时间/地点带进添加课程表单，用户确认后才落库
-    var pendingChange by remember { mutableStateOf<com.fengkao.timetable.data.xuexitong.ScheduleChange?>(null) }
 
     LaunchedEffect(active) { if (active) xuexitongModel.enter() }
     LaunchedEffect(state.openNoticesRequested) {
@@ -200,7 +193,27 @@ fun ScheduleScreen(
     val courses = remember(state.schedule?.courses, settings.customCourses) {
         (state.schedule?.courses.orEmpty()) + settings.customCourses.map { it.toCourseBlock() }
     }
+    LaunchedEffect(embedded, AgendaNavigation.pendingChange) {
+        if (embedded) AgendaNavigation.pendingChange?.let { change ->
+            change.toDate?.let { date ->
+                viewModel.selectWeek(TermCalculator.weekOf(termStart, date).coerceIn(1, settings.termWeeks))
+            }
+            arrange = buildArrangeState(change, courses, settings.termWeeks, termStart)
+            AgendaNavigation.pendingChange = null
+        }
+    }
     val paletteMap = remember(courses) { paletteMapForCourses(courses) }
+    val weekIndex = remember(courses, settings.hiddenCourses, settings.termWeeks) {
+        indexCoursesByWeek(courses, settings.hiddenCourses, settings.termWeeks)
+    }
+    val periodCount = remember(periodTimes, courses) {
+        maxOf(periodTimes.size, courses.maxOfOrNull { it.endPeriod } ?: 0).coerceIn(8, 16)
+    }
+    LaunchedEffect(noticeTick) { if (noticeTick > 0) showNoticeCenter = true }
+    LaunchedEffect(addTick) {
+        if (addTick > 0) arrange = buildArrangeState(null, courses, settings.termWeeks, termStart)
+    }
+    LaunchedEffect(weekSheetTick) { if (weekSheetTick > 0) showWeekSheet = true }
     val today = TermCalculator.today()
     val onCourseClick = remember { { course: CourseBlock -> if (arrange == null) detailCourse = course } }
 
@@ -271,10 +284,11 @@ fun ScheduleScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(appBackground())
-            .then(if (embedded) Modifier else Modifier.statusBarsPadding())
+            .then(if (embedded) Modifier else Modifier.background(appBackground()).statusBarsPadding())
     ) {
-        if (arrange == null) {
+        if (arrange != null) {
+            ArrangeTopBar(onExit = { arrange = null })
+        } else if (!embedded) {
         Spacer(Modifier.height(10.dp))
 
         // ---- 智能双模卡片：学习通通知 / 临近上课 ----
@@ -299,7 +313,7 @@ fun ScheduleScreen(
             )
         }
 
-        // ---- 周次上下文（二级信息） ----
+        // ---- 周次上下文（仅独立课表页；日程里的周课表用顶部那一组箭头） ----
         Row(
             Modifier
                 .fillMaxWidth()
@@ -311,57 +325,54 @@ fun ScheduleScreen(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = InkDark,
+                maxLines = 1,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { showWeekSheet = true }
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             )
             Spacer(Modifier.width(8.dp))
-            Text(term.label, fontSize = 11.sp, color = InkGray)
-            Spacer(Modifier.weight(1f))
+            Text(
+                term.label,
+                Modifier.weight(1f),
+                fontSize = 11.sp,
+                color = InkGray,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             GlassCircleButton(Icons.Filled.Add, "添加", scheduleBackdrop) { showPlusSheet = true }
         }
-        } else {
-            // 排课模式下顶替问候与智能卡的窄条：把可视高度全部让给课表
-            ArrangeTopBar(onExit = { arrange = null })
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "第 ${state.week} 周",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = InkDark,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "点课表空白格开始排课",
-                    fontSize = 11.sp,
-                    color = InkGray,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
 
-        // ---- 课表卡片：铺满左右与底部，仅顶部大圆角；左右拖拽切换周次 ----
-        Box(Modifier.weight(1f)) {
+        val browsing = embedded && arrange == null
+        Box(Modifier.weight(1f).then(if (embedded && !browsing) Modifier.padding(horizontal = 10.dp) else Modifier)) {
+            if (browsing) {
+                WeekBrowseGrid(
+                    weekStart = TermCalculator.weekStart(termStart, state.week),
+                    courses = weekIndex.courses(state.week),
+                    periodTimes = periodTimes,
+                    periodCount = periodCount,
+                    focusedDate = focusedDate ?: today,
+                    today = today,
+                    paletteMap = paletteMap,
+                    nameOverrides = settings.nameOverrides,
+                    onCourseClick = onCourseClick,
+                    onWeekSwipe = { delta -> viewModel.changeWeek(delta) },
+                )
+            } else {
+            val gridShape = if (embedded) RoundedCornerShape(18.dp) else CardTopShape
             Column(
                 Modifier
                     .fillMaxSize()
-                    .background(GlassSurfaceColor, CardTopShape)
-                    .border(1.dp, GlassEdge, CardTopShape)
-                    .clip(CardTopShape) // 子元素背景（表头/网格）不越过顶部圆角
-                    // 排课时不能再左右拖周次：横向手势要让给"拖着色块换天"
+                    .background(if (embedded) CampusCard else GlassSurfaceColor, gridShape)
+                    .border(1.dp, if (embedded) CampusCardEdge else GlassEdge, gridShape)
+                    .clip(gridShape)
                     .then(
                         if (arrange == null) Modifier.pointerDragWeekSwitch { delta -> viewModel.changeWeek(delta) }
                         else Modifier
                     )
             ) {
-                WeekAnimatedGrid(
+                WeekGrid(
                     week = state.week,
                     hiddenCourses = settings.hiddenCourses,
                     periodTimes = periodTimes,
@@ -382,6 +393,7 @@ fun ScheduleScreen(
                     },
                     onCourseClick = onCourseClick,
                 )
+            }
             }
         }
 
@@ -429,11 +441,12 @@ fun ScheduleScreen(
             onOpenChaoxing = { XuexitongLauncher.open(context) },
             now = nowMillis,
             onApplyChange = { change ->
-                pendingChange = change
                 showNoticeCenter = false
-                // 直接进画布排课：调课通知的新时间会作为幽灵块涂在课表上
+                change.toDate?.let { date ->
+                    viewModel.selectWeek(TermCalculator.weekOf(termStart, date).coerceIn(1, settings.termWeeks))
+                }
+                // 直接进画布排课：调课通知的新时间会作为幽灵块涂在课表上，保存前仍由用户确认
                 arrange = buildArrangeState(change, courses, settings.termWeeks, termStart)
-                pendingChange = null
             },
         )
     }
@@ -492,6 +505,8 @@ fun ScheduleScreen(
             containerColor = SheetColor,
         ) {
             Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+                Text(term.label, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = InkDark)
+                Spacer(Modifier.height(4.dp))
                 Text("学期", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = InkDark)
                 Spacer(Modifier.height(10.dp))
                 FlowRow(
@@ -645,7 +660,7 @@ fun ScheduleScreen(
 // ---------------------------------------------------------------- 周视图网格
 
 @Composable
-private fun WeekAnimatedGrid(
+private fun WeekGrid(
     week: Int,
     hiddenCourses: Set<String>,
     periodTimes: List<PeriodTime>,
@@ -657,52 +672,38 @@ private fun WeekAnimatedGrid(
     draft: GridDraft? = null,
     onCourseClick: (CourseBlock) -> Unit,
 ) {
-    AnimatedContent(
-        targetState = week,
-        transitionSpec = {
-            val dir = if (targetState > initialState) 1 else -1
-            val move = tween<IntOffset>(300, easing = FastOutSlowInEasing)
-            (slideInHorizontally(move) { it * dir } + fadeIn(tween(180))) togetherWith
-                (slideOutHorizontally(move) { -it * dir } + fadeOut(tween(180)))
-        },
-        label = "weekSlide",
-    ) { week ->
-        val ws = remember(termStart, week) { TermCalculator.weekStart(termStart, week) }
-        val wc = remember(courses, week, hiddenCourses) {
-            courses.filter { it.coversWeek(week) && it.stableKey !in hiddenCourses }
-        }
-        val we = remember(ws) { ws.plusDays(6) }
-        val dow = remember(today, ws, we) { today.takeIf { !it.isBefore(ws) && !it.isAfter(we) } }
-        val listScroll = rememberScrollState()
-        SyncBarScrim(listScroll)
-        // 排课时把草稿时段滚进视野：点「加时段」会挑一段最近的空闲时间（常在 9-11 节），
-        // 它可能落在屏幕外，不滚过去用户会以为按钮点了没反应
-        val draftTop = draft?.slots?.getOrNull(draft.activeIndex)?.start
-        val density = androidx.compose.ui.platform.LocalDensity.current
-        LaunchedEffect(draftTop) {
-            if (draftTop == null) return@LaunchedEffect
-            val rowPx = with(density) { ScheduleRowHeight.toPx() }
-            // 往上留一行做上下文，别把草稿卡顶到表头下面
-            val target = ((draftTop - 2) * rowPx).toInt().coerceAtLeast(0)
-            listScroll.animateScrollTo(target)
-        }
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(listScroll)
-        ) {
-            ScheduleGrid(
-                weekCourses = wc,
-                weekStart = ws,
-                today = dow,
-                periodTimes = periodTimes,
-                paletteMap = paletteMap,
-                showWeekend = showWeekend,
-                draft = draft,
-                onCourseClick = onCourseClick,
-            )
-            Spacer(Modifier.height(116.dp))
-        }
+    // 排课编辑仍用原来的网格，但不再套一周的滑动动画，避免切周时旧内容盖住新选择。
+    val ws = remember(termStart, week) { TermCalculator.weekStart(termStart, week) }
+    val wc = remember(courses, week, hiddenCourses) {
+        courses.filter { it.coversWeek(week) && it.stableKey !in hiddenCourses }
+    }
+    val we = remember(ws) { ws.plusDays(6) }
+    val dow = remember(today, ws, we) { today.takeIf { !it.isBefore(ws) && !it.isAfter(we) } }
+    val listScroll = rememberScrollState()
+    val draftTop = draft?.slots?.getOrNull(draft.activeIndex)?.start
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    LaunchedEffect(draftTop) {
+        if (draftTop == null) return@LaunchedEffect
+        val rowPx = with(density) { ScheduleRowHeight.toPx() }
+        val target = ((draftTop - 2) * rowPx).toInt().coerceAtLeast(0)
+        listScroll.animateScrollTo(target)
+    }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(listScroll)
+    ) {
+        ScheduleGrid(
+            weekCourses = wc,
+            weekStart = ws,
+            today = dow,
+            periodTimes = periodTimes,
+            paletteMap = paletteMap,
+            showWeekend = showWeekend,
+            draft = draft,
+            onCourseClick = onCourseClick,
+        )
+        Spacer(Modifier.height(116.dp))
     }
 }
 
@@ -755,21 +756,6 @@ private fun PlusAction(
         Icon(icon, null, Modifier.size(20.dp), tint = if (tint == InkDark) BrandGreen else tint)
         Spacer(Modifier.width(12.dp))
         Text(title, fontSize = 14.sp, color = tint)
-    }
-}
-
-/** 课表滚动 → 底栏遮罩联动（滚动时加深，静止回透） */
-@Composable
-private fun SyncBarScrim(scrollState: androidx.compose.foundation.ScrollState) {
-    LaunchedEffect(scrollState) {
-        snapshotFlow { scrollState.isScrollInProgress }
-            .collectLatest { scrolling ->
-                animate(
-                    initialValue = GlassBarState.scrimBoost,
-                    targetValue = if (scrolling) 1f else 0f,
-                    animationSpec = tween(400),
-                ) { v, _ -> GlassBarState.scrimBoost = v }
-            }
     }
 }
 

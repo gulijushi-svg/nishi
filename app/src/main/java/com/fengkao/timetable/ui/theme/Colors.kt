@@ -31,6 +31,20 @@ val InkGray: Color get() = if (themeDark) Color(0x85EBEBF5) else Color(0x6B3C3C4
 val BrandGreen: Color get() = Color(0xFF174B8E)
 val BrandGreenSoft: Color get() = if (themeDark) Color(0xFF132C4F) else Color(0xFFE8EDF4)
 
+internal val CampusCard: Color get() = if (themeDark) Color(0xFF1D2635) else Color.White
+internal val CampusCardEdge: Color get() = if (themeDark) Color(0xFF303E52) else Color(0xFFDCE5F1)
+internal val CampusHighlightInk = Color(0xFF142C53)
+internal val CampusHighlightMuted = Color(0xFF395379)
+
+internal fun campusBackground(): Brush = if (themeDark)
+    Brush.verticalGradient(0f to Color(0xFF293C58), 0.42f to Color(0xFF111824), 1f to Color(0xFF111824))
+else
+    Brush.verticalGradient(0f to Color(0xFFEAF1FD), 0.46f to Color(0xFFF5F7FB), 1f to Color(0xFFF5F7FB))
+
+internal fun campusHighlight(): Brush = Brush.horizontalGradient(
+    listOf(Color(0xFFD8E8FC), Color(0xFFB9CFF0)),
+)
+
 // ---------------- 玻璃材质分层（亮：白系；暗：深灰 tile 系） ----------------
 val GlassSurfaceColor: Color get() = if (themeDark) Color(0xFF222228) else Color.White
 val GlassControlColor: Color get() = if (themeDark) Color(0xFF2E2E35) else Color(0xFFF3F5F8)
@@ -38,13 +52,6 @@ val GlassElevatedColor: Color get() = if (themeDark) Color(0xFF303038) else Colo
 val GlassSelectedColor: Color get() = if (themeDark) Color(0xFF3A3A44) else Color(0xFFE8F2EC)
 val GlassEdge: Color get() = if (themeDark) Color.White.copy(alpha = 0.18f) else Color(0xFFE2E8F0)
 val SheetColor: Color get() = if (themeDark) Color(0xF62A2A31) else Color.White.copy(alpha = 0.97f)
-
-// 底栏遮罩（亮：白 42%；暗：黑 30%，滚动联动由 GlassBarState 再加深）
-val BarScrim: Color get() = if (themeDark) Color.Black.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.42f)
-val BarCenterVeil: Color get() = if (themeDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.14f)
-
-/** 底栏顶缘高光条颜色（1~2dp，白 15%） */
-val BarTopGlint: Color get() = if (themeDark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.15f)
 
 /** 玻璃高光描边（三段：顶亮 / 中弱 / 底亮） */
 fun glassRim(): Brush = if (themeDark)

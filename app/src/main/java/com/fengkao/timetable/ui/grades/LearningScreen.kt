@@ -2,7 +2,6 @@ package com.fengkao.timetable.ui.grades
 
 import android.content.Intent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,11 +37,9 @@ import com.fengkao.timetable.ui.collectMainPageState
 import com.fengkao.timetable.ui.navigation.PageStack
 import com.fengkao.timetable.ui.profile.SettingsPage
 import com.fengkao.timetable.ui.profile.SettingsTheme
-import com.fengkao.timetable.ui.theme.BrandGreen
-import com.fengkao.timetable.ui.theme.BrandGreenSoft
-import com.fengkao.timetable.ui.theme.CardWhite
-import com.fengkao.timetable.ui.theme.InkDark
-import com.fengkao.timetable.ui.theme.InkGray
+import com.fengkao.timetable.ui.theme.CampusHighlightInk
+import com.fengkao.timetable.ui.theme.CampusHighlightMuted
+import com.fengkao.timetable.ui.theme.campusHighlight
 
 enum class LearningPage(val title: String) {
     HOME("学习"),
@@ -143,25 +140,25 @@ fun LearningScreen(
 @Composable
 private fun GradeEntryCard(onClick: () -> Unit) {
     Surface(
-        color = CardWhite,
+        onClick = onClick,
         shape = RoundedCornerShape(22.dp),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            Modifier.padding(20.dp),
+            Modifier.background(campusHighlight()).padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(52.dp).clip(CircleShape).background(BrandGreenSoft),
+                Modifier.size(52.dp).clip(CircleShape).background(CampusHighlightInk.copy(alpha = 0.10f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Outlined.EmojiEvents, null, tint = BrandGreen, modifier = Modifier.size(28.dp))
+                Icon(Icons.Outlined.EmojiEvents, null, tint = CampusHighlightInk, modifier = Modifier.size(28.dp))
             }
             Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
-                Text("成绩查询", color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("绩点、学分与加权均分", color = InkGray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                Text("成绩查询", color = CampusHighlightInk, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("绩点、学分与加权均分", color = CampusHighlightMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkGray)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = CampusHighlightInk)
         }
     }
 }

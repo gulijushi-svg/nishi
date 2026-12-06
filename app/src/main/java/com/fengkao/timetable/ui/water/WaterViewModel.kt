@@ -171,7 +171,7 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
         store.saveDevices(_state.value.devices, id)
         _state.update { it.copy(selectedId = id, message = null) }
     }
-    fun bind(raw: String, fromScan: Boolean = false) {
+    fun bind(raw: String, fromScan: Boolean = false, onBound: () -> Unit = {}) {
         val parsed = DeviceIdParser.normalize(raw)
         if (!Regex("[A-Za-z0-9][A-Za-z0-9_-]{5,63}").matches(parsed) || !parsed.any(Char::isDigit)) return message("未识别到有效设备编号，请扫描饮水机二维码")
         if (token.isBlank()) return message("请先登录喝水账户")
@@ -182,7 +182,15 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
             val devices = _state.value.devices.let { if (it.any { device -> device.id == id }) it else it + WaterDevice(id, "饮水设备") }
             store.saveDevices(devices, id)
             _state.update { it.copy(devices = devices, selectedId = id, message = "已绑定，并设为默认设备") }
-            syncDevices()
+            onBound()
+            try {
+                refreshDevices()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(refreshFailed = true, message = "设备已绑定，列表更新失败，请刷新重试") }
+                if (e is WaterSessionExpired) throw e
+            }
         }
     }
     fun start() {
