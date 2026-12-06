@@ -138,6 +138,19 @@ enum NishiFeatureStore {
         }
     }
 
+    static func applyFetchedNotices(_ env: AppEnvironment, _ fetched: [XuexitongNotice]) {
+        let merged = NoticeMerge.merge(
+            fetched: fetched,
+            old: env.notices,
+            locallyRead: Set(env.settings.xuexitongReadIds),
+            firstBaseline: !env.settings.xuexitongBaselineDone
+        )
+        env.notices = merged.notices
+        if !env.isDemoMode {
+            env.localStore.saveNotices(merged.notices)
+        }
+    }
+
     static func saveElectricity(_ env: AppEnvironment, _ snapshot: ElectricitySnapshot) {
         env.electricitySnapshot = snapshot
         if !env.isDemoMode {
