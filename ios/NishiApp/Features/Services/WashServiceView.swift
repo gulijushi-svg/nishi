@@ -34,7 +34,7 @@ struct WashServiceView: View {
     @State private var detailLoading = false
     @State private var detailError: String?
     @State private var payingSkuID: Int?
-    @State private var addonCounts: [String: Int] = []
+    @State private var addonCounts: [String: Int] = [:]
 
     var body: some View {
         ScrollView {
