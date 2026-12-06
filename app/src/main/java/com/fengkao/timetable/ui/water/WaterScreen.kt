@@ -68,7 +68,7 @@ private fun WaterScreenContent(model: WaterViewModel, embedded: Boolean) {
             state = state,
             embedded = embedded,
             onScan = requestScan,
-            onBind = { model.bind(it) },
+            onBind = { raw, onBound -> model.bind(raw, onBound = onBound) },
             onSelect = model::select,
             onStart = model::start,
             onRefresh = model::refresh,
@@ -87,13 +87,14 @@ internal fun WaterControlScreen(
     state: WaterUiState,
     embedded: Boolean,
     onScan: () -> Unit,
-    onBind: (String) -> Unit,
+    onBind: (String, () -> Unit) -> Unit,
     onSelect: (String) -> Unit,
     onStart: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     var manual by rememberSaveable { mutableStateOf(false) }
-    val openManual = { manual = true }
+    var submitted by rememberSaveable { mutableStateOf(false) }
+    val openManual = { submitted = false; manual = true }
     val device = state.device
     val started = state.startSeconds > 0
     val canBind = !state.busy && !started
@@ -166,7 +167,7 @@ internal fun WaterControlScreen(
                     ) {
                         Button(
                             onClick = onStart,
-                            enabled = !started,
+                            enabled = !started && !state.busy,
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = CampusHighlightInk,
@@ -252,12 +253,15 @@ internal fun WaterControlScreen(
             onDismissRequest = { manual = false },
             title = { Text("输入设备编号") },
             text = {
-                OutlinedTextField(raw, { raw = it }, label = { Text("设备编号或二维码内容") },
+                val bindError = state.message?.takeIf { submitted && state.error }
+                OutlinedTextField(raw, { raw = it; submitted = false }, label = { Text("设备编号或二维码内容") },
+                    enabled = !state.busy, isError = bindError != null,
+                    supportingText = bindError?.let { message -> { Text(message) } },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
             },
             confirmButton = {
                 TextButton(
-                    onClick = { manual = false; onBind(raw) },
+                    onClick = { submitted = true; onBind(raw) { manual = false } },
                     enabled = raw.isNotBlank() && canBind,
                 ) { Text("绑定设备") }
             },

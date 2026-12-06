@@ -32,6 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -44,6 +45,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import com.fengkao.timetable.ui.theme.campusBackground
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -79,7 +82,7 @@ import java.time.YearMonth
 private enum class AgendaMode(val label: String) {
     LIST("日程"),
     MONTH("月历"),
-    WEEK("旧版"),
+    WEEK("周课表"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -140,7 +143,7 @@ fun AgendaScreen(
     }
 
     Column(
-        Modifier.fillMaxSize().background(appBackground()).statusBarsPadding(),
+        Modifier.fillMaxSize().background(campusBackground()).statusBarsPadding(),
     ) {
         AgendaTopBar(
             mode = mode,
@@ -306,7 +309,7 @@ private fun AgendaTopBar(
     onSearch: () -> Unit,
     onAdd: () -> Unit,
 ) {
-    Row(
+    if (mode != AgendaMode.WEEK) Row(
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -328,7 +331,7 @@ private fun AgendaTopBar(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(onClick = onToday) { Text("今天", color = BrandGreen, fontSize = 13.sp) }
+        if (mode != AgendaMode.WEEK) TextButton(onClick = onToday) { Text("今天", color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 13.sp) }
         Spacer(Modifier.weight(1f))
         AgendaMode.entries.forEach { item ->
             val selected = item == mode
@@ -340,7 +343,7 @@ private fun AgendaTopBar(
                     .clickable { onMode(item) }
                     .background(if (selected) BrandGreenSoft else Color.Transparent)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
-                color = if (selected) BrandGreen else InkMid,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else InkMid,
                 fontSize = 13.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             )
@@ -368,11 +371,12 @@ private fun AgendaList(
             if (date.isBefore(end)) date.plusDays(1) else null
         }.map { date -> date to occurrences[date].orEmpty() }.toList()
     }
-    LaunchedEffect(anchor, resetKey) { listState.scrollToItem(0) }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
-            days.getOrNull(index)?.first?.let(onVisibleDate)
-        }
+    val latestDays by rememberUpdatedState(days)
+    val reportVisibleDate by rememberUpdatedState(onVisibleDate)
+    LaunchedEffect(listState, anchor, resetKey) {
+        listState.scrollToItem(0)
+        snapshotFlow { latestDays.getOrNull(listState.firstVisibleItemIndex)?.first }
+            .collect { date -> date?.let(reportVisibleDate) }
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),

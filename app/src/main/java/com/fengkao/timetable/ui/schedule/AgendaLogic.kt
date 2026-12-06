@@ -19,6 +19,7 @@ internal data class DatedCourse(
 
 /** 首页卡片跳日程时使用的跨页面请求；AgendaScreen 消费后清空。 */
 object AgendaNavigation {
+    var pendingChange by mutableStateOf<com.fengkao.timetable.data.xuexitong.ScheduleChange?>(null)
     var targetDate: String? by mutableStateOf(null)
     var targetMode: String? by mutableStateOf(null)
 

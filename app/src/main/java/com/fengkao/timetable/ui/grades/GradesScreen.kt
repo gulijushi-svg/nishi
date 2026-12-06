@@ -99,7 +99,6 @@ fun GradesScreen(
                             FilterChip(
                                 selected = term == state.selectedTerm,
                                 onClick = { onSelectTerm(term) },
-                                enabled = !state.busy,
                                 label = { Text(shortTermLabel(term)) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = CampusCard,

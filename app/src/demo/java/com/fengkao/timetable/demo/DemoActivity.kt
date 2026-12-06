@@ -200,7 +200,7 @@ class DemoActivity : ComponentActivity() {
                 state = state,
                 embedded = true,
                 onScan = scan,
-                onBind = ::bind,
+                onBind = { raw, onBound -> bind(raw); onBound() },
                 onSelect = { id -> setState(model, model.state.value.copy(selectedId = id, error = false, message = null)) },
                 onStart = {
                     val current = model.state.value

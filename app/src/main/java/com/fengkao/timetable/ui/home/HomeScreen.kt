@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -264,7 +266,8 @@ private fun HomeDashboard(
                 todayCount = todayCourses.size,
                 nextName = next?.course?.name,
                 nextDetails = nextDetails,
-                onClick = { onOpenAgenda(if (todayCourses.isNotEmpty()) today else next?.date ?: today) },
+                onToday = { onOpenAgenda(today) },
+                onNext = { onOpenAgenda(next?.date ?: today) },
             )
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -357,7 +360,12 @@ private fun HomeDashboard(
             },
             onOpenChaoxing = { XuexitongLauncher.open(context) },
             now = System.currentTimeMillis(),
-            onApplyChange = { showNoticeCenter = false },
+            onApplyChange = { change ->
+                AgendaNavigation.pendingChange = change
+                AgendaNavigation.open(change.toDate ?: today, "WEEK")
+                showNoticeCenter = false
+                viewModel.setTab(1)
+            },
         )
     }
     if (showXuexitongLogin) {
@@ -384,10 +392,10 @@ private fun TodayCourseCard(
     todayCount: Int,
     nextName: String?,
     nextDetails: String?,
-    onClick: () -> Unit,
+    onToday: () -> Unit,
+    onNext: () -> Unit,
 ) {
     Surface(
-        onClick = onClick,
         color = Color(0xFFD8E8FC),
         shape = RoundedCornerShape(25.dp),
         modifier = Modifier.fillMaxWidth(),
@@ -402,6 +410,7 @@ private fun TodayCourseCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
+                Modifier.fillMaxWidth().clickable(onClickLabel = "查看今天的日程", role = Role.Button, onClick = onToday),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -423,7 +432,11 @@ private fun TodayCourseCard(
             }
             if (nextName != null) {
                 HorizontalDivider(color = CampusHighlightInk.copy(alpha = 0.15f))
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().clickable(onClickLabel = "查看下节课的日程", role = Role.Button, onClick = onNext)
+                        .heightIn(min = 48.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                ) {
                     Text("下节课 · $nextName", color = CampusHighlightInk, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     if (nextDetails != null) Text(nextDetails, color = CampusHighlightMuted, fontSize = 13.sp)
                 }

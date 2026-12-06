@@ -56,6 +56,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import com.fengkao.timetable.ui.theme.CampusCard
+import com.fengkao.timetable.ui.theme.CampusCardEdge
+import com.fengkao.timetable.ui.theme.campusHighlight
+import com.fengkao.timetable.ui.theme.CampusHighlightInk
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -175,7 +182,6 @@ fun ScheduleScreen(
     var showXuexitongLogin by remember { mutableStateOf(false) }
     var detailCourse by remember { mutableStateOf<CourseBlock?>(null) }
     // 「改课表」预填：从课表异动卡把新时间/地点带进添加课程表单，用户确认后才落库
-    var pendingChange by remember { mutableStateOf<com.fengkao.timetable.data.xuexitong.ScheduleChange?>(null) }
 
     LaunchedEffect(active) { if (active) xuexitongModel.enter() }
     LaunchedEffect(state.openNoticesRequested) {
@@ -195,6 +201,15 @@ fun ScheduleScreen(
     // 教务课表 + 用户手动添加课程（本地）合并展示
     val courses = remember(state.schedule?.courses, settings.customCourses) {
         (state.schedule?.courses.orEmpty()) + settings.customCourses.map { it.toCourseBlock() }
+    }
+    LaunchedEffect(embedded, AgendaNavigation.pendingChange) {
+        if (embedded) AgendaNavigation.pendingChange?.let { change ->
+            change.toDate?.let { date ->
+                viewModel.selectWeek(TermCalculator.weekOf(termStart, date).coerceIn(1, settings.termWeeks))
+            }
+            arrange = buildArrangeState(change, courses, settings.termWeeks, termStart)
+            AgendaNavigation.pendingChange = null
+        }
     }
     val paletteMap = remember(courses) { paletteMapForCourses(courses) }
     val today = TermCalculator.today()
@@ -267,15 +282,14 @@ fun ScheduleScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(appBackground())
-            .then(if (embedded) Modifier else Modifier.statusBarsPadding())
+            .then(if (embedded) Modifier else Modifier.background(appBackground()).statusBarsPadding())
     ) {
         if (arrange == null) {
         Spacer(Modifier.height(10.dp))
 
         // ---- 智能双模卡片：学习通通知 / 临近上课 ----
 
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        if (!embedded) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             SmartNoticeCard(
                 notices = xuexitong.notices,
                 locallyReadIds = xuexitong.locallyReadIds,
@@ -299,23 +313,41 @@ fun ScheduleScreen(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .then(if (embedded) Modifier.background(campusHighlight(), RoundedCornerShape(18.dp)).padding(horizontal = 10.dp, vertical = 4.dp) else Modifier),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (embedded) IconButton(onClick = { viewModel.changeWeek(-1) }, enabled = state.week > 1) {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上一周", tint = CampusHighlightInk)
+            }
             Text(
                 "第 ${state.week} 周",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = InkDark,
+                color = if (embedded) CampusHighlightInk else InkDark,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { showWeekSheet = true }
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             )
             Spacer(Modifier.width(8.dp))
-            Text(term.label, fontSize = 11.sp, color = InkGray)
-            Spacer(Modifier.weight(1f))
-            GlassCircleButton(Icons.Filled.Add, "添加", scheduleBackdrop) { showPlusSheet = true }
+            Text(term.label, Modifier.weight(1f), fontSize = 11.sp, color = if (embedded) CampusHighlightInk else InkGray)
+            if (embedded) IconButton(
+                onClick = { viewModel.changeWeek(1) },
+                enabled = state.week < settings.termWeeks,
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下一周", tint = CampusHighlightInk)
+            }
+            if (embedded) TextButton(onClick = { showNoticeCenter = true }) {
+                Text("通知", color = CampusHighlightInk)
+            }
+            if (embedded) {
+                IconButton(onClick = { showPlusSheet = true }) {
+                    Icon(Icons.Filled.Add, "添加", tint = CampusHighlightInk)
+                }
+            } else {
+                GlassCircleButton(Icons.Filled.Add, "添加", scheduleBackdrop) { showPlusSheet = true }
+            }
         }
         } else {
             // 排课模式下顶替问候与智能卡的窄条：把可视高度全部让给课表
@@ -344,13 +376,14 @@ fun ScheduleScreen(
         }
 
         // ---- 课表卡片：铺满左右与底部，仅顶部大圆角；左右拖拽切换周次 ----
-        Box(Modifier.weight(1f)) {
+        val gridShape = if (embedded) RoundedCornerShape(18.dp) else CardTopShape
+        Box(Modifier.weight(1f).then(if (embedded) Modifier.padding(horizontal = 10.dp) else Modifier)) {
             Column(
                 Modifier
                     .fillMaxSize()
-                    .background(GlassSurfaceColor, CardTopShape)
-                    .border(1.dp, GlassEdge, CardTopShape)
-                    .clip(CardTopShape) // 子元素背景（表头/网格）不越过顶部圆角
+                    .background(if (embedded) CampusCard else GlassSurfaceColor, gridShape)
+                    .border(1.dp, if (embedded) CampusCardEdge else GlassEdge, gridShape)
+                    .clip(gridShape) // 子元素背景（表头/网格）不越过顶部圆角
                     // 排课时不能再左右拖周次：横向手势要让给"拖着色块换天"
                     .then(
                         if (arrange == null) Modifier.pointerDragWeekSwitch { delta -> viewModel.changeWeek(delta) }
@@ -425,11 +458,9 @@ fun ScheduleScreen(
             onOpenChaoxing = { XuexitongLauncher.open(context) },
             now = nowMillis,
             onApplyChange = { change ->
-                pendingChange = change
                 showNoticeCenter = false
                 // 直接进画布排课：调课通知的新时间会作为幽灵块涂在课表上
                 arrange = buildArrangeState(change, courses, settings.termWeeks, termStart)
-                pendingChange = null
             },
         )
     }
