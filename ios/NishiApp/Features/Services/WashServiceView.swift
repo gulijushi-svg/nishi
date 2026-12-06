@@ -191,7 +191,7 @@ struct WashServiceView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(NishiTheme.inkPrimary)
                             Spacer()
-                            NishiStatusPill(text: washStatus(order.orderStatus), tint: order.orderStatus == 3 ? NishiTheme.signalTeal : NishiTheme.inkSecondary)
+                            NishiStatusPill(text: washStatus(order.orderStatus), tint: washStatusTint(order.orderStatus))
                         }
                         Text([order.machineFunctionName, order.shopName, order.createTime].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.caption)
@@ -201,9 +201,7 @@ struct WashServiceView: View {
                                 Text("实付 \(price) 元")
                             }
                             Spacer()
-                            if order.orderStatus == 3, order.markMinutes > 0, let start = washStartDate(order.createTime) {
-                                WashRemainLabel(start: start, minutes: order.markMinutes)
-                            } else if order.markMinutes > 0 {
+                            if order.markMinutes > 0 {
                                 Text("\(order.markMinutes) 分钟")
                                     .foregroundStyle(NishiTheme.inkTertiary)
                             }
@@ -344,30 +342,20 @@ struct WashServiceView: View {
 
     private func washStatus(_ status: Int) -> String {
         switch status {
-        case 1: return "待支付"
+        case 0: return "待支付"
+        case 1: return "已超时"
         case 2: return "已支付"
-        case 3: return "进行中"
-        case 4: return "已完成"
-        case 5: return "已取消"
-        default: return "状态 \(status)"
+        case 3: return "已完成"
+        default: return "订单 \(status)"
         }
     }
-}
 
-private struct WashRemainLabel: View {
-    let start: Date
-    let minutes: Int
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let remain = minutes * 60 - Int(context.date.timeIntervalSince(start))
-            if remain <= 0 {
-                Text("时长已结束")
-                    .foregroundStyle(NishiTheme.inkTertiary)
-            } else {
-                Text(String(format: "剩余 %02d:%02d", remain / 60, remain % 60))
-                    .foregroundStyle(NishiTheme.signalTeal)
-            }
+    private func washStatusTint(_ status: Int) -> Color {
+        switch status {
+        case 0: return NishiTheme.signalOrange
+        case 2: return NishiTheme.signalIndigo
+        case 3: return NishiTheme.signalGreen
+        default: return NishiTheme.inkSecondary
         }
     }
 }
@@ -401,11 +389,9 @@ private struct WashOrderSheet: View {
                         }
                     }
                 }
-                if order.orderStatus == 3, order.markMinutes > 0, let start = washStartDate(order.createTime) {
+                if order.markMinutes > 0 {
                     Section {
-                        WashRemainLabel(start: start, minutes: order.markMinutes)
-                            .font(.title3.weight(.semibold))
-                            .monospacedDigit()
+                        LabeledContent("时长", value: "\(order.markMinutes) 分钟")
                     }
                 }
             }
@@ -423,34 +409,6 @@ private struct WashOrderSheet: View {
         guard let raw, !raw.isEmpty else { return "--" }
         return raw.hasSuffix("元") ? raw : "\(raw) 元"
     }
-}
-
-private func washStartDate(_ raw: String?) -> Date? {
-    guard let raw else { return nil }
-    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else { return nil }
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "zh_CN")
-    formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-    for pattern in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm"] {
-        formatter.dateFormat = pattern
-        if let date = formatter.date(from: text) { return date }
-    }
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = formatter.timeZone
-    if text.hasPrefix("今天") {
-        let clock = text.replacingOccurrences(of: "今天", with: "").trimmingCharacters(in: .whitespaces)
-        formatter.dateFormat = "HH:mm"
-        guard let time = formatter.date(from: clock) else { return nil }
-        let hour = calendar.component(.hour, from: time)
-        let minute = calendar.component(.minute, from: time)
-        var parts = calendar.dateComponents([.year, .month, .day], from: Date())
-        parts.hour = hour
-        parts.minute = minute
-        parts.timeZone = formatter.timeZone
-        return calendar.date(from: parts)
-    }
-    return nil
 }
 
 private struct OpenedWashOrder: Identifiable {

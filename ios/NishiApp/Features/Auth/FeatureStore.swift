@@ -138,6 +138,21 @@ enum NishiFeatureStore {
         }
     }
 
+    /// Keep notices that fell off the latest page fetch. Completion and archive
+    /// keys stay useful only while the original notice is still in the cache.
+    static func applyFetchedNotices(_ env: AppEnvironment, _ fetched: [XuexitongNotice]) {
+        let merged = NoticeMerge.merge(
+            fetched: fetched,
+            old: env.notices,
+            locallyRead: Set(env.settings.xuexitongReadIds),
+            firstBaseline: env.notices.isEmpty
+        ).notices
+        env.notices = merged
+        if !env.isDemoMode {
+            env.localStore.saveNotices(merged)
+        }
+    }
+
     static func clearCaches(_ env: AppEnvironment) {
         env.notices = []
         env.gradeSnapshots = []
@@ -178,10 +193,9 @@ enum NishiSessionActions {
         let schedule = try await env.xuexitongService.fetchFullSchedule()
         let notices = try await env.xuexitongService.fetchNotices(maxPages: 2)
         env.schedule = schedule
-        env.notices = notices
+        NishiFeatureStore.applyFetchedNotices(env, notices)
         if !env.isDemoMode {
             env.localStore.saveSchedule(schedule)
-            env.localStore.saveNotices(notices)
             try? env.keychain.saveString(trimmed, forKey: KeychainKey.xuexitongPhone)
         }
         if schedule.xnm > 0 {

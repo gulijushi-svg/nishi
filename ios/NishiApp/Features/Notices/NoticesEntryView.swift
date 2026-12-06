@@ -403,9 +403,8 @@ public struct NoticesEntryView: View {
         defer { isRefreshing = false }
         do {
             let notices = try await env.xuexitongService.fetchNotices(maxPages: 3)
-            env.notices = notices
+            NishiFeatureStore.applyFetchedNotices(env, notices)
             if !env.isDemoMode {
-                env.localStore.saveNotices(notices)
                 NishiFeatureStore.updateSettings(env) { settings in
                     settings.xuexitongLastFetchAt = Int64(Date().timeIntervalSince1970 * 1000)
                 }
