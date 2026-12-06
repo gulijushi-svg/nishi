@@ -86,6 +86,7 @@ struct ElectricityBindView: View {
     }
 
     private func refreshBoundRooms() async {
+        let epoch = env.sessionEpoch
         let normalized = ElectricityAccount.normalize(account)
         guard !normalized.isEmpty else {
             show("请输入 4–32 位数字户号", error: true)
@@ -95,11 +96,12 @@ struct ElectricityBindView: View {
         defer { isLoading = false }
         do {
             let parsed = try await env.electricityService.fetchRooms(account: normalized)
+            guard epoch == env.sessionEpoch else { return }
             switch parsed {
             case .success(let snapshot):
                 NishiFeatureStore.saveElectricity(env, snapshot)
-                persistAccount(normalized)
-                show("已更新 \(snapshot.rooms.count) 间宿舍的电量", error: false)
+                let warning = persistAccount(normalized)
+                show(warning ?? "已更新 \(snapshot.rooms.count) 间宿舍的电量", error: warning != nil)
             case .notBound:
                 show("这个户号还没有绑定房间", error: true)
             case .roomNotFound:
@@ -108,39 +110,66 @@ struct ElectricityBindView: View {
                 show("电费数据暂时无法识别", error: true)
             }
         } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
             show(error.localizedDescription, error: true)
         }
     }
 
     private func searchBuildings() async {
+        let epoch = env.sessionEpoch
         isLoading = true
         message = nil
         defer { isLoading = false }
+        let zones: [ElectricityArea]
         do {
-            let zones = try await env.electricityService.zones(account: account)
-            var found: [ElectricityZoneBuilding] = []
-            for zone in zones {
-                let command = zone.command.isEmpty ? ElectricityClient.defaultCommand : zone.command
-                let list = try await env.electricityService.buildings(account: account, zoneId: zone.id, command: command)
-                for building in list where ElectricityBuildingSearch.matches(query: query, zoneName: zone.name, buildName: building.name) {
-                    found.append(ElectricityZoneBuilding(zone: zone, building: building))
+            zones = try await env.electricityService.zones(account: account)
+        } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            show(error.localizedDescription, error: true)
+            return
+        }
+        guard epoch == env.sessionEpoch else { return }
+        var found: [ElectricityZoneBuilding] = []
+        var seen = Set<String>()
+        var skippedZone = false
+        for zone in zones {
+            for command in electricityCommands(zone.command) {
+                do {
+                    let list = try await env.electricityService.buildings(account: account, zoneId: zone.id, command: command)
+                    guard epoch == env.sessionEpoch else { return }
+                    let taggedZone = ElectricityArea(id: zone.id, name: zone.name, command: command, roomVerify: zone.roomVerify)
+                    for building in list where ElectricityBuildingSearch.matches(query: query, zoneName: zone.name, buildName: building.name) {
+                        let item = ElectricityZoneBuilding(zone: taggedZone, building: building)
+                        if seen.insert(item.id).inserted {
+                            found.append(item)
+                        }
+                    }
+                } catch {
+                    if nishiIsCancellation(error) { return }
+                    skippedZone = true
                 }
             }
-            buildings = found
-            if found.isEmpty {
-                show("没有匹配的楼栋", error: true)
-            } else {
-                show("找到 \(found.count) 栋楼", error: false)
-            }
-        } catch {
-            buildings = []
-            show(error.localizedDescription, error: true)
+        }
+        guard epoch == env.sessionEpoch else { return }
+        buildings = found
+        if found.isEmpty {
+            show(skippedZone ? "部分校区查询失败，没有匹配的楼栋" : "没有匹配的楼栋", error: true)
+        } else if skippedZone {
+            show("找到 \(found.count) 栋楼，失败的校区已跳过", error: false)
+        } else {
+            show("找到 \(found.count) 栋楼", error: false)
         }
     }
 
-    private func persistAccount(_ normalized: String) {
-        guard !env.isDemoMode else { return }
-        try? env.keychain.saveString(normalized, forKey: KeychainKey.electricityAccount)
+    private func electricityCommands(_ primary: String) -> [String] {
+        let first = primary.isEmpty ? ElectricityClient.defaultCommand : primary
+        let alternate = "OWNWaterElecService"
+        return first == alternate ? [first] : [first, alternate]
+    }
+
+    private func persistAccount(_ normalized: String) -> String? {
+        guard !env.isDemoMode else { return nil }
+        return NishiKeychainWrite.save(env, normalized, forKey: KeychainKey.electricityAccount)
     }
 
     private func show(_ text: String, error: Bool) {
@@ -280,9 +309,11 @@ private struct ElectricityRoomList: View {
             return
         }
         bindingID = room.id
+        let epoch = env.sessionEpoch
         defer { bindingID = nil }
+        let outcome: ElectricityBindOutcome
         do {
-            let outcome = try await env.electricityService.bindRoom(
+            outcome = try await env.electricityService.bindRoom(
                 account: normalized,
                 zoneId: building.zone.id,
                 buildId: building.building.id,
@@ -290,39 +321,90 @@ private struct ElectricityRoomList: View {
                 roomNum: roomNum,
                 command: commandName
             )
-            switch outcome {
-            case .success(let roomName):
-                message = "已绑定 \(roomName)"
-                messageIsError = false
-                if !env.isDemoMode {
-                    try? env.keychain.saveString(normalized, forKey: KeychainKey.electricityAccount)
-                }
-                try await refreshAfterBind(account: normalized, room: room)
-            case .failed(let text):
-                message = text.isEmpty ? "绑定失败" : text
-                messageIsError = true
-            case .unavailable:
-                message = "电费绑定服务暂时不可用"
-                messageIsError = true
-            }
         } catch {
-            message = error.localizedDescription
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            outcome = .unavailable
+        }
+        guard epoch == env.sessionEpoch else { return }
+        switch outcome {
+        case .success(let roomName):
+            let warning = persistAccount(normalized)
+            message = warning.map { "已绑定 \(roomName)。\($0)" } ?? "已绑定 \(roomName)"
+            messageIsError = warning != nil
+            await refreshAfterBind(account: normalized, room: room, epoch: epoch)
+        case .failed(let text):
+            if await watchRoom(account: normalized, room: room, epoch: epoch) { return }
+            message = text.isEmpty ? "绑定失败" : text
+            messageIsError = true
+        case .unavailable:
+            if await watchRoom(account: normalized, room: room, epoch: epoch) { return }
+            message = "电费绑定服务暂时不可用，也没有读到房间电表"
             messageIsError = true
         }
     }
 
-    private func refreshAfterBind(account: String, room: ElectricityArea) async throws {
-        let listed = try await env.electricityService.fetchRooms(account: account)
-        if case .success(let snapshot) = listed {
-            NishiFeatureStore.saveElectricity(env, snapshot)
-            return
+    private func watchRoom(account: String, room: ElectricityArea, epoch: Int) async -> Bool {
+        for candidate in roomVerifyCandidates(room) {
+            let parsed = try? await env.electricityService.roomDetail(account: account, roomVerify: candidate)
+            guard epoch == env.sessionEpoch else { return false }
+            guard case .success(let snapshot)? = parsed, let matched = snapshot.rooms.first else { continue }
+            var rooms = env.electricitySnapshot?.rooms ?? []
+            let verify = matched.roomVerify.isEmpty ? candidate : matched.roomVerify
+            rooms.removeAll { $0.roomVerify == verify && !verify.isEmpty }
+            let stored = ElectricityRoom(
+                roomName: matched.roomName.isEmpty ? room.name : matched.roomName,
+                usedKwh: matched.usedKwh,
+                remainingKwh: matched.remainingKwh,
+                isPoweredOn: matched.isPoweredOn,
+                roomVerify: verify
+            )
+            rooms.append(stored)
+            guard epoch == env.sessionEpoch else { return false }
+            NishiFeatureStore.saveElectricity(
+                env,
+                ElectricitySnapshot(rooms: rooms, fetchedAt: Int64(Date().timeIntervalSince1970 * 1000))
+            )
+            let warning = persistAccount(account)
+            message = warning.map { "已关注 \(stored.roomName)，重启后仍可查询。\($0)" } ?? "已关注 \(stored.roomName)，重启后仍可查询"
+            messageIsError = warning != nil
+            return true
         }
-        let verify = room.roomVerify
-        guard !verify.isEmpty else { return }
-        let detail = try await env.electricityService.roomDetail(account: account, roomVerify: verify)
-        if case .success(let snapshot) = detail {
-            NishiFeatureStore.saveElectricity(env, snapshot)
+        return false
+    }
+
+    private func roomVerifyCandidates(_ room: ElectricityArea) -> [String] {
+        var values: [String] = []
+        func add(_ value: String) {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !values.contains(trimmed) else { return }
+            values.append(trimmed)
         }
+        add(room.roomVerify)
+        let cleaned = room.name.replacingOccurrences(of: "房间", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        for key in [cleaned, String(room.id)] where !key.isEmpty {
+            add("\(building.zone.id)-\(building.building.id)--\(floor.id)-\(key)")
+            add("\(building.zone.id)-\(building.building.id)-\(floor.id)-\(key)")
+        }
+        return values
+    }
+
+    private func refreshAfterBind(account: String, room: ElectricityArea, epoch: Int) async {
+        do {
+            let listed = try await env.electricityService.fetchRooms(account: account)
+            guard epoch == env.sessionEpoch else { return }
+            if case .success(let snapshot) = listed {
+                NishiFeatureStore.saveElectricity(env, snapshot)
+                return
+            }
+        } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+        }
+        _ = await watchRoom(account: account, room: room, epoch: epoch)
+    }
+
+    private func persistAccount(_ normalized: String) -> String? {
+        guard !env.isDemoMode else { return nil }
+        return NishiKeychainWrite.save(env, normalized, forKey: KeychainKey.electricityAccount)
     }
 
     private var commandName: String {
