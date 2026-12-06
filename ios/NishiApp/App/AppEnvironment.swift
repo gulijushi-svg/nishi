@@ -140,13 +140,16 @@ public final class AppEnvironment {
     public var notices: [XuexitongNotice]
     public var electricitySnapshot: ElectricitySnapshot?
 
-    private static let showWeekendKey = "nishi.schedule.showWeekend"
-
     public var selectedTab: MainTab = .home
     public var selectedWeek: Int = 1
     public var showWeekend: Bool {
-        didSet {
-            UserDefaults.standard.set(showWeekend, forKey: Self.showWeekendKey)
+        get { settings.showWeekend }
+        set {
+            guard settings.showWeekend != newValue else { return }
+            settings.showWeekend = newValue
+            if !isDemoMode {
+                localStore.saveSettings(settings)
+            }
         }
     }
 
@@ -175,7 +178,6 @@ public final class AppEnvironment {
         self.updateChecker = GitHubUpdateChecker()
 
         self.hasAcademicSession = !(savedAcademicCookie?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        self.showWeekend = UserDefaults.standard.object(forKey: Self.showWeekendKey) as? Bool ?? true
         var loadedSettings = localStore.loadSettings()
         let normalizedPeriods = Self.normalizedPeriodTimes(loadedSettings.periodTimes)
         if loadedSettings.periodTimes != normalizedPeriods {

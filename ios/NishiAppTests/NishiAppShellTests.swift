@@ -308,4 +308,18 @@ final class NishiAppShellTests: XCTestCase {
         env.deleteCustomCourse(id: "c1")
         XCTAssertTrue(env.customCourses.isEmpty)
     }
+
+    func testShowWeekendPersistsIntoAppSettings() {
+        let store = makeTempStore()
+        let keychain = InMemoryKeychainStore()
+        let env = AppEnvironment(localStore: store, keychain: keychain, launchDemo: false)
+
+        XCTAssertTrue(env.showWeekend)
+        env.showWeekend = false
+        XCTAssertFalse(env.settings.showWeekend)
+        XCTAssertFalse(store.loadSettings().showWeekend)
+
+        let restored = AppEnvironment(localStore: store, keychain: keychain, launchDemo: false)
+        XCTAssertFalse(restored.showWeekend)
+    }
 }
