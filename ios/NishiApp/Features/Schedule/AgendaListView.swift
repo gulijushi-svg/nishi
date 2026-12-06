@@ -131,11 +131,15 @@ public struct AgendaListView: View {
         }
     }
 
-    private func dayTitle(_ date: Date) -> String {
+    private static let dayTitleFormatter: DateFormatter = {
         let df = DateFormatter()
         df.locale = Locale(identifier: "zh_CN")
         df.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
         df.dateFormat = "M月d日 EEEE"
-        return df.string(from: date)
+        return df
+    }()
+
+    private func dayTitle(_ date: Date) -> String {
+        Self.dayTitleFormatter.string(from: date)
     }
 }
