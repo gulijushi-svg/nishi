@@ -3,7 +3,6 @@ package com.fengkao.timetable.ui.schedule
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -65,7 +64,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -101,7 +99,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import com.fengkao.timetable.ui.glass.GlassElevation
 import com.fengkao.timetable.ui.glass.liquidGlassSurface
-import com.fengkao.timetable.ui.GlassBarState
 import com.fengkao.timetable.ui.theme.BrandGreen
 import com.fengkao.timetable.ui.theme.IsDark
 import com.fengkao.timetable.ui.theme.GlassControlColor
@@ -129,7 +126,6 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.time.LocalDate
 import java.time.LocalTime
-import kotlinx.coroutines.flow.collectLatest
 
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
@@ -674,7 +670,6 @@ private fun WeekAnimatedGrid(
         val we = remember(ws) { ws.plusDays(6) }
         val dow = remember(today, ws, we) { today.takeIf { !it.isBefore(ws) && !it.isAfter(we) } }
         val listScroll = rememberScrollState()
-        SyncBarScrim(listScroll)
         // 排课时把草稿时段滚进视野：点「加时段」会挑一段最近的空闲时间（常在 9-11 节），
         // 它可能落在屏幕外，不滚过去用户会以为按钮点了没反应
         val draftTop = draft?.slots?.getOrNull(draft.activeIndex)?.start
@@ -755,21 +750,6 @@ private fun PlusAction(
         Icon(icon, null, Modifier.size(20.dp), tint = if (tint == InkDark) BrandGreen else tint)
         Spacer(Modifier.width(12.dp))
         Text(title, fontSize = 14.sp, color = tint)
-    }
-}
-
-/** 课表滚动 → 底栏遮罩联动（滚动时加深，静止回透） */
-@Composable
-private fun SyncBarScrim(scrollState: androidx.compose.foundation.ScrollState) {
-    LaunchedEffect(scrollState) {
-        snapshotFlow { scrollState.isScrollInProgress }
-            .collectLatest { scrolling ->
-                animate(
-                    initialValue = GlassBarState.scrimBoost,
-                    targetValue = if (scrolling) 1f else 0f,
-                    animationSpec = tween(400),
-                ) { v, _ -> GlassBarState.scrimBoost = v }
-            }
     }
 }
 

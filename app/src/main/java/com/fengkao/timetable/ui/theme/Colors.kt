@@ -53,13 +53,6 @@ val GlassSelectedColor: Color get() = if (themeDark) Color(0xFF3A3A44) else Colo
 val GlassEdge: Color get() = if (themeDark) Color.White.copy(alpha = 0.18f) else Color(0xFFE2E8F0)
 val SheetColor: Color get() = if (themeDark) Color(0xF62A2A31) else Color.White.copy(alpha = 0.97f)
 
-// 底栏遮罩（亮：白 42%；暗：黑 30%，滚动联动由 GlassBarState 再加深）
-val BarScrim: Color get() = if (themeDark) Color.Black.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.42f)
-val BarCenterVeil: Color get() = if (themeDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.14f)
-
-/** 底栏顶缘高光条颜色（1~2dp，白 15%） */
-val BarTopGlint: Color get() = if (themeDark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.15f)
-
 /** 玻璃高光描边（三段：顶亮 / 中弱 / 底亮） */
 fun glassRim(): Brush = if (themeDark)
     Brush.verticalGradient(

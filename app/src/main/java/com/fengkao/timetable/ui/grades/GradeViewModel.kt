@@ -53,7 +53,7 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
     fun selectTerm(term: TermSpec) {
         if (_state.value.busy || term == _state.value.selectedTerm) return
         _state.update { it.copy(selectedTerm = term, message = null, error = false) }
-        refresh(term)
+        viewModelScope.launch { refreshIfSignedIn(term) }
     }
 
     fun refresh(term: TermSpec = _state.value.selectedTerm) {
@@ -132,7 +132,16 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
                     loggedIn = repository.hasSession() || !academicSession.cookieHeader().isNullOrBlank(),
                 )
             }
-            refresh(selected)
+            refreshIfSignedIn(selected)
+        }
+    }
+
+    private suspend fun refreshIfSignedIn(term: TermSpec) {
+        val preferences = settings.first()
+        val canRelogin = preferences.account.isNotBlank() && preferences.passwordEnc.isNotBlank()
+        val current = _state.value
+        if (current.selectedTerm == term && (current.loggedIn || canRelogin)) {
+            refresh(term)
         }
     }
 }

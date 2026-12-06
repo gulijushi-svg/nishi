@@ -18,7 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 val LocalPredictiveBack = staticCompositionLocalOf { false }
-val LocalPageActive = staticCompositionLocalOf { true }
+val LocalPageActive = compositionLocalOf { true }
 
 enum class PageMotion { STANDARD, WELCOME }
 

@@ -22,6 +22,7 @@ import com.fengkao.timetable.data.wash.WashGoodsDetail
 import com.fengkao.timetable.data.wash.WashSku
 import com.fengkao.timetable.data.water.WaterDevice
 import com.fengkao.timetable.ui.*
+import com.fengkao.timetable.ui.grades.GradesPage
 import com.fengkao.timetable.ui.home.HomeServicePage
 import com.fengkao.timetable.ui.login.LoginScreen
 import com.fengkao.timetable.ui.service.rememberDeviceQrScanner
@@ -61,6 +62,7 @@ class DemoActivity : ComponentActivity() {
                 container.cache.save(CachedSchedule(term.xnm, term.term, now,
                     StudentInfo("演示同学", "DEMO-STUDENT", "24计算机科学与技术1班",
                         "电子信息与人工智能学院", "计算机科学与技术", "2026"), courses))
+                DemoFixtures.grades(term, now).forEach { container.grades.save(it) }
                 container.changes.save(listOf(
                     CourseChange(ChangeType.CHANGED, "数据结构", "本周四 3–5 节 · 明科楼 512 → 周五 3–4 节", now),
                     CourseChange(ChangeType.ADDED, "中国传统文化", "周四 8–9 节 · 图书馆 报告厅", now),
@@ -153,12 +155,17 @@ class DemoActivity : ComponentActivity() {
             }
             setContent {
                 var service by rememberSaveable { mutableStateOf(initialService) }
-                BackHandler(service != null) { service = null }
+                var gradesOpen by rememberSaveable { mutableStateOf(screen == "grades") }
+                BackHandler(service != null || gradesOpen) {
+                    service = null
+                    gradesOpen = false
+                }
                 TimetableTheme {
                     val serviceIndex = service
                     when {
                         screen == "welcome" -> WelcomeScreen(main)
                         screen == "login" -> LoginScreen(main)
+                        gradesOpen -> GradesPage(onBack = { gradesOpen = false })
                         serviceIndex != null -> HomeServicePage(serviceIndex, wash, { service = null }) {
                             if (screen == "water-login") WaterScreen(water, embedded = true)
                             else DemoWater(water)
