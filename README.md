@@ -8,11 +8,45 @@
 
 泥石是一款面向郑州师范学院学生的校园生活聚合应用，可以查看课程表、查询学业成绩与绩点、汇总学习通通知与待办、给课程记笔记，也可以启动校园饮水设备、扫码使用校园自助洗衣机并查询宿舍电费。
 
-| 课程 | 服务 | 学习 |
+| 首页 | 周课表 | 学习 |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/schedule.png" width="240" alt="课程表与下一节课提醒"> | <img src="docs/screenshots/service.png" width="240" alt="喝水、洗衣与电费服务"> | <img src="docs/screenshots/learning.png" width="240" alt="成绩查询与教务学习工具"> |
+| <img src="docs/screenshots/home.png" width="240" alt="首页：下一节课与校园快捷入口"> | <img src="docs/screenshots/schedule.png" width="240" alt="周课表：一周七天对齐"> | <img src="docs/screenshots/learning.png" width="240" alt="学习：成绩查询与教务工具"> |
 
-课程、服务、学习及深色课表截图均来自离线 Demo 的 Android 模拟器，使用虚构数据，不是真实用户设备截图。
+下面的界面图都来自离线 Demo，在 1080×2400 的 Android 模拟器上逐页打开，使用虚构数据，深色模式。不是真实用户设备截图。
+
+## 界面
+
+| 首页 | 日程 | 月历 | 周课表 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/home.png" width="180" alt="首页"> | <img src="docs/screenshots/agenda.png" width="180" alt="日程"> | <img src="docs/screenshots/month.png" width="180" alt="月历"> | <img src="docs/screenshots/week.png" width="180" alt="周课表"> |
+
+| 喝水 | 洗衣 | 电费 | 成绩 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/water.png" width="180" alt="喝水"> | <img src="docs/screenshots/wash.png" width="180" alt="洗衣"> | <img src="docs/screenshots/electricity.png" width="180" alt="电费"> | <img src="docs/screenshots/grades.png" width="180" alt="成绩"> |
+
+| 学习 | 我的 | 通知待办 | 课表异动 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/learning.png" width="180" alt="学习"> | <img src="docs/screenshots/profile.png" width="180" alt="我的"> | <img src="docs/screenshots/notice-center.png" width="180" alt="通知待办"> | <img src="docs/screenshots/notice-change.png" width="180" alt="课表异动"> |
+
+| 通知原文 | 课程详情 | 记一条笔记 | 提醒日期 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/notice-raw.png" width="180" alt="通知原文"> | <img src="docs/screenshots/course-detail.png" width="180" alt="课程详情"> | <img src="docs/screenshots/course-notes.png" width="180" alt="记一条笔记"> | <img src="docs/screenshots/note-remind.png" width="180" alt="提醒日期"> |
+
+| 画布排课 | 搜索课程 | 选择周次 | 课程表设置 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/add-course.png" width="180" alt="画布排课"> | <img src="docs/screenshots/course-search.png" width="180" alt="搜索课程"> | <img src="docs/screenshots/week-selection.png" width="180" alt="选择周次"> | <img src="docs/screenshots/schedule-settings.png" width="180" alt="课程表设置"> |
+
+| 学期设置 | 上课时间 | 已添加课程 | 同步与数据 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/term-settings.png" width="180" alt="学期设置"> | <img src="docs/screenshots/period-settings.png" width="180" alt="上课时间"> | <img src="docs/screenshots/course-management.png" width="180" alt="已添加课程"> | <img src="docs/screenshots/sync-settings.png" width="180" alt="同步与数据"> |
+
+| 校园服务账户 | 应用设置 | 关于 | 教务登录 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/service-accounts.png" width="180" alt="校园服务账户"> | <img src="docs/screenshots/app-settings.png" width="180" alt="应用设置"> | <img src="docs/screenshots/about.png" width="180" alt="关于"> | <img src="docs/screenshots/login.png" width="180" alt="教务登录"> |
+
+| 欢迎 | 课表偏好 | 即将上课 | 正在上课 | 今天无课 |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/welcome.png" width="180" alt="欢迎"> | <img src="docs/screenshots/welcome-preferences.png" width="180" alt="课表偏好"> | <img src="docs/screenshots/widget-soon.png" width="180" alt="即将上课的桌面组件"> | <img src="docs/screenshots/widget-active.png" width="180" alt="正在上课的桌面组件"> | <img src="docs/screenshots/widget-idle.png" width="180" alt="今天无课的桌面组件"> |
 
 
 ## 功能
@@ -28,9 +62,9 @@
 - **洗衣服务**：手机号验证码登录、扫码查看洗衣机、选择洗衣模式、支付宝支付与历史订单，整合自 `Night-stars-1/wash`。
 - **桌面组件**：提供 2×2 的「下一节课」和 4×2 的「下一节课 · 今日概览」，根据上课、课间、课程结束和无课状态切换显示。
 
-| 深色课程表 |
+| 深色周课表 |
 | :---: |
-| <img src="docs/screenshots/schedule-dark.png" width="240" alt="深色模式下的课程表"> |
+| <img src="docs/screenshots/schedule-dark.png" width="240" alt="深色模式下的周课表"> |
 
 ## 使用
 
