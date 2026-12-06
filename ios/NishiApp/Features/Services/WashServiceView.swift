@@ -1,6 +1,7 @@
 // CURSOR-OWNED: laundry login, devices, SKUs, add-ons, and orders.
 import NishiCore
 import SwiftUI
+import UIKit
 
 struct WashServiceView: View {
     @Environment(AppEnvironment.self) private var env
@@ -33,8 +34,7 @@ struct WashServiceView: View {
     @State private var detailLoading = false
     @State private var detailError: String?
     @State private var payingSkuID: Int?
-    @State private var selectedExtraSkuIDs: Set<Int> = []
-    @State private var selectedAddonKeys: Set<String> = []
+    @State private var addonCounts: [String: Int] = []
 
     var body: some View {
         ScrollView {
@@ -86,15 +86,17 @@ struct WashServiceView: View {
                 detail: detail,
                 skus: skus.filter { !$0.isAddon },
                 extras: skus.filter(\.isAddon),
-                addons: addons.filter { !$0.goodsId.isEmpty && !$0.skuId.isEmpty },
-                selectedExtraSkuIDs: $selectedExtraSkuIDs,
-                selectedAddonKeys: $selectedAddonKeys,
+                addons: addons,
+                addonCounts: $addonCounts,
                 isLoading: detailLoading,
                 errorText: detailError,
                 isBusy: isBusy || payingSkuID != nil,
                 payingSkuID: payingSkuID,
                 onRetry: { Task { await loadSelection() } },
-                onPay: { sku in Task { await pay(sku) } }
+                onPay: { sku in
+                    nishiLightHaptic()
+                    Task { await pay(sku) }
+                }
             )
         }
         .sheet(item: $openedOrder) { selection in
@@ -491,8 +493,7 @@ struct WashServiceView: View {
         detail = nil
         skus = []
         addons = []
-        selectedExtraSkuIDs = []
-        selectedAddonKeys = []
+        addonCounts = [:]
         detailError = nil
         detailLoading = true
         defer { detailLoading = false }
@@ -561,8 +562,7 @@ struct WashServiceView: View {
         detail = nil
         skus = []
         addons = []
-        selectedExtraSkuIDs = []
-        selectedAddonKeys = []
+        addonCounts = [:]
         if !env.isDemoMode {
             env.keychain.delete(forKey: KeychainKey.washToken)
         }
@@ -632,27 +632,23 @@ struct WashServiceView: View {
                 "skuId": String(sku.skuId),
                 "soldType": "1",
             ]]
-            for extra in skus where extra.isAddon && selectedExtraSkuIDs.contains(extra.skuId) {
-                items.append([
-                    "amount": "1",
-                    "goodsId": String(detail.goodsId),
-                    "num": "1",
-                    "skuId": String(extra.skuId),
-                    "soldType": "1",
-                ])
-            }
             let modeName = sku.name ?? ""
             let supportsAddons = sku.attach != 0
                 || (!modeName.isEmpty && !modeName.contains("桶自洁") && !modeName.contains("单脱水"))
             if supportsAddons {
-                for addon in addons where !addon.goodsId.isEmpty && !addon.skuId.isEmpty {
-                    let key = "\(addon.goodsId):\(addon.skuId)"
-                    guard selectedAddonKeys.contains(key) else { continue }
+                let offers = washAddonOffers(
+                    addons: addons,
+                    extras: skus.filter(\.isAddon),
+                    deviceGoodsID: detail.goodsId
+                )
+                for offer in offers {
+                    let count = addonCounts[offer.id] ?? 0
+                    guard count > 0, let variant = offer.variants.first(where: { $0.copies == count }) else { continue }
                     items.append([
-                        "amount": String(max(1, addon.copies)),
-                        "goodsId": addon.goodsId,
+                        "amount": String(count),
+                        "goodsId": variant.goodsId,
                         "num": "1",
-                        "skuId": addon.skuId,
+                        "skuId": variant.skuId,
                         "soldType": "1",
                     ])
                 }
@@ -880,8 +876,7 @@ private struct WashDetailSheet: View {
     let skus: [WashSku]
     let extras: [WashSku]
     let addons: [WashAddon]
-    @Binding var selectedExtraSkuIDs: Set<Int>
-    @Binding var selectedAddonKeys: Set<String>
+    @Binding var addonCounts: [String: Int]
     let isLoading: Bool
     let errorText: String?
     let isBusy: Bool
@@ -937,6 +932,7 @@ private struct WashDetailSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .nishiCard(cornerRadius: 20)
                     }
+                    addonSection
                     if skus.isEmpty {
                         if detail != nil, errorText == nil {
                             Text(isBusy || isLoading ? "正在读取套餐" : "这台设备没有返回套餐")
@@ -978,73 +974,6 @@ private struct WashDetailSheet: View {
                             .disabled(isBusy)
                         }
                     }
-                    if !extras.isEmpty || !addons.isEmpty {
-                        Text("洗护用品（可选加购）")
-                            .font(.title3.weight(.bold))
-                        ForEach(extras) { sku in
-                            let selected = selectedExtraSkuIDs.contains(sku.skuId)
-                            Button {
-                                if selected {
-                                    selectedExtraSkuIDs.remove(sku.skuId)
-                                } else {
-                                    selectedExtraSkuIDs.insert(sku.skuId)
-                                }
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(selected ? Color(uiColor: .systemBlue) : NishiTheme.inkTertiary)
-                                    Text(sku.name ?? "加购")
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(NishiTheme.inkPrimary)
-                                    Spacer()
-                                    Text(priceLabel(sku.price))
-                                        .monospacedDigit()
-                                        .foregroundStyle(NishiTheme.inkPrimary)
-                                }
-                                .padding(14)
-                                .nishiCard(cornerRadius: 16)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isBusy)
-                        }
-                        ForEach(addons) { addon in
-                            let key = "\(addon.goodsId):\(addon.skuId)"
-                            let selected = selectedAddonKeys.contains(key)
-                            Button {
-                                if selected {
-                                    selectedAddonKeys.remove(key)
-                                } else {
-                                    selectedAddonKeys.insert(key)
-                                }
-                            } label: {
-                                HStack(alignment: .center, spacing: 10) {
-                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(selected ? Color(uiColor: .systemBlue) : NishiTheme.inkTertiary)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack {
-                                            Text(addon.name.isEmpty ? "加购" : addon.name)
-                                                .font(.body.weight(.semibold))
-                                                .foregroundStyle(NishiTheme.inkPrimary)
-                                            Spacer()
-                                            Text(priceLabel(addon.price))
-                                                .monospacedDigit()
-                                                .foregroundStyle(NishiTheme.inkPrimary)
-                                        }
-                                        let note = [addon.feature, addon.description].filter { !$0.isEmpty }.joined(separator: " · ")
-                                        if !note.isEmpty {
-                                            Text(note)
-                                                .font(.caption)
-                                                .foregroundStyle(NishiTheme.inkSecondary)
-                                        }
-                                    }
-                                }
-                                .padding(14)
-                                .nishiCard(cornerRadius: 16)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isBusy)
-                        }
-                    }
                 }
                 .padding(16)
             }
@@ -1059,6 +988,100 @@ private struct WashDetailSheet: View {
         }
     }
 
+    private var offers: [WashAddonOffer] {
+        washAddonOffers(addons: addons, extras: extras, deviceGoodsID: detail?.goodsId ?? 0)
+    }
+
+    @ViewBuilder
+    private var addonSection: some View {
+        if !offers.isEmpty {
+            Text("洗护用品")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(NishiTheme.inkPrimary)
+            ForEach(offers) { offer in
+                addonCard(offer)
+            }
+            let summary = washAddonSummary(offers: offers, counts: addonCounts)
+            if !summary.isEmpty {
+                Text(summary)
+                    .font(.caption)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+            }
+        }
+    }
+
+    private func addonCard(_ offer: WashAddonOffer) -> some View {
+        let count = addonCounts[offer.id] ?? 0
+        let selected = count > 0
+        let shown = offer.variants.first { $0.copies == count } ?? offer.variants.first
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(offer.title)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkPrimary)
+                    .lineLimit(1)
+                Text(selected ? "\(count)份" : "不加购")
+                    .font(.caption)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+            }
+            Spacer(minLength: 8)
+            Text(priceLabel(shown?.price))
+                .font(.body.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(NishiTheme.inkPrimary)
+            copyStepper(offer, count: count)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(selected ? NishiTheme.accentBlue.opacity(0.14) : NishiTheme.cardBackground)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(selected ? NishiTheme.accentBlue.opacity(0.55) : NishiTheme.hairline.opacity(0.28), lineWidth: selected ? 1.5 : 0.5)
+        )
+    }
+
+    private func copyStepper(_ offer: WashAddonOffer, count: Int) -> some View {
+        let copies = offer.variants.map(\.copies)
+        return HStack(spacing: 0) {
+            Button {
+                nishiLightHaptic()
+                if let previous = copies.last(where: { $0 < count }) {
+                    addonCounts[offer.id] = previous
+                } else {
+                    addonCounts[offer.id] = 0
+                }
+            } label: {
+                Image(systemName: "minus")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy || count == 0)
+            Text("\(count)")
+                .font(.body.weight(.semibold))
+                .monospacedDigit()
+                .frame(minWidth: 24)
+            Button {
+                nishiLightHaptic()
+                if count == 0, let first = copies.first {
+                    addonCounts[offer.id] = first
+                } else if let next = copies.first(where: { $0 > count }) {
+                    addonCounts[offer.id] = next
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy || (copies.max() ?? 0) <= count)
+        }
+        .foregroundStyle(NishiTheme.inkPrimary)
+        .background(NishiTheme.secondarySurface, in: Capsule())
+    }
+
     private func priceLabel(_ raw: String?) -> String {
         guard let raw, !raw.isEmpty else { return "--" }
         if raw.hasPrefix("¥") || raw.hasPrefix("￥") || raw.hasSuffix("元") { return raw }
@@ -1069,4 +1092,91 @@ private struct WashDetailSheet: View {
 private struct OpenedWashOrder: Identifiable {
     let id = UUID()
     let order: WashOrderItem
+}
+
+fileprivate struct WashAddonOffer: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let variants: [WashAddonVariant]
+}
+
+fileprivate struct WashAddonVariant: Equatable {
+    let copies: Int
+    let skuId: String
+    let goodsId: String
+    let price: String
+}
+
+fileprivate func washAddonOffers(addons: [WashAddon], extras: [WashSku], deviceGoodsID: Int) -> [WashAddonOffer] {
+    if !addons.isEmpty {
+        return washGroupedOffers(addons.filter(\.isConfigured).map { addon in
+            let copies = washCopyCount(name: addon.name, feature: addon.feature, description: addon.description, fallback: addon.copies)
+            return (washAddonBaseName(addon.name), copies, addon.skuId, addon.goodsId, addon.price)
+        })
+    }
+    return washGroupedOffers(extras.map { sku in
+        let name = sku.name ?? ""
+        let feature = sku.feature ?? ""
+        let copies = washCopyCount(name: name, feature: feature, description: sku.unit ?? "", fallback: 1)
+        return (washAddonBaseName(name), copies, String(sku.skuId), String(deviceGoodsID), sku.price ?? "")
+    })
+}
+
+fileprivate func washGroupedOffers(_ rows: [(String, Int, String, String, String)]) -> [WashAddonOffer] {
+    let grouped = Dictionary(grouping: rows, by: { $0.0 })
+    return grouped.map { name, items in
+        var seen = Set<Int>()
+        let variants = items
+            .sorted { $0.1 < $1.1 }
+            .filter { seen.insert($0.1).inserted }
+            .map { WashAddonVariant(copies: $0.1, skuId: $0.2, goodsId: $0.3, price: $0.4) }
+        return WashAddonOffer(id: name, title: name, variants: variants)
+    }
+    .filter { !$0.variants.isEmpty }
+    .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+}
+
+fileprivate func washCopyCount(name: String, feature: String, description: String, fallback: Int) -> Int {
+    let pattern = #"(\d+)\s*份"#
+    for source in [description, feature, name] {
+        guard let range = source.range(of: pattern, options: .regularExpression) else { continue }
+        let digits = source[range].filter(\.isNumber)
+        if let value = Int(digits), value > 0 { return value }
+    }
+    return max(fallback, 1)
+}
+
+fileprivate func washAddonBaseName(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let range = trimmed.range(of: #"\s*\d+\s*份\s*$"#, options: .regularExpression) else {
+        return trimmed.isEmpty ? "洗护用品" : trimmed
+    }
+    let base = trimmed[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+    return base.isEmpty ? trimmed : base
+}
+
+fileprivate func washAddonSummary(offers: [WashAddonOffer], counts: [String: Int]) -> String {
+    let parts = offers.compactMap { offer -> String? in
+        let count = counts[offer.id] ?? 0
+        guard count > 0, let variant = offer.variants.first(where: { $0.copies == count }) else { return nil }
+        return "\(offer.title) ×\(count)（\(washMoney(variant.price))）"
+    }
+    guard !parts.isEmpty else { return "" }
+    return "已加购：" + parts.joined(separator: "、")
+}
+
+fileprivate func washMoney(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { return "+¥0.00" }
+    if trimmed.hasPrefix("+") { return trimmed }
+    if trimmed.hasPrefix("¥") || trimmed.hasPrefix("￥") { return "+\(trimmed)" }
+    let numeric = trimmed.replacingOccurrences(of: "元", with: "")
+    if let value = Double(numeric) {
+        return String(format: "+¥%.2f", value)
+    }
+    return "+\(trimmed)"
+}
+
+fileprivate func nishiLightHaptic() {
+    UIImpactFeedbackGenerator(style: .light).impactOccurred()
 }

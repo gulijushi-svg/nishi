@@ -10,78 +10,243 @@ struct ElectricityBindView: View {
     @State private var isLoading = false
     @State private var message: String?
     @State private var messageIsError = false
+    @State private var showRebind = false
+    @State private var heroRoomID: String?
+
+    private var rooms: [ElectricityRoom] { env.electricitySnapshot?.rooms ?? [] }
+
+    private var heroRoom: ElectricityRoom? {
+        if let heroRoomID, let match = rooms.first(where: { $0.id == heroRoomID }) {
+            return match
+        }
+        return rooms.first
+    }
 
     var body: some View {
-        List {
-            Section("已绑定") {
-                if let rooms = env.electricitySnapshot?.rooms, !rooms.isEmpty {
-                    ForEach(rooms) { room in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(room.roomName)
-                                .font(.body.weight(.semibold))
-                            Text("剩余 \(NishiFormat.score(room.remainingKwh)) 度 · 已用 \(NishiFormat.score(room.usedKwh)) 度")
-                                .font(.caption)
-                                .foregroundStyle(NishiTheme.inkSecondary)
-                        }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let room = heroRoom {
+                    heroCard(room)
+                    if rooms.count > 1 {
+                        roomPicker
                     }
-                } else {
-                    Text("尚未绑定房间")
-                        .foregroundStyle(NishiTheme.inkSecondary)
-                }
-                Button(isLoading ? "正在查询" : "刷新已绑定房间") {
-                    Task { await refreshBoundRooms() }
-                }
-                .disabled(isLoading)
-            }
-
-            Section("户号") {
-                TextField("学号或电费户号", text: $account)
-                    .keyboardType(.numberPad)
-                    .textContentType(.username)
-                Text("户号为 4–32 位数字。搜索楼栋可以不填，绑定房间时必填。")
-                    .font(.caption)
-                    .foregroundStyle(NishiTheme.inkSecondary)
-            }
-
-            Section("楼栋搜索") {
-                TextField("例如怡馨3号楼、西区三号楼", text: $query)
-                    .textInputAutocapitalization(.never)
-                Button(isLoading ? "正在搜索" : "搜索楼栋") {
-                    Task { await searchBuildings() }
-                }
-                .disabled(isLoading)
-            }
-
-            Section(buildings.isEmpty ? "搜索结果" : "匹配楼栋 \(buildings.count)") {
-                if buildings.isEmpty {
-                    Text(message ?? "输入楼栋关键字后搜索。留空则列出当前校区的楼栋。")
-                        .font(.caption)
-                        .foregroundStyle(messageIsError ? NishiTheme.signalRed : NishiTheme.inkSecondary)
-                } else {
-                    ForEach(buildings) { item in
-                        NavigationLink {
-                            ElectricityFloorList(account: account, building: item)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.building.name)
+                    Button {
+                        showRebind = true
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("楼栋搜索与更换宿舍")
                                     .font(.body.weight(.semibold))
-                                Text(item.zone.name)
+                                    .foregroundStyle(NishiTheme.inkPrimary)
+                                Text("已绑定的宿舍留在上面，换绑从这里进入")
                                     .font(.caption)
                                     .foregroundStyle(NishiTheme.inkSecondary)
                             }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(NishiTheme.inkTertiary)
                         }
+                        .padding(18)
+                        .nishiCard(cornerRadius: 20)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("绑定宿舍电费")
+                            .font(.title3.weight(.bold))
+                        Text("搜索楼栋并选择房间。绑定后，这里会改成余电卡片。")
+                            .font(.subheadline)
+                            .foregroundStyle(NishiTheme.inkSecondary)
+                    }
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .nishiCard(cornerRadius: 20)
+                    bindForm
+                }
+                if heroRoom != nil, let message {
+                    NishiBanner(text: message, tint: messageIsError ? NishiTheme.signalRed : NishiTheme.inkSecondary)
+                }
+            }
+            .padding(16)
+        }
+        .background(NishiTheme.canvasBackground)
+        .navigationTitle("宿舍电费")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showRebind) {
+            NavigationStack {
+                ScrollView {
+                    bindForm
+                        .padding(16)
+                }
+                .background(NishiTheme.canvasBackground)
+                .navigationTitle("更换宿舍")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { showRebind = false }
                     }
                 }
             }
+            .environment(env)
         }
-        .navigationTitle("宿舍电费")
-        .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if account.isEmpty {
                 account = env.keychain.loadString(forKey: KeychainKey.electricityAccount)
                     ?? env.schedule?.student.studentId
                     ?? ""
             }
+        }
+    }
+
+    private func heroCard(_ room: ElectricityRoom) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                NishiIconBadge(systemName: "bolt.fill", tint: NishiTheme.signalOrange, size: 42)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(campusServiceRoomTitle(room.roomName))
+                        .font(.headline)
+                        .foregroundStyle(NishiTheme.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("剩余电量")
+                        .font(.caption)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                }
+                Spacer(minLength: 8)
+                NishiStatusPill(
+                    text: room.isPoweredOn ? "供电" : "断电",
+                    tint: room.isPoweredOn ? NishiTheme.signalGreen : NishiTheme.signalRed
+                )
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(NishiFormat.score(room.remainingKwh))
+                    .font(.system(size: 48, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(NishiTheme.inkPrimary)
+                Text("度")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkSecondary)
+            }
+            HStack {
+                Text("已用 \(NishiFormat.score(room.usedKwh)) 度")
+                    .font(.subheadline)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+                Spacer()
+                if let fetched = env.electricitySnapshot?.fetchedAt, fetched > 0 {
+                    Text(NishiFormat.dateTime(millis: fetched))
+                        .font(.caption)
+                        .foregroundStyle(NishiTheme.inkTertiary)
+                }
+                Button {
+                    Task { await refreshBoundRooms() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.bordered)
+                .disabled(isLoading)
+                .accessibilityLabel("刷新余电")
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nishiCard(cornerRadius: 20)
+    }
+
+    private var roomPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(rooms) { room in
+                    let selected = room.id == heroRoom?.id
+                    Button {
+                        heroRoomID = room.id
+                    } label: {
+                        Text(campusServiceRoomTitle(room.roomName))
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .foregroundStyle(selected ? NishiTheme.inkPrimary : NishiTheme.inkSecondary)
+                            .background(selected ? NishiTheme.secondarySurface : NishiTheme.cardBackground, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var bindForm: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let message {
+                NishiBanner(text: message, tint: messageIsError ? NishiTheme.signalRed : NishiTheme.inkSecondary)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("户号")
+                    .font(.headline)
+                TextField("学号或电费户号", text: $account)
+                    .keyboardType(.numberPad)
+                    .textContentType(.username)
+                    .padding(14)
+                    .background(NishiTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Text("户号为 4–32 位数字。搜索楼栋可以不填，绑定房间时必填。")
+                    .font(.caption)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+            }
+            .padding(18)
+            .nishiCard(cornerRadius: 20)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("楼栋搜索")
+                    .font(.headline)
+                TextField("例如怡馨3号楼、西区三号楼", text: $query)
+                    .textInputAutocapitalization(.never)
+                    .padding(14)
+                    .background(NishiTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Button(isLoading ? "正在搜索" : "搜索楼栋") {
+                    Task { await searchBuildings() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isLoading)
+            }
+            .padding(18)
+            .nishiCard(cornerRadius: 20)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text(buildings.isEmpty ? "搜索结果" : "匹配楼栋 \(buildings.count)")
+                    .font(.headline)
+                if buildings.isEmpty {
+                    Text("输入楼栋关键字后搜索。留空则列出当前校区的楼栋。")
+                        .font(.caption)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                } else {
+                    ForEach(buildings) { item in
+                        NavigationLink {
+                            ElectricityFloorList(account: account, building: item)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.building.name)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(NishiTheme.inkPrimary)
+                                    Text(item.zone.name)
+                                        .font(.caption)
+                                        .foregroundStyle(NishiTheme.inkSecondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(NishiTheme.inkTertiary)
+                            }
+                            .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .nishiCard(cornerRadius: 20)
         }
     }
 
@@ -533,4 +698,21 @@ enum ElectricityRoomRefresh {
         guard stillCurrent() else { return nil }
         return Outcome(rooms: base, server: server, serverError: serverError)
     }
+}
+
+fileprivate func campusServiceRoomTitle(_ raw: String) -> String {
+    var parts = raw
+        .split(separator: "_", omittingEmptySubsequences: true)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+    guard !parts.isEmpty else { return raw }
+    if var last = parts.last, last.hasSuffix("房间") {
+        last = String(last.dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if last.isEmpty {
+            parts.removeLast()
+        } else {
+            parts[parts.count - 1] = last
+        }
+    }
+    return parts.joined(separator: " · ")
 }

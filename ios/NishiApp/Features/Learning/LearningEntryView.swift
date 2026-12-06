@@ -1,6 +1,7 @@
 // CURSOR-OWNED: terms, grades, GPA, exams, academic notices, and selected courses.
 import NishiCore
 import SwiftUI
+import UIKit
 
 public struct LearningEntryView: View {
     @Environment(AppEnvironment.self) private var env
@@ -16,6 +17,8 @@ public struct LearningEntryView: View {
     @State private var showAcademicLogin = false
     @State private var academicDidLogin = false
     @State private var loadGeneration = 0
+    @State private var gradeQuery = ""
+    @State private var exportedPDF: GradePDFExport?
 
     public init() {}
 
@@ -63,7 +66,14 @@ public struct LearningEntryView: View {
             .background(NishiTheme.canvasBackground)
             .navigationTitle("学习")
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button {
+                        exportCurrentGrades()
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("导出成绩单")
+                    .disabled(snapshot(for: term)?.records.isEmpty != false)
                     if isLoading {
                         ProgressView()
                     } else {
@@ -89,6 +99,10 @@ public struct LearningEntryView: View {
             }
             .task(id: "\(term.id)|\(env.sessionEpoch)") {
                 await prepareAndReload(term)
+            }
+            .sheet(item: $exportedPDF) { export in
+                GradePDFShareSheet(url: export.url)
+                    .ignoresSafeArea()
             }
             .sheet(isPresented: $showAcademicLogin, onDismiss: {
                 guard academicDidLogin else { return }
@@ -210,6 +224,7 @@ public struct LearningEntryView: View {
             if let overview {
                 overviewCard(overview)
             }
+            gpaTrendCard
             gradeList(snapshot)
             categoryChart(snapshot)
         } else if !isLoading {
@@ -276,17 +291,76 @@ public struct LearningEntryView: View {
         .nishiCard()
     }
 
+    private var gpaTrendPoints: [(id: String, label: String, gpa: Double)] {
+        env.gradeSnapshots
+            .filter { !$0.records.isEmpty }
+            .sorted { lhs, rhs in
+                if lhs.xnm != rhs.xnm { return lhs.xnm < rhs.xnm }
+                return lhs.term < rhs.term
+            }
+            .compactMap { snap in
+                guard let gpa = snap.gpa() else { return nil }
+                let year = String(snap.xnm).suffix(2)
+                return (snap.id, "\(year)-\(snap.term)", gpa)
+            }
+    }
+
+    @ViewBuilder
+    private var gpaTrendCard: some View {
+        let points = gpaTrendPoints
+        if points.count >= 2 {
+            let peak = max(points.map(\.gpa).max() ?? 4, 4)
+            VStack(alignment: .leading, spacing: 12) {
+                NishiSectionHeader(title: "历年绩点趋势")
+                HStack(alignment: .bottom, spacing: 10) {
+                    ForEach(points, id: \.id) { point in
+                        VStack(spacing: 6) {
+                            Text(String(format: "%.2f", point.gpa))
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(NishiTheme.inkPrimary)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(NishiTheme.signalIndigo)
+                                .frame(height: max(8, 88 * point.gpa / peak))
+                            Text(point.label)
+                                .font(.caption2)
+                                .foregroundStyle(NishiTheme.inkSecondary)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .frame(height: 132, alignment: .bottom)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .nishiCard()
+        }
+    }
+
     private func gradeList(_ snapshot: GradeSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            NishiSectionHeader(title: "成绩单", trailing: "\(snapshot.records.count) 门")
+        let records = filteredGrades(snapshot)
+        return VStack(alignment: .leading, spacing: 10) {
+            NishiSectionHeader(title: "成绩单", trailing: "\(records.count) 门")
+            TextField("搜索课程或老师", text: $gradeQuery)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(12)
+                .background(NishiTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             if snapshot.records.isEmpty {
                 NishiEmptyState(systemName: "list.bullet", title: "成绩单是空的", message: "教务系统这一学期没有返回课程成绩。")
                     .nishiCard()
+            } else if records.isEmpty {
+                Text("没有匹配「\(gradeQuery)」的课程")
+                    .font(.subheadline)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .nishiCard()
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(snapshot.records.enumerated()), id: \.element.id) { index, record in
+                    ForEach(Array(records.enumerated()), id: \.element.id) { index, record in
                         gradeRow(record)
-                        if index < snapshot.records.count - 1 {
+                        if index < records.count - 1 {
                             Divider().padding(.leading, 16)
                         }
                     }
@@ -294,6 +368,22 @@ public struct LearningEntryView: View {
                 .nishiCard()
             }
         }
+    }
+
+    private func filteredGrades(_ snapshot: GradeSnapshot) -> [GradeRecord] {
+        let query = gradeQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return snapshot.records }
+        return snapshot.records.filter { record in
+            record.title.localizedCaseInsensitiveContains(query)
+                || record.teacher.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private func exportCurrentGrades() {
+        guard let snapshot = snapshot(for: term), !snapshot.records.isEmpty else { return }
+        let student = snapshot.studentName.isEmpty ? (env.schedule?.student.name ?? "") : snapshot.studentName
+        guard let url = writeGradePDF(snapshot: snapshot, student: student) else { return }
+        exportedPDF = GradePDFExport(url: url)
     }
 
     private func gradeRow(_ record: GradeRecord) -> some View {
@@ -696,4 +786,83 @@ private struct CategoryCredit: Identifiable {
     let credits: Double
     let count: Int
     var id: String { name }
+}
+
+fileprivate struct GradePDFExport: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+fileprivate struct GradePDFShareSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+fileprivate func writeGradePDF(snapshot: GradeSnapshot, student: String) -> URL? {
+    let page = CGRect(x: 0, y: 0, width: 595, height: 842)
+    let renderer = UIGraphicsPDFRenderer(bounds: page)
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("nishi-grades-\(snapshot.xnm)-\(snapshot.term).pdf")
+    let titleFont = UIFont.boldSystemFont(ofSize: 20)
+    let bodyFont = UIFont.systemFont(ofSize: 12)
+    let headerFont = UIFont.boldSystemFont(ofSize: 11)
+    let ink = UIColor.label
+    let secondary = UIColor.secondaryLabel
+    do {
+        try renderer.writePDF(to: url) { context in
+            var pageIndex = 0
+            func begin() {
+                context.beginPage()
+                pageIndex += 1
+            }
+            begin()
+            var y: CGFloat = 48
+            func draw(_ text: String, font: UIFont, color: UIColor, x: CGFloat, width: CGFloat) {
+                let rect = CGRect(x: x, y: y, width: width, height: 22)
+                (text as NSString).draw(in: rect, withAttributes: [
+                    .font: font,
+                    .foregroundColor: color,
+                ])
+            }
+            func ensureRoom(_ height: CGFloat) {
+                if y + height > page.height - 48 {
+                    begin()
+                    y = 48
+                }
+            }
+            draw(snapshot.termLabel(), font: titleFont, color: ink, x: 40, width: 515)
+            y += 28
+            let who = student.isEmpty ? "泥石成绩单" : student
+            let gpa = snapshot.gpa().map { String(format: "绩点 %.2f", $0) } ?? "绩点 --"
+            let average = snapshot.weightedAverage().map { String(format: "加权 %.1f", $0) } ?? "加权 --"
+            draw("\(who) · \(gpa) · \(average) · \(snapshot.records.count) 门", font: bodyFont, color: secondary, x: 40, width: 515)
+            y += 28
+            draw("课程", font: headerFont, color: secondary, x: 40, width: 250)
+            draw("学分", font: headerFont, color: secondary, x: 300, width: 60)
+            draw("成绩", font: headerFont, color: secondary, x: 370, width: 70)
+            draw("绩点", font: headerFont, color: secondary, x: 450, width: 80)
+            y += 18
+            for record in snapshot.records {
+                ensureRoom(22)
+                let title = record.title.isEmpty ? "未命名课程" : record.title
+                draw(title, font: bodyFont, color: ink, x: 40, width: 250)
+                draw(String(format: "%.1f", record.credit), font: bodyFont, color: ink, x: 300, width: 60)
+                draw(record.grade.isEmpty ? "--" : record.grade, font: bodyFont, color: ink, x: 370, width: 70)
+                let point = record.gradePoint.map { String(format: "%.1f", $0) } ?? "--"
+                draw(point, font: bodyFont, color: ink, x: 450, width: 80)
+                y += 20
+            }
+            ensureRoom(24)
+            y += 8
+            draw("第 \(pageIndex) 页", font: headerFont, color: secondary, x: 40, width: 200)
+        }
+        return url
+    } catch {
+        return nil
+    }
 }

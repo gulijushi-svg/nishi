@@ -1,6 +1,7 @@
 // CURSOR-OWNED: tasks, schedule-change cards, and the full notice inbox.
 import NishiCore
 import SwiftUI
+import UIKit
 
 public struct NoticesEntryView: View {
     @Environment(AppEnvironment.self) private var env
@@ -52,6 +53,9 @@ public struct NoticesEntryView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .refreshable {
+            await refreshNotices()
+        }
         .navigationTitle("学习通通知")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -119,7 +123,7 @@ public struct NoticesEntryView: View {
     private func taskRow(_ task: TaskItem) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Button {
-                NishiFeatureStore.toggleID(env, task.key, \.doneTaskKeys)
+                toggleTask(task)
             } label: {
                 Image(systemName: isDone(task) ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
@@ -158,7 +162,7 @@ public struct NoticesEntryView: View {
         .padding(.vertical, 4)
         .swipeActions(edge: .leading) {
             Button(isDone(task) ? "未完成" : "完成") {
-                NishiFeatureStore.toggleID(env, task.key, \.doneTaskKeys)
+                toggleTask(task)
             }
             .tint(NishiTheme.signalGreen)
         }
@@ -355,6 +359,11 @@ public struct NoticesEntryView: View {
         env.settings.doneTaskKeys.contains(task.key)
     }
 
+    private func toggleTask(_ task: TaskItem) {
+        nishiLightHaptic()
+        NishiFeatureStore.toggleID(env, task.key, \.doneTaskKeys)
+    }
+
     private func isArchived(_ notice: XuexitongNotice) -> Bool {
         env.settings.xuexitongArchivedIds.contains(notice.id)
     }
@@ -527,4 +536,8 @@ private struct FilterChip: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+fileprivate func nishiLightHaptic() {
+    UIImpactFeedbackGenerator(style: .light).impactOccurred()
 }

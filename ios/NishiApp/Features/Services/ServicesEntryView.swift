@@ -16,12 +16,6 @@ public struct ServicesEntryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if env.isDemoMode {
-                        HStack {
-                            Spacer()
-                            NishiStatusPill(text: "离线演示", tint: NishiTheme.signalIndigo)
-                        }
-                    }
                     electricityCard
                     waterCard
                     washCard
@@ -34,8 +28,18 @@ public struct ServicesEntryView: View {
                 .padding(.bottom, 28)
             }
             .background(NishiTheme.canvasBackground)
+            .refreshable {
+                await refreshSummaries()
+            }
             .navigationTitle("校园服务")
             .toolbar {
+                if env.isDemoMode {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Text("演示")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NishiTheme.signalIndigo)
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         Task { await refreshSummaries() }
@@ -56,162 +60,76 @@ public struct ServicesEntryView: View {
     }
 
     private var electricityCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                NishiIconBadge(systemName: "bolt.fill", tint: NishiTheme.signalOrange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("宿舍电费")
-                        .font(.headline)
-                    Text(electricitySubtitle)
-                        .font(.caption)
-                        .foregroundStyle(NishiTheme.inkSecondary)
-                }
-                Spacer()
-            }
-
-            if let rooms = env.electricitySnapshot?.rooms, !rooms.isEmpty {
-                ForEach(rooms) { room in
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(room.roomName)
-                                .font(.body.weight(.semibold))
-                            Text(room.isPoweredOn ? "供电正常 · 已用 \(NishiFormat.score(room.usedKwh)) 度" : "已断电")
-                                .font(.caption)
-                                .foregroundStyle(NishiTheme.inkSecondary)
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 4) {
-                            Text("\(NishiFormat.score(room.remainingKwh)) 度")
-                                .font(.title3.weight(.bold))
-                                .monospacedDigit()
-                                .foregroundStyle(electricityTint(room))
-                            NishiStatusPill(text: room.isPoweredOn ? "供电" : "断电", tint: room.isPoweredOn ? NishiTheme.signalGreen : NishiTheme.signalRed)
-                        }
-                    }
-                }
-                if let fetched = env.electricitySnapshot?.fetchedAt, fetched > 0 {
-                    Text("更新于 \(NishiFormat.dateTime(millis: fetched))")
-                        .font(.caption2)
-                        .foregroundStyle(NishiTheme.inkTertiary)
-                }
-            } else {
-                Text("还没有绑定宿舍。搜索楼栋后可以选择房间。")
-                    .font(.subheadline)
-                    .foregroundStyle(NishiTheme.inkSecondary)
-            }
-
-            NavigationLink {
-                ElectricityBindView()
-            } label: {
-                Text(env.electricitySnapshot?.rooms.isEmpty == false ? "楼栋搜索与重新绑定" : "绑定宿舍电费")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(NishiTheme.signalOrange)
+        let room = env.electricitySnapshot?.rooms.first
+        return NavigationLink {
+            ElectricityBindView()
+        } label: {
+            ServiceHubCard(
+                systemName: "bolt.fill",
+                tint: NishiTheme.signalOrange,
+                title: "宿舍电费",
+                subtitle: room == nil ? "搜索楼栋并绑定房间" : "宿舍余电",
+                primary: room.map { campusServiceRoomTitle($0.roomName) } ?? "尚未绑定宿舍",
+                value: room.map { "\(NishiFormat.score($0.remainingKwh)) 度" },
+                capsule: room == nil ? "去绑定" : (room?.isPoweredOn == true ? "供电" : "断电"),
+                capsuleTint: room == nil ? NishiTheme.inkTertiary : (room?.isPoweredOn == true ? NishiTheme.signalGreen : NishiTheme.signalRed)
+            )
         }
-        .padding(16)
-        .nishiCard()
+        .buttonStyle(.plain)
     }
 
     private var waterCard: some View {
-        NavigationLink {
+        let device = waterDevices.first
+        return NavigationLink {
             WaterControlView()
         } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) {
-                    NishiIconBadge(systemName: "drop.fill", tint: NishiTheme.signalTeal)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("校园饮水")
-                            .font(.headline)
-                            .foregroundStyle(NishiTheme.inkPrimary)
-                        Text(waterSubtitle)
-                            .font(.caption)
-                            .foregroundStyle(NishiTheme.inkSecondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(NishiTheme.inkTertiary)
-                }
-                ForEach(waterDevices.prefix(2)) { device in
-                    Text(device.name)
-                        .font(.caption)
-                        .foregroundStyle(NishiTheme.inkSecondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(16)
-            .nishiCard()
+            ServiceHubCard(
+                systemName: "drop.fill",
+                tint: NishiTheme.signalTeal,
+                title: "校园饮水",
+                subtitle: device == nil ? "短信登录后绑定饮水机" : "常用饮水设备",
+                primary: device?.name ?? "尚未绑定饮水机",
+                value: nil,
+                capsule: device == nil ? "去绑定" : "可用",
+                capsuleTint: device == nil ? NishiTheme.inkTertiary : NishiTheme.signalGreen
+            )
         }
         .buttonStyle(.plain)
     }
 
     private var washCard: some View {
-        NavigationLink {
+        let device = washDevices.first
+        let capsule: String
+        let capsuleTint: Color
+        if let device {
+            capsule = device.isIdle ? "空闲" : "使用中"
+            capsuleTint = device.isIdle ? NishiTheme.signalGreen : NishiTheme.signalOrange
+        } else {
+            capsule = "去登录"
+            capsuleTint = NishiTheme.signalIndigo
+        }
+        return NavigationLink {
             WashServiceView()
         } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) {
-                    NishiIconBadge(systemName: "washer.fill", tint: NishiTheme.accentBlue)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("校园洗衣")
-                            .font(.headline)
-                            .foregroundStyle(NishiTheme.inkPrimary)
-                        Text(washSubtitle)
-                            .font(.caption)
-                            .foregroundStyle(NishiTheme.inkSecondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(NishiTheme.inkTertiary)
-                }
-                ForEach(washDevices.prefix(3)) { device in
-                    HStack {
-                        Text(device.goodsName ?? "洗衣设备")
-                            .lineLimit(1)
-                        Spacer()
-                        NishiStatusPill(
-                            text: device.isIdle ? "空闲" : "使用中",
-                            tint: device.isIdle ? NishiTheme.signalGreen : NishiTheme.signalOrange
-                        )
-                    }
-                    .font(.caption)
-                    .foregroundStyle(NishiTheme.inkSecondary)
-                }
-            }
-            .padding(16)
-            .nishiCard()
+            ServiceHubCard(
+                systemName: "washer.fill",
+                tint: NishiTheme.accentBlue,
+                title: "校园洗衣",
+                subtitle: washSubtitle(hasDevice: device != nil),
+                primary: device?.goodsName ?? "尚未登录洗衣账户",
+                value: nil,
+                capsule: capsule,
+                capsuleTint: capsuleTint
+            )
         }
         .buttonStyle(.plain)
     }
 
-    private var electricitySubtitle: String {
-        let count = env.electricitySnapshot?.rooms.count ?? 0
-        if count == 0 { return "查询余电、搜索楼栋并绑定房间" }
-        return "\(count) 间宿舍"
-    }
-
-    private var waterSubtitle: String {
-        if waterDevices.isEmpty {
-            return "图形验证码 + 短信登录，绑定后可启动取水"
+    private func washSubtitle(hasDevice: Bool) -> String {
+        if let washBalance, !washBalance.isEmpty {
+            return "余额 \(washBalance) 元"
         }
-        return "\(waterDevices.count) 台常用设备"
-    }
-
-    private var washSubtitle: String {
-        if washDevices.isEmpty {
-            return washBalance.map { "余额 \($0) 元 · 查看设备、套餐和订单" } ?? "短信登录后查看设备、套餐和订单"
-        }
-        let idle = washDevices.filter(\.isIdle).count
-        let balance = washBalance.map { " · 余额 \($0) 元" } ?? ""
-        return "\(washDevices.count) 台设备 · \(idle) 台空闲\(balance)"
-    }
-
-    private func electricityTint(_ room: ElectricityRoom) -> Color {
-        if !room.isPoweredOn || room.remainingKwh < 10 { return NishiTheme.signalRed }
-        if room.remainingKwh < 30 { return NishiTheme.signalOrange }
-        return NishiTheme.signalGreen
+        return hasDevice ? "最近使用的洗衣机" : "短信登录后扫码洗衣"
     }
 
     private func refreshSummaries() async {
@@ -306,4 +224,75 @@ public struct ServicesEntryView: View {
             }
         }
     }
+}
+
+private struct ServiceHubCard: View {
+    let systemName: String
+    let tint: Color
+    let title: String
+    let subtitle: String
+    let primary: String
+    let value: String?
+    let capsule: String
+    let capsuleTint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                NishiIconBadge(systemName: systemName, tint: tint, size: 42)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(NishiTheme.inkPrimary)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkTertiary)
+                    .padding(.top, 4)
+            }
+            Divider().opacity(0.35)
+            HStack(alignment: .center, spacing: 8) {
+                Text(primary)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if let value {
+                    Text(value)
+                        .font(.headline.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(tint)
+                        .lineLimit(1)
+                }
+                NishiStatusPill(text: capsule, tint: capsuleTint)
+            }
+            .frame(height: 36)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
+        .nishiCard(cornerRadius: 20)
+    }
+}
+
+fileprivate func campusServiceRoomTitle(_ raw: String) -> String {
+    var parts = raw
+        .split(separator: "_", omittingEmptySubsequences: true)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+    guard !parts.isEmpty else { return raw }
+    if var last = parts.last, last.hasSuffix("房间") {
+        last = String(last.dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if last.isEmpty {
+            parts.removeLast()
+        } else {
+            parts[parts.count - 1] = last
+        }
+    }
+    return parts.joined(separator: " · ")
 }
