@@ -21,37 +21,48 @@ public enum KeychainKey {
 }
 
 public final class KeychainStore: KeychainStoring, @unchecked Sendable {
-    private let service: String
+    struct Operations {
+        var update: (CFDictionary, CFDictionary) -> OSStatus = SecItemUpdate
+        var add: (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) }
+        var delete: (CFDictionary) -> OSStatus = SecItemDelete
+    }
 
-    public init(service: String = "com.fengkao.timetable.ios") {
+    private let service: String
+    private let operations: Operations
+
+    public convenience init(service: String = "com.fengkao.timetable.ios") {
+        self.init(service: service, operations: Operations())
+    }
+
+    init(service: String, operations: Operations) {
         self.service = service
+        self.operations = operations
     }
 
     public func saveString(_ value: String, forKey key: String) throws {
         let data = Data(value.utf8)
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: key,
-        ]
-        SecItemDelete(query as CFDictionary)
-        var addQuery = query
-        addQuery[kSecValueData] = data
-        addQuery[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(addQuery as CFDictionary, nil)
+        let query = itemQuery(forKey: key)
+        let update = [kSecValueData: data] as CFDictionary
+        var status = operations.update(query as CFDictionary, update)
+        if status == errSecItemNotFound {
+            var addQuery = query
+            addQuery[kSecValueData] = data
+            addQuery[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = operations.add(addQuery as CFDictionary)
+            if status == errSecDuplicateItem {
+                // A concurrent writer may have created the item after our update.
+                status = operations.update(query as CFDictionary, update)
+            }
+        }
         if status != errSecSuccess {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
         }
     }
 
     public func loadString(forKey key: String) -> String? {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: key,
-            kSecReturnData: true,
-            kSecMatchLimit: kSecMatchLimitOne,
-        ]
+        var query = itemQuery(forKey: key)
+        query[kSecReturnData] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess, let data = result as? Data else { return nil }
@@ -59,12 +70,23 @@ public final class KeychainStore: KeychainStoring, @unchecked Sendable {
     }
 
     public func delete(forKey key: String) {
-        let query: [CFString: Any] = [
+        try? deleteString(forKey: key)
+    }
+
+    /// Reports Security errors. Deleting a missing item is idempotent.
+    public func deleteString(forKey key: String) throws {
+        let status = operations.delete(itemQuery(forKey: key) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+    }
+
+    private func itemQuery(forKey key: String) -> [CFString: Any] {
+        [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: key,
         ]
-        SecItemDelete(query as CFDictionary)
     }
 }
 

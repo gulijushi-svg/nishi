@@ -113,6 +113,7 @@ public struct CourseBlock: Codable, Sendable, Equatable, Hashable, Identifiable 
     public let weeks: [Int]
     public let weeksText: String
     public let className: String
+    public let lessonId: String?
 
     public init(
         name: String,
@@ -124,7 +125,8 @@ public struct CourseBlock: Codable, Sendable, Equatable, Hashable, Identifiable 
         endPeriod: Int,
         weeks: [Int],
         weeksText: String = "",
-        className: String = ""
+        className: String = "",
+        lessonId: String? = nil
     ) {
         self.name = name
         self.place = place
@@ -136,9 +138,13 @@ public struct CourseBlock: Codable, Sendable, Equatable, Hashable, Identifiable 
         self.weeks = weeks
         self.weeksText = weeksText
         self.className = className
+        self.lessonId = lessonId
     }
 
-    public var id: String { stableKey }
+    public var id: String {
+        guard let lessonId else { return stableKey }
+        return "\(stableKey)|\(lessonId)|\(place)"
+    }
 
     public func coversWeek(_ week: Int) -> Bool {
         weeks.contains(week)
@@ -196,19 +202,28 @@ public struct CachedSchedule: Codable, Sendable, Equatable {
     public var fetchedAt: Int64
     public var student: StudentInfo
     public var courses: [CourseBlock]
+    public var firstWeekDate: Int64?
+    public var sectionTimes: [PeriodTime]?
+    public var maxWeek: Int?
 
     public init(
         xnm: Int = 0,
         term: Int = 1,
         fetchedAt: Int64 = 0,
         student: StudentInfo = StudentInfo(),
-        courses: [CourseBlock] = []
+        courses: [CourseBlock] = [],
+        firstWeekDate: Int64? = nil,
+        sectionTimes: [PeriodTime]? = nil,
+        maxWeek: Int? = nil
     ) {
         self.xnm = xnm
         self.term = term
         self.fetchedAt = fetchedAt
         self.student = student
         self.courses = courses
+        self.firstWeekDate = firstWeekDate
+        self.sectionTimes = sectionTimes
+        self.maxWeek = maxWeek
     }
 
     public var isEmpty: Bool { courses.isEmpty }

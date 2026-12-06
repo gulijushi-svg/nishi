@@ -84,7 +84,7 @@ public enum GradeParser {
         guard let records = bestRecords else { return nil }
         return GradeSnapshot(
             xnm: xnm,
-            term: termOf(String(term)),
+            term: (1...3).contains(term) ? term : termOf(String(term)),
             fetchedAt: nowMillis,
             records: records
         ).withFallbackGradePoints()

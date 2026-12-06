@@ -9,17 +9,21 @@ public final class AcademicClient: AcademicServicing, @unchecked Sendable {
     private let delegate: RedirectCookieDelegate
     private let session: URLSession
 
-    public init(baseUrl: String = defaultBaseUrl, cookieStore: MemoryCookieStore = MemoryCookieStore()) {
+    public convenience init(baseUrl: String = defaultBaseUrl, cookieStore: MemoryCookieStore = MemoryCookieStore()) {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 25
+        self.init(baseUrl: baseUrl, cookieStore: cookieStore, configuration: config)
+    }
+
+    init(baseUrl: String, cookieStore: MemoryCookieStore = MemoryCookieStore(), configuration: URLSessionConfiguration) {
         self.baseUrl = baseUrl.hasSuffix("/") ? baseUrl : baseUrl + "/"
         self.targetHost = URL(string: self.baseUrl)?.host?.lowercased() ?? "jwgl.zznu.edu.cn"
         self.cookieStore = cookieStore
         self.delegate = RedirectCookieDelegate(cookieStore: cookieStore)
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 15
-        cfg.timeoutIntervalForResource = 25
-        cfg.httpCookieAcceptPolicy = .never
-        cfg.httpShouldSetCookies = false
-        self.session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpShouldSetCookies = false
+        self.session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
     public func seedSessionCookie(_ cookieHeader: String) async {
@@ -27,7 +31,8 @@ public final class AcademicClient: AcademicServicing, @unchecked Sendable {
     }
 
     public func dumpCookieHeader() async -> String {
-        await cookieStore.headerForHost(targetHost)
+        guard let url = URL(string: baseUrl) else { return "" }
+        return await cookieStore.header(for: url)
     }
 
     public func login(account: String, password: String) async throws {
@@ -76,7 +81,7 @@ public final class AcademicClient: AcademicServicing, @unchecked Sendable {
         }
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
         guard let postUrl = URL(string: "\(loginUrlStr)?time=\(ts)") else { throw NishiError.invalidInput("无效登录地址") }
-        let (postData, postResp) = try await perform(url: postUrl, method: "POST", body: formBody(pairs), referer: loginUrlStr, xhr: false)
+        let (postData, postResp) = try await perform(url: postUrl, method: "POST", body: FormEncoding.encode(pairs), referer: loginUrlStr, xhr: false)
         let loginBody = String(data: postData, encoding: .utf8) ?? ""
         let finalUrl = postResp.url?.absoluteString ?? ""
 
@@ -90,67 +95,78 @@ public final class AcademicClient: AcademicServicing, @unchecked Sendable {
         if isLoginPage(loginBody) && !loginBody.contains("index_initMenu") && !finalUrl.contains("index_initMenu") {
             throw NishiError.server("教务登录失败：请检查账号密码或改用网页登录导入")
         }
-        let header = await cookieStore.headerForHost(targetHost)
+        let header = await cookieStore.header(for: loginUrl)
         if header.isEmpty {
             throw NishiError.server("教务登录未返回有效 Cookie，请改用网页登录导入")
         }
     }
 
     public func fetchGrades(term: TermSpec) async throws -> GradeSnapshot {
+        guard let base = URL(string: baseUrl),
+              let menu = URL(string: "xtgl/index_initMenu.html", relativeTo: base)?.absoluteURL else {
+            throw NishiError.invalidInput("无效教务地址")
+        }
         let xqm = xqmOf(term.term)
-        let endpoints = [
-            (page: baseUrl + "cjcx/cjcx_cxXsgrcj.html?gnmkdm=N305005", query: baseUrl + "cjcx/cjcx_cxXsgrcj.html?gnmkdm=N305005&doType=query"),
-            (page: baseUrl + "cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005", query: baseUrl + "cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&doType=query"),
-        ]
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
-        let form = formBody([
+        let form = FormEncoding.encode([
             ("xnm", String(term.xnm)), ("xqm", xqm), ("_search", "false"),
             ("nd", String(ts)), ("queryModel.showCount", "100"), ("queryModel.currentPage", "1"),
             ("queryModel.sortName", ""), ("queryModel.sortOrder", "asc"), ("time", "0"),
         ])
 
-        for ep in endpoints {
-            guard let qUrl = URL(string: ep.query) else { continue }
-            do {
-                let (data, resp) = try await perform(url: qUrl, method: "POST", body: form, referer: ep.page, xhr: true)
-                try validateSessionResponse(resp, bodyData: data)
-                let bodyText = String(data: data, encoding: .utf8) ?? ""
-                if let snap = parseGradePayload(bodyText, term: term, xqm: xqm) {
-                    return snap
-                }
-            } catch let err as NishiError {
-                if case .sessionExpired = err { throw err }
-            } catch {
-                continue
+        let menuHTML = try await gradeText(at: menu)
+        for endpoint in AcademicGradeEndpoint.candidates(menuHTML: menuHTML, base: base) {
+            if let body = try await gradeText(at: endpoint.query, form: form, referer: endpoint.page),
+               let snapshot = parseGradePayload(body, term: term, xqm: xqm) {
+                return snapshot
+            }
+            if let body = try await gradeText(at: endpoint.page),
+               let snapshot = parseGradePayload(body, term: term, xqm: xqm) {
+                return snapshot
             }
         }
         throw NishiError.server("当前学期暂无成绩，或成绩接口暂未适配")
+    }
+
+    private func gradeText(at url: URL, form: Data? = nil, referer: URL? = nil) async throws -> String? {
+        try Task.checkCancellation()
+        do {
+            let (data, response) = try await perform(
+                url: url, method: form == nil ? "GET" : "POST", body: form,
+                referer: referer?.absoluteString, xhr: form != nil
+            )
+            try validateSessionResponse(response, bodyData: data)
+            return String(data: data, encoding: .utf8)
+        } catch NishiError.sessionExpired(let message) {
+            throw NishiError.sessionExpired(message)
+        } catch {
+            try Task.checkCancellation()
+            if (error as? URLError)?.code == .cancelled { throw error }
+            return nil
+        }
     }
 
     public func fetchExams(term: TermSpec) async throws -> [ExamRecord] {
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
         let urlStr = baseUrl + "kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105"
         guard let url = URL(string: urlStr) else { throw NishiError.invalidInput("无效考试地址") }
-        let form = formBody([
+        let form = FormEncoding.encode([
             ("xnm", String(term.xnm)), ("xqm", xqmOf(term.term)), ("_search", "false"),
             ("nd", String(ts)), ("queryModel.showCount", "100"), ("queryModel.currentPage", "1"),
             ("queryModel.sortName", ""), ("queryModel.sortOrder", "asc"), ("time", "0"),
         ])
         let (data, resp) = try await perform(url: url, method: "POST", body: form, referer: baseUrl + "xtgl/index_initMenu.html", xhr: true)
         try validateSessionResponse(resp, bodyData: data)
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let items = obj["items"] as? [[String: Any]] else {
-            return []
-        }
+        let items = try listItems(data, key: "items", name: "考试")
         return items.map { o in
             ExamRecord(
-                title: (o["kcmc"] as? String) ?? "",
-                time: (o["kssj"] as? String) ?? "",
-                place: (o["cdmc"] as? String) ?? "",
-                seat: (o["zwh"] as? String) ?? "",
-                teacher: (o["jsxx"] as? String) ?? "",
-                examName: (o["ksmc"] as? String) ?? "",
-                credit: (o["xf"] as? String) ?? ""
+                title: text(o["kcmc"]),
+                time: text(o["kssj"]),
+                place: text(o["cdmc"]),
+                seat: text(o["zwh"]),
+                teacher: text(o["jsxx"]),
+                examName: text(o["ksmc"]),
+                credit: text(o["xf"])
             )
         }
     }
@@ -160,26 +176,24 @@ public final class AcademicClient: AcademicServicing, @unchecked Sendable {
         guard let url = URL(string: baseUrl + "xtgl/index_cxDbsy.html?doType=query") else {
             throw NishiError.invalidInput("无效通知地址")
         }
-        let form = formBody([
+        let form = FormEncoding.encode([
             ("sfyy", "0"), ("flag", "1"), ("_search", "false"), ("nd", String(ts)),
             ("queryModel.showCount", "1000"), ("queryModel.currentPage", "1"),
             ("queryModel.sortName", "cjsj"), ("queryModel.sortOrder", "desc"), ("time", "0"),
         ])
         let (data, resp) = try await perform(url: url, method: "POST", body: form, referer: baseUrl + "xtgl/index_initMenu.html", xhr: true)
         try validateSessionResponse(resp, bodyData: data)
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let items = obj["items"] as? [[String: Any]] else {
-            return []
-        }
+        let items = try listItems(data, key: "items", name: "公告")
         return items.map { o in
-            let raw = (o["xxnr"] as? String) ?? ""
-            let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)
-            let title = ((o["xxbt"] as? String) ?? "").isEmpty ? ((o["bt"] as? String) ?? "") : ((o["xxbt"] as? String) ?? "")
+            let raw = text(o["xxnr"])
+            let parts = raw.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            let primaryTitle = text(o["xxbt"])
+            let title = primaryTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text(o["bt"]) : primaryTitle
             return AcademicNotice(
                 title: title,
                 content: parts.count == 2 ? parts[1] : raw,
                 type: parts.count == 2 ? parts[0] : "",
-                time: (o["cjsj"] as? String) ?? ""
+                time: text(o["cjsj"])
             )
         }
     }
@@ -188,21 +202,21 @@ public final class AcademicClient: AcademicServicing, @unchecked Sendable {
         guard let url = URL(string: baseUrl + "xsxk/zzxkyzb_cxZzxkYzbChoosedDisplay.html?gnmkdm=N253512") else {
             throw NishiError.invalidInput("无效选课地址")
         }
-        let form = formBody([("xkxnm", String(term.xnm)), ("xkxqm", xqmOf(term.term))])
+        let form = FormEncoding.encode([("xkxnm", String(term.xnm)), ("xkxqm", xqmOf(term.term))])
         let (data, resp) = try await perform(url: url, method: "POST", body: form, referer: baseUrl + "xtgl/index_initMenu.html", xhr: true)
         try validateSessionResponse(resp, bodyData: data)
-        guard let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        let arr = try listItems(data, key: nil, name: "已选课程")
         return arr.map { o in
             SelectedCourse(
-                courseId: (o["kch"] as? String) ?? "",
-                classId: (o["jxb_id"] as? String) ?? "",
-                doId: (o["do_jxb_id"] as? String) ?? "",
-                title: (o["kcmc"] as? String) ?? "",
-                teacher: (o["jsxx"] as? String) ?? "",
-                credit: (o["xf"] as? String) ?? "",
-                category: (o["kklxmc"] as? String) ?? "",
-                place: (o["jxdd"] as? String) ?? "",
-                time: (o["sksj"] as? String) ?? ""
+                courseId: text(o["kch"]),
+                classId: text(o["jxb_id"]),
+                doId: text(o["do_jxb_id"]),
+                title: text(o["kcmc"]),
+                teacher: text(o["jsxx"]),
+                credit: text(o["xf"]),
+                category: text(o["kklxmc"]),
+                place: text(o["jxdd"]),
+                time: text(o["sksj"])
             )
         }
     }
@@ -232,7 +246,11 @@ public final class AcademicClient: AcademicServicing, @unchecked Sendable {
         req.httpMethod = method
         req.setValue(Self.browserUserAgent, forHTTPHeaderField: "User-Agent")
         if let referer { req.setValue(referer, forHTTPHeaderField: "Referer") }
-        if xhr { req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With") }
+        if xhr {
+            req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        } else {
+            req.setValue("text/html, application/xhtml+xml, */*;q=0.8", forHTTPHeaderField: "Accept")
+        }
         let cookieHeader = await cookieStore.header(for: url)
         if !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
         if let body {
@@ -257,17 +275,49 @@ public final class AcademicClient: AcademicServicing, @unchecked Sendable {
         if isLoginPage(text) {
             throw NishiError.sessionExpired("教务会话已失效，请重新登录")
         }
+        guard (200..<300).contains(code) else {
+            throw NishiError.server("教务服务暂时不可用（HTTP \(code)）")
+        }
+    }
+
+    private func listItems(_ data: Data, key: String?, name: String) throws -> [[String: Any]] {
+        let object = try? JSONSerialization.jsonObject(with: data)
+        let value: Any?
+        if let key {
+            value = (object as? [String: Any])?[key]
+        } else {
+            value = object
+        }
+        guard let items = value as? [[String: Any]] else {
+            throw NishiError.server("\(name)响应格式异常")
+        }
+        return items
+    }
+
+    private func text(_ value: Any?) -> String {
+        if let string = value as? String { return string }
+        return (value as? NSNumber)?.stringValue ?? ""
     }
 
     private func parseGradePayload(_ body: String, term: TermSpec, xqm: String) -> GradeSnapshot? {
-        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("{"), let data = trimmed.data(using: .utf8),
-           let inner = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            let wrapped: [String: Any] = ["xnm": String(term.xnm), "xqm": xqm, "data": inner]
-            if let snap = GradeParser.parseJSON(raw: wrapped) { return snap }
+        if var json = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] {
+            json["xnm"] = term.xnm
+            json["xqm"] = xqm
+            if let snapshot = GradeParser.parseJSON(raw: json) { return snapshot }
         }
-        if body.contains("<"), let snap = GradeParser.parseHTML(html: body, xnm: term.xnm, term: term.term) {
-            return snap
+        guard body.contains("<") else { return nil }
+        if let snapshot = GradeParser.parseHTML(html: body, xnm: term.xnm, term: term.term) {
+            return snapshot
+        }
+
+        let hasTermSelector = body.range(
+            of: #"<(?:select|input)\b[^>]*\bid\s*=\s*(?:["'](?:xnm|xqm)["']|(?:xnm|xqm)(?=\s|/?>))"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+        let message = NoticeFormat.stripHtml(body)
+        let hasEmptyNotice = ["暂无成绩", "没有成绩", "未录入", "无记录"].contains { message.contains($0) }
+        if hasTermSelector || hasEmptyNotice {
+            return GradeSnapshot(xnm: term.xnm, term: term.term, fetchedAt: Int64(Date().timeIntervalSince1970 * 1000))
         }
         return nil
     }
@@ -287,12 +337,6 @@ public final class AcademicClient: AcademicServicing, @unchecked Sendable {
         case 3: return "16"
         default: return "3"
         }
-    }
-
-    private func formBody(_ pairs: [(String, String)]) -> Data {
-        var comps = URLComponents()
-        comps.queryItems = pairs.map { URLQueryItem(name: $0.0, value: $0.1) }
-        return (comps.percentEncodedQuery ?? "").data(using: .utf8) ?? Data()
     }
 
     private func inputValue(in html: String, name: String) -> String? {
