@@ -8,6 +8,7 @@ public struct CourseDetailSheet: View {
 
     @State private var newNoteContent = ""
     @State private var newNoteKind: NoteKind = .note
+    @State private var editingCustomCourse: CustomCourse?
 
     public init(course: CourseBlock) {
         self.course = course
@@ -17,6 +18,8 @@ public struct CourseDetailSheet: View {
         let courseNotes = env.notes.filter { $0.course == course.name }
         let periods = Dictionary(uniqueKeysWithValues: env.settings.periodTimes.map { ($0.period, $0) })
         let timeStr = "\(periods[course.startPeriod]?.startText ?? "--:--") – \(periods[course.endPeriod]?.endText ?? "--:--")"
+        let matchedCustom = env.customCourse(matching: course)
+        let isHidden = env.settings.hiddenCourseKeys.contains(course.stableKey)
 
         NavigationStack {
             List {
@@ -92,8 +95,38 @@ public struct CourseDetailSheet: View {
                                 )
                             )
                             newNoteContent = ""
+                            NishiHaptics.notify(.success)
                         }
                         .disabled(newNoteContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+
+                Section("课程管理") {
+                    if let matchedCustom {
+                        Button {
+                            editingCustomCourse = matchedCustom
+                        } label: {
+                            Label("编辑自定义课程", systemImage: "pencil")
+                        }
+
+                        Button(role: .destructive) {
+                            env.deleteCustomCourse(id: matchedCustom.id)
+                            NishiHaptics.notify(.warning)
+                            dismiss()
+                        } label: {
+                            Label("删除自定义课程", systemImage: "trash")
+                        }
+                    } else {
+                        Button(role: isHidden ? nil : .destructive) {
+                            env.setCourseHidden(course, hidden: !isHidden)
+                            NishiHaptics.impact(.light)
+                            dismiss()
+                        } label: {
+                            Label(
+                                isHidden ? "取消隐藏该课程" : "在课表中隐藏该课程",
+                                systemImage: isHidden ? "eye" : "eye.slash"
+                            )
+                        }
                     }
                 }
             }
@@ -104,6 +137,9 @@ public struct CourseDetailSheet: View {
                     Button("完成") { dismiss() }
                 }
             }
+            .sheet(item: $editingCustomCourse) { item in
+                CourseEditorSheet(existing: item)
+            }
         }
     }
 }
@@ -112,18 +148,44 @@ public struct CourseEditorSheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
 
-    @State private var name = ""
-    @State private var place = ""
-    @State private var teacher = ""
-    @State private var dayOfWeek = 1
-    @State private var startPeriod = 1
-    @State private var endPeriod = 2
-    @State private var startWeek = 1
-    @State private var endWeek = 16
+    private enum WeekParity: String, CaseIterable {
+        case all = "全部周"
+        case oddOnly = "仅单周"
+        case evenOnly = "仅双周"
+    }
+
+    public let existing: CustomCourse?
+
+    @State private var name: String
+    @State private var place: String
+    @State private var teacher: String
+    @State private var dayOfWeek: Int
+    @State private var startPeriod: Int
+    @State private var endPeriod: Int
+    @State private var startWeek: Int
+    @State private var endWeek: Int
+    @State private var weekParity: WeekParity
 
     private let dayNames = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 
-    public init() {}
+    public init(existing: CustomCourse? = nil) {
+        self.existing = existing
+        _name = State(initialValue: existing?.name ?? "")
+        _place = State(initialValue: existing?.place ?? "")
+        _teacher = State(initialValue: existing?.teacher ?? "")
+        _dayOfWeek = State(initialValue: existing?.dayOfWeek ?? 1)
+        _startPeriod = State(initialValue: existing?.startPeriod ?? 1)
+        _endPeriod = State(initialValue: existing?.endPeriod ?? 2)
+        _startWeek = State(initialValue: existing?.startWeek ?? 1)
+        _endWeek = State(initialValue: existing?.endWeek ?? 16)
+        if existing?.oddOnly == true {
+            _weekParity = State(initialValue: .oddOnly)
+        } else if existing?.evenOnly == true {
+            _weekParity = State(initialValue: .evenOnly)
+        } else {
+            _weekParity = State(initialValue: .all)
+        }
+    }
 
     public var body: some View {
         NavigationStack {
@@ -139,7 +201,7 @@ public struct CourseEditorSheet: View {
                             Text(dayNames[d - 1]).tag(d)
                         }
                     }
-                    Stepper("开始第 \(startPeriod) 节", value: $startPeriod, in: 1...12)
+                    Stepper("开始第 \(startPeriod) 节", value: $startPeriod, in: 1...13)
                         .onChange(of: startPeriod) { _, newVal in
                             if endPeriod < newVal { endPeriod = newVal }
                         }
@@ -149,9 +211,15 @@ public struct CourseEditorSheet: View {
                             if endWeek < newVal { endWeek = newVal }
                         }
                     Stepper("结束第 \(endWeek) 周", value: $endWeek, in: startWeek...env.settings.termWeeks)
+                    Picker("单双周", selection: $weekParity) {
+                        ForEach(WeekParity.allCases, id: \.self) { parity in
+                            Text(parity.rawValue).tag(parity)
+                        }
+                    }
+                    .pickerStyle(.segmented)
                 }
             }
-            .navigationTitle("添加自定义课程")
+            .navigationTitle(existing == nil ? "添加自定义课程" : "编辑自定义课程")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -161,18 +229,25 @@ public struct CourseEditorSheet: View {
                     Button("保存") {
                         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
-                        env.addCustomCourse(
-                            CustomCourse(
-                                name: trimmed,
-                                place: place.trimmingCharacters(in: .whitespacesAndNewlines),
-                                teacher: teacher.trimmingCharacters(in: .whitespacesAndNewlines),
-                                dayOfWeek: dayOfWeek,
-                                startPeriod: startPeriod,
-                                endPeriod: endPeriod,
-                                startWeek: startWeek,
-                                endWeek: endWeek
-                            )
+                        let model = CustomCourse(
+                            id: existing?.id ?? UUID().uuidString,
+                            name: trimmed,
+                            place: place.trimmingCharacters(in: .whitespacesAndNewlines),
+                            teacher: teacher.trimmingCharacters(in: .whitespacesAndNewlines),
+                            dayOfWeek: dayOfWeek,
+                            startPeriod: startPeriod,
+                            endPeriod: endPeriod,
+                            startWeek: startWeek,
+                            endWeek: endWeek,
+                            oddOnly: weekParity == .oddOnly,
+                            evenOnly: weekParity == .evenOnly
                         )
+                        if existing != nil {
+                            env.updateCustomCourse(model)
+                        } else {
+                            env.addCustomCourse(model)
+                        }
+                        NishiHaptics.notify(.success)
                         dismiss()
                     }
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

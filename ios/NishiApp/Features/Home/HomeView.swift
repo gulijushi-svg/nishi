@@ -73,6 +73,7 @@ public struct HomeView: View {
                 ?? NishiCoursePalette.palette(at: 0, dark: colorScheme == .dark)
 
             Button {
+                NishiHaptics.selection()
                 selectedCourse = info.course
             } label: {
                 VStack(alignment: .leading, spacing: 12) {
@@ -114,7 +115,22 @@ public struct HomeView: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    LinearGradient(
+                        colors: [
+                            pal.dot.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                            Color.clear
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                )
                 .nishiCard(cornerRadius: 18)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(pal.dot.opacity(0.24), lineWidth: 0.75)
+                )
             }
             .buttonStyle(.plain)
         } else {
@@ -156,36 +172,47 @@ public struct HomeView: View {
     }
 
     private var metricRow: some View {
-        let latestGpa = env.gradeSnapshots.first?.gpa()
+        let validSnapshot = env.gradeSnapshots.first(where: { !$0.records.isEmpty }) ?? env.gradeSnapshots.first
+        let latestGpa = validSnapshot?.gpa()
         let gpaText = latestGpa.map { String(format: "%.2f", $0) } ?? "--"
         let elecRoom = env.electricitySnapshot?.rooms.first
         let elecText = elecRoom.map { String(format: "%.1f°", $0.remainingKwh) } ?? "--"
+        let cleanRoom = NishiDisplayUtils.cleanDormRoomName(elecRoom?.roomName)
         let taskCount = env.pendingTasks.count
 
         return HStack(spacing: 10) {
-            Button { env.selectedTab = .learning } label: {
+            Button {
+                NishiHaptics.selection()
+                env.selectedTab = .learning
+            } label: {
                 NishiStatTile(
                     title: "平均绩点",
                     value: gpaText,
-                    subtitle: env.gradeSnapshots.first?.termLabel() ?? "暂无成绩",
+                    subtitle: validSnapshot?.termLabel() ?? "暂无成绩",
                     icon: "graduationcap.fill",
                     tint: NishiTheme.signalIndigo
                 )
             }
             .buttonStyle(.plain)
 
-            Button { env.selectedTab = .services } label: {
+            Button {
+                NishiHaptics.selection()
+                env.selectedTab = .services
+            } label: {
                 NishiStatTile(
                     title: "宿舍余电",
                     value: elecText,
-                    subtitle: elecRoom?.roomName ?? "未绑定",
+                    subtitle: cleanRoom.isEmpty ? "未绑定" : cleanRoom,
                     icon: "bolt.fill",
                     tint: NishiTheme.signalOrange
                 )
             }
             .buttonStyle(.plain)
 
-            Button { env.selectedTab = .learning } label: {
+            Button {
+                NishiHaptics.selection()
+                env.selectedTab = .learning
+            } label: {
                 NishiStatTile(
                     title: "待办提醒",
                     value: "\(taskCount)",
@@ -252,55 +279,60 @@ public struct HomeView: View {
 
     private var noticesPreviewSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            NishiSectionHeader(title: "动态与待办", trailing: "学习通")
-            VStack(spacing: 0) {
-                ForEach(Array(env.pendingTasks.prefix(2).enumerated()), id: \.element.id) { idx, task in
-                    HStack(spacing: 12) {
-                        NishiIconBadge(
-                            systemName: task.kind == .exam ? "doc.text.fill" : "pencil.and.list.clipboard",
-                            tint: task.status == .urgent ? NishiTheme.signalRed : NishiTheme.accentBlue
-                        )
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(task.title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(NishiTheme.inkPrimary)
-                                .lineLimit(1)
-                            Text(task.courseName.isEmpty ? task.kind.label : task.courseName)
-                                .font(.caption)
-                                .foregroundStyle(NishiTheme.inkSecondary)
+            NishiSectionHeader(title: "动态与待办", trailing: "查看全部 ›")
+            NavigationLink {
+                NoticesEntryView()
+            } label: {
+                VStack(spacing: 0) {
+                    ForEach(Array(env.pendingTasks.prefix(2).enumerated()), id: \.element.id) { idx, task in
+                        HStack(spacing: 12) {
+                            NishiIconBadge(
+                                systemName: task.kind == .exam ? "doc.text.fill" : "pencil.and.list.clipboard",
+                                tint: task.status == .urgent ? NishiTheme.signalRed : NishiTheme.accentBlue
+                            )
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(task.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NishiTheme.inkPrimary)
+                                    .lineLimit(1)
+                                Text(task.courseName.isEmpty ? task.kind.label : task.courseName)
+                                    .font(.caption)
+                                    .foregroundStyle(NishiTheme.inkSecondary)
+                            }
+                            Spacer()
+                            NishiStatusPill(
+                                text: task.status == .urgent ? "即将截止" : task.kind.label,
+                                tint: task.status == .urgent ? NishiTheme.signalRed : NishiTheme.accentBlue
+                            )
                         }
-                        Spacer()
-                        NishiStatusPill(
-                            text: task.status == .urgent ? "即将截止" : task.kind.label,
-                            tint: task.status == .urgent ? NishiTheme.signalRed : NishiTheme.accentBlue
-                        )
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        if idx < min(env.pendingTasks.count, 2) - 1 || !env.changes.isEmpty {
+                            Divider().padding(.leading, 58)
+                        }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    if idx < min(env.pendingTasks.count, 2) - 1 || !env.changes.isEmpty {
-                        Divider().padding(.leading, 58)
+                    if let firstChange = env.changes.first {
+                        HStack(spacing: 12) {
+                            NishiIconBadge(systemName: "arrow.triangle.2.circlepath", tint: NishiTheme.signalOrange)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("课表异动 · \(firstChange.course)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NishiTheme.inkPrimary)
+                                    .lineLimit(1)
+                                Text(firstChange.detail)
+                                    .font(.caption)
+                                    .foregroundStyle(NishiTheme.inkSecondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
                     }
                 }
-                if let firstChange = env.changes.first {
-                    HStack(spacing: 12) {
-                        NishiIconBadge(systemName: "arrow.triangle.2.circlepath", tint: NishiTheme.signalOrange)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("课表异动 · \(firstChange.course)")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(NishiTheme.inkPrimary)
-                                .lineLimit(1)
-                            Text(firstChange.detail)
-                                .font(.caption)
-                                .foregroundStyle(NishiTheme.inkSecondary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                }
+                .nishiCard(cornerRadius: 16)
             }
-            .nishiCard(cornerRadius: 16)
+            .buttonStyle(.plain)
         }
     }
 }

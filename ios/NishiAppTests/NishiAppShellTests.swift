@@ -222,4 +222,69 @@ final class NishiAppShellTests: XCTestCase {
         XCTAssertFalse(env.schedule?.student.name.isEmpty ?? true)
         XCTAssertFalse(env.gradeSnapshots.isEmpty)
     }
+
+    func testNormalizedPeriodTimesUpgradesLegacy12PeriodScheduleTo13() {
+        let store = makeTempStore()
+        let keychain = InMemoryKeychainStore()
+        var legacySettings = AppSettings()
+        legacySettings.periodTimes = Array(PeriodTime.defaultPeriodTimes().prefix(12))
+        store.saveSettings(legacySettings)
+
+        let env = AppEnvironment(localStore: store, keychain: keychain, launchDemo: false)
+        XCTAssertEqual(env.settings.periodTimes.count, 13)
+        XCTAssertEqual(env.settings.periodTimes.last?.period, 13)
+        XCTAssertEqual(env.settings.periodTimes.last?.startText, "20:20")
+        XCTAssertEqual(env.settings.periodTimes.last?.endText, "21:05")
+        XCTAssertEqual(store.loadSettings().periodTimes.count, 13)
+    }
+
+    func testDisplayUtilsCleansVerboseDormRoomNames() {
+        XCTAssertEqual(NishiDisplayUtils.cleanDormRoomName("西校区_怡馨公寓 2_1层_9113房间"), "怡馨公寓 2 · 9113")
+        XCTAssertEqual(NishiDisplayUtils.cleanDormRoomName("9113房间"), "9113室")
+        XCTAssertEqual(NishiDisplayUtils.cleanDormRoomName(nil), "")
+    }
+
+    func testCustomCourseCrudAndHiddenCourseToggle() {
+        let store = makeTempStore()
+        let keychain = InMemoryKeychainStore()
+        let env = AppEnvironment(localStore: store, keychain: keychain, launchDemo: false)
+
+        let evening = CustomCourse(
+            id: "c1",
+            name: "晚间算法专题",
+            place: "图书馆 A302",
+            teacher: "张老师",
+            dayOfWeek: 3,
+            startPeriod: 12,
+            endPeriod: 13,
+            startWeek: 1,
+            endWeek: 16,
+            oddOnly: true,
+            evenOnly: false
+        )
+        env.addCustomCourse(evening)
+        XCTAssertEqual(env.customCourses.count, 1)
+        XCTAssertEqual(env.courses(forWeek: 1, dayOfWeek: 3).first?.endPeriod, 13)
+        XCTAssertTrue(env.courses(forWeek: 2, dayOfWeek: 3).isEmpty)
+
+        var updated = evening
+        updated.place = "信息楼 B201"
+        updated.oddOnly = false
+        updated.evenOnly = true
+        env.updateCustomCourse(updated)
+        XCTAssertEqual(env.courses(forWeek: 2, dayOfWeek: 3).first?.place, "信息楼 B201")
+        XCTAssertTrue(env.courses(forWeek: 1, dayOfWeek: 3).isEmpty)
+
+        let block = env.courses(forWeek: 2, dayOfWeek: 3).first!
+        XCTAssertEqual(env.customCourse(matching: block)?.id, "c1")
+
+        env.setCourseHidden(block, hidden: true)
+        XCTAssertTrue(env.courses(forWeek: 2, dayOfWeek: 3).isEmpty)
+
+        env.restoreAllHiddenCourses()
+        XCTAssertEqual(env.courses(forWeek: 2, dayOfWeek: 3).count, 1)
+
+        env.deleteCustomCourse(id: "c1")
+        XCTAssertTrue(env.customCourses.isEmpty)
+    }
 }

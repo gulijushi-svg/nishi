@@ -140,8 +140,15 @@ public final class AppEnvironment {
     public var notices: [XuexitongNotice]
     public var electricitySnapshot: ElectricitySnapshot?
 
+    private static let showWeekendKey = "nishi.schedule.showWeekend"
+
     public var selectedTab: MainTab = .home
     public var selectedWeek: Int = 1
+    public var showWeekend: Bool {
+        didSet {
+            UserDefaults.standard.set(showWeekend, forKey: Self.showWeekendKey)
+        }
+    }
 
     public init(
         localStore: NishiLocalStore = NishiLocalStore(),
@@ -168,7 +175,14 @@ public final class AppEnvironment {
         self.updateChecker = GitHubUpdateChecker()
 
         self.hasAcademicSession = !(savedAcademicCookie?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        self.settings = localStore.loadSettings()
+        self.showWeekend = UserDefaults.standard.object(forKey: Self.showWeekendKey) as? Bool ?? true
+        var loadedSettings = localStore.loadSettings()
+        let normalizedPeriods = Self.normalizedPeriodTimes(loadedSettings.periodTimes)
+        if loadedSettings.periodTimes != normalizedPeriods {
+            loadedSettings.periodTimes = normalizedPeriods
+            localStore.saveSettings(loadedSettings)
+        }
+        self.settings = loadedSettings
         self.schedule = localStore.loadSchedule()
         self.customCourses = localStore.loadCustomCourses()
         self.notes = localStore.loadNotes()
@@ -246,7 +260,13 @@ public final class AppEnvironment {
         self.updateChecker = GitHubUpdateChecker()
 
         self.hasAcademicSession = !(savedAcademicCookie?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        self.settings = localStore.loadSettings()
+        var loadedSettings = localStore.loadSettings()
+        let normalizedPeriods = Self.normalizedPeriodTimes(loadedSettings.periodTimes)
+        if loadedSettings.periodTimes != normalizedPeriods {
+            loadedSettings.periodTimes = normalizedPeriods
+            localStore.saveSettings(loadedSettings)
+        }
+        self.settings = loadedSettings
         self.schedule = localStore.loadSchedule()
         self.customCourses = localStore.loadCustomCourses()
         self.notes = localStore.loadNotes()
@@ -432,9 +452,79 @@ public final class AppEnvironment {
         return nil
     }
 
+    public static func normalizedPeriodTimes(_ raw: [PeriodTime]) -> [PeriodTime] {
+        let defaults = PeriodTime.defaultPeriodTimes()
+        var byPeriod: [Int: PeriodTime] = [:]
+        for p in raw where p.period >= 1 {
+            if byPeriod[p.period] == nil {
+                byPeriod[p.period] = p
+            }
+        }
+        for d in defaults where byPeriod[d.period] == nil {
+            byPeriod[d.period] = d
+        }
+        return byPeriod.values.sorted { $0.period < $1.period }
+    }
+
+    public func ensure13PeriodTimes() {
+        let normalized = Self.normalizedPeriodTimes(settings.periodTimes)
+        guard settings.periodTimes != normalized else { return }
+        settings.periodTimes = normalized
+        if !isDemoMode {
+            localStore.saveSettings(settings)
+        }
+    }
+
     public func addCustomCourse(_ course: CustomCourse) {
         customCourses.append(course)
         if !isDemoMode { localStore.saveCustomCourses(customCourses) }
+        syncWidgetSnapshot()
+    }
+
+    public func updateCustomCourse(_ course: CustomCourse) {
+        if let idx = customCourses.firstIndex(where: { $0.id == course.id }) {
+            customCourses[idx] = course
+        } else {
+            customCourses.append(course)
+        }
+        if !isDemoMode { localStore.saveCustomCourses(customCourses) }
+        syncWidgetSnapshot()
+    }
+
+    public func deleteCustomCourse(id: String) {
+        customCourses.removeAll { $0.id == id }
+        if !isDemoMode { localStore.saveCustomCourses(customCourses) }
+        syncWidgetSnapshot()
+    }
+
+    public func customCourse(matching block: CourseBlock) -> CustomCourse? {
+        guard block.isCustom else { return nil }
+        return customCourses.first { course in
+            "custom-\(course.id)" == block.lessonId ||
+            (course.name == block.name &&
+             course.dayOfWeek == block.dayOfWeek &&
+             course.startPeriod == block.startPeriod &&
+             course.endPeriod == block.endPeriod)
+        }
+    }
+
+    public func setCourseHidden(_ block: CourseBlock, hidden: Bool) {
+        let key = block.stableKey
+        if hidden {
+            if !settings.hiddenCourseKeys.contains(key) {
+                settings.hiddenCourseKeys.append(key)
+            }
+        } else {
+            settings.hiddenCourseKeys.removeAll { $0 == key }
+        }
+        if !isDemoMode { localStore.saveSettings(settings) }
+        syncWidgetSnapshot()
+    }
+
+    public func restoreAllHiddenCourses() {
+        guard !settings.hiddenCourseKeys.isEmpty else { return }
+        settings.hiddenCourseKeys.removeAll()
+        if !isDemoMode { localStore.saveSettings(settings) }
         syncWidgetSnapshot()
     }
 
