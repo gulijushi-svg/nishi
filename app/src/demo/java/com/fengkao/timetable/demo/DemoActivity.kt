@@ -188,29 +188,31 @@ class DemoActivity : ComponentActivity() {
                 setState(model, model.state.value.copy(error = true, message = "未开启相机权限，可以输入演示设备编号"))
             },
         )
-        WaterControlScreen(
-            state = state,
-            embedded = true,
-            onScan = scan,
-            onBind = ::bind,
-            onSelect = { id -> setState(model, model.state.value.copy(selectedId = id, error = false, message = null)) },
-            onStart = {
-                val current = model.state.value
-                if (!current.busy && current.startSeconds == 0 && current.device != null) {
-                    setState(model, current.copy(startSeconds = 10, error = false, message = "正在演示启动反馈"))
-                    lifecycleScope.launch {
-                        for (seconds in 9 downTo 0) {
-                            delay(1_000)
-                            setState(model, model.state.value.copy(startSeconds = seconds))
+        LifeTheme {
+            WaterControlScreen(
+                state = state,
+                embedded = true,
+                onScan = scan,
+                onBind = ::bind,
+                onSelect = { id -> setState(model, model.state.value.copy(selectedId = id, error = false, message = null)) },
+                onStart = {
+                    val current = model.state.value
+                    if (!current.busy && current.startSeconds == 0 && current.device != null) {
+                        setState(model, current.copy(startSeconds = 10, error = false, message = "正在演示启动反馈"))
+                        lifecycleScope.launch {
+                            for (seconds in 9 downTo 0) {
+                                delay(1_000)
+                                setState(model, model.state.value.copy(startSeconds = seconds))
+                            }
+                            setState(model, model.state.value.copy(message = "设备启动演示完成"))
                         }
-                        setState(model, model.state.value.copy(message = "设备启动演示完成"))
                     }
-                }
-            },
-            onRefresh = {
-                setState(model, model.state.value.copy(error = false, refreshFailed = false, message = "演示设备列表已刷新"))
-            },
-        )
+                },
+                onRefresh = {
+                    setState(model, model.state.value.copy(error = false, refreshFailed = false, message = "演示设备列表已刷新"))
+                },
+            )
+        }
     }
 
     // Fixture injection lives exclusively in this build type; release contains no demo hooks.
