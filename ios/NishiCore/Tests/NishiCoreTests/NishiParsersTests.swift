@@ -85,4 +85,22 @@ final class NishiParsersTests: XCTestCase {
         XCTAssertTrue(ElectricityBuildingSearch.matches(query: "西区3#", zoneName: "西区", buildName: "怡馨公寓三号楼"))
         XCTAssertEqual(DeviceIdParser.normalize("https://i.ilife798.com/q/1234567890"), "1234567890")
     }
+
+    func testWashModelsKeepPartialPayloads() throws {
+        let skus = try JSONDecoder().decode([WashSku].self, from: Data("""
+        [{"name":"快洗","price":2.0,"feature":"35分钟"}]
+        """.utf8))
+        XCTAssertEqual(skus.first?.name, "快洗")
+        XCTAssertEqual(skus.first?.price, "2")
+        XCTAssertEqual(skus.first?.skuId, 0)
+        XCTAssertEqual(skus.first?.attach, 0)
+
+        let page = try JSONDecoder().decode(WashOrderPage.self, from: Data("""
+        {"items":[{"machineName":"2-1西","payPrice":"2.00","orderStatus":"1","createTime":"2026-11-26 22:14:23"}]}
+        """.utf8))
+        XCTAssertEqual(page.total, 0)
+        XCTAssertEqual(page.items?.first?.machineName, "2-1西")
+        XCTAssertEqual(page.items?.first?.orderStatus, 1)
+        XCTAssertEqual(page.items?.first?.payPrice, "2.00")
+    }
 }

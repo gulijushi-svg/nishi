@@ -190,6 +190,28 @@ public final class WashClient: WashServicing, @unchecked Sendable {
         try await post(path: "/goods/attachList/v3", params: [("goodsId", String(goodsId)), ("token", token)], token: token, responseType: [WashAddon].self)
     }
 
+    public func goodsScan(token: String, code: String) async throws -> WashGoodsScan {
+        try await post(path: "/goods/scan/v2", params: [("NQT", code), ("token", token)], token: token, responseType: WashGoodsScan.self)
+    }
+
+    public func createTrade(token: String, promotions: String, items: String) async throws -> WashCreateTrade {
+        try await post(
+            path: "/trade/create",
+            params: [("promotions", promotions), ("items", items), ("token", token)],
+            token: token,
+            responseType: WashCreateTrade.self
+        )
+    }
+
+    public func prePay(token: String, orderNo: String, payType: Int) async throws -> WashPrePay {
+        try await post(
+            path: "/pay/unify/prePay",
+            params: [("orderNo", orderNo), ("payType", String(payType)), ("token", token)],
+            token: token,
+            responseType: WashPrePay.self
+        )
+    }
+
     public func orderList(token: String, page: Int, pageSize: Int = 20) async throws -> WashOrderPage {
         try await post(path: "/order/list", params: [("page", String(page)), ("pageSize", String(pageSize)), ("orderStatus", ""), ("token", token)], token: token, responseType: WashOrderPage.self)
     }
