@@ -457,6 +457,317 @@ public struct WashUserInfo: Codable, Sendable, Equatable {
     }
 }
 
+extension KeyedDecodingContainer {
+    func flexInt(_ key: Key, fallback: Int = 0) -> Int {
+        if let value = try? decodeIfPresent(Int.self, forKey: key) { return value }
+        if let value = try? decodeIfPresent(Double.self, forKey: key) { return Int(value) }
+        if let value = try? decodeIfPresent(Bool.self, forKey: key) { return value ? 1 : 0 }
+        if let text = try? decodeIfPresent(String.self, forKey: key) {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let value = Int(trimmed) { return value }
+            if let value = Double(trimmed) { return Int(value) }
+        }
+        return fallback
+    }
+
+    func flexString(_ key: Key) -> String? {
+        if let text = try? decodeIfPresent(String.self, forKey: key) {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed == "null" { return nil }
+            return trimmed
+        }
+        if let value = try? decodeIfPresent(Int.self, forKey: key) { return String(value) }
+        if let value = try? decodeIfPresent(Double.self, forKey: key) {
+            if value.rounded() == value { return String(Int(value)) }
+            return String(value)
+        }
+        return nil
+    }
+
+    func flexBool(_ key: Key, fallback: Bool = false) -> Bool {
+        if let value = try? decodeIfPresent(Bool.self, forKey: key) { return value }
+        if let value = try? decodeIfPresent(Int.self, forKey: key) { return value != 0 }
+        if let text = try? decodeIfPresent(String.self, forKey: key) {
+            return ["1", "true", "yes"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+        return fallback
+    }
+
+    func flexInts(_ key: Key) -> [Int]? {
+        if let values = try? decodeIfPresent([Int].self, forKey: key) { return values }
+        if let values = try? decodeIfPresent([String].self, forKey: key) {
+            let parsed = values.compactMap { Int($0) }
+            return parsed.isEmpty ? nil : parsed
+        }
+        return nil
+    }
+}
+
+extension WashDevice {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            goodsId: c.flexInt(.goodsId),
+            goodsName: c.flexString(.goodsName),
+            orgId: c.flexInt(.orgId),
+            orgName: c.flexString(.orgName),
+            workStatus: c.flexInt(.workStatus),
+            shopId: c.flexString(.shopId)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(goodsId, forKey: .goodsId)
+        try c.encodeIfPresent(goodsName, forKey: .goodsName)
+        try c.encode(orgId, forKey: .orgId)
+        try c.encodeIfPresent(orgName, forKey: .orgName)
+        try c.encode(workStatus, forKey: .workStatus)
+        try c.encodeIfPresent(shopId, forKey: .shopId)
+    }
+}
+
+extension WashGoodsDetail {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            goodsId: c.flexInt(.goodsId),
+            name: c.flexString(.name),
+            categoryCode: c.flexString(.categoryCode),
+            orgId: c.flexInt(.orgId),
+            orgName: c.flexString(.orgName),
+            shopId: c.flexString(.shopId),
+            soldState: c.flexInt(.soldState),
+            payTypes: c.flexInts(.payTypes),
+            brandName: c.flexString(.brandName),
+            serviceTelephone: c.flexString(.serviceTelephone)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(goodsId, forKey: .goodsId)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(categoryCode, forKey: .categoryCode)
+        try c.encode(orgId, forKey: .orgId)
+        try c.encodeIfPresent(orgName, forKey: .orgName)
+        try c.encodeIfPresent(shopId, forKey: .shopId)
+        try c.encode(soldState, forKey: .soldState)
+        try c.encodeIfPresent(payTypes, forKey: .payTypes)
+        try c.encodeIfPresent(brandName, forKey: .brandName)
+        try c.encodeIfPresent(serviceTelephone, forKey: .serviceTelephone)
+    }
+}
+
+extension WashAddon {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            goodsId: c.flexString(.goodsId) ?? "",
+            skuId: c.flexString(.skuId) ?? "",
+            name: c.flexString(.name) ?? "",
+            price: c.flexString(.price) ?? "",
+            feature: c.flexString(.feature) ?? "",
+            description: c.flexString(.description) ?? "",
+            copies: max(1, c.flexInt(.copies, fallback: 1)),
+            checkbox: c.flexBool(.checkbox, fallback: true)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(goodsId, forKey: .goodsId)
+        try c.encode(skuId, forKey: .skuId)
+        try c.encode(name, forKey: .name)
+        try c.encode(price, forKey: .price)
+        try c.encode(feature, forKey: .feature)
+        try c.encode(description, forKey: .description)
+        try c.encode(copies, forKey: .copies)
+        try c.encode(checkbox, forKey: .checkbox)
+    }
+}
+
+extension WashSku {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            skuId: c.flexInt(.skuId),
+            name: c.flexString(.name),
+            feature: c.flexString(.feature),
+            price: c.flexString(.price),
+            vipDiscountPrice: c.flexString(.vipDiscountPrice),
+            discountPrice: c.flexString(.discountPrice),
+            unit: c.flexString(.unit),
+            stockState: c.flexInt(.stockState),
+            attach: c.flexInt(.attach),
+            hasAttachData: c.flexBool(.hasAttachData)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(skuId, forKey: .skuId)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(feature, forKey: .feature)
+        try c.encodeIfPresent(price, forKey: .price)
+        try c.encodeIfPresent(vipDiscountPrice, forKey: .vipDiscountPrice)
+        try c.encodeIfPresent(discountPrice, forKey: .discountPrice)
+        try c.encodeIfPresent(unit, forKey: .unit)
+        try c.encode(stockState, forKey: .stockState)
+        try c.encode(attach, forKey: .attach)
+        try c.encode(hasAttachData, forKey: .hasAttachData)
+    }
+}
+
+extension WashOrderItem {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: c.flexString(.id),
+            orderNo: c.flexString(.orderNo),
+            orderType: c.flexInt(.orderType),
+            orderStatus: c.flexInt(.orderStatus),
+            createTime: c.flexString(.createTime),
+            markPrice: c.flexString(.markPrice),
+            payPrice: c.flexString(.payPrice),
+            machineType: c.flexInt(.machineType),
+            machineName: c.flexString(.machineName),
+            shopAutoId: c.flexInt(.shopAutoId),
+            shopId: c.flexString(.shopId),
+            shopName: c.flexString(.shopName),
+            isBluetooth: c.flexInt(.isBluetooth),
+            markMinutes: c.flexInt(.markMinutes),
+            machineFunctionName: c.flexString(.machineFunctionName),
+            parentTypeId: c.flexString(.parentTypeId)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(id, forKey: .id)
+        try c.encodeIfPresent(orderNo, forKey: .orderNo)
+        try c.encode(orderType, forKey: .orderType)
+        try c.encode(orderStatus, forKey: .orderStatus)
+        try c.encodeIfPresent(createTime, forKey: .createTime)
+        try c.encodeIfPresent(markPrice, forKey: .markPrice)
+        try c.encodeIfPresent(payPrice, forKey: .payPrice)
+        try c.encode(machineType, forKey: .machineType)
+        try c.encodeIfPresent(machineName, forKey: .machineName)
+        try c.encode(shopAutoId, forKey: .shopAutoId)
+        try c.encodeIfPresent(shopId, forKey: .shopId)
+        try c.encodeIfPresent(shopName, forKey: .shopName)
+        try c.encode(isBluetooth, forKey: .isBluetooth)
+        try c.encode(markMinutes, forKey: .markMinutes)
+        try c.encodeIfPresent(machineFunctionName, forKey: .machineFunctionName)
+        try c.encodeIfPresent(parentTypeId, forKey: .parentTypeId)
+    }
+}
+
+extension WashOrderPage {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(total: c.flexInt(.total), items: try c.decodeIfPresent([WashOrderItem].self, forKey: .items))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(total, forKey: .total)
+        try c.encodeIfPresent(items, forKey: .items)
+    }
+}
+
+extension WashOrderLineItem {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            goodsId: c.flexInt(.goodsId),
+            skuId: c.flexInt(.skuId),
+            skuName: c.flexString(.skuName),
+            realPrice: c.flexString(.realPrice)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(goodsId, forKey: .goodsId)
+        try c.encode(skuId, forKey: .skuId)
+        try c.encodeIfPresent(skuName, forKey: .skuName)
+        try c.encodeIfPresent(realPrice, forKey: .realPrice)
+    }
+}
+
+extension WashOrderDetail {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: c.flexString(.id),
+            orderNo: c.flexString(.orderNo),
+            orderStatus: c.flexInt(.orderStatus),
+            createTime: c.flexString(.createTime),
+            completeTime: c.flexString(.completeTime),
+            finishTime: c.flexString(.finishTime),
+            markPrice: c.flexString(.markPrice),
+            payPrice: c.flexString(.payPrice),
+            machineName: c.flexString(.machineName),
+            machineFunctionName: c.flexString(.machineFunctionName),
+            lineItems: try c.decodeIfPresent([WashOrderLineItem].self, forKey: .lineItems)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(id, forKey: .id)
+        try c.encodeIfPresent(orderNo, forKey: .orderNo)
+        try c.encode(orderStatus, forKey: .orderStatus)
+        try c.encodeIfPresent(createTime, forKey: .createTime)
+        try c.encodeIfPresent(completeTime, forKey: .completeTime)
+        try c.encodeIfPresent(finishTime, forKey: .finishTime)
+        try c.encodeIfPresent(markPrice, forKey: .markPrice)
+        try c.encodeIfPresent(payPrice, forKey: .payPrice)
+        try c.encodeIfPresent(machineName, forKey: .machineName)
+        try c.encodeIfPresent(machineFunctionName, forKey: .machineFunctionName)
+        try c.encodeIfPresent(lineItems, forKey: .lineItems)
+    }
+}
+
+extension WashCreateTrade {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            tradeType: c.flexInt(.tradeType),
+            tradeNo: c.flexString(.tradeNo),
+            orderId: c.flexString(.orderId)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(tradeType, forKey: .tradeType)
+        try c.encodeIfPresent(tradeNo, forKey: .tradeNo)
+        try c.encodeIfPresent(orderId, forKey: .orderId)
+    }
+}
+
+extension WashPrePay {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            exist: c.flexBool(.exist),
+            messageId: c.flexString(.messageId),
+            gateway: c.flexString(.gateway),
+            prepayParam: c.flexString(.prepayParam)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(exist, forKey: .exist)
+        try c.encodeIfPresent(messageId, forKey: .messageId)
+        try c.encodeIfPresent(gateway, forKey: .gateway)
+        try c.encodeIfPresent(prepayParam, forKey: .prepayParam)
+    }
+}
+
 // MARK: - Update Checker
 
 public struct AppReleaseInfo: Sendable, Equatable {

@@ -63,6 +63,9 @@ public protocol WashServicing: Sendable {
     func goodsDetails(token: String, goodsId: Int) async throws -> WashGoodsDetail
     func goodsSkus(token: String, goodsId: Int) async throws -> [WashSku]
     func attachList(token: String, goodsId: Int) async throws -> [WashAddon]
+    func goodsScan(token: String, code: String) async throws -> WashGoodsScan
+    func createTrade(token: String, promotions: String, items: String) async throws -> WashCreateTrade
+    func prePay(token: String, orderNo: String, payType: Int) async throws -> WashPrePay
     func orderList(token: String, page: Int, pageSize: Int) async throws -> WashOrderPage
     func orderDetail(token: String, orderId: String) async throws -> WashOrderDetail
 }

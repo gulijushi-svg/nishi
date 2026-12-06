@@ -89,6 +89,17 @@ public struct DemoWashService: WashServicing {
         ]
     }
     public func attachList(token: String, goodsId: Int) async throws -> [WashAddon] { [] }
+    public func goodsScan(token: String, code: String) async throws -> WashGoodsScan {
+        let digits = code.filter(\.isNumber)
+        let id = Int(digits) ?? 101
+        return WashGoodsScan(id: String(id), categoryCode: "001", categoryName: "洗衣机", type: "demo")
+    }
+    public func createTrade(token: String, promotions: String, items: String) async throws -> WashCreateTrade {
+        WashCreateTrade(tradeType: 1, tradeNo: "DEMO-TRADE", orderId: "DEMO-ORDER")
+    }
+    public func prePay(token: String, orderNo: String, payType: Int) async throws -> WashPrePay {
+        WashPrePay(exist: true, gateway: "demo")
+    }
     public func orderList(token: String, page: Int, pageSize: Int) async throws -> WashOrderPage {
         WashOrderPage(total: 2, items: DemoFixtures.washOrders())
     }
