@@ -95,15 +95,21 @@ data class MainUiState(
         copy(tabResetVersions = tabResetVersions + (tab to ((tabResetVersions[tab] ?: 0) + 1)))
 }
 
-/** 首页保活期间，Tab 切换不应让已经保留的页面再整体重组一次。 */
+/**
+ * 首页保活期间，Tab 切换不应让已经保留的页面再整体重组一次。
+ * 不看教学周的页面（首页）传 observeWeek = false，避免切周时把整页再走一遍。
+ */
 @Composable
-fun MainViewModel.collectMainPageState(): MainUiState {
-    val flow = remember(this) {
-        state.map { it.copy(selectedTab = 0, visitedTabs = emptySet(), tabResetVersions = emptyMap()) }
-            .distinctUntilChanged()
+fun MainViewModel.collectMainPageState(observeWeek: Boolean = true): MainUiState {
+    val flow = remember(this, observeWeek) {
+        state.map {
+            val stripped = it.copy(selectedTab = 0, visitedTabs = emptySet(), tabResetVersions = emptyMap())
+            if (observeWeek) stripped else stripped.copy(week = 1)
+        }.distinctUntilChanged()
     }
-    val initial = remember(this) {
-        state.value.copy(selectedTab = 0, visitedTabs = emptySet(), tabResetVersions = emptyMap())
+    val initial = remember(this, observeWeek) {
+        val stripped = state.value.copy(selectedTab = 0, visitedTabs = emptySet(), tabResetVersions = emptyMap())
+        if (observeWeek) stripped else stripped.copy(week = 1)
     }
     return flow.collectAsStateWithLifecycle(initialValue = initial).value
 }
@@ -578,7 +584,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(noteCourseRequested = null) }
 
     fun selectWeek(week: Int) =
-        _state.update { it.copy(week = week.coerceIn(1, it.settings.termWeeks), syncMessage = null) }
+        _state.update { it.copy(week = TermCalculator.clampWeek(week, it.settings.termWeeks), syncMessage = null) }
 
     fun changeWeek(delta: Int) = selectWeek(_state.value.week + delta)
 

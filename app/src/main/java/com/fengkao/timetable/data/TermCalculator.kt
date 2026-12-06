@@ -57,6 +57,9 @@ object TermCalculator {
     fun weekStart(termStart: LocalDate, week: Int): LocalDate =
         termStart.plusDays(((week - 1) * 7L).coerceAtLeast(0))
 
+    /** 连续点切周时只保留最后一次结果，并夹在学期范围内。 */
+    fun clampWeek(week: Int, termWeeks: Int): Int = week.coerceIn(1, termWeeks.coerceAtLeast(1))
+
     /** 学年学期下拉可选项 */
     fun selectableTerms(center: TermSpec): List<TermSpec> = buildList {
         for (xnm in center.xnm - 1..center.xnm + 1) {

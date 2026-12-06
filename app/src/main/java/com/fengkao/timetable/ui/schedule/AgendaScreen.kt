@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -107,6 +108,9 @@ fun AgendaScreen(
     var daySheetDate by remember { mutableStateOf<LocalDate?>(null) }
     var noteEditorOpen by remember { mutableStateOf(false) }
     var editingNote by remember { mutableStateOf<CourseNote?>(null) }
+    var noticeTick by remember { mutableIntStateOf(0) }
+    var addTick by remember { mutableIntStateOf(0) }
+    var weekSheetTick by remember { mutableIntStateOf(0) }
 
     val settings = state.settings
     val term = state.term ?: TermCalculator.autoTerm()
@@ -120,16 +124,28 @@ fun AgendaScreen(
     }
     val today = TermCalculator.today()
 
-    LaunchedEffect(AgendaNavigation.targetDate, AgendaNavigation.targetMode) {
-        AgendaNavigation.targetDate?.let { target ->
-            listStartText = target
-            monthText = target
-            selectedText = target
-            listResetKey++
-            modeName = AgendaNavigation.targetMode ?: AgendaMode.LIST.name
-            AgendaNavigation.targetDate = null
-            AgendaNavigation.targetMode = null
+    LaunchedEffect(AgendaNavigation.targetDate, AgendaNavigation.targetMode, termStart) {
+        val target = AgendaNavigation.targetDate ?: return@LaunchedEffect
+        val date = runCatching { LocalDate.parse(target) }.getOrElse { today }
+        listStartText = target
+        monthText = target
+        selectedText = target
+        listResetKey++
+        val next = AgendaNavigation.targetMode ?: AgendaMode.LIST.name
+        if (next == AgendaMode.WEEK.name) {
+            viewModel.selectWeek(TermCalculator.weekOf(termStart, date).coerceIn(1, settings.termWeeks))
         }
+        modeName = next
+        AgendaNavigation.targetDate = null
+        AgendaNavigation.targetMode = null
+    }
+    // 切周只改 ViewModel 里的周次。这里把同一星期几对齐到新的一周，返回日程时才对得上。
+    LaunchedEffect(state.week, modeName, termStart) {
+        if (modeName != AgendaMode.WEEK.name) return@LaunchedEffect
+        val current = runCatching { LocalDate.parse(selectedText) }.getOrElse { today }
+        val aligned = shiftWeekday(current, TermCalculator.weekStart(termStart, state.week))
+        val text = aligned.toString()
+        if (text != selectedText) selectedText = text
     }
     LaunchedEffect(state.widgetCourseKey, state.noteCourseRequested, courses) {
         state.widgetCourseKey?.let { key ->
@@ -148,27 +164,61 @@ fun AgendaScreen(
         AgendaTopBar(
             mode = mode,
             anchor = monthAnchor,
+            week = state.week,
+            termWeeks = settings.termWeeks,
+            weekStart = TermCalculator.weekStart(termStart, state.week.coerceIn(1, settings.termWeeks)),
             onPrevious = {
-                val target = monthAnchor.minusMonths(1).withDayOfMonth(1)
-                monthText = target.toString()
-                listStartText = target.toString()
-                selectedText = target.toString()
+                if (mode == AgendaMode.WEEK) {
+                    viewModel.changeWeek(-1)
+                } else {
+                    val target = monthAnchor.minusMonths(1).withDayOfMonth(1)
+                    monthText = target.toString()
+                    listStartText = target.toString()
+                    selectedText = target.toString()
+                }
             },
             onNext = {
-                val target = monthAnchor.plusMonths(1).withDayOfMonth(1)
-                monthText = target.toString()
-                listStartText = target.toString()
-                selectedText = target.toString()
+                if (mode == AgendaMode.WEEK) {
+                    viewModel.changeWeek(1)
+                } else {
+                    val target = monthAnchor.plusMonths(1).withDayOfMonth(1)
+                    monthText = target.toString()
+                    listStartText = target.toString()
+                    selectedText = target.toString()
+                }
             },
             onToday = {
-                listStartText = today.toString()
-                monthText = today.toString()
-                selectedText = today.toString()
-                listResetKey++
+                if (mode == AgendaMode.WEEK) {
+                    viewModel.jumpToday()
+                    selectedText = today.toString()
+                } else {
+                    listStartText = today.toString()
+                    monthText = today.toString()
+                    selectedText = today.toString()
+                    listResetKey++
+                }
             },
-            onMode = { modeName = it.name },
+            onMode = { next ->
+                if (next == AgendaMode.WEEK) {
+                    viewModel.selectWeek(
+                        TermCalculator.weekOf(termStart, selected).coerceIn(1, settings.termWeeks),
+                    )
+                }
+                if (next == AgendaMode.LIST && mode != AgendaMode.LIST) {
+                    listStartText = selectedText
+                    monthText = selectedText
+                    listResetKey++
+                } else if (next == AgendaMode.MONTH && mode != AgendaMode.MONTH) {
+                    monthText = selectedText
+                }
+                modeName = next.name
+            },
             onSearch = { showSearch = true },
-            onAdd = { showAdd = true },
+            onAdd = {
+                if (mode == AgendaMode.WEEK) addTick++ else showAdd = true
+            },
+            onNotice = { noticeTick++ },
+            onPickWeek = { weekSheetTick++ },
         )
         Box(Modifier.weight(1f)) {
             when (mode) {
@@ -181,6 +231,7 @@ fun AgendaScreen(
                     periodTimes = periodTimes,
                     resetKey = listResetKey,
                     onVisibleDate = { visible ->
+                        selectedText = visible.toString()
                         val visibleMonth = YearMonth.from(visible)
                         val headerMonth = YearMonth.from(monthAnchor)
                         when {
@@ -202,7 +253,15 @@ fun AgendaScreen(
                         daySheetDate = it
                     },
                 )
-                AgendaMode.WEEK -> ScheduleScreen(viewModel, xuexitongModel, embedded = true)
+                AgendaMode.WEEK -> ScheduleScreen(
+                    viewModel,
+                    xuexitongModel,
+                    embedded = true,
+                    focusedDate = selected,
+                    noticeTick = noticeTick,
+                    addTick = addTick,
+                    weekSheetTick = weekSheetTick,
+                )
             }
         }
     }
@@ -302,36 +361,66 @@ fun AgendaScreen(
 private fun AgendaTopBar(
     mode: AgendaMode,
     anchor: LocalDate,
+    week: Int,
+    termWeeks: Int,
+    weekStart: LocalDate,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onToday: () -> Unit,
     onMode: (AgendaMode) -> Unit,
     onSearch: () -> Unit,
     onAdd: () -> Unit,
+    onNotice: () -> Unit,
+    onPickWeek: () -> Unit,
 ) {
-    if (mode != AgendaMode.WEEK) Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onPrevious) {
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上个月", tint = InkDark)
+    if (mode == AgendaMode.WEEK) {
+        WeekBrowseHeader(
+            week = week,
+            termWeeks = termWeeks,
+            weekStart = weekStart,
+            onPrevious = onPrevious,
+            onNext = onNext,
+            onPickWeek = onPickWeek,
+        )
+    } else {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onPrevious) {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上个月", tint = InkDark)
+            }
+            Column(Modifier.padding(horizontal = 2.dp)) {
+                Text("${anchor.year}年", color = InkGray, fontSize = 12.sp)
+                Text(chineseMonth(anchor.monthValue), color = InkDark, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            }
+            IconButton(onClick = onNext) {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下个月", tint = InkDark)
+            }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "搜索课程", tint = BrandGreen) }
+            IconButton(onClick = onAdd) { Icon(Icons.Outlined.Add, "添加课程", tint = BrandGreen) }
         }
-        Column(Modifier.padding(horizontal = 2.dp)) {
-            Text("${anchor.year}年", color = InkGray, fontSize = 12.sp)
-            Text(chineseMonth(anchor.monthValue), color = InkDark, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        }
-        IconButton(onClick = onNext) {
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下个月", tint = InkDark)
-        }
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "搜索课程", tint = BrandGreen) }
-        IconButton(onClick = onAdd) { Icon(Icons.Outlined.Add, "添加课程", tint = BrandGreen) }
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (mode != AgendaMode.WEEK) TextButton(onClick = onToday) { Text("今天", color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 13.sp) }
+        TextButton(onClick = onToday) {
+            Text(
+                if (mode == AgendaMode.WEEK) "本周" else "今天",
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                fontSize = 13.sp,
+            )
+        }
+        if (mode == AgendaMode.WEEK) {
+            IconButton(onClick = onNotice) {
+                Icon(Icons.Outlined.Notifications, "通知", tint = BrandGreen)
+            }
+            IconButton(onClick = onAdd) {
+                Icon(Icons.Outlined.Add, "新增", tint = BrandGreen)
+            }
+        }
         Spacer(Modifier.weight(1f))
         AgendaMode.entries.forEach { item ->
             val selected = item == mode
@@ -381,7 +470,7 @@ private fun AgendaList(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = listState,
-        contentPadding = PaddingValues(bottom = 126.dp),
+        contentPadding = PaddingValues(bottom = agendaBottomPadding()),
     ) {
         items(days, key = { it.first.toString() }) { (date, dayCourses) ->
             AgendaDayHeader(date, date == today)
@@ -481,7 +570,7 @@ private fun AgendaMonth(
     val month = YearMonth.from(anchor)
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 126.dp),
+        contentPadding = PaddingValues(bottom = agendaBottomPadding()),
     ) {
         item {
             Spacer(Modifier.height(8.dp))

@@ -169,7 +169,7 @@ private fun HomeDashboard(
     onOpenService: (Int) -> Unit,
     onOpenExams: () -> Unit,
 ) {
-    val state = viewModel.collectMainPageState()
+    val state = viewModel.collectMainPageState(observeWeek = false)
     val water by waterModel.state.collectAsStateWithLifecycle()
     val wash by washModel.state.collectAsStateWithLifecycle()
     val xuexitong by xuexitongModel.state.collectAsStateWithLifecycle()
