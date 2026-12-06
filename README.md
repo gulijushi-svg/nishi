@@ -266,3 +266,7 @@ scripts/            构建辅助脚本
 ## 许可证
 
 本项目采用 [MIT License](LICENSE)。其他依赖的许可信息可在应用「我的 → 关于 → 开源许可」中查看。
+
+## 致谢
+
+感谢 [OpenAI Codex](https://openai.com/codex/) 协助改进首页、校园服务和成绩界面，优化底部标签切换，并构建和验证免登录 Demo。
