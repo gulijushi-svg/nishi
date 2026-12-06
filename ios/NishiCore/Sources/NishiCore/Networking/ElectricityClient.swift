@@ -160,9 +160,9 @@ public final class ElectricityClient: ElectricityServicing, @unchecked Sendable 
         guard let arr = arrayKeys.lazy.compactMap({ root[$0] as? [[String: Any]] }).first else { return [] }
         return arr.compactMap { item in
             let idKeys = ["id", "value", "zoneid", "buildid", "floorid", "roomnum", "room_num"]
-            guard let id = idKeys.lazy.compactMap({ intVal(item[$0]) }).first else { return nil }
+            guard let id = idKeys.lazy.compactMap({ self.intVal(item[$0]) }).first else { return nil }
             let nameKeys = ["name", "label", "zonename", "buildname", "floorname", "roomname", "roomfullname"]
-            let name = nameKeys.lazy.compactMap { strVal(item[$0]) }.first { !$0.isEmpty } ?? String(id)
+            let name = nameKeys.lazy.compactMap { self.strVal(item[$0]) }.first { !$0.isEmpty } ?? String(id)
             return ElectricityArea(id: id, name: name, command: command, roomVerify: strVal(item["roomverify"]) ?? "")
         }
     }

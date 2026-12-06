@@ -141,24 +141,24 @@ public enum DemoFixtures {
                 content: "课程名称：数据结构\n作业名称：第4章 二叉树遍历与线索化\n你的作业仍未提交，还有 18 小时 25 分钟就要结束。",
                 sender: "学习通知", timeText: "今天 12:15", timeMillis: nowMs - 2 * hour,
                 serverUnread: true, category: .homework,
-                attachmentName: "第4章 二叉树遍历与线索化", attachmentKind: "work",
-                attachmentUrl: "https://mooc1.chaoxing.com/work/doHomeWorkNew?taskrefId=90101&x=1"
+                attachmentName: "第4章 二叉树遍历与线索化", attachmentUrl: "https://mooc1.chaoxing.com/work/doHomeWorkNew?taskrefId=90101&x=1",
+                attachmentKind: "work"
             ),
             XuexitongNotice(
                 id: "n902", title: "《离散数学》第三章在线练习",
                 content: "课程名称：离散数学\n作业名称：命题逻辑与推理演算\n截止时间：2026-12-12 23:55",
                 sender: "覃海燕", timeText: "昨天 19:20", timeMillis: nowMs - day,
                 serverUnread: true, category: .homework,
-                attachmentName: "命题逻辑与推理演算", attachmentKind: "work",
-                attachmentUrl: "https://mooc1.chaoxing.com/work/doHomeWorkNew?taskrefId=90201&x=1"
+                attachmentName: "命题逻辑与推理演算", attachmentUrl: "https://mooc1.chaoxing.com/work/doHomeWorkNew?taskrefId=90201&x=1",
+                attachmentKind: "work"
             ),
             XuexitongNotice(
                 id: "n903", title: "大学物理（下）期中测验",
                 content: "课程名称：大学物理（下）\n考试名称：期中测验\n考试时间：12-15 19:00 至 12-15 21:00\n考试地点：明理楼 B-207",
                 sender: "蒙志远", timeText: "2天前", timeMillis: nowMs - 2 * day,
                 serverUnread: false, category: .homework,
-                attachmentName: "期中测验", attachmentKind: "exam",
-                attachmentUrl: "https://mooc1.chaoxing.com/exam/test?taskrefId=90311&x=1"
+                attachmentName: "期中测验", attachmentUrl: "https://mooc1.chaoxing.com/exam/test?taskrefId=90311&x=1",
+                attachmentKind: "exam"
             ),
             XuexitongNotice(
                 id: "n904", title: "【调课通知】数据结构本周四调整到周五",

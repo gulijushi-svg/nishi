@@ -25,7 +25,7 @@ public struct GradeRecord: Codable, Sendable, Equatable, Identifiable {
         category: String = "",
         nature: String = "",
         grade: String = "",
-        score: Double? = nullOrDouble(nil),
+        score: Double? = nil,
         gradePoint: Double? = nil,
         gradeNature: String = "",
         college: String = ""

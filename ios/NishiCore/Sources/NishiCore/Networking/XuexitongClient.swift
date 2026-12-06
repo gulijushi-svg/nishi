@@ -308,7 +308,7 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
         let sender = NoticeFormat.stripHtml(clean(item["createrName"]))
         let timeText = clean(item["completeTime"])
         let id = ["idCode", "uuid", "id", "noticeId", "noticeid", "notice_id", "noticeID"]
-            .lazy.map { clean(item[$0]) }.first { !$0.isEmpty }
+            .lazy.map { self.clean(item[$0]) }.first { !$0.isEmpty }
             ?? sha256Prefix("\(title)|\(timeText)|\(sender)")
         let attachment = parseAttachment(clean(item["attachment"]))
         return XuexitongNotice(
