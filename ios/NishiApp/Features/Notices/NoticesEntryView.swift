@@ -9,6 +9,8 @@ public struct NoticesEntryView: View {
     @State private var categoryFilter: NoticeCategory?
     @State private var isRefreshing = false
     @State private var errorMessage: String?
+    @State private var infoMessage: String?
+    @State private var refreshGeneration = 0
 
     public init() {}
 
@@ -28,6 +30,13 @@ public struct NoticesEntryView: View {
             if let errorMessage {
                 Section {
                     NishiBanner(text: errorMessage)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listRowBackground(Color.clear)
+                }
+            }
+            if let infoMessage {
+                Section {
+                    NishiBanner(text: infoMessage, tint: NishiTheme.signalGreen)
                         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                         .listRowBackground(Color.clear)
                 }
@@ -58,6 +67,17 @@ public struct NoticesEntryView: View {
                 }
                 .accessibilityLabel("刷新通知")
                 .disabled(isRefreshing)
+            }
+        }
+        .task(id: env.sessionEpoch) {
+            await refreshNotices()
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(30 * 60))
+                } catch {
+                    return
+                }
+                await refreshNotices()
             }
         }
     }
@@ -398,19 +418,65 @@ public struct NoticesEntryView: View {
     }
 
     private func refreshNotices() async {
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        let epoch = env.sessionEpoch
+        let firstBaseline = !env.settings.xuexitongBaselineDone
         isRefreshing = true
         errorMessage = nil
-        defer { isRefreshing = false }
+        defer {
+            if generation == refreshGeneration {
+                isRefreshing = false
+            }
+        }
+        func current() -> Bool {
+            generation == refreshGeneration && epoch == env.sessionEpoch && !Task.isCancelled
+        }
         do {
-            let notices = try await env.xuexitongService.fetchNotices(maxPages: 3)
-            NishiFeatureStore.applyFetchedNotices(env, notices)
+            let fetched = try await fetchNoticesRecoveringSession(maxPages: firstBaseline ? 2 : 1, epoch: epoch)
+            guard current() else { return }
+            let merged = NoticeMerge.merge(
+                fetched: fetched,
+                old: env.notices,
+                locallyRead: Set(env.settings.xuexitongReadIds),
+                firstBaseline: firstBaseline
+            )
+            env.notices = merged.notices
             if !env.isDemoMode {
+                env.localStore.saveNotices(merged.notices)
+            }
+            guard current() else { return }
+            if !fetched.isEmpty {
                 NishiFeatureStore.updateSettings(env) { settings in
+                    settings.xuexitongBaselineDone = true
                     settings.xuexitongLastFetchAt = Int64(Date().timeIntervalSince1970 * 1000)
                 }
             }
+            if firstBaseline {
+                infoMessage = fetched.isEmpty ? nil : "已建立通知基线"
+            } else if !merged.newUnread.isEmpty {
+                infoMessage = "收到 \(merged.newUnread.count) 条新通知"
+            }
         } catch {
+            if nishiIsCancellation(error) || !current() { return }
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func fetchNoticesRecoveringSession(maxPages: Int, epoch: Int) async throws -> [XuexitongNotice] {
+        do {
+            return try await env.xuexitongService.fetchNotices(maxPages: maxPages)
+        } catch {
+            if nishiIsCancellation(error) { throw error }
+            guard nishiIsSessionExpired(error), epoch == env.sessionEpoch, !env.isDemoMode else { throw error }
+            let phone = env.keychain.loadString(forKey: KeychainKey.xuexitongPhone) ?? ""
+            let password = env.keychain.loadString(forKey: KeychainKey.xuexitongPassword) ?? ""
+            guard !phone.isEmpty, !password.isEmpty else {
+                throw NishiError.sessionExpired("学习通登录已失效，请重新登录")
+            }
+            try await env.xuexitongService.login(account: phone, password: password)
+            guard epoch == env.sessionEpoch else { throw CancellationError() }
+            return try await env.xuexitongService.fetchNotices(maxPages: maxPages)
         }
     }
 }
