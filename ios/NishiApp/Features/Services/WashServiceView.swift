@@ -1108,8 +1108,9 @@ fileprivate struct WashAddonVariant: Equatable {
 }
 
 fileprivate func washAddonOffers(addons: [WashAddon], extras: [WashSku], deviceGoodsID: Int) -> [WashAddonOffer] {
-    if !addons.isEmpty {
-        return washGroupedOffers(addons.filter(\.isConfigured).map { addon in
+    let configured = addons.filter(\.isConfigured)
+    if !configured.isEmpty {
+        return washGroupedOffers(configured.map { addon in
             let copies = washCopyCount(name: addon.name, feature: addon.feature, description: addon.description, fallback: addon.copies)
             return (washAddonBaseName(addon.name), copies, addon.skuId, addon.goodsId, addon.price)
         })

@@ -811,14 +811,17 @@ fileprivate func writeGradePDF(snapshot: GradeSnapshot, student: String) -> URL?
     let titleFont = UIFont.boldSystemFont(ofSize: 20)
     let bodyFont = UIFont.systemFont(ofSize: 12)
     let headerFont = UIFont.boldSystemFont(ofSize: 11)
-    let ink = UIColor.label
-    let secondary = UIColor.secondaryLabel
+    let ink = UIColor(white: 0.08, alpha: 1)
+    let secondary = UIColor(white: 0.32, alpha: 1)
+    let pageFill = UIColor.white
     do {
         try renderer.writePDF(to: url) { context in
             var pageIndex = 0
             func begin() {
                 context.beginPage()
                 pageIndex += 1
+                pageFill.setFill()
+                context.fill(page)
             }
             begin()
             var y: CGFloat = 48

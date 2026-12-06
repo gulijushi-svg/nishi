@@ -192,6 +192,11 @@ struct ElectricityBindView: View {
                 Text("户号为 4–32 位数字。搜索楼栋可以不填，绑定房间时必填。")
                     .font(.caption)
                     .foregroundStyle(NishiTheme.inkSecondary)
+                Button(isLoading ? "正在查询" : "查询已绑定房间") {
+                    Task { await refreshBoundRooms() }
+                }
+                .buttonStyle(.bordered)
+                .disabled(isLoading)
             }
             .padding(18)
             .nishiCard(cornerRadius: 20)
