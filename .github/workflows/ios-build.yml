@@ -1,0 +1,152 @@
+name: iOS Build & Test
+
+on:
+  push:
+    branches:
+      - "feat/ios-*"
+      - "fix/ios-*"
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+  workflow_dispatch:
+
+jobs:
+  core-tests:
+    name: NishiCore SwiftPM Tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run NishiCore unit tests
+        run: |
+          cd ios/NishiCore
+          swift test
+
+  ios-build:
+    name: iOS Tests, Screenshots & Unsigned IPAs
+    needs: core-tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: |
+          cd ios
+          xcodegen generate
+
+      - name: Find and pre-boot available iPhone simulator
+        id: sim
+        run: |
+          UDID=$(python3 - <<'PY'
+          import json, subprocess
+          raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]).decode()
+          data = json.loads(raw)["devices"]
+          candidates = []
+          for runtime, devs in data.items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      candidates.append((runtime, d["name"], d["udid"]))
+          candidates.sort(reverse=True)
+          print(candidates[0][2])
+          PY
+          )
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          echo "Selected simulator UDID: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+
+      - name: Run Unit & UI Screenshot Tests (-demo)
+        run: |
+          cd ios
+          xcodebuild test \
+            -project Nishi.xcodeproj \
+            -scheme NishiApp \
+            -destination "id=$SIM_UDID" \
+            -resultBundlePath build/TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Export Simulator Screenshots
+        if: always()
+        run: |
+          cd ios
+          mkdir -p build/screenshots
+          if [ -d build/TestResults.xcresult ]; then
+            xcrun xcresulttool export attachments --path build/TestResults.xcresult --output-path build/screenshots || true
+          fi
+
+      - name: Upload Simulator Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-screenshots
+          path: ios/build/screenshots
+          if-no-files-found: ignore
+
+      - name: Build Release Sideload App (Main App Only, arm64)
+        run: |
+          cd ios
+          xcodebuild \
+            -project Nishi.xcodeproj \
+            -scheme NishiAppSideload \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-sideload" \
+            build
+
+      - name: Package Sideload IPA (No Widget Extension)
+        run: |
+          cd ios
+          mkdir -p build/ipa-sideload/Payload
+          cp -R build/Release-sideload/NishiApp.app build/ipa-sideload/Payload/
+          if [ -d build/ipa-sideload/Payload/NishiApp.app/PlugIns ]; then
+            echo "ERROR: PlugIns found inside sideload IPA!"
+            exit 1
+          fi
+          cd build/ipa-sideload
+          zip -qry ../nishi-ios-1.2.1-sideload.ipa Payload
+
+      - name: Build Release Unsigned App (With Widget & App Group, arm64)
+        run: |
+          cd ios
+          xcodebuild \
+            -project Nishi.xcodeproj \
+            -scheme NishiApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" \
+            build
+
+      - name: Package Full Unsigned IPA
+        run: |
+          cd ios
+          mkdir -p build/ipa/Payload
+          cp -R build/Release-iphoneos/NishiApp.app build/ipa/Payload/
+          cd build/ipa
+          zip -qry ../nishi-ios-1.2.1-unsigned.ipa Payload
+
+      - name: Upload Sideload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: nishi-ios-sideload-ipa
+          path: ios/build/nishi-ios-1.2.1-sideload.ipa
+
+      - name: Upload Full Unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: nishi-ios-unsigned-ipa
+          path: ios/build/nishi-ios-1.2.1-unsigned.ipa

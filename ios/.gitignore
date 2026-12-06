@@ -1,0 +1,8 @@
+Nishi.xcodeproj/
+.build/
+NishiCore/.build/
+build/
+*.ipa
+*.xcresult/
+.DS_Store
+DerivedData/
