@@ -504,6 +504,10 @@ extension KeyedDecodingContainer {
 }
 
 extension WashDevice {
+    enum CodingKeys: String, CodingKey {
+        case goodsId, goodsName, orgId, orgName, workStatus, shopId
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -528,6 +532,10 @@ extension WashDevice {
 }
 
 extension WashGoodsDetail {
+    enum CodingKeys: String, CodingKey {
+        case goodsId, name, categoryCode, orgId, orgName, shopId, soldState, payTypes, brandName, serviceTelephone
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -560,6 +568,10 @@ extension WashGoodsDetail {
 }
 
 extension WashAddon {
+    enum CodingKeys: String, CodingKey {
+        case goodsId, skuId, name, price, feature, description, copies, checkbox
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -588,6 +600,10 @@ extension WashAddon {
 }
 
 extension WashSku {
+    enum CodingKeys: String, CodingKey {
+        case skuId, name, feature, price, vipDiscountPrice, discountPrice, unit, stockState, attach, hasAttachData
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -620,6 +636,11 @@ extension WashSku {
 }
 
 extension WashOrderItem {
+    enum CodingKeys: String, CodingKey {
+        case id, orderNo, orderType, orderStatus, createTime, markPrice, payPrice, machineType, machineName
+        case shopAutoId, shopId, shopName, isBluetooth, markMinutes, machineFunctionName, parentTypeId
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -664,6 +685,10 @@ extension WashOrderItem {
 }
 
 extension WashOrderPage {
+    enum CodingKeys: String, CodingKey {
+        case total, items
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(total: c.flexInt(.total), items: try c.decodeIfPresent([WashOrderItem].self, forKey: .items))
@@ -677,6 +702,10 @@ extension WashOrderPage {
 }
 
 extension WashOrderLineItem {
+    enum CodingKeys: String, CodingKey {
+        case goodsId, skuId, skuName, realPrice
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -697,6 +726,11 @@ extension WashOrderLineItem {
 }
 
 extension WashOrderDetail {
+    enum CodingKeys: String, CodingKey {
+        case id, orderNo, orderStatus, createTime, completeTime, finishTime
+        case markPrice, payPrice, machineName, machineFunctionName, lineItems
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -731,6 +765,10 @@ extension WashOrderDetail {
 }
 
 extension WashCreateTrade {
+    enum CodingKeys: String, CodingKey {
+        case tradeType, tradeNo, orderId
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -749,6 +787,10 @@ extension WashCreateTrade {
 }
 
 extension WashPrePay {
+    enum CodingKeys: String, CodingKey {
+        case exist, messageId, gateway, prepayParam
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
