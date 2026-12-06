@@ -73,6 +73,35 @@ final class NishiParsersTests: XCTestCase {
         XCTAssertEqual(changes.first?.applicable, true)
     }
 
+    func testLegacySettingsAndPeriodThirteen() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = NishiLocalStore(baseDirectory: directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        var periods = Array(defaultPeriodTimes().prefix(12))
+        periods[0].startMinute = 15
+        var expected = AppSettings(xnm: 2025, term: 2, periodTimes: periods, colorScheme: .dark, showWeekend: false)
+        let encoded = try JSONEncoder().encode(expected)
+        XCTAssertFalse(try JSONDecoder().decode(AppSettings.self, from: encoded).showWeekend)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        json.removeValue(forKey: "showWeekend")
+        let legacy = try JSONSerialization.data(withJSONObject: json)
+        expected.showWeekend = true
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: legacy), expected)
+
+        try legacy.write(to: directory.appendingPathComponent("settings.json"))
+        expected.periodTimes.append(PeriodTime(period: 13, startHour: 20, startMinute: 20, endHour: 21, endMinute: 5))
+        XCTAssertEqual(store.loadSettings(), expected)
+        store.saveSettings(AppSettings(periodTimes: []))
+        XCTAssertEqual(store.loadSettings().periodTimes, defaultPeriodTimes())
+
+        let notice = XuexitongNotice(id: "move-13", title: "调课通知", content: "课程调整到明天第13节")
+        let change = try XCTUnwrap(NoticeExtract.buildChanges(notices: [notice]).first)
+        XCTAssertEqual(change.kind, .move)
+        XCTAssertEqual(change.toStartPeriod, 13)
+        XCTAssertEqual(change.toEndPeriod, 13)
+    }
+
     func testElectricityParserAndBuildingSearch() {
         let raw = #"{"result_":"true","body":"{\"roomlist\":[{\"roomfullname\":\"东校区3号公寓412\",\"roomverify\":\"3-412\",\"detaillist\":[{\"businesstype\":\"0\",\"use\":\"120.5\",\"odd\":\"45.2\",\"status\":1}]}]}"}"#
         let parsed = ElectricityParser.parse(raw)

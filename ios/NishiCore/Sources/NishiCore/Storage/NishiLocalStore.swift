@@ -29,6 +29,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var xuexitongBaselineDone: Bool
     public var xuexitongLastFetchAt: Int64
     public var lastScheduleSyncAt: Int64
+    public var showWeekend: Bool = true
 
     public init(
         xnm: Int = TermCalculator.autoTerm().xnm,
@@ -44,7 +45,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         doneTaskKeys: [String] = [],
         xuexitongBaselineDone: Bool = false,
         xuexitongLastFetchAt: Int64 = 0,
-        lastScheduleSyncAt: Int64 = 0
+        lastScheduleSyncAt: Int64 = 0,
+        showWeekend: Bool = true
     ) {
         self.xnm = xnm
         self.term = term
@@ -60,6 +62,26 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.xuexitongBaselineDone = xuexitongBaselineDone
         self.xuexitongLastFetchAt = xuexitongLastFetchAt
         self.lastScheduleSyncAt = lastScheduleSyncAt
+        self.showWeekend = showWeekend
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        xnm = try values.decode(Int.self, forKey: .xnm)
+        term = try values.decode(Int.self, forKey: .term)
+        termStartTimestamp = try values.decode(TimeInterval.self, forKey: .termStartTimestamp)
+        termWeeks = try values.decode(Int.self, forKey: .termWeeks)
+        periodTimes = try values.decode([PeriodTime].self, forKey: .periodTimes)
+        colorScheme = try values.decode(AppColorSchemePreference.self, forKey: .colorScheme)
+        hiddenCourseKeys = try values.decode([String].self, forKey: .hiddenCourseKeys)
+        waterSelectedId = try values.decode(String.self, forKey: .waterSelectedId)
+        xuexitongReadIds = try values.decode([String].self, forKey: .xuexitongReadIds)
+        xuexitongArchivedIds = try values.decode([String].self, forKey: .xuexitongArchivedIds)
+        doneTaskKeys = try values.decode([String].self, forKey: .doneTaskKeys)
+        xuexitongBaselineDone = try values.decode(Bool.self, forKey: .xuexitongBaselineDone)
+        xuexitongLastFetchAt = try values.decode(Int64.self, forKey: .xuexitongLastFetchAt)
+        lastScheduleSyncAt = try values.decode(Int64.self, forKey: .lastScheduleSyncAt)
+        showWeekend = try values.decodeIfPresent(Bool.self, forKey: .showWeekend) ?? true
     }
 
     public var termStartDate: Date {
@@ -116,7 +138,13 @@ public final class NishiLocalStore: @unchecked Sendable {
     }
 
     public func loadSettings() -> AppSettings {
-        load(AppSettings.self, filename: "settings.json") ?? AppSettings()
+        guard var settings = load(AppSettings.self, filename: "settings.json") else { return AppSettings() }
+        let defaults = defaultPeriodTimes()
+        if settings.periodTimes.count < defaults.count {
+            let saved = Dictionary(settings.periodTimes.map { ($0.period, $0) }, uniquingKeysWith: { first, _ in first })
+            settings.periodTimes = defaults.map { saved[$0.period] ?? $0 }
+        }
+        return settings
     }
 
     public func saveSettings(_ settings: AppSettings) {
