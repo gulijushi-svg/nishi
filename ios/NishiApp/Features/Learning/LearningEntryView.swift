@@ -1,69 +1,603 @@
-// CURSOR-OWNED: Cursor expands Features/Learning/ with full Grades/GPA charts, Exams, Academic Notices & Selected Courses.
+// CURSOR-OWNED: terms, grades, GPA, exams, academic notices, and selected courses.
 import NishiCore
 import SwiftUI
 
 public struct LearningEntryView: View {
     @Environment(AppEnvironment.self) private var env
+    @State private var selectedTerm: TermSpec?
+    @State private var loadedTermID = ""
+    @State private var exams: [ExamRecord] = []
+    @State private var academicNotices: [AcademicNotice] = []
+    @State private var selectedCourses: [SelectedCourse] = []
+    @State private var overview: AcademicOverview?
+    @State private var section: LearningSection = .grades
+    @State private var isLoading = false
+    @State private var loadError: String?
+    @State private var showAcademicLogin = false
+    @State private var academicDidLogin = false
+    @State private var didSeedCookie = false
 
     public init() {}
 
+    private var term: TermSpec {
+        selectedTerm ?? env.settings.currentTerm
+    }
+
     public var body: some View {
         NavigationStack {
-            List {
-                if let latest = env.gradeSnapshots.first {
-                    Section(latest.termLabel()) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("平均绩点")
-                                    .font(.caption)
-                                    .foregroundStyle(NishiTheme.inkSecondary)
-                                Text(latest.gpa().map { String(format: "%.2f", $0) } ?? "--")
-                                    .font(.title2.weight(.bold))
-                                    .monospacedDigit()
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 4) {
-                                Text("总学分")
-                                    .font(.caption)
-                                    .foregroundStyle(NishiTheme.inkSecondary)
-                                Text(String(format: "%.1f", latest.totalCredits()))
-                                    .font(.title3.weight(.semibold))
-                                    .monospacedDigit()
-                            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    header
+                    if let snapshot = snapshot(for: term) {
+                        statsGrid(snapshot)
+                    }
+                    noticesCard
+                    Picker("学习内容", selection: $section) {
+                        ForEach(LearningSection.allCases) { item in
+                            Text(item.title).tag(item)
                         }
-                        ForEach(latest.records) { rec in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(rec.title).font(.body.weight(.medium))
-                                    Text("\(rec.category) · \(String(format: "%.1f", rec.credit)) 学分")
-                                        .font(.caption)
-                                        .foregroundStyle(NishiTheme.inkSecondary)
-                                }
-                                Spacer()
-                                Text(rec.grade)
-                                    .font(.headline.monospacedDigit())
-                                    .foregroundStyle(NishiTheme.accentBlue)
-                            }
+                    }
+                    .pickerStyle(.segmented)
+
+                    if let loadError {
+                        NishiBanner(text: loadError)
+                    }
+
+                    sectionContent
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 28)
+            }
+            .background(NishiTheme.canvasBackground)
+            .navigationTitle("学习")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if isLoading {
+                        ProgressView()
+                    } else {
+                        Button {
+                            Task { await reload(term, userInitiated: true) }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .accessibilityLabel("同步教务")
+                    }
+                }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showAcademicLogin = true
+                    } label: {
+                        Image(systemName: "person.badge.key")
+                    }
+                    .accessibilityLabel("教务登录")
+                }
+            }
+            .refreshable {
+                await reload(term, userInitiated: true)
+            }
+            .task(id: term.id) {
+                await prepareAndReload(term)
+            }
+            .sheet(isPresented: $showAcademicLogin, onDismiss: {
+                guard academicDidLogin else { return }
+                academicDidLogin = false
+                Task { await reload(term, userInitiated: true) }
+            }) {
+                NavigationStack {
+                    ScrollView {
+                        AcademicCredentialForm {
+                            academicDidLogin = true
+                            showAcademicLogin = false
+                        }
+                        .padding(20)
+                    }
+                    .background(NishiTheme.canvasBackground)
+                    .navigationTitle("教务登录")
+                    .navigationBarTitleDisplayMode(.inline)
+                }
+                .environment(env)
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Picker("学期", selection: Binding(get: { term }, set: { selectedTerm = $0 })) {
+                ForEach(termOptions) { item in
+                    Text(item.label).tag(item)
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityLabel("切换学期")
+            Spacer(minLength: 0)
+            if env.isDemoMode {
+                NishiStatusPill(text: "离线演示", tint: NishiTheme.signalIndigo)
+            }
+        }
+    }
+
+    private var noticesCard: some View {
+        NavigationLink {
+            NoticesEntryView()
+        } label: {
+            HStack(spacing: 12) {
+                NishiIconBadge(systemName: "bell.badge.fill", tint: NishiTheme.signalOrange)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("通知与待办")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(NishiTheme.inkPrimary)
+                    Text(env.pendingTasks.isEmpty ? "学习通作业、考试和课表异动" : "\(env.pendingTasks.count) 项待办")
+                        .font(.caption)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                }
+                Spacer()
+                if env.unreadNoticeCount > 0 {
+                    NishiStatusPill(text: "\(env.unreadNoticeCount) 未读", tint: NishiTheme.signalRed)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkTertiary)
+            }
+            .padding(14)
+            .nishiCard()
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var sectionContent: some View {
+        switch section {
+        case .grades:
+            gradesSection
+        case .exams:
+            examsSection
+        case .bulletins:
+            bulletinsSection
+        case .courses:
+            coursesSection
+        }
+    }
+
+    @ViewBuilder
+    private var gradesSection: some View {
+        if let snapshot = snapshot(for: term) {
+            if snapshot.usedFallbackGradePoint {
+                NishiBanner(text: "部分绩点由百分制换算，仅供参考。", tint: NishiTheme.signalOrange)
+            }
+            if let overview {
+                overviewCard(overview)
+            }
+            gradeList(snapshot)
+            categoryChart(snapshot)
+        } else if !isLoading {
+            VStack(spacing: 12) {
+                NishiEmptyState(
+                    systemName: "graduationcap",
+                    title: "这一学期还没有成绩",
+                    message: "登录教务系统后可以拉取成绩单、绩点和加权均分。"
+                )
+                Button("登录教务系统") { showAcademicLogin = true }
+                    .buttonStyle(.borderedProminent)
+            }
+            .nishiCard()
+        }
+    }
+
+    private func statsGrid(_ snapshot: GradeSnapshot) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            NishiStatTile(
+                title: "平均绩点",
+                value: NishiFormat.gpa(snapshot.gpa()),
+                subtitle: "学分加权",
+                icon: "graduationcap.fill",
+                tint: NishiTheme.signalIndigo
+            )
+            NishiStatTile(
+                title: "加权均分",
+                value: snapshot.weightedAverage().map { NishiFormat.score($0, digits: 1) } ?? "--",
+                subtitle: "百分制",
+                icon: "percent",
+                tint: NishiTheme.accentBlue
+            )
+            NishiStatTile(
+                title: "总学分",
+                value: NishiFormat.score(snapshot.totalCredits(), digits: 1),
+                subtitle: "\(snapshot.totalCount()) 门课程",
+                icon: "chart.bar.fill",
+                tint: NishiTheme.signalTeal
+            )
+            NishiStatTile(
+                title: "通过门数",
+                value: "\(snapshot.passedCount())",
+                subtitle: "共 \(snapshot.totalCount()) 门",
+                icon: "checkmark.seal.fill",
+                tint: NishiTheme.signalGreen
+            )
+        }
+    }
+
+    private func overviewCard(_ overview: AcademicOverview) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            NishiSectionHeader(title: "学业概览")
+            Text("方案绩点 \(NishiFormat.gpa(overview.gpa)) · 已获 \(creditText(overview.earnedCredits)) / \(creditText(overview.requiredCredits)) 学分")
+                .font(.subheadline)
+                .foregroundStyle(NishiTheme.inkSecondary)
+            if let passed = overview.passedCourses {
+                Text("已通过 \(passed) 门\(overview.failedCourses.map { " · 未通过 \($0) 门" } ?? "")")
+                    .font(.caption)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nishiCard()
+    }
+
+    private func gradeList(_ snapshot: GradeSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            NishiSectionHeader(title: "成绩单", trailing: "\(snapshot.records.count) 门")
+            if snapshot.records.isEmpty {
+                NishiEmptyState(systemName: "list.bullet", title: "成绩单是空的", message: "教务系统这一学期没有返回课程成绩。")
+                    .nishiCard()
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(snapshot.records.enumerated()), id: \.element.id) { index, record in
+                        gradeRow(record)
+                        if index < snapshot.records.count - 1 {
+                            Divider().padding(.leading, 16)
                         }
                     }
                 }
+                .nishiCard()
+            }
+        }
+    }
 
-                Section("学习通") {
-                    NavigationLink {
-                        NoticesEntryView()
-                    } label: {
+    private func gradeRow(_ record: GradeRecord) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(record.title.isEmpty ? "未命名课程" : record.title)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkPrimary)
+                Text(gradeSubtitle(record))
+                    .font(.caption)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(record.grade.isEmpty ? "--" : record.grade)
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(gradeColor(record))
+                if let point = record.gradePoint {
+                    Text(String(format: "%.1f", point))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private func categoryChart(_ snapshot: GradeSnapshot) -> some View {
+        let rows = categoryRows(snapshot)
+        let maxCredit = rows.map(\.credits).max() ?? 1
+        return VStack(alignment: .leading, spacing: 10) {
+            NishiSectionHeader(title: "学分构成", trailing: "按课程类别")
+            if rows.isEmpty {
+                Text("没有可统计的学分")
+                    .font(.caption)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .nishiCard()
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(row.name)
+                                    .font(.subheadline.weight(.medium))
+                                Spacer()
+                                Text("\(row.count) 门 · \(NishiFormat.score(row.credits)) 学分")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(NishiTheme.inkSecondary)
+                            }
+                            HStack(spacing: 0) {
+                                Capsule()
+                                    .fill(chartTint(index))
+                                    .frame(maxWidth: .infinity)
+                                    .layoutPriority(max(row.credits, 0.1))
+                                Capsule()
+                                    .fill(NishiTheme.secondarySurface)
+                                    .frame(maxWidth: .infinity)
+                                    .layoutPriority(max(maxCredit - row.credits, 0.1))
+                            }
+                            .frame(height: 8)
+                        }
+                    }
+                }
+                .padding(14)
+                .nishiCard()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var examsSection: some View {
+        if exams.isEmpty {
+            NishiEmptyState(
+                systemName: "doc.text",
+                title: isLoading ? "正在读取考试安排" : "没有考试安排",
+                message: "切换学期或登录教务后可以重新同步。"
+            )
+            .nishiCard()
+        } else {
+            VStack(spacing: 10) {
+                ForEach(exams) { exam in
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            NishiIconBadge(systemName: "bell.badge.fill", tint: NishiTheme.signalOrange)
-                            Text("通知与待办")
+                            Text(exam.title)
+                                .font(.body.weight(.semibold))
                             Spacer()
-                            if env.unreadNoticeCount > 0 {
-                                NishiStatusPill(text: "\(env.unreadNoticeCount) 未读", tint: NishiTheme.signalRed)
+                            if !exam.examName.isEmpty {
+                                NishiStatusPill(text: exam.examName, tint: NishiTheme.signalIndigo)
                             }
                         }
+                        if !exam.time.isEmpty {
+                            Label(exam.time, systemImage: "clock")
+                        }
+                        HStack(spacing: 12) {
+                            if !exam.place.isEmpty {
+                                Label(exam.place, systemImage: "mappin.and.ellipse")
+                            }
+                            if !exam.seat.isEmpty {
+                                Label("座位 \(exam.seat)", systemImage: "chair")
+                            }
+                        }
+                        HStack(spacing: 12) {
+                            if !exam.teacher.isEmpty {
+                                Label(exam.teacher, systemImage: "person")
+                            }
+                            if !exam.credit.isEmpty {
+                                Text("\(exam.credit) 学分")
+                            }
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .nishiCard()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var bulletinsSection: some View {
+        if academicNotices.isEmpty {
+            NishiEmptyState(
+                systemName: "megaphone",
+                title: isLoading ? "正在读取教务公告" : "没有教务公告",
+                message: "教务通知、调课和考场安排会出现在这里。"
+            )
+            .nishiCard()
+        } else {
+            VStack(spacing: 10) {
+                ForEach(academicNotices) { notice in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            if !notice.type.isEmpty {
+                                NishiStatusPill(text: notice.type, tint: NishiTheme.signalOrange)
+                            }
+                            Spacer()
+                            Text(notice.time)
+                                .font(.caption2)
+                                .foregroundStyle(NishiTheme.inkSecondary)
+                        }
+                        Text(notice.title)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(NishiTheme.inkPrimary)
+                        if !notice.content.isEmpty {
+                            Text(notice.content)
+                                .font(.caption)
+                                .foregroundStyle(NishiTheme.inkSecondary)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .nishiCard()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var coursesSection: some View {
+        if selectedCourses.isEmpty {
+            NishiEmptyState(
+                systemName: "books.vertical",
+                title: isLoading ? "正在读取已选课程" : "没有已选课程",
+                message: "登录教务后可以查看这一学期的选课结果。"
+            )
+            .nishiCard()
+        } else {
+            VStack(spacing: 0) {
+                ForEach(Array(selectedCourses.enumerated()), id: \.element.id) { index, course in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(course.title)
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(NishiTheme.inkPrimary)
+                            Spacer()
+                            if !course.credit.isEmpty {
+                                Text("\(course.credit) 学分")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(NishiTheme.inkSecondary)
+                            }
+                        }
+                        Text([course.category, course.teacher, course.time, course.place].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(NishiTheme.inkSecondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    if index < selectedCourses.count - 1 {
+                        Divider().padding(.leading, 14)
                     }
                 }
             }
-            .navigationTitle("学习")
+            .nishiCard()
         }
     }
+
+    private var termOptions: [TermSpec] {
+        var seen = Set<String>()
+        var result: [TermSpec] = []
+        let seeds = [term] + env.gradeSnapshots.map { TermSpec(xnm: $0.xnm, term: $0.term) }
+            + TermCalculator.selectableTerms(center: env.settings.currentTerm)
+        for item in seeds where seen.insert(item.id).inserted {
+            result.append(item)
+        }
+        return result.sorted { $0.rank > $1.rank }
+    }
+
+    private func snapshot(for term: TermSpec) -> GradeSnapshot? {
+        env.gradeSnapshots.first { $0.xnm == term.xnm && $0.term == term.term }
+    }
+
+    private func prepareAndReload(_ term: TermSpec) async {
+        if !didSeedCookie {
+            didSeedCookie = true
+            if !env.isDemoMode,
+               let header = env.keychain.loadString(forKey: KeychainKey.academicCookies),
+               !header.isEmpty {
+                await env.academicService.seedSessionCookie(header)
+            }
+        }
+        await reload(term, userInitiated: false)
+    }
+
+    private func reload(_ term: TermSpec, userInitiated: Bool) async {
+        if loadedTermID != term.id {
+            exams = []
+            academicNotices = []
+            selectedCourses = []
+            overview = nil
+            loadedTermID = term.id
+        }
+        isLoading = true
+        loadError = nil
+        defer { isLoading = false }
+        var failures: [String] = []
+
+        do {
+            let grades = try await env.academicService.fetchGrades(term: term)
+            NishiFeatureStore.upsertGrades(env, grades)
+        } catch {
+            failures.append("成绩：\(error.localizedDescription)")
+        }
+        do {
+            exams = try await env.academicService.fetchExams(term: term)
+        } catch {
+            failures.append("考试：\(error.localizedDescription)")
+        }
+        do {
+            academicNotices = try await env.academicService.fetchNotifications()
+        } catch {
+            failures.append("公告：\(error.localizedDescription)")
+        }
+        do {
+            selectedCourses = try await env.academicService.fetchSelectedCourses(term: term)
+        } catch {
+            failures.append("已选课程：\(error.localizedDescription)")
+        }
+        do {
+            overview = try await env.academicService.fetchAcademicOverview()
+        } catch {
+            overview = nil
+        }
+
+        let showError = userInitiated || snapshot(for: term) == nil
+        if showError, !failures.isEmpty {
+            loadError = failures.joined(separator: "\n")
+        }
+    }
+
+    private func gradeSubtitle(_ record: GradeRecord) -> String {
+        var parts: [String] = []
+        if !record.category.isEmpty { parts.append(record.category) }
+        if !record.nature.isEmpty { parts.append(record.nature) }
+        if record.credit > 0 { parts.append("\(NishiFormat.score(record.credit)) 学分") }
+        if !record.teacher.isEmpty { parts.append(record.teacher) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func gradeColor(_ record: GradeRecord) -> Color {
+        if let score = record.score {
+            if score >= 90 { return NishiTheme.signalGreen }
+            if score >= 80 { return NishiTheme.accentBlue }
+            if score >= 60 { return NishiTheme.signalOrange }
+            return NishiTheme.signalRed
+        }
+        switch record.grade {
+        case "优秀", "良好", "通过", "及格":
+            return NishiTheme.signalGreen
+        default:
+            return NishiTheme.accentBlue
+        }
+    }
+
+    private func categoryRows(_ snapshot: GradeSnapshot) -> [CategoryCredit] {
+        let grouped = Dictionary(grouping: snapshot.records) { record in
+            record.category.isEmpty ? "未分类" : record.category
+        }
+        return grouped.map { name, records in
+            CategoryCredit(name: name, credits: records.reduce(0) { $0 + $1.credit }, count: records.count)
+        }
+        .sorted { $0.credits > $1.credits }
+    }
+
+    private func chartTint(_ index: Int) -> Color {
+        let palette = [
+            NishiTheme.signalIndigo,
+            NishiTheme.accentBlue,
+            NishiTheme.signalTeal,
+            NishiTheme.signalOrange,
+            NishiTheme.signalGreen,
+        ]
+        return palette[index % palette.count]
+    }
+
+    private func creditText(_ value: Double?) -> String {
+        value.map { NishiFormat.score($0) } ?? "--"
+    }
+}
+
+private enum LearningSection: String, CaseIterable, Identifiable, Hashable {
+    case grades
+    case exams
+    case bulletins
+    case courses
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .grades: return "成绩"
+        case .exams: return "考试"
+        case .bulletins: return "公告"
+        case .courses: return "已选"
+        }
+    }
+}
+
+private struct CategoryCredit: Identifiable {
+    let name: String
+    let credits: Double
+    let count: Int
+    var id: String { name }
 }
