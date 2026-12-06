@@ -1,10 +1,17 @@
 package com.fengkao.timetable.demo
 
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.data.TermCalculator
@@ -15,17 +22,20 @@ import com.fengkao.timetable.data.wash.WashGoodsDetail
 import com.fengkao.timetable.data.wash.WashSku
 import com.fengkao.timetable.data.water.WaterDevice
 import com.fengkao.timetable.ui.*
+import com.fengkao.timetable.ui.home.HomeServicePage
 import com.fengkao.timetable.ui.login.LoginScreen
+import com.fengkao.timetable.ui.service.rememberDeviceQrScanner
+import com.fengkao.timetable.ui.theme.ThemeMode
 import com.fengkao.timetable.ui.theme.TimetableTheme
 import com.fengkao.timetable.ui.water.*
 import com.fengkao.timetable.ui.wash.*
 import com.fengkao.timetable.ui.welcome.WelcomeScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
 
 /** Only compiled into the offline .demo app. Uses the production screens with fictional state. */
 class DemoActivity : ComponentActivity() {
@@ -39,6 +49,9 @@ class DemoActivity : ComponentActivity() {
             val courses = DemoFixtures.courses
             val now = System.currentTimeMillis()
             withContext(Dispatchers.IO) {
+                if (!container.settings.first().welcomeInitialized) {
+                    container.settings.setThemeMode(ThemeMode.Dark.stored)
+                }
                 container.settings.setAutoSync(false)
                 container.settings.saveCredentials("DEMO-STUDENT", null, DEFAULT_BASE_URL, false)
                 container.settings.completeWelcome()
@@ -122,15 +135,15 @@ class DemoActivity : ComponentActivity() {
                 ))
             }
             main.setTab(when (screen) {
-                "water", "water-login", "wash", "wash-login", "electricity" -> 1
                 "learning", "grades" -> 2
                 "profile" -> 3
                 else -> 0
             })
-            com.fengkao.timetable.ui.service.ServiceSelection.index = when {
-                screen.startsWith("wash") -> 1
-                screen == "electricity" -> 2
-                else -> 0
+            val initialService = when (screen) {
+                "water", "water-login" -> 0
+                "wash", "wash-login" -> 1
+                "electricity" -> 2
+                else -> null
             }
             if (screen == "welcome") {
                 container.settings.restartWelcome()
@@ -139,15 +152,65 @@ class DemoActivity : ComponentActivity() {
                 setState(main, main.state.value.copy(settings = settings))
             }
             setContent {
+                var service by rememberSaveable { mutableStateOf(initialService) }
+                BackHandler(service != null) { service = null }
                 TimetableTheme {
-                    when (screen) {
-                        "welcome" -> WelcomeScreen(main)
-                        "login" -> LoginScreen(main)
-                        else -> MainScaffold(main)
+                    val serviceIndex = service
+                    when {
+                        screen == "welcome" -> WelcomeScreen(main)
+                        screen == "login" -> LoginScreen(main)
+                        serviceIndex != null -> HomeServicePage(serviceIndex, wash, { service = null }) {
+                            if (screen == "water-login") WaterScreen(water, embedded = true)
+                            else DemoWater(water)
+                        }
+                        else -> MainScaffold(main) { DemoWater(it) }
                     }
                 }
             }
         }
+    }
+
+    @Composable
+    private fun DemoWater(model: WaterViewModel) {
+        val state by model.state.collectAsStateWithLifecycle()
+        fun bind(raw: String) {
+            val id = raw.trim().take(48)
+            if (id.isEmpty()) return
+            val current = model.state.value
+            val devices = if (current.devices.any { it.id == id }) current.devices
+            else current.devices + WaterDevice(id, "演示饮水机")
+            setState(model, current.copy(devices = devices, selectedId = id, error = false, message = "已绑定本地演示设备"))
+        }
+        val scan = rememberDeviceQrScanner(
+            onCode = ::bind,
+            onError = { message -> setState(model, model.state.value.copy(error = true, message = message)) },
+            onPermissionDenied = {
+                setState(model, model.state.value.copy(error = true, message = "未开启相机权限，可以输入演示设备编号"))
+            },
+        )
+        WaterControlScreen(
+            state = state,
+            embedded = true,
+            onScan = scan,
+            onBind = ::bind,
+            onSelect = { id -> setState(model, model.state.value.copy(selectedId = id, error = false, message = null)) },
+            onStart = {
+                val current = model.state.value
+                if (!current.busy && current.startSeconds == 0 && current.device != null) {
+                    setState(model, current.copy(startSeconds = 10, error = false, message = "正在演示启动反馈"))
+                    lifecycleScope.launch {
+                        for (seconds in 9 downTo 0) {
+                            delay(1_000)
+                            setState(model, model.state.value.copy(startSeconds = seconds))
+                        }
+                        setState(model, model.state.value.copy(message = "设备启动演示完成"))
+                    }
+                }
+            },
+            onRefresh = {
+                setState(model, model.state.value.copy(error = false, refreshFailed = false, message = "演示设备列表已刷新"))
+            },
+        )
     }
 
     // Fixture injection lives exclusively in this build type; release contains no demo hooks.

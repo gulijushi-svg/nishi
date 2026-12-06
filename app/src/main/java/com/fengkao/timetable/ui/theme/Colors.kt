@@ -31,6 +31,20 @@ val InkGray: Color get() = if (themeDark) Color(0x85EBEBF5) else Color(0x6B3C3C4
 val BrandGreen: Color get() = Color(0xFF174B8E)
 val BrandGreenSoft: Color get() = if (themeDark) Color(0xFF132C4F) else Color(0xFFE8EDF4)
 
+internal val CampusCard: Color get() = if (themeDark) Color(0xFF1D2635) else Color.White
+internal val CampusCardEdge: Color get() = if (themeDark) Color(0xFF303E52) else Color(0xFFDCE5F1)
+internal val CampusHighlightInk = Color(0xFF142C53)
+internal val CampusHighlightMuted = Color(0xFF395379)
+
+internal fun campusBackground(): Brush = if (themeDark)
+    Brush.verticalGradient(0f to Color(0xFF293C58), 0.42f to Color(0xFF111824), 1f to Color(0xFF111824))
+else
+    Brush.verticalGradient(0f to Color(0xFFEAF1FD), 0.46f to Color(0xFFF5F7FB), 1f to Color(0xFFF5F7FB))
+
+internal fun campusHighlight(): Brush = Brush.horizontalGradient(
+    listOf(Color(0xFFD8E8FC), Color(0xFFB9CFF0)),
+)
+
 // ---------------- 玻璃材质分层（亮：白系；暗：深灰 tile 系） ----------------
 val GlassSurfaceColor: Color get() = if (themeDark) Color(0xFF222228) else Color.White
 val GlassControlColor: Color get() = if (themeDark) Color(0xFF2E2E35) else Color(0xFFF3F5F8)

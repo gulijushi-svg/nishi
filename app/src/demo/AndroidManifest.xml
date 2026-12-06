@@ -3,8 +3,18 @@
     <!-- Screenshots cannot contact accounts, SMS gateways, or water/laundry devices. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <application>
+        <activity android:name=".MainActivity">
+            <intent-filter tools:node="removeAll" />
+        </activity>
         <activity android:name=".widget.ServiceWidgetPreviewActivity" android:exported="true" tools:replace="android:exported" />
         <activity android:name=".widget.WidgetPreviewActivity" android:exported="true" tools:replace="android:exported" />
-        <activity android:name=".demo.DemoActivity" android:exported="true" android:label="泥石 · 演示" android:theme="@style/Theme.Timetable" />
+        <activity android:name=".demo.DemoActivity" android:exported="true"
+            android:label="泥石 · 演示" android:theme="@style/Theme.Timetable"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

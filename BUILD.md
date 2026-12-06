@@ -34,7 +34,9 @@ adb install -r app/build/outputs/apk/demo/app-demo.apk
 adb shell am start -n com.fengkao.timetable.demo/com.fengkao.timetable.demo.DemoActivity --es screen profile
 ~~~
 
-演示包拥有独立 applicationId（com.fengkao.timetable.demo），使用生产界面与虚构数据，移除了联网权限。它不会读取正式应用的私有目录。screen 可选 welcome、login、water、water-login、wash、wash-login、electricity、learning、grades、profile，省略时打开课表。重新选择页面前先结束演示 Activity 或停止演示包，避免旧页面状态保留。
+演示包拥有独立 applicationId（com.fengkao.timetable.demo），使用生产界面与虚构数据，移除了联网权限。安装后从桌面打开「泥石 · 演示」即可免登录进入首页。点「喝水」可试用选择设备、输入编号绑定和模拟启动。
+
+通过 ADB 启动时，screen 可选 welcome、login、water、water-login、wash、wash-login、electricity、learning、grades、profile。重新选择页面前先结束演示 Activity 或停止演示包，避免旧页面状态保留。
 
 截图显示示例数据，只用于介绍功能。演示包不要作为正式服务安装包发布。
 

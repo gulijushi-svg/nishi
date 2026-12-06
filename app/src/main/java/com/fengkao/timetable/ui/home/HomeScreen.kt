@@ -2,58 +2,65 @@ package com.fengkao.timetable.ui.home
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.WaterDrop
-import androidx.compose.material.icons.outlined.WbSunny
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.IconButton
-import com.fengkao.timetable.ui.grades.AcademicExamsPage
-import com.fengkao.timetable.ui.profile.SettingsPage
-import com.fengkao.timetable.ui.profile.SettingsTheme
-import com.fengkao.timetable.ui.water.WaterScreen
-import com.fengkao.timetable.ui.wash.WashScreen
-import com.fengkao.timetable.ui.electricity.ElectricityScreen
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,37 +70,43 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.collectMainPageState
+import com.fengkao.timetable.ui.electricity.ElectricityScreen
 import com.fengkao.timetable.ui.electricity.ElectricityViewModel
+import com.fengkao.timetable.ui.grades.AcademicExamsPage
 import com.fengkao.timetable.ui.grades.AcademicToolsViewModel
 import com.fengkao.timetable.ui.grades.GradeViewModel
 import com.fengkao.timetable.ui.grades.GradesActivity
 import com.fengkao.timetable.ui.navigation.LocalPageActive
+import com.fengkao.timetable.ui.profile.SettingsPage
+import com.fengkao.timetable.ui.profile.SettingsTheme
 import com.fengkao.timetable.ui.schedule.AgendaNavigation
 import com.fengkao.timetable.ui.schedule.expandCourseDates
 import com.fengkao.timetable.ui.schedule.nextCourseAfter
 import com.fengkao.timetable.ui.schedule.shortWeekday
-import com.fengkao.timetable.ui.theme.BrandGreen
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
-import com.fengkao.timetable.ui.theme.CardWhite
-import com.fengkao.timetable.ui.theme.Hairline
+import com.fengkao.timetable.ui.theme.CampusCard
+import com.fengkao.timetable.ui.theme.CampusCardEdge
+import com.fengkao.timetable.ui.theme.CampusHighlightInk
+import com.fengkao.timetable.ui.theme.CampusHighlightMuted
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
+import com.fengkao.timetable.ui.theme.SheetColor
 import com.fengkao.timetable.ui.theme.appBackground
+import com.fengkao.timetable.ui.theme.campusBackground
+import com.fengkao.timetable.ui.theme.campusHighlight
+import com.fengkao.timetable.ui.wash.WashScreen
 import com.fengkao.timetable.ui.wash.WashViewModel
+import com.fengkao.timetable.ui.water.ServiceMessage
+import com.fengkao.timetable.ui.water.WaterScreen
 import com.fengkao.timetable.ui.water.WaterViewModel
-import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import com.fengkao.timetable.ui.xuexitong.NoticeCenterSheet
 import com.fengkao.timetable.ui.xuexitong.XuexitongLauncher
 import com.fengkao.timetable.ui.xuexitong.XuexitongLogin
-import com.fengkao.timetable.ui.water.ServiceMessage
-import com.fengkao.timetable.ui.theme.SheetColor
+import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
+import kotlinx.coroutines.delay
 
 private enum class HomeSection { HOME, SERVICE, EXAMS }
 
@@ -103,18 +116,20 @@ fun HomeScreen(
     waterModel: WaterViewModel,
     washModel: WashViewModel,
     xuexitongModel: XuexitongViewModel,
+    waterContent: @Composable () -> Unit = { WaterScreen(waterModel, embedded = true) },
 ) {
     var sectionName by rememberSaveable { mutableStateOf(HomeSection.HOME.name) }
     var serviceIndex by rememberSaveable { mutableIntStateOf(0) }
     val section = HomeSection.valueOf(sectionName)
-    BackHandler(enabled = section != HomeSection.HOME) {
+    val scrollState = rememberScrollState()
+    BackHandler(enabled = LocalPageActive.current && section != HomeSection.HOME) {
         sectionName = HomeSection.HOME.name
     }
     when (section) {
         HomeSection.SERVICE -> HomeServicePage(
             index = serviceIndex,
-            waterModel = waterModel,
             washModel = washModel,
+            waterContent = waterContent,
             onBack = { sectionName = HomeSection.HOME.name },
         )
         HomeSection.EXAMS -> HomeExamsPage(
@@ -126,6 +141,7 @@ fun HomeScreen(
             waterModel = waterModel,
             washModel = washModel,
             xuexitongModel = xuexitongModel,
+            scrollState = scrollState,
             onOpenAgenda = { date ->
                 AgendaNavigation.open(date, "LIST")
                 viewModel.setTab(1)
@@ -139,13 +155,14 @@ fun HomeScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun HomeDashboard(
     viewModel: MainViewModel,
     waterModel: WaterViewModel,
     washModel: WashViewModel,
     xuexitongModel: XuexitongViewModel,
+    scrollState: ScrollState,
     onOpenAgenda: (LocalDate) -> Unit,
     onOpenService: (Int) -> Unit,
     onOpenExams: () -> Unit,
@@ -181,11 +198,20 @@ private fun HomeDashboard(
         }
     }
 
+    val now by produceState(LocalDateTime.now(), active) {
+        if (!active) return@produceState
+        while (true) {
+            value = LocalDateTime.now()
+            delay(30_000)
+        }
+    }
     val settings = state.settings
-    val term = state.term ?: TermCalculator.autoTerm()
+    val today = now.toLocalDate()
+    val term = state.term ?: TermCalculator.autoTerm(today)
     val termStart = viewModel.termStartOf(settings, term)
-    val today = TermCalculator.today()
-    val week = TermCalculator.weekOf(termStart, today).coerceIn(1, settings.termWeeks)
+    val week = TermCalculator.weekOf(termStart, today).takeIf {
+        !today.isBefore(termStart) && it <= settings.termWeeks
+    }
     val periodTimes = remember(settings.periodTimesJson) { settings.periodTimes() }
     val courses = remember(state.schedule?.courses, settings.customCourses) {
         state.schedule?.courses.orEmpty() + settings.customCourses.map { it.toCourseBlock() }
@@ -194,97 +220,115 @@ private fun HomeDashboard(
         expandCourseDates(courses, settings.hiddenCourses, termStart, settings.termWeeks)
     }
     val todayCourses = occurrences[today].orEmpty()
-    val next = remember(occurrences, periodTimes) { nextCourseAfter(occurrences, periodTimes, LocalDateTime.now()) }
-    val hour = LocalTime.now().hour
-    val greeting = when (hour) {
+    val next = remember(occurrences, periodTimes, now) { nextCourseAfter(occurrences, periodTimes, now) }
+    val greeting = when (now.hour) {
         in 5..10 -> "早上好"
         in 11..13 -> "中午好"
         in 14..17 -> "下午好"
         else -> "晚上好"
     }
     val room = electricity.rooms.firstOrNull()
-    val gpa = grades.snapshot?.gpa()
+    val gradeSummary = grades.snapshot?.let { snapshot ->
+        snapshot.gpa()?.let { gpa -> "%.2f".format(gpa) to "绩点 · %.1f 学分".format(snapshot.totalCredits()) }
+    }
+    val nextDetails = next?.let {
+        listOfNotNull(
+            if (it.date == today) "今天" else "${it.date.monthValue}月${it.date.dayOfMonth}日",
+            periodTimes.getOrNull(it.course.startPeriod - 1)?.startText(),
+            it.course.place.takeIf(String::isNotBlank),
+        ).joinToString(" · ")
+    }
+    val date = "${today.monthValue}月${today.dayOfMonth}日 · ${shortWeekday(today)}"
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(appBackground())
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = 10.dp, bottom = 118.dp),
+    Box(
+        Modifier.fillMaxSize().background(campusBackground()).statusBarsPadding(),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        Text(greeting, color = InkDark, fontSize = 36.sp, fontWeight = FontWeight.Bold)
-        Text(
-            "${today.monthValue}月${today.dayOfMonth}日 ${shortWeekday(today)} · 第 $week 周",
-            color = InkGray,
-            fontSize = 16.sp,
-            modifier = Modifier.padding(top = 4.dp, bottom = 18.dp),
-        )
-        TodayCourseCard(
-            todayCount = todayCourses.size,
-            nextName = next?.course?.name,
-            nextTime = next?.let { item ->
-                periodTimes.getOrNull(item.course.startPeriod - 1)?.startText().orEmpty()
-            }.orEmpty(),
-            nextDay = next?.date?.let(::shortWeekday).orEmpty(),
-            nextPlace = next?.course?.place.orEmpty(),
-            week = week,
-            onClick = { onOpenAgenda(if (todayCourses.isNotEmpty()) today else next?.date ?: today) },
-        )
-        Row(
-            Modifier.fillMaxWidth().padding(top = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            Modifier.widthIn(max = 600.dp).fillMaxSize().verticalScroll(scrollState)
+                .padding(horizontal = 20.dp).padding(top = 20.dp, bottom = 118.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            HomeMetricCard(
-                title = "电费",
-                icon = Icons.Outlined.Bolt,
-                value = room?.remainingKwh?.let { "%.1f".format(it) } ?: "--",
-                unit = if (room == null) "" else "度",
-                subtitle = room?.roomName ?: "查看宿舍剩余电量",
-                modifier = Modifier.weight(1f),
-                onClick = { onOpenService(2) },
-            )
-            HomeMetricCard(
-                title = "成绩",
-                icon = Icons.Outlined.EmojiEvents,
-                value = gpa?.let { "%.2f".format(it) } ?: "--",
-                unit = "",
-                subtitle = if (gpa == null) "绩点、学分与加权均分" else "绩点 · ${grades.snapshot?.totalCredits()?.let { "%.1f".format(it) }} 学分",
-                modifier = Modifier.weight(1f),
-                onClick = { context.startActivity(Intent(context, GradesActivity::class.java)) },
-            )
-        }
-        HomeSectionTitle("校园服务")
-        HomeListGroup {
-            val waterSubtitle = water.device?.let { "${it.name} · 可启动" }
-                ?: if (water.loggedIn) "选择常用饮水设备" else "登录后选择饮水设备"
-            val freeWash = wash.devices.count { it.workStatus == 10 }
-            val washSubtitle = when {
-                wash.devices.isNotEmpty() -> "${wash.devices.first().orgName ?: "附近洗衣房"} · $freeWash 台空闲"
-                wash.loggedIn -> "查看附近洗衣设备"
-                else -> "登录后查看附近洗衣设备"
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    greeting,
+                    color = InkDark,
+                    fontSize = 30.sp,
+                    lineHeight = 37.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(if (week == null) date else "$date · 第 $week 周", color = InkMid, fontSize = 14.sp)
             }
-            HomeListRow(Icons.Outlined.WaterDrop, "喝水", waterSubtitle, onClick = { onOpenService(0) })
-            HorizontalDivider(Modifier.padding(start = 60.dp), color = Hairline)
-            HomeListRow(Icons.Outlined.LocalLaundryService, "洗衣", washSubtitle, onClick = { onOpenService(1) }, divider = false)
-        }
-        HomeSectionTitle("学业")
-        HomeListGroup {
-            HomeListRow(
-                Icons.Outlined.EventAvailable,
-                "考试",
-                if (tools.exams.isEmpty()) "暂无安排" else "${tools.exams.size} 场安排",
-                onClick = onOpenExams,
+            TodayCourseCard(
+                todayCount = todayCourses.size,
+                nextName = next?.course?.name,
+                nextDetails = nextDetails,
+                onClick = { onOpenAgenda(if (todayCourses.isNotEmpty()) today else next?.date ?: today) },
             )
-            HorizontalDivider(Modifier.padding(start = 60.dp), color = Hairline)
-            HomeListRow(
-                Icons.Outlined.Notifications,
-                "学习通",
-                if (xuexitong.unreadCount > 0) "${xuexitong.unreadCount} 条待办" else "作业、通知与课表异动",
-                onClick = { showNoticeCenter = true },
-                divider = false,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "快捷入口",
+                    color = InkDark,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics { heading() },
+                )
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val columns = if (maxWidth < 280.dp || LocalDensity.current.fontScale >= 1.5f) 1 else 2
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        maxItemsInEachRow = columns,
+                    ) {
+                        HomeShortcut(
+                            title = "成绩",
+                            icon = Icons.Outlined.EmojiEvents,
+                            value = gradeSummary?.first,
+                            subtitle = gradeSummary?.second ?: "查看绩点与学分",
+                            modifier = Modifier.weight(1f),
+                            onClick = { context.startActivity(Intent(context, GradesActivity::class.java)) },
+                        )
+                        HomeShortcut(
+                            title = "考试",
+                            icon = Icons.Outlined.EventAvailable,
+                            subtitle = if (tools.exams.isEmpty()) "查看考试安排" else "${tools.exams.size} 场安排",
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenExams,
+                        )
+                        HomeShortcut(
+                            title = "喝水",
+                            icon = Icons.Outlined.WaterDrop,
+                            subtitle = water.device?.name ?: "绑定校园饮水机",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onOpenService(0) },
+                        )
+                        HomeShortcut(
+                            title = "洗衣",
+                            icon = Icons.Outlined.LocalLaundryService,
+                            subtitle = if (wash.devices.isEmpty()) "查看校园洗衣机"
+                            else "${wash.devices.count { it.workStatus == 10 }} 台空闲",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onOpenService(1) },
+                        )
+                        HomeShortcut(
+                            title = "电费",
+                            icon = Icons.Outlined.Bolt,
+                            value = room?.remainingKwh?.let { "%.1f 度".format(it) },
+                            subtitle = room?.roomName ?: "查看宿舍电量",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onOpenService(2) },
+                        )
+                        HomeShortcut(
+                            title = "学习通",
+                            icon = Icons.Outlined.Notifications,
+                            subtitle = if (xuexitong.unreadCount > 0) "${xuexitong.unreadCount} 条未读通知" else "作业与通知",
+                            modifier = Modifier.weight(1f),
+                            onClick = { showNoticeCenter = true },
+                        )
+                    }
+                }
+            }
         }
     }
     if (showNoticeCenter) {
@@ -339,157 +383,123 @@ private fun HomeDashboard(
 private fun TodayCourseCard(
     todayCount: Int,
     nextName: String?,
-    nextTime: String,
-    nextDay: String,
-    nextPlace: String,
-    week: Int,
+    nextDetails: String?,
     onClick: () -> Unit,
 ) {
     Surface(
-        color = CardWhite,
-        shape = RoundedCornerShape(28.dp),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        onClick = onClick,
+        color = Color(0xFFD8E8FC),
+        shape = RoundedCornerShape(25.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(58.dp).clip(CircleShape).background(BrandGreenSoft),
-                contentAlignment = Alignment.Center,
+        Column(
+            Modifier.background(campusHighlight()).drawBehind {
+                val center = Offset(size.width - 20.dp.toPx(), 12.dp.toPx())
+                for (radius in 36..78 step 21) {
+                    drawCircle(CampusHighlightInk.copy(alpha = 0.08f), radius.dp.toPx(), center, style = Stroke(1.dp.toPx()))
+                }
+            }.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Outlined.WbSunny, null, Modifier.size(30.dp), tint = BrandGreen)
-            }
-            Column(Modifier.padding(start = 16.dp).weight(1f)) {
-                Text(
-                    if (todayCount == 0) "今天没有课" else "今天有 $todayCount 节课",
-                    color = InkDark,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    if (todayCount == 0) "第 $week 周 · 今日没有课程安排" else "第 $week 周 · 点按查看今日课程",
-                    color = InkGray,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-                Text(
-                    if (nextName == null) "本学期后续暂无课程" else "下节课 $nextDay $nextTime $nextName${if (nextPlace.isBlank()) "" else " · $nextPlace"}",
-                    color = InkGray,
-                    fontSize = 13.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeMetricCard(
-    title: String,
-    icon: ImageVector,
-    value: String,
-    unit: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Surface(
-        color = CardWhite,
-        shape = RoundedCornerShape(26.dp),
-        modifier = modifier.height(150.dp).clickable(onClick = onClick),
-    ) {
-        Column(Modifier.padding(15.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(34.dp).clip(CircleShape).background(BrandGreenSoft),
+                    Modifier.size(42.dp).background(CampusHighlightInk.copy(alpha = 0.10f), RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(icon, null, Modifier.size(19.dp), tint = BrandGreen)
+                    Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(23.dp), tint = CampusHighlightInk)
                 }
-                Text(title, color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 9.dp))
+                Text(
+                    if (todayCount == 0) "今天没有课" else "今天有 $todayCount 节课",
+                    modifier = Modifier.weight(1f),
+                    color = CampusHighlightInk,
+                    fontSize = 22.sp,
+                    lineHeight = 29.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = CampusHighlightInk)
             }
-            Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 9.dp)) {
-                Text(value, color = InkDark, fontSize = 31.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                if (unit.isNotBlank()) Text(unit, color = InkGray, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp, bottom = 3.dp))
+            if (nextName != null) {
+                HorizontalDivider(color = CampusHighlightInk.copy(alpha = 0.15f))
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("下节课 · $nextName", color = CampusHighlightInk, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    if (nextDetails != null) Text(nextDetails, color = CampusHighlightMuted, fontSize = 13.sp)
+                }
             }
-            Text(
-                subtitle,
-                color = InkGray,
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 6.dp),
-            )
         }
     }
 }
 
 @Composable
-private fun HomeSectionTitle(title: String) {
-    Text(
-        title,
-        color = InkGray,
-        fontSize = 15.sp,
-        modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp),
-    )
-}
-
-@Composable
-private fun HomeListGroup(content: @Composable () -> Unit) {
-    Surface(color = CardWhite, shape = RoundedCornerShape(26.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(content = { content() })
-    }
-}
-
-@Composable
-private fun HomeListRow(
-    icon: ImageVector,
+private fun HomeShortcut(
     title: String,
+    icon: ImageVector,
     subtitle: String,
+    modifier: Modifier = Modifier,
+    value: String? = null,
     onClick: () -> Unit,
-    divider: Boolean = true,
 ) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        onClick = onClick,
+        color = CampusCard,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, CampusCardEdge),
+        modifier = modifier.heightIn(min = 108.dp),
     ) {
-        Icon(icon, null, Modifier.size(26.dp), tint = BrandGreen)
-        Column(Modifier.padding(start = 14.dp).weight(1f)) {
-            Text(title, color = InkDark, fontSize = 18.sp)
-            Text(subtitle, color = InkGray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(32.dp).background(BrandGreenSoft, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+                Text(title, Modifier.weight(1f), color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = InkMid)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (value != null) Text(value, color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, color = InkMid, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
         }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkGray)
     }
 }
 
 @Composable
-private fun HomeServicePage(
+internal fun HomeServicePage(
     index: Int,
-    waterModel: WaterViewModel,
     washModel: WashViewModel,
     onBack: () -> Unit,
+    waterContent: @Composable () -> Unit,
 ) {
     val title = when (index) {
         0 -> "喝水"
         1 -> "洗衣"
         else -> "电费"
     }
-    Column(Modifier.fillMaxSize().background(appBackground()).statusBarsPadding()) {
+    Column(
+        Modifier.fillMaxSize().background(if (index == 0) campusBackground() else appBackground()).statusBarsPadding(),
+    ) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 20.dp, top = 2.dp),
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回首页", tint = InkDark)
             }
-            Text(title, color = InkDark, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Text(title, color = InkDark, fontSize = 25.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
         }
         Box(Modifier.weight(1f)) {
             when (index) {
-                0 -> WaterScreen(waterModel, embedded = true)
+                0 -> waterContent()
                 1 -> WashScreen(washModel, embedded = true)
                 else -> {
-                    val electricityModel: ElectricityViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+                    val electricityModel: ElectricityViewModel = viewModel()
                     ElectricityScreen(electricityModel)
                 }
             }

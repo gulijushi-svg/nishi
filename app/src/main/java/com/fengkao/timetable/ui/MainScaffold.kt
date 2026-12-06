@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -18,14 +17,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
@@ -38,6 +39,7 @@ import com.fengkao.timetable.ui.water.WaterViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -61,6 +63,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
@@ -81,25 +84,22 @@ import com.fengkao.timetable.ui.schedule.AgendaScreen
 import com.fengkao.timetable.ui.theme.BarCenterVeil
 import com.fengkao.timetable.ui.theme.BarScrim
 import com.fengkao.timetable.ui.theme.BarTopGlint
-import com.fengkao.timetable.ui.theme.BrandGreen
+import com.fengkao.timetable.ui.theme.BrandGreenSoft
 import com.fengkao.timetable.ui.theme.GlassEdge
-import com.fengkao.timetable.ui.theme.GlassSelectedColor
 import com.fengkao.timetable.ui.theme.IsDark
-import com.fengkao.timetable.ui.theme.SageBg
+import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.appBackground
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.effects.lens
 import com.kyant.shapes.Capsule
+import com.fengkao.timetable.ui.water.WaterScreen
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
-
-private val TabInk: Color
-    get() = Color(0xFF9AA3B2)
 
 /** 课表滚动联动：滚动时底栏遮罩加深（ScheduleScreen 写入，底栏读取） */
 object GlassBarState {
@@ -133,7 +133,10 @@ val LocalArrangeMode = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 /** 主框架：内容 + 悬浮液态玻璃底栏（backdrop 实时折射课程内容） */
 @SuppressLint("StateFlowValueCalledInComposition")
 @Composable
-fun MainScaffold(viewModel: MainViewModel) {
+fun MainScaffold(
+    viewModel: MainViewModel,
+    homeWaterContent: @Composable (WaterViewModel) -> Unit = { WaterScreen(it, embedded = true) },
+) {
     val scaffoldState by remember(viewModel) {
         viewModel.state.map {
             ScaffoldState(
@@ -191,7 +194,9 @@ fun MainScaffold(viewModel: MainViewModel) {
                                 LocalArrangeMode provides updateArrangeMode,
                             ) {
                                 when (tab) {
-                                    0 -> HomeScreen(viewModel, waterModel, washModel, xuexitongModel)
+                                    0 -> HomeScreen(viewModel, waterModel, washModel, xuexitongModel) {
+                                        homeWaterContent(waterModel)
+                                    }
                                     1 -> AgendaScreen(viewModel, xuexitongModel)
                                     2 -> LearningScreen(viewModel)
                                     else -> ProfileScreen(viewModel, waterModel, washModel, xuexitongModel)
@@ -383,11 +388,12 @@ private fun GlassBottomBar(
                         .zIndex(1f)
                         .height(BarHeight)
                         .fillMaxWidth()
+                        .selectableGroup()
                         .padding(4f.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TabDefs.forEach { (i, icon, label) ->
-                        SelectableTab(i, icon, label, onTabSelected, Modifier.weight(1f))
+                        SelectableTab(i, icon, label, i == selected, onTabSelected, Modifier.weight(1f))
                     }
                 }
 
@@ -401,7 +407,7 @@ private fun GlassBottomBar(
                                 else size.width - (dampedDragAnimation.value + 1f) * tabWidth + panelOffset
                         }
                         .then(dampedDragAnimation.modifier)
-                        .background(GlassSelectedColor, Capsule())
+                        .background(BrandGreenSoft, Capsule())
                         .border(1.dp, GlassEdge, Capsule())
                         .height(PillHeight)
                         .fillMaxWidth(1f / TabsCount)
@@ -421,39 +427,29 @@ private fun Modifier.blockPointerInput(): Modifier = pointerInput(Unit) {
 /** 底栏 tab 内容 */
 @Composable
 private fun TabContent(
-    index: Int,
     icon: ImageVector,
     label: String,
+    selected: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val pressScale = LocalTabPressScale.current
-    Row(
-        modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+    val ink = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else InkMid
+    Column(
+        modifier.fillMaxSize().graphicsLayer {
+            val scale = pressScale()
+            scaleX = scale
+            scaleY = scale
+        },
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(
-            Modifier.graphicsLayer {
-                val s = pressScale()
-                scaleX = s
-                scaleY = s
-            },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                icon,
-                contentDescription = label,
-                tint = TabInk,
-                modifier = Modifier.size(21.dp),
-            )
-            Spacer(Modifier.size(4.dp))
-            Text(
-                label,
-                fontSize = 12.sp,
-                color = TabInk,
-                fontWeight = FontWeight.Medium,
-            )
-        }
+        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(22.dp))
+        Text(
+            label,
+            fontSize = 12.sp,
+            color = ink,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        )
     }
 }
 
@@ -462,14 +458,21 @@ private fun SelectableTab(
     index: Int,
     icon: ImageVector,
     label: String,
+    selected: Boolean,
     onSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     TabContent(
-        index,
         icon,
         label,
-        modifier.clickable(interactionSource = interaction, indication = null) { onSelected(index) },
+        selected,
+        modifier.selectable(
+            selected = selected,
+            interactionSource = interaction,
+            indication = null,
+            role = Role.Tab,
+            onClick = { onSelected(index) },
+        ),
     )
 }

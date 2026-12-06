@@ -1,9 +1,12 @@
 package com.fengkao.timetable.ui.water
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -12,14 +15,16 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import com.fengkao.timetable.ui.profile.SettingsItem
-import com.fengkao.timetable.ui.profile.SettingsSection
 import com.fengkao.timetable.ui.service.rememberDeviceQrScanner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -47,8 +52,7 @@ internal fun LifeTheme(kind: ServiceKind = ServiceKind.Drinking, content: @Compo
 
 @Composable
 private fun WaterScreenContent(model: WaterViewModel, embedded: Boolean) {
-    val s by model.state.collectAsStateWithLifecycle()
-    var manual by rememberSaveable { mutableStateOf(false) }
+    val state by model.state.collectAsStateWithLifecycle()
     val requestScan = rememberDeviceQrScanner(
         onCode = { model.bind(it, fromScan = true) },
         onError = model::message,
@@ -59,49 +63,239 @@ private fun WaterScreenContent(model: WaterViewModel, embedded: Boolean) {
         if (active) model.enter()
         onPauseOrDispose { }
     }
-    LifePage(embedded = embedded) {
-        if (!embedded) LifeHeader("喝水", "校园饮水", Icons.Outlined.WaterDrop)
-        if (!s.loggedIn) WaterLogin(s, model) else {
-            ServiceDeviceCard(s.device?.name, Icons.Outlined.LocalDrink,
-                when { s.busy -> "正在更新设备…"; s.refreshFailed -> "设备更新失败"; s.device == null -> "扫描饮水机二维码，添加第一台设备"; else -> "" },
-                s.busy, if (s.startSeconds > 0) "已启动 · ${s.startSeconds}s" else "启动饮水设备",
-                // 不把 busy 放进 enabled：busy 期间变灰正是进页闪烁的来源。
-                // 重复点击由 ViewModel 的 runAction 互斥与启动冷却兜底拦截。
-                s.device != null && s.startSeconds == 0,
-                "启动后，在设备上选择水温并接水", model::start)
-            WaterBindingActions(s, model, { requestScan() }) { manual = true }
+    if (state.loggedIn) {
+        WaterControlScreen(
+            state = state,
+            embedded = embedded,
+            onScan = requestScan,
+            onBind = { model.bind(it) },
+            onSelect = model::select,
+            onStart = model::start,
+            onRefresh = model::refresh,
+        )
+    } else {
+        LifePage(embedded = embedded, background = if (embedded) null else campusBackground()) {
+            if (!embedded) LifeHeader("喝水", "校园饮水", Icons.Outlined.WaterDrop)
+            WaterLogin(state, model)
+            ServiceMessage(state.message, state.error)
         }
-        ServiceMessage(s.message, s.error, s.loggedIn && (s.refreshFailed || s.error), s.busy, model::refresh)
-    }
-    if (manual && s.loggedIn) {
-        var raw by rememberSaveable { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { manual = false }, title = { Text("绑定饮水设备") },
-            text = { OutlinedTextField(raw, { raw = it }, label = { Text("设备编号或二维码内容") }, singleLine = true) },
-            confirmButton = { TextButton(onClick = { manual = false; model.bind(raw) }, enabled = raw.isNotBlank() && !s.busy) { Text("绑定") } },
-            dismissButton = { TextButton(onClick = { manual = false }) { Text("取消") } }, containerColor = CardWhite)
     }
 }
 
 @Composable
-private fun WaterBindingActions(s: WaterUiState, model: WaterViewModel, scan: () -> Unit, manual: () -> Unit) {
-    SettingsSection {
-        SettingsItem("扫码绑定", Icons.Outlined.QrCodeScanner, "扫描饮水机二维码",
-            enabled = !s.busy, iconTint = ServiceKind.Drinking.ink, onClick = { scan() })
+internal fun WaterControlScreen(
+    state: WaterUiState,
+    embedded: Boolean,
+    onScan: () -> Unit,
+    onBind: (String) -> Unit,
+    onSelect: (String) -> Unit,
+    onStart: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    var manual by rememberSaveable { mutableStateOf(false) }
+    val openManual = { manual = true }
+    val device = state.device
+    val started = state.startSeconds > 0
+    val canBind = !state.busy && !started
+    val status = when {
+        started -> "已启动"
+        state.busy -> "处理中"
+        state.refreshFailed -> "更新失败"
+        device == null -> "待绑定"
+        else -> "已选设备"
     }
-    SettingsSection {
-        SettingsItem("手动输入设备编号", Icons.Outlined.Edit, "输入设备编号或二维码内容",
-            enabled = !s.busy, iconTint = ServiceKind.Drinking.ink, onClick = manual)
-    }
-    if (s.devices.size > 1) SettingsSection("更换设备") {
-        s.devices.forEach { device ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(device.id == s.selectedId, onClick = { model.select(device.id) }, enabled = !s.busy)
-                TextButton(onClick = { model.select(device.id) }, enabled = !s.busy, modifier = Modifier.weight(1f)) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(device.name, color = InkDark); Text("设备编号 ${device.id}", color = InkGray, fontSize = 11.sp)
+    LifePage(embedded = embedded, background = if (embedded) null else campusBackground()) {
+        if (!embedded) {
+            Text("喝水", color = InkDark, fontSize = 26.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() })
+        }
+        Surface(shape = RoundedCornerShape(25.dp), color = Color(0xFFD8E8FC), modifier = Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.background(campusHighlight()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(13.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.WaterDrop, null, Modifier.size(18.dp), tint = CampusHighlightInk)
+                    Text("校园饮水", Modifier.weight(1f), color = CampusHighlightMuted, fontSize = 14.sp)
+                    Text(
+                        status,
+                        modifier = Modifier.background(CampusHighlightInk.copy(alpha = 0.10f), RoundedCornerShape(9.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        color = CampusHighlightInk,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        device?.name ?: "添加饮水设备",
+                        color = CampusHighlightInk,
+                        fontSize = 23.sp,
+                        lineHeight = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (started) {
+                        Text(
+                            "00:${state.startSeconds.toString().padStart(2, '0')}",
+                            color = CampusHighlightInk,
+                            fontSize = 32.sp,
+                            lineHeight = 38.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Text(
+                        when {
+                            started -> "请在饮水机上选择水温并接水"
+                            device == null -> "扫描机身二维码，或输入设备编号"
+                            else -> "启动后，在饮水机上选择水温并接水"
+                        },
+                        color = CampusHighlightMuted,
+                        fontSize = 14.sp,
+                    )
+                }
+                HorizontalDivider(color = CampusHighlightInk.copy(alpha = 0.16f))
+                if (device == null) {
+                    WaterBindingButtons(enabled = canBind, onScan = onScan, onManual = openManual, featured = true)
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            onClick = onStart,
+                            enabled = !started,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CampusHighlightInk,
+                                contentColor = Color.White,
+                                disabledContainerColor = CampusHighlightInk.copy(alpha = 0.16f),
+                                disabledContentColor = CampusHighlightInk,
+                            ),
+                        ) {
+                            when {
+                                started -> Icon(Icons.Outlined.CheckCircle, null, Modifier.size(19.dp))
+                                state.busy -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+                                else -> Icon(Icons.Outlined.PowerSettingsNew, null, Modifier.size(19.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (started) "已发送启动指令" else "启动饮水设备", fontWeight = FontWeight.SemiBold)
+                        }
+                        FilledTonalIconButton(
+                            onClick = onRefresh,
+                            enabled = !state.busy && !started,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = CampusHighlightInk.copy(alpha = 0.12f),
+                                contentColor = CampusHighlightInk,
+                            ),
+                        ) {
+                            Icon(Icons.Outlined.Refresh, "刷新饮水设备")
+                        }
                     }
                 }
             }
+        }
+        if ((!started || state.error) && (state.message != null || state.refreshFailed)) {
+            ServiceMessage(
+                state.message ?: "设备更新失败，请重试",
+                state.error || state.refreshFailed,
+                state.error || state.refreshFailed,
+                state.busy,
+                onRefresh,
+            )
+        }
+        if (state.devices.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("我的设备", color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics { heading() })
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = CampusCard,
+                    border = BorderStroke(1.dp, CampusCardEdge),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.selectableGroup()) {
+                        state.devices.forEachIndexed { index, item ->
+                            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = CampusCardEdge)
+                            val selected = item.id == state.selectedId
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .selectable(selected, enabled = canBind, role = Role.RadioButton, onClick = { onSelect(item.id) })
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier.size(36.dp).background(BrandGreenSoft, RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Outlined.LocalDrink, null, Modifier.size(19.dp), tint = ServiceKind.Drinking.ink)
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(item.name, color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                    Text("设备编号 ${item.id}", color = InkMid, fontSize = 12.sp)
+                                }
+                                RadioButton(selected = selected, onClick = null, enabled = canBind)
+                            }
+                        }
+                    }
+                }
+                if (device != null) WaterBindingButtons(canBind, onScan, openManual)
+            }
+        }
+    }
+    if (manual) {
+        var raw by rememberSaveable { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { manual = false },
+            title = { Text("输入设备编号") },
+            text = {
+                OutlinedTextField(raw, { raw = it }, label = { Text("设备编号或二维码内容") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { manual = false; onBind(raw) },
+                    enabled = raw.isNotBlank() && canBind,
+                ) { Text("绑定设备") }
+            },
+            dismissButton = { TextButton(onClick = { manual = false }) { Text("取消") } },
+            containerColor = CampusCard,
+        )
+    }
+}
+
+@Composable
+private fun WaterBindingButtons(
+    enabled: Boolean,
+    onScan: () -> Unit,
+    onManual: () -> Unit,
+    featured: Boolean = false,
+) {
+    val accent = if (featured) CampusHighlightInk else ServiceKind.Drinking.ink
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = onScan,
+            enabled = enabled,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = CampusHighlightInk, contentColor = Color.White),
+        ) {
+            Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("扫码绑定")
+        }
+        OutlinedButton(
+            onClick = onManual,
+            enabled = enabled,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            border = BorderStroke(1.dp, if (featured) CampusHighlightInk.copy(alpha = 0.35f) else CampusCardEdge),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
+        ) {
+            Text("输入编号")
         }
     }
 }
@@ -149,9 +343,13 @@ internal fun WaterLogin(s: WaterUiState, model: WaterViewModel, showHeading: Boo
 }
 
 @Composable
-internal fun LifePage(embedded: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun LifePage(
+    embedded: Boolean = false,
+    background: Brush? = appBackground(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
-        Modifier.fillMaxSize().background(appBackground())
+        Modifier.fillMaxSize().then(if (background != null) Modifier.background(background) else Modifier)
             .then(if (embedded) Modifier else Modifier.statusBarsPadding())
             .imePadding()
             .verticalScroll(rememberScrollState())
