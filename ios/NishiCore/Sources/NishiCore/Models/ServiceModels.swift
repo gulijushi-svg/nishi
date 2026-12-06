@@ -1,0 +1,476 @@
+import Foundation
+
+// MARK: - Electricity
+
+public enum ElectricityAccount {
+    public static func normalize(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: "^\\d{4,32}$", options: .regularExpression) != nil else { return "" }
+        return trimmed
+    }
+}
+
+public struct ElectricityRoom: Codable, Sendable, Equatable, Identifiable {
+    public var roomName: String
+    public var usedKwh: Double
+    public var remainingKwh: Double
+    public var isPoweredOn: Bool
+    public var roomVerify: String
+
+    public var id: String { roomVerify.isEmpty ? roomName : roomVerify }
+
+    public init(roomName: String, usedKwh: Double, remainingKwh: Double, isPoweredOn: Bool, roomVerify: String = "") {
+        self.roomName = roomName
+        self.usedKwh = usedKwh
+        self.remainingKwh = remainingKwh
+        self.isPoweredOn = isPoweredOn
+        self.roomVerify = roomVerify
+    }
+}
+
+public struct ElectricitySnapshot: Codable, Sendable, Equatable {
+    public var rooms: [ElectricityRoom]
+    public var fetchedAt: Int64
+
+    public init(rooms: [ElectricityRoom] = [], fetchedAt: Int64 = 0) {
+        self.rooms = rooms
+        self.fetchedAt = fetchedAt
+    }
+}
+
+public enum ElectricityParseResult: Sendable, Equatable {
+    case success(ElectricitySnapshot)
+    case notBound
+    case roomNotFound
+    case malformed
+    case unrecognized
+}
+
+public struct ElectricityArea: Codable, Sendable, Equatable, Identifiable {
+    public var id: Int
+    public var name: String
+    public var command: String
+    public var roomVerify: String
+
+    public init(id: Int, name: String, command: String = "JBSWaterElecService", roomVerify: String = "") {
+        self.id = id
+        self.name = name
+        self.command = command
+        self.roomVerify = roomVerify
+    }
+}
+
+public struct ElectricityZoneBuilding: Sendable, Equatable, Identifiable {
+    public let zone: ElectricityArea
+    public let building: ElectricityArea
+
+    public var id: String { "\(zone.id)-\(building.id)-\(building.command)" }
+
+    public init(zone: ElectricityArea, building: ElectricityArea) {
+        self.zone = zone
+        self.building = building
+    }
+}
+
+public struct ElectricityAccountRoom: Sendable, Equatable {
+    public let zoneId: Int?
+    public let buildId: Int?
+    public let floorId: Int?
+    public let roomNum: Int
+    public let roomName: String
+    public let roomVerify: String
+    public let command: String
+
+    public init(zoneId: Int?, buildId: Int?, floorId: Int?, roomNum: Int, roomName: String, roomVerify: String = "", command: String = "JBSWaterElecService") {
+        self.zoneId = zoneId
+        self.buildId = buildId
+        self.floorId = floorId
+        self.roomNum = roomNum
+        self.roomName = roomName
+        self.roomVerify = roomVerify
+        self.command = command
+    }
+}
+
+public enum ElectricityBindOutcome: Sendable, Equatable {
+    case success(roomName: String)
+    case failed(message: String)
+    case unavailable
+}
+
+// MARK: - Water
+
+public struct WaterDevice: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+public struct WaterDeviceStatus: Codable, Sendable, Equatable {
+    public var link: Int
+    public var gene: Int
+
+    public init(link: Int, gene: Int) {
+        self.link = link
+        self.gene = gene
+    }
+
+    public var offline: Bool { link == 0 }
+    public var disabled: Bool { gene == 98 }
+    public var available: Bool { link != 0 && gene == 99 }
+}
+
+// MARK: - Wash
+
+public struct WashDevice: Codable, Sendable, Equatable, Identifiable {
+    public var goodsId: Int
+    public var goodsName: String?
+    public var orgId: Int
+    public var orgName: String?
+    public var workStatus: Int
+    public var shopId: String?
+
+    public var id: Int { goodsId }
+    public var isIdle: Bool { workStatus == 10 }
+
+    public init(goodsId: Int = 0, goodsName: String? = nil, orgId: Int = 0, orgName: String? = nil, workStatus: Int = 0, shopId: String? = nil) {
+        self.goodsId = goodsId
+        self.goodsName = goodsName
+        self.orgId = orgId
+        self.orgName = orgName
+        self.workStatus = workStatus
+        self.shopId = shopId
+    }
+}
+
+public struct WashMessage: Codable, Sendable, Equatable {
+    public var id: Int
+    public var content: String?
+    public var createTime: String?
+    public var read: Int
+
+    public init(id: Int = 0, content: String? = nil, createTime: String? = nil, read: Int = 0) {
+        self.id = id
+        self.content = content
+        self.createTime = createTime
+        self.read = read
+    }
+}
+
+public struct WashMessageOrder: Codable, Sendable, Equatable {
+    public var orderNo: String?
+    public var goodsCategory: String?
+    public var shopName: String?
+    public var skuName: String?
+    public var goodsName: String?
+    public var finishTime: String?
+
+    public init(orderNo: String? = nil, goodsCategory: String? = nil, shopName: String? = nil, skuName: String? = nil, goodsName: String? = nil, finishTime: String? = nil) {
+        self.orderNo = orderNo
+        self.goodsCategory = goodsCategory
+        self.shopName = shopName
+        self.skuName = skuName
+        self.goodsName = goodsName
+        self.finishTime = finishTime
+    }
+}
+
+public struct WashMessageRow: Codable, Sendable, Equatable {
+    public var message: WashMessage?
+    public var order: WashMessageOrder?
+
+    public init(message: WashMessage? = nil, order: WashMessageOrder? = nil) {
+        self.message = message
+        self.order = order
+    }
+}
+
+public struct WashGoodsDetail: Codable, Sendable, Equatable {
+    public var goodsId: Int
+    public var name: String?
+    public var categoryCode: String?
+    public var orgId: Int
+    public var orgName: String?
+    public var shopId: String?
+    public var soldState: Int
+    public var payTypes: [Int]?
+    public var brandName: String?
+    public var serviceTelephone: String?
+
+    public init(
+        goodsId: Int = 0,
+        name: String? = nil,
+        categoryCode: String? = nil,
+        orgId: Int = 0,
+        orgName: String? = nil,
+        shopId: String? = nil,
+        soldState: Int = 0,
+        payTypes: [Int]? = nil,
+        brandName: String? = nil,
+        serviceTelephone: String? = nil
+    ) {
+        self.goodsId = goodsId
+        self.name = name
+        self.categoryCode = categoryCode
+        self.orgId = orgId
+        self.orgName = orgName
+        self.shopId = shopId
+        self.soldState = soldState
+        self.payTypes = payTypes
+        self.brandName = brandName
+        self.serviceTelephone = serviceTelephone
+    }
+}
+
+public struct WashAddon: Codable, Sendable, Equatable, Identifiable {
+    public var goodsId: String
+    public var skuId: String
+    public var name: String
+    public var price: String
+    public var feature: String
+    public var description: String
+    public var copies: Int
+    public var checkbox: Bool
+
+    public var id: String { "\(goodsId):\(skuId)" }
+    public var isConfigured: Bool { !goodsId.isEmpty && !skuId.isEmpty }
+
+    public init(goodsId: String = "", skuId: String = "", name: String = "", price: String = "", feature: String = "", description: String = "", copies: Int = 1, checkbox: Bool = true) {
+        self.goodsId = goodsId
+        self.skuId = skuId
+        self.name = name
+        self.price = price
+        self.feature = feature
+        self.description = description
+        self.copies = copies
+        self.checkbox = checkbox
+    }
+}
+
+public struct WashSku: Codable, Sendable, Equatable, Identifiable {
+    public var skuId: Int
+    public var name: String?
+    public var feature: String?
+    public var price: String?
+    public var vipDiscountPrice: String?
+    public var discountPrice: String?
+    public var unit: String?
+    public var stockState: Int
+    public var attach: Int
+    public var hasAttachData: Bool
+
+    public var id: Int { skuId }
+
+    public var isAddon: Bool {
+        let text = "\(name ?? "") \(feature ?? "") \(unit ?? "")".lowercased()
+        return ["消毒", "洗衣液", "洗衣粉", "柔顺", "除菌", "护理"].contains { text.contains($0) }
+    }
+
+    public init(skuId: Int = 0, name: String? = nil, feature: String? = nil, price: String? = nil, vipDiscountPrice: String? = nil, discountPrice: String? = nil, unit: String? = nil, stockState: Int = 0, attach: Int = 0, hasAttachData: Bool = false) {
+        self.skuId = skuId
+        self.name = name
+        self.feature = feature
+        self.price = price
+        self.vipDiscountPrice = vipDiscountPrice
+        self.discountPrice = discountPrice
+        self.unit = unit
+        self.stockState = stockState
+        self.attach = attach
+        self.hasAttachData = hasAttachData
+    }
+}
+
+public struct WashGoodsScan: Codable, Sendable, Equatable {
+    public var id: String?
+    public var categoryCode: String?
+    public var categoryName: String?
+    public var type: String?
+
+    public init(id: String? = nil, categoryCode: String? = nil, categoryName: String? = nil, type: String? = nil) {
+        self.id = id
+        self.categoryCode = categoryCode
+        self.categoryName = categoryName
+        self.type = type
+    }
+}
+
+public struct WashCreateTrade: Codable, Sendable, Equatable {
+    public var tradeType: Int
+    public var tradeNo: String?
+    public var orderId: String?
+
+    public init(tradeType: Int = 0, tradeNo: String? = nil, orderId: String? = nil) {
+        self.tradeType = tradeType
+        self.tradeNo = tradeNo
+        self.orderId = orderId
+    }
+}
+
+public struct WashPrePay: Codable, Sendable, Equatable {
+    public var exist: Bool
+    public var messageId: String?
+    public var gateway: String?
+    public var prepayParam: String?
+
+    public init(exist: Bool = false, messageId: String? = nil, gateway: String? = nil, prepayParam: String? = nil) {
+        self.exist = exist
+        self.messageId = messageId
+        self.gateway = gateway
+        self.prepayParam = prepayParam
+    }
+}
+
+public struct WashOrderItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String?
+    public var orderNo: String?
+    public var orderType: Int
+    public var orderStatus: Int
+    public var createTime: String?
+    public var markPrice: String?
+    public var payPrice: String?
+    public var machineType: Int
+    public var machineName: String?
+    public var shopAutoId: Int
+    public var shopId: String?
+    public var shopName: String?
+    public var isBluetooth: Int
+    public var markMinutes: Int
+    public var machineFunctionName: String?
+    public var parentTypeId: String?
+
+    public var stableId: String { orderNo ?? id ?? UUID().uuidString }
+
+    public init(
+        id: String? = nil,
+        orderNo: String? = nil,
+        orderType: Int = 0,
+        orderStatus: Int = 0,
+        createTime: String? = nil,
+        markPrice: String? = nil,
+        payPrice: String? = nil,
+        machineType: Int = 0,
+        machineName: String? = nil,
+        shopAutoId: Int = 0,
+        shopId: String? = nil,
+        shopName: String? = nil,
+        isBluetooth: Int = 0,
+        markMinutes: Int = 0,
+        machineFunctionName: String? = nil,
+        parentTypeId: String? = nil
+    ) {
+        self.id = id
+        self.orderNo = orderNo
+        self.orderType = orderType
+        self.orderStatus = orderStatus
+        self.createTime = createTime
+        self.markPrice = markPrice
+        self.payPrice = payPrice
+        self.machineType = machineType
+        self.machineName = machineName
+        self.shopAutoId = shopAutoId
+        self.shopId = shopId
+        self.shopName = shopName
+        self.isBluetooth = isBluetooth
+        self.markMinutes = markMinutes
+        self.machineFunctionName = machineFunctionName
+        self.parentTypeId = parentTypeId
+    }
+}
+
+public struct WashOrderPage: Codable, Sendable, Equatable {
+    public var total: Int
+    public var items: [WashOrderItem]?
+
+    public init(total: Int = 0, items: [WashOrderItem]? = nil) {
+        self.total = total
+        self.items = items
+    }
+}
+
+public struct WashOrderLineItem: Codable, Sendable, Equatable {
+    public var goodsId: Int
+    public var skuId: Int
+    public var skuName: String?
+    public var realPrice: String?
+
+    public init(goodsId: Int = 0, skuId: Int = 0, skuName: String? = nil, realPrice: String? = nil) {
+        self.goodsId = goodsId
+        self.skuId = skuId
+        self.skuName = skuName
+        self.realPrice = realPrice
+    }
+}
+
+public struct WashOrderDetail: Codable, Sendable, Equatable {
+    public var id: String?
+    public var orderNo: String?
+    public var orderStatus: Int
+    public var createTime: String?
+    public var completeTime: String?
+    public var finishTime: String?
+    public var markPrice: String?
+    public var payPrice: String?
+    public var machineName: String?
+    public var machineFunctionName: String?
+    public var lineItems: [WashOrderLineItem]?
+
+    public init(
+        id: String? = nil,
+        orderNo: String? = nil,
+        orderStatus: Int = 0,
+        createTime: String? = nil,
+        completeTime: String? = nil,
+        finishTime: String? = nil,
+        markPrice: String? = nil,
+        payPrice: String? = nil,
+        machineName: String? = nil,
+        machineFunctionName: String? = nil,
+        lineItems: [WashOrderLineItem]? = nil
+    ) {
+        self.id = id
+        self.orderNo = orderNo
+        self.orderStatus = orderStatus
+        self.createTime = createTime
+        self.completeTime = completeTime
+        self.finishTime = finishTime
+        self.markPrice = markPrice
+        self.payPrice = payPrice
+        self.machineName = machineName
+        self.machineFunctionName = machineFunctionName
+        self.lineItems = lineItems
+    }
+}
+
+public struct WashUserInfo: Codable, Sendable, Equatable {
+    public var id: String?
+    public var phone: String?
+    public var balance: String?
+
+    public init(id: String? = nil, phone: String? = nil, balance: String? = nil) {
+        self.id = id
+        self.phone = phone
+        self.balance = balance
+    }
+}
+
+// MARK: - Update Checker
+
+public struct AppReleaseInfo: Sendable, Equatable {
+    public let tagName: String
+    public let title: String
+    public let body: String
+    public let pageUrl: String
+    public let publishedAt: String
+
+    public init(tagName: String, title: String, body: String, pageUrl: String, publishedAt: String) {
+        self.tagName = tagName
+        self.title = title
+        self.body = body
+        self.pageUrl = pageUrl
+        self.publishedAt = publishedAt
+    }
+}

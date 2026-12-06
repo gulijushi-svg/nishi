@@ -1,0 +1,88 @@
+import XCTest
+@testable import NishiCore
+
+final class NishiParsersTests: XCTestCase {
+    func testTermCalculatorAutoTermRules() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let sep = cal.date(from: DateComponents(year: 2026, month: 9, day: 15))!
+        XCTAssertEqual(TermCalculator.autoTerm(today: sep), TermSpec(xnm: 2026, term: 1))
+
+        let jan = cal.date(from: DateComponents(year: 2027, month: 1, day: 10))!
+        XCTAssertEqual(TermCalculator.autoTerm(today: jan), TermSpec(xnm: 2026, term: 1))
+
+        let apr = cal.date(from: DateComponents(year: 2027, month: 4, day: 1))!
+        XCTAssertEqual(TermCalculator.autoTerm(today: apr), TermSpec(xnm: 2026, term: 2))
+    }
+
+    func testWebScheduleParserParsesCoursesAndWeeks() throws {
+        let json = """
+        {
+          "xnm": "2026",
+          "xqm": "3",
+          "data": {
+            "xsxx": { "XM": "张三", "XH_ID": "2024001", "BJMC": "计科1班" },
+            "kbList": [
+              {
+                "kcmc": "数据结构",
+                "xqj": "1",
+                "jcs": "6-7",
+                "zcd": "1-16周(单)",
+                "cdmc": "明科楼713",
+                "xm": "韦国强"
+              }
+            ]
+          }
+        }
+        """.data(using: .utf8)!
+        let schedule = WebScheduleParser.parse(data: json)
+        XCTAssertNotNil(schedule)
+        XCTAssertEqual(schedule?.xnm, 2026)
+        XCTAssertEqual(schedule?.term, 1)
+        XCTAssertEqual(schedule?.student.name, "张三")
+        XCTAssertEqual(schedule?.courses.count, 1)
+        XCTAssertEqual(schedule?.courses.first?.weeks, [1, 3, 5, 7, 9, 11, 13, 15])
+    }
+
+    func testGradeParserParsesJsonAndHtmlFallback() {
+        let html = """
+        <table>
+          <tr><th>课程名称</th><th>学分</th><th>成绩</th><th>任课教师</th></tr>
+          <tr><td>数据结构</td><td>4.0</td><td>92</td><td>韦国强</td></tr>
+          <tr><td>大学体育</td><td>1.0</td><td>80</td><td>李振华</td></tr>
+        </table>
+        """
+        let snap = GradeParser.parseHTML(html: html, xnm: 2026, term: 1)
+        XCTAssertNotNil(snap)
+        XCTAssertEqual(snap?.records.count, 2)
+        XCTAssertTrue(snap?.usedFallbackGradePoint == true)
+        XCTAssertEqual(snap?.totalCredits() ?? 0, 5.0, accuracy: 0.01)
+        XCTAssertEqual(snap?.gpa() ?? 0, (4.0 * 4.2 + 1.0 * 3.0) / 5.0, accuracy: 0.01)
+    }
+
+    func testNoticeExtractTasksAndScheduleChanges() {
+        let notices = DemoFixtures.notices()
+        let tasks = NoticeExtract.buildTasks(notices: notices)
+        XCTAssertEqual(tasks.count, 3)
+        XCTAssertEqual(tasks.first?.status, .urgent)
+        XCTAssertEqual(tasks.first?.submitState, .notSubmitted)
+
+        let changes = NoticeExtract.buildChanges(notices: notices)
+        XCTAssertEqual(changes.count, 1)
+        XCTAssertEqual(changes.first?.kind, .move)
+        XCTAssertEqual(changes.first?.applicable, true)
+    }
+
+    func testElectricityParserAndBuildingSearch() {
+        let raw = #"{"result_":"true","body":"{\"roomlist\":[{\"roomfullname\":\"东校区3号公寓412\",\"roomverify\":\"3-412\",\"detaillist\":[{\"businesstype\":\"0\",\"use\":\"120.5\",\"odd\":\"45.2\",\"status\":1}]}]}"}"#
+        let parsed = ElectricityParser.parse(raw)
+        guard case .success(let snap) = parsed else {
+            XCTFail("Expected success, got \(parsed)")
+            return
+        }
+        XCTAssertEqual(snap.rooms.first?.remainingKwh, 45.2)
+        XCTAssertEqual(snap.rooms.first?.isPoweredOn, true)
+        XCTAssertTrue(ElectricityBuildingSearch.matches(query: "西区3#", zoneName: "西区", buildName: "怡馨公寓三号楼"))
+        XCTAssertEqual(DeviceIdParser.normalize("https://i.ilife798.com/q/1234567890"), "1234567890")
+    }
+}

@@ -1,0 +1,115 @@
+name: iOS Build & Test
+
+on:
+  push:
+    branches:
+      - "feat/ios-*"
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+  workflow_dispatch:
+
+jobs:
+  core-tests:
+    name: NishiCore SwiftPM Tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run NishiCore unit tests
+        run: |
+          cd ios/NishiCore
+          swift test
+
+  ios-build:
+    name: iOS Simulator Screenshots & Unsigned IPA
+    needs: core-tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: |
+          cd ios
+          xcodegen generate
+
+      - name: Find available iPhone simulator
+        id: sim
+        run: |
+          UDID=$(python3 - <<'PY'
+          import json, subprocess
+          raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]).decode()
+          data = json.loads(raw)["devices"]
+          candidates = []
+          for runtime, devs in data.items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      candidates.append((runtime, d["name"], d["udid"]))
+          candidates.sort(reverse=True)
+          print(candidates[0][2])
+          PY
+          )
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          echo "Selected simulator UDID: $UDID"
+
+      - name: Run UI Screenshot Tests (-demo)
+        run: |
+          cd ios
+          xcodebuild test \
+            -project Nishi.xcodeproj \
+            -scheme NishiApp \
+            -destination "id=$SIM_UDID" \
+            -resultBundlePath build/TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Export Simulator Screenshots
+        if: always()
+        run: |
+          cd ios
+          mkdir -p build/screenshots
+          if [ -d build/TestResults.xcresult ]; then
+            xcrun xcresulttool export attachments --path build/TestResults.xcresult --output-path build/screenshots || true
+          fi
+
+      - name: Upload Simulator Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-screenshots
+          path: ios/build/screenshots
+          if-no-files-found: ignore
+
+      - name: Build Release Unsigned App (arm64)
+        run: |
+          cd ios
+          xcodebuild \
+            -project Nishi.xcodeproj \
+            -scheme NishiApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" \
+            build
+
+      - name: Package Unsigned IPA
+        run: |
+          cd ios
+          mkdir -p build/ipa/Payload
+          cp -R build/Release-iphoneos/NishiApp.app build/ipa/Payload/
+          cd build/ipa
+          zip -qry ../nishi-ios-1.2.1-unsigned.ipa Payload
+
+      - name: Upload Unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: nishi-ios-unsigned-ipa
+          path: ios/build/nishi-ios-1.2.1-unsigned.ipa
