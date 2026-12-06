@@ -130,6 +130,9 @@ public struct AuthEntryView: View {
                 } else {
                     AcademicCredentialForm(onLoggedIn: {
                         academicBanner = "教务登录成功，本学期成绩已更新。继续登录学习通，或先进入离线演示。"
+                        if env.schedule?.courses.isEmpty != false {
+                            env.selectedTab = .learning
+                        }
                     })
                 }
 

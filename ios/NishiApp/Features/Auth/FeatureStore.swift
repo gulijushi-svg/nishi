@@ -5,6 +5,13 @@ import SwiftUI
 enum NishiFormat {
     static let shanghai = TimeZone(identifier: "Asia/Shanghai") ?? .current
 
+    static let shanghaiCalendar: Calendar = {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = shanghai
+        cal.firstWeekday = 2
+        return cal
+    }()
+
     static func dateTime(millis: Int64) -> String {
         guard millis > 0 else { return "" }
         let formatter = DateFormatter()
@@ -74,7 +81,7 @@ enum NishiFeatureStore {
         if !env.isDemoMode {
             env.localStore.saveSettings(settings)
         }
-        if syncWidget || realignWeek {
+        if (syncWidget || realignWeek) && !env.isDemoMode {
             env.syncWidgetSnapshot()
         }
     }
@@ -131,25 +138,23 @@ enum NishiFeatureStore {
         }
     }
 
-    static func saveElectricity(_ env: AppEnvironment, _ snapshot: ElectricitySnapshot) {
-        env.electricitySnapshot = snapshot
-        if !env.isDemoMode {
-            env.localStore.saveElectricitySnapshot(snapshot)
-        }
-    }
-
-    /// Keep notices that fell off the latest page fetch. Completion and archive
-    /// keys stay useful only while the original notice is still in the cache.
     static func applyFetchedNotices(_ env: AppEnvironment, _ fetched: [XuexitongNotice]) {
         let merged = NoticeMerge.merge(
             fetched: fetched,
             old: env.notices,
             locallyRead: Set(env.settings.xuexitongReadIds),
-            firstBaseline: env.notices.isEmpty
-        ).notices
-        env.notices = merged
+            firstBaseline: !env.settings.xuexitongBaselineDone
+        )
+        env.notices = merged.notices
         if !env.isDemoMode {
-            env.localStore.saveNotices(merged)
+            env.localStore.saveNotices(merged.notices)
+        }
+    }
+
+    static func saveElectricity(_ env: AppEnvironment, _ snapshot: ElectricitySnapshot) {
+        env.electricitySnapshot = snapshot
+        if !env.isDemoMode {
+            env.localStore.saveElectricitySnapshot(snapshot)
         }
     }
 
@@ -167,17 +172,7 @@ enum NishiFeatureStore {
     }
 
     static func signOutXuexitong(_ env: AppEnvironment) {
-        let empty = CachedSchedule()
-        env.schedule = empty
-        env.notices = []
-        if !env.isDemoMode {
-            env.localStore.saveSchedule(empty)
-            env.localStore.saveNotices([])
-            env.keychain.delete(forKey: KeychainKey.xuexitongPhone)
-            env.keychain.delete(forKey: KeychainKey.xuexitongPassword)
-            env.keychain.delete(forKey: KeychainKey.xuexitongCookies)
-        }
-        env.syncWidgetSnapshot()
+        env.signOutXuexitong()
     }
 }
 
@@ -189,24 +184,74 @@ enum NishiSessionActions {
         guard !trimmed.isEmpty, !password.isEmpty else {
             throw NishiError.invalidInput("请输入学习通账号和密码")
         }
+        let startEpoch = env.sessionEpoch
+        let startDemo = env.isDemoMode
+        let previousPhone = env.keychain.loadString(forKey: KeychainKey.xuexitongPhone)
+
         try await env.xuexitongService.login(account: trimmed, password: password)
+        try Task.checkCancellation()
+        guard env.isValidSession(epoch: startEpoch, demo: startDemo) else {
+            throw CancellationError()
+        }
+
+        if !startDemo {
+            if let previousPhone, !previousPhone.isEmpty, previousPhone != trimmed {
+                NishiFeatureStore.updateSettings(env) { settings in
+                    settings.xuexitongReadIds = []
+                    settings.xuexitongArchivedIds = []
+                    settings.doneTaskKeys = []
+                    settings.xuexitongBaselineDone = false
+                    settings.xuexitongLastFetchAt = 0
+                }
+                env.notices = []
+                env.localStore.saveNotices([])
+            }
+            try env.keychain.saveString(trimmed, forKey: KeychainKey.xuexitongPhone)
+            try await env.persistXuexitongCookies()
+        }
+
         let schedule = try await env.xuexitongService.fetchFullSchedule()
-        let notices = try await env.xuexitongService.fetchNotices(maxPages: 2)
+        try Task.checkCancellation()
+        guard env.isValidSession(epoch: startEpoch, demo: startDemo) else {
+            throw CancellationError()
+        }
+
+        // Persist fetched schedule immediately so a subsequent notices failure does not lose it.
         env.schedule = schedule
-        NishiFeatureStore.applyFetchedNotices(env, notices)
-        if !env.isDemoMode {
+        if !startDemo {
             env.localStore.saveSchedule(schedule)
-            try? env.keychain.saveString(trimmed, forKey: KeychainKey.xuexitongPhone)
         }
         if schedule.xnm > 0 {
-            NishiFeatureStore.updateSettings(env, syncWidget: true, realignWeek: true) { settings in
+            NishiFeatureStore.updateSettings(env, syncWidget: !startDemo, realignWeek: true) { settings in
                 settings.xnm = schedule.xnm
                 settings.term = schedule.term
                 settings.lastScheduleSyncAt = Int64(Date().timeIntervalSince1970 * 1000)
             }
-        } else {
+        } else if !startDemo {
             env.syncWidgetSnapshot()
         }
+
+        // Best-effort notice sync after schedule is already safely persisted.
+        if let notices = try? await env.xuexitongService.fetchNotices(maxPages: 2),
+           !Task.isCancelled,
+           env.isValidSession(epoch: startEpoch, demo: startDemo) {
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let merged = NoticeMerge.merge(
+                fetched: notices,
+                old: env.notices,
+                locallyRead: Set(env.settings.xuexitongReadIds),
+                firstBaseline: !env.settings.xuexitongBaselineDone
+            )
+            env.notices = merged.notices
+            if !startDemo {
+                env.localStore.saveNotices(merged.notices)
+            }
+            NishiFeatureStore.updateSettings(env) { settings in
+                settings.xuexitongBaselineDone = true
+                settings.xuexitongLastFetchAt = nowMs
+            }
+        }
+
         return schedule
     }
 
@@ -216,11 +261,25 @@ enum NishiSessionActions {
         guard !trimmed.isEmpty, !password.isEmpty else {
             throw NishiError.invalidInput("请输入学号和教务密码")
         }
+        let startEpoch = env.sessionEpoch
+        let startDemo = env.isDemoMode
+
         try await env.academicService.login(account: trimmed, password: password)
-        if !env.isDemoMode {
-            try? env.keychain.saveString(trimmed, forKey: KeychainKey.academicAccount)
+        try Task.checkCancellation()
+        guard env.isValidSession(epoch: startEpoch, demo: startDemo) else {
+            throw CancellationError()
         }
+
+        if !startDemo {
+            try env.keychain.saveString(trimmed, forKey: KeychainKey.academicAccount)
+        }
+        try await env.persistAcademicCookies()
+
         let snapshot = try await env.academicService.fetchGrades(term: env.settings.currentTerm)
+        try Task.checkCancellation()
+        guard env.isValidSession(epoch: startEpoch, demo: startDemo) else {
+            throw CancellationError()
+        }
         NishiFeatureStore.upsertGrades(env, snapshot)
         return snapshot
     }
@@ -231,27 +290,41 @@ enum NishiSessionActions {
         header: String,
         account: String? = nil
     ) async throws -> GradeSnapshot {
+        let startEpoch = env.sessionEpoch
+        let startDemo = env.isDemoMode
         var cookie = header.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cookie.isEmpty, env.isDemoMode {
+        if cookie.isEmpty, startDemo {
             cookie = "JSESSIONID=demo-session"
         }
         guard cookie.contains("=") else {
             throw NishiError.invalidInput("没有读取到教务 Cookie，请先在网页中完成登录")
         }
-        if !env.isDemoMode, !cookie.uppercased().contains("JSESSIONID") {
+        if !startDemo, !cookie.uppercased().contains("JSESSIONID") {
             throw NishiError.invalidInput("页面里还没有 JSESSIONID，请先完成教务登录")
         }
-        await env.academicService.seedSessionCookie(cookie)
-        if !env.isDemoMode {
-            try? env.keychain.saveString(cookie, forKey: KeychainKey.academicCookies)
-            if let account {
-                let trimmed = account.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    try? env.keychain.saveString(trimmed, forKey: KeychainKey.academicAccount)
-                }
+
+        // Validate candidate cookie BEFORE persisting it to Keychain or replacing the active session.
+        let snapshot: GradeSnapshot
+        if startDemo {
+            snapshot = try await env.academicService.fetchGrades(term: env.settings.currentTerm)
+        } else {
+            let verifier = AcademicClient()
+            await verifier.seedSessionCookie(cookie)
+            snapshot = try await verifier.fetchGrades(term: env.settings.currentTerm)
+        }
+
+        try Task.checkCancellation()
+        guard env.isValidSession(epoch: startEpoch, demo: startDemo) else {
+            throw CancellationError()
+        }
+
+        try await env.persistAcademicCookies(cookie)
+        if !startDemo, let account {
+            let trimmed = account.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                try env.keychain.saveString(trimmed, forKey: KeychainKey.academicAccount)
             }
         }
-        let snapshot = try await env.academicService.fetchGrades(term: env.settings.currentTerm)
         NishiFeatureStore.upsertGrades(env, snapshot)
         return snapshot
     }

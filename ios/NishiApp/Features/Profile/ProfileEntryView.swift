@@ -8,6 +8,7 @@ public struct ProfileEntryView: View {
     @State private var showAcademic = false
     @State private var confirmClear = false
     @State private var confirmSignOut = false
+    @State private var confirmAcademicSignOut = false
     @State private var banner: String?
     @State private var bannerIsError = false
     @State private var isCheckingUpdate = false
@@ -55,6 +56,11 @@ public struct ProfileEntryView: View {
                         Button("退出学习通", role: .destructive) { confirmSignOut = true }
                     }
                     Button("登录或同步教务") { showAcademic = true }
+                    if !env.isDemoMode && hasAcademicState {
+                        Button("退出教务系统", role: .destructive) {
+                            confirmAcademicSignOut = true
+                        }
+                    }
                 }
 
                 Section("学期") {
@@ -164,6 +170,16 @@ public struct ProfileEntryView: View {
             } message: {
                 Text("会清除本机课表和学习通通知。自定义课程仍会保留。")
             }
+            .alert("退出教务系统", isPresented: $confirmAcademicSignOut) {
+                Button("退出", role: .destructive) {
+                    env.signOutAcademic()
+                    banner = "已退出教务系统并清除教务成绩与会话"
+                    bannerIsError = false
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("会清除本机保存的教务 Cookie 与成绩缓存。")
+            }
         }
     }
 
@@ -180,6 +196,12 @@ public struct ProfileEntryView: View {
         return "登录学习通后显示班级"
     }
 
+    private var hasAcademicState: Bool {
+        env.hasAcademicSession
+            || !env.gradeSnapshots.isEmpty
+            || env.keychain.loadString(forKey: KeychainKey.academicAccount) != nil
+    }
+
     private var currentWeek: Int {
         TermCalculator.clampWeek(
             TermCalculator.weekOf(termStart: env.settings.termStartDate),
@@ -188,10 +210,13 @@ public struct ProfileEntryView: View {
     }
 
     private func checkUpdate() async {
+        let epoch = env.sessionEpoch
+        let demo = env.isDemoMode
         isCheckingUpdate = true
         defer { isCheckingUpdate = false }
         do {
             let latest = try await env.updateChecker.fetchLatestRelease()
+            guard env.isValidSession(epoch: epoch, demo: demo) else { return }
             release = latest
             guard let latest, !latest.tagName.isEmpty else {
                 updateSummary = "没有读到最新发布。"

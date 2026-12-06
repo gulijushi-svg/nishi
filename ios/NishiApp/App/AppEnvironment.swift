@@ -2,6 +2,12 @@ import Foundation
 import NishiCore
 import Observation
 import SwiftUI
+#if canImport(WebKit)
+import WebKit
+#endif
+#if canImport(WidgetKit) && !NISHI_SIDELOAD_ONLY
+import WidgetKit
+#endif
 
 public enum MainTab: String, CaseIterable, Hashable {
     case home
@@ -20,13 +26,89 @@ public struct ClassProgressInfo: Equatable {
     public let minutesRemainingOrUntil: Int
 }
 
+private actor AcademicCookieGate {
+    private var pendingCookieHeader: String?
+    private let client: AcademicClient
+
+    init(client: AcademicClient, initialCookieHeader: String?) {
+        self.client = client
+        let trimmed = initialCookieHeader?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.pendingCookieHeader = trimmed.isEmpty ? nil : trimmed
+    }
+
+    func seedIfNeeded() async {
+        guard let header = pendingCookieHeader else { return }
+        pendingCookieHeader = nil
+        await client.seedSessionCookie(header)
+    }
+
+    func replaceSessionCookie(_ header: String) async {
+        pendingCookieHeader = nil
+        await client.seedSessionCookie(header)
+    }
+
+    func invalidatePending() {
+        pendingCookieHeader = nil
+    }
+}
+
+private final class RestoringAcademicService: AcademicServicing, @unchecked Sendable {
+    private let client: AcademicClient
+    private let gate: AcademicCookieGate
+
+    init(client: AcademicClient, initialCookieHeader: String?) {
+        self.client = client
+        self.gate = AcademicCookieGate(client: client, initialCookieHeader: initialCookieHeader)
+    }
+
+    func login(account: String, password: String) async throws {
+        await gate.invalidatePending()
+        try await client.login(account: account, password: password)
+    }
+
+    func seedSessionCookie(_ cookieHeader: String) async {
+        await gate.replaceSessionCookie(cookieHeader)
+    }
+
+    func fetchGrades(term: TermSpec) async throws -> GradeSnapshot {
+        await gate.seedIfNeeded()
+        return try await client.fetchGrades(term: term)
+    }
+
+    func fetchExams(term: TermSpec) async throws -> [ExamRecord] {
+        await gate.seedIfNeeded()
+        return try await client.fetchExams(term: term)
+    }
+
+    func fetchNotifications() async throws -> [AcademicNotice] {
+        await gate.seedIfNeeded()
+        return try await client.fetchNotifications()
+    }
+
+    func fetchSelectedCourses(term: TermSpec) async throws -> [SelectedCourse] {
+        await gate.seedIfNeeded()
+        return try await client.fetchSelectedCourses(term: term)
+    }
+
+    func fetchAcademicOverview() async throws -> AcademicOverview {
+        await gate.seedIfNeeded()
+        return try await client.fetchAcademicOverview()
+    }
+}
+
 @Observable
 @MainActor
 public final class AppEnvironment {
     public let localStore: NishiLocalStore
     public let keychain: KeychainStoring
 
+    public private(set) var sessionEpoch: Int = 0
     public private(set) var isDemoMode: Bool = false
+    public var hasAcademicSession: Bool = false
+
+    private var xuexitongCookieStore: MemoryCookieStore
+    private var academicCookieStore: MemoryCookieStore
+
     public private(set) var xuexitongService: any XuexitongServicing
     public private(set) var academicService: any AcademicServicing
     public private(set) var electricityService: any ElectricityServicing
@@ -53,13 +135,24 @@ public final class AppEnvironment {
     ) {
         self.localStore = localStore
         self.keychain = keychain
-        self.xuexitongService = XuexitongClient()
-        self.academicService = AcademicClient()
+
+        let xxtStore = MemoryCookieStore(initialSerialized: keychain.loadString(forKey: KeychainKey.xuexitongCookies))
+        let acadStore = MemoryCookieStore()
+        let savedAcademicCookie = keychain.loadString(forKey: KeychainKey.academicCookies)
+
+        self.xuexitongCookieStore = xxtStore
+        self.academicCookieStore = acadStore
+        self.xuexitongService = XuexitongClient(cookieStore: xxtStore)
+        self.academicService = RestoringAcademicService(
+            client: AcademicClient(cookieStore: acadStore),
+            initialCookieHeader: savedAcademicCookie
+        )
         self.electricityService = ElectricityClient()
         self.waterService = WaterClient()
         self.washService = WashClient()
         self.updateChecker = GitHubUpdateChecker()
 
+        self.hasAcademicSession = !(savedAcademicCookie?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         self.settings = localStore.loadSettings()
         self.schedule = localStore.loadSchedule()
         self.customCourses = localStore.loadCustomCourses()
@@ -78,8 +171,14 @@ public final class AppEnvironment {
         }
     }
 
+    public func isValidSession(epoch: Int, demo: Bool) -> Bool {
+        sessionEpoch == epoch && isDemoMode == demo
+    }
+
     public func enableDemoMode() {
+        sessionEpoch &+= 1
         isDemoMode = true
+        hasAcademicSession = true
         xuexitongService = DemoXuexitongService()
         academicService = DemoAcademicService()
         electricityService = DemoElectricityService()
@@ -88,7 +187,9 @@ public final class AppEnvironment {
         updateChecker = DemoUpdateChecker()
 
         let term = TermCalculator.autoTerm()
-        let start = Calendar(identifier: .gregorian).date(byAdding: .weekOfYear, value: -6, to: Date()) ?? Date()
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let start = cal.date(byAdding: .weekOfYear, value: -6, to: Date()) ?? Date()
         let mondayStart = TermCalculator.weekStart(termStart: start, week: 1)
         settings.xnm = term.xnm
         settings.term = term.term
@@ -106,30 +207,129 @@ public final class AppEnvironment {
             TermCalculator.weekOf(termStart: settings.termStartDate),
             termWeeks: settings.termWeeks
         )
-        syncWidgetSnapshot()
+        // Intentionally do NOT call syncWidgetSnapshot() in demo mode so the real widget snapshot is preserved.
     }
 
     public func exitDemoMode() {
+        sessionEpoch &+= 1
         isDemoMode = false
-        xuexitongService = XuexitongClient()
-        academicService = AcademicClient()
-        electricityService = ElectricityClient()
-        waterService = WaterClient()
-        washService = WashClient()
-        updateChecker = GitHubUpdateChecker()
 
-        settings = localStore.loadSettings()
-        schedule = localStore.loadSchedule()
-        customCourses = localStore.loadCustomCourses()
-        notes = localStore.loadNotes()
-        changes = localStore.loadChanges()
-        gradeSnapshots = localStore.loadGradeSnapshots()
-        notices = localStore.loadNotices()
-        electricitySnapshot = localStore.loadElectricitySnapshot()
-        selectedWeek = TermCalculator.clampWeek(
+        let xxtStore = MemoryCookieStore(initialSerialized: keychain.loadString(forKey: KeychainKey.xuexitongCookies))
+        let acadStore = MemoryCookieStore()
+        let savedAcademicCookie = keychain.loadString(forKey: KeychainKey.academicCookies)
+
+        self.xuexitongCookieStore = xxtStore
+        self.academicCookieStore = acadStore
+        self.xuexitongService = XuexitongClient(cookieStore: xxtStore)
+        self.academicService = RestoringAcademicService(
+            client: AcademicClient(cookieStore: acadStore),
+            initialCookieHeader: savedAcademicCookie
+        )
+        self.electricityService = ElectricityClient()
+        self.waterService = WaterClient()
+        self.washService = WashClient()
+        self.updateChecker = GitHubUpdateChecker()
+
+        self.hasAcademicSession = !(savedAcademicCookie?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        self.settings = localStore.loadSettings()
+        self.schedule = localStore.loadSchedule()
+        self.customCourses = localStore.loadCustomCourses()
+        self.notes = localStore.loadNotes()
+        self.changes = localStore.loadChanges()
+        self.gradeSnapshots = localStore.loadGradeSnapshots()
+        self.notices = localStore.loadNotices()
+        self.electricitySnapshot = localStore.loadElectricitySnapshot()
+        self.selectedWeek = TermCalculator.clampWeek(
             TermCalculator.weekOf(termStart: settings.termStartDate),
             termWeeks: settings.termWeeks
         )
+        syncWidgetSnapshot()
+    }
+
+    public func persistXuexitongCookies() async throws {
+        guard !isDemoMode else { return }
+        let dumped = await xuexitongCookieStore.dump()
+        guard !dumped.isEmpty, dumped != "[]" else { return }
+        try keychain.saveString(dumped, forKey: KeychainKey.xuexitongCookies)
+    }
+
+    public func persistAcademicCookies(_ explicitHeader: String? = nil) async throws {
+        if let explicitHeader, !explicitHeader.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            await academicService.seedSessionCookie(explicitHeader)
+            if !isDemoMode {
+                try keychain.saveString(explicitHeader, forKey: KeychainKey.academicCookies)
+            }
+            hasAcademicSession = true
+            return
+        }
+        let header = await academicCookieStore.headerForHost("jwgl.zznu.edu.cn")
+        guard !header.isEmpty else {
+            throw NishiError.server("教务登录未返回有效 Cookie，请改用网页登录导入")
+        }
+        if !isDemoMode {
+            try keychain.saveString(header, forKey: KeychainKey.academicCookies)
+        }
+        hasAcademicSession = true
+    }
+
+    public func signOutXuexitong() {
+        sessionEpoch &+= 1
+        let oldStore = xuexitongCookieStore
+        Task { await oldStore.clear() }
+        let freshStore = MemoryCookieStore()
+        xuexitongCookieStore = freshStore
+        if !isDemoMode {
+            xuexitongService = XuexitongClient(cookieStore: freshStore)
+        }
+        let empty = CachedSchedule()
+        schedule = empty
+        notices = []
+        changes = []
+        settings.xuexitongReadIds = []
+        settings.xuexitongArchivedIds = []
+        settings.doneTaskKeys = []
+        settings.xuexitongBaselineDone = false
+        settings.xuexitongLastFetchAt = 0
+        if !isDemoMode {
+            localStore.saveSchedule(empty)
+            localStore.saveNotices([])
+            localStore.saveChanges([])
+            localStore.saveSettings(settings)
+            keychain.delete(forKey: KeychainKey.xuexitongPhone)
+            keychain.delete(forKey: KeychainKey.xuexitongPassword)
+            keychain.delete(forKey: KeychainKey.xuexitongCookies)
+        }
+        syncWidgetSnapshot()
+    }
+
+    public func signOutAcademic() {
+        sessionEpoch &+= 1
+        let oldStore = academicCookieStore
+        Task { await oldStore.clear() }
+        let freshStore = MemoryCookieStore()
+        academicCookieStore = freshStore
+        hasAcademicSession = false
+        if !isDemoMode {
+            academicService = RestoringAcademicService(client: AcademicClient(cookieStore: freshStore), initialCookieHeader: nil)
+        }
+        gradeSnapshots = []
+        if !isDemoMode {
+            localStore.saveGradeSnapshots([])
+            keychain.delete(forKey: KeychainKey.academicAccount)
+            keychain.delete(forKey: KeychainKey.academicCookies)
+            purgeAcademicWebData()
+        }
+    }
+
+    private func purgeAcademicWebData() {
+        #if canImport(WebKit)
+        let store = WKWebsiteDataStore.default()
+        store.fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { records in
+            let targets = records.filter { $0.displayName.localizedCaseInsensitiveContains("zznu.edu.cn") }
+            guard !targets.isEmpty else { return }
+            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: targets) {}
+        }
+        #endif
     }
 
     public var hasAnyScheduleOrSession: Bool {
@@ -137,6 +337,8 @@ public final class AppEnvironment {
             || !(schedule?.courses.isEmpty ?? true)
             || !customCourses.isEmpty
             || !(keychain.loadString(forKey: KeychainKey.xuexitongCookies)?.isEmpty ?? true)
+            || hasAcademicSession
+            || !gradeSnapshots.isEmpty
     }
 
     public var unreadNoticeCount: Int {
@@ -244,14 +446,26 @@ public final class AppEnvironment {
     }
 
     public func syncWidgetSnapshot() {
-        localStore.saveWidgetSnapshot(
-            WidgetScheduleSnapshot(
-                termStartTimestamp: settings.termStartTimestamp,
-                termWeeks: settings.termWeeks,
-                periodTimes: settings.periodTimes,
-                courses: allMergedCourses
-            )
+        guard !isDemoMode else { return }
+        let snapshot = WidgetScheduleSnapshot(
+            termStartTimestamp: settings.termStartTimestamp,
+            termWeeks: settings.termWeeks,
+            periodTimes: settings.periodTimes,
+            courses: allMergedCourses
         )
+        localStore.saveWidgetSnapshot(snapshot)
+
+        let groupId = (Bundle.main.object(forInfoDictionaryKey: "NishiAppGroupId") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedGroupId = (groupId?.isEmpty == false ? groupId! : NishiLocalStore.sharedAppGroupId)
+        if let containerUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: resolvedGroupId),
+           let data = try? JSONEncoder().encode(snapshot) {
+            try? data.write(to: containerUrl.appendingPathComponent("widget_schedule_snapshot.json"), options: .atomic)
+        }
+
+        #if canImport(WidgetKit) && !NISHI_SIDELOAD_ONLY
+        WidgetCenter.shared.reloadTimelines(ofKind: "NextClassWidget")
+        #endif
     }
 
     public var preferredColorScheme: ColorScheme? {

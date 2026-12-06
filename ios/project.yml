@@ -14,6 +14,7 @@ settings:
     SWIFT_VERSION: "5.9"
     MARKETING_VERSION: "1.2.1"
     CURRENT_PROJECT_VERSION: "51"
+    NISHI_APP_GROUP_ID: group.com.fengkao.timetable.ios
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGN_IDENTITY: ""
@@ -27,10 +28,12 @@ targets:
       - path: NishiApp
         excludes:
           - "Resources/Info.plist"
+          - "Resources/NishiApp.entitlements"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.fengkao.timetable.ios
         INFOPLIST_FILE: NishiApp/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: NishiApp/Resources/NishiApp.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
@@ -39,6 +42,26 @@ targets:
       - target: NishiWidget
         embed: true
 
+  NishiAppSideload:
+    type: application
+    platform: iOS
+    sources:
+      - path: NishiApp
+        excludes:
+          - "Resources/Info.plist"
+          - "Resources/NishiApp.entitlements"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fengkao.timetable.ios
+        PRODUCT_NAME: NishiApp
+        INFOPLIST_FILE: NishiApp/Resources/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NISHI_SIDELOAD_ONLY"
+    dependencies:
+      - package: NishiCore
+
   NishiWidget:
     type: app-extension
     platform: iOS
@@ -46,13 +69,29 @@ targets:
       - path: NishiWidget
         excludes:
           - "Info.plist"
+          - "NishiWidget.entitlements"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.fengkao.timetable.ios.widget
         INFOPLIST_FILE: NishiWidget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: NishiWidget/NishiWidget.entitlements
         TARGETED_DEVICE_FAMILY: "1"
     dependencies:
       - package: NishiCore
+
+  NishiAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: NishiAppTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fengkao.timetable.ios.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/NishiApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/NishiApp"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: "YES"
+    dependencies:
+      - target: NishiApp
 
   NishiAppUITests:
     type: bundle.ui-testing
@@ -62,6 +101,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.fengkao.timetable.ios.uitests
+        TEST_HOST: ""
         TEST_TARGET_NAME: NishiApp
         GENERATE_INFOPLIST_FILE: "YES"
     dependencies:
@@ -75,4 +115,10 @@ schemes:
         NishiWidget: all
     test:
       targets:
+        - NishiAppTests
         - NishiAppUITests
+
+  NishiAppSideload:
+    build:
+      targets:
+        NishiAppSideload: all
