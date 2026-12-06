@@ -15,7 +15,7 @@ public struct LearningEntryView: View {
     @State private var loadError: String?
     @State private var showAcademicLogin = false
     @State private var academicDidLogin = false
-    @State private var didSeedCookie = false
+    @State private var loadGeneration = 0
 
     public init() {}
 
@@ -76,7 +76,7 @@ public struct LearningEntryView: View {
             .refreshable {
                 await reload(term, userInitiated: true)
             }
-            .task(id: term.id) {
+            .task(id: "\(term.id)|\(env.sessionEpoch)") {
                 await prepareAndReload(term)
             }
             .sheet(isPresented: $showAcademicLogin, onDismiss: {
@@ -470,18 +470,32 @@ public struct LearningEntryView: View {
     }
 
     private func prepareAndReload(_ term: TermSpec) async {
-        if !didSeedCookie {
-            didSeedCookie = true
-            if !env.isDemoMode,
-               let header = env.keychain.loadString(forKey: KeychainKey.academicCookies),
-               !header.isEmpty {
-                await env.academicService.seedSessionCookie(header)
+        let epoch = env.sessionEpoch
+        if !env.isDemoMode, let client = env.academicService as? AcademicClient {
+            let existing = await client.dumpCookieHeader()
+            guard !Task.isCancelled, epoch == env.sessionEpoch, term.id == self.term.id else { return }
+            let header = existing.trimmingCharacters(in: .whitespacesAndNewlines)
+            if header.isEmpty,
+               let saved = env.keychain.loadString(forKey: KeychainKey.academicCookies),
+               !saved.isEmpty {
+                await env.academicService.seedSessionCookie(saved)
             }
         }
+        guard !Task.isCancelled, epoch == env.sessionEpoch, term.id == self.term.id else { return }
         await reload(term, userInitiated: false)
     }
 
     private func reload(_ term: TermSpec, userInitiated: Bool) async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        let epoch = env.sessionEpoch
+        func current() -> Bool {
+            generation == loadGeneration
+                && epoch == env.sessionEpoch
+                && term.id == self.term.id
+                && !Task.isCancelled
+        }
+
         if loadedTermID != term.id {
             exams = []
             academicNotices = []
@@ -491,36 +505,55 @@ public struct LearningEntryView: View {
         }
         isLoading = true
         loadError = nil
-        defer { isLoading = false }
+        defer {
+            if generation == loadGeneration {
+                isLoading = false
+            }
+        }
         var failures: [String] = []
 
         do {
             let grades = try await env.academicService.fetchGrades(term: term)
+            guard current() else { return }
             NishiFeatureStore.upsertGrades(env, grades)
         } catch {
+            if nishiIsCancellation(error) || !current() { return }
             failures.append("成绩：\(error.localizedDescription)")
         }
         do {
-            exams = try await env.academicService.fetchExams(term: term)
+            let fetchedExams = try await env.academicService.fetchExams(term: term)
+            guard current() else { return }
+            exams = fetchedExams
         } catch {
+            if nishiIsCancellation(error) || !current() { return }
             failures.append("考试：\(error.localizedDescription)")
         }
         do {
-            academicNotices = try await env.academicService.fetchNotifications()
+            let fetchedNotices = try await env.academicService.fetchNotifications()
+            guard current() else { return }
+            academicNotices = fetchedNotices
         } catch {
+            if nishiIsCancellation(error) || !current() { return }
             failures.append("公告：\(error.localizedDescription)")
         }
         do {
-            selectedCourses = try await env.academicService.fetchSelectedCourses(term: term)
+            let fetchedCourses = try await env.academicService.fetchSelectedCourses(term: term)
+            guard current() else { return }
+            selectedCourses = fetchedCourses
         } catch {
+            if nishiIsCancellation(error) || !current() { return }
             failures.append("已选课程：\(error.localizedDescription)")
         }
         do {
-            overview = try await env.academicService.fetchAcademicOverview()
+            let fetchedOverview = try await env.academicService.fetchAcademicOverview()
+            guard current() else { return }
+            overview = fetchedOverview
         } catch {
+            if nishiIsCancellation(error) || !current() { return }
             overview = nil
         }
 
+        guard current() else { return }
         let showError = userInitiated || snapshot(for: term) == nil
         if showError, !failures.isEmpty {
             loadError = failures.joined(separator: "\n")

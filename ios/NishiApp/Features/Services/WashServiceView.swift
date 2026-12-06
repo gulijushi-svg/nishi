@@ -15,6 +15,10 @@ struct WashServiceView: View {
     @State private var skus: [WashSku] = []
     @State private var addons: [WashAddon] = []
     @State private var orders: [WashOrderItem] = []
+    @State private var orderPage = 1
+    @State private var orderHasMore = false
+    @State private var ordersLoading = false
+    @State private var running: [Int: WashRunningClock] = [:]
     @State private var openedOrder: OpenedWashOrder?
     @State private var orderDetail: WashOrderDetail?
     @State private var isBusy = false
@@ -103,10 +107,15 @@ struct WashServiceView: View {
                                 .foregroundStyle(NishiTheme.inkSecondary)
                         }
                         Spacer()
-                        NishiStatusPill(
-                            text: device.isIdle ? "空闲" : "使用中",
-                            tint: device.isIdle ? NishiTheme.signalGreen : NishiTheme.signalOrange
-                        )
+                        VStack(alignment: .trailing, spacing: 4) {
+                            NishiStatusPill(
+                                text: device.isIdle ? "空闲" : "使用中",
+                                tint: device.isIdle ? NishiTheme.signalGreen : NishiTheme.signalOrange
+                            )
+                            if let clock = running[device.goodsId] {
+                                WashRemainLabel(finishAt: clock.finishAt)
+                            }
+                        }
                         if selectedID == device.goodsId {
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundStyle(NishiTheme.accentBlue)
@@ -210,6 +219,12 @@ struct WashServiceView: View {
                     }
                 }
             }
+            if orderHasMore {
+                Button(ordersLoading ? "正在加载" : "加载更多") {
+                    Task { await loadOrders(reset: false) }
+                }
+                .disabled(ordersLoading)
+            }
         }
     }
 
@@ -263,63 +278,172 @@ struct WashServiceView: View {
         isBusy = true
         defer { isBusy = false }
         do {
-            let newToken = try await env.washService.login(phone: phone, code: smsCode.trimmingCharacters(in: .whitespacesAndNewlines))
+            let epoch = env.sessionEpoch
+            let target = phone
+            let newToken = try await env.washService.login(phone: target, code: smsCode.trimmingCharacters(in: .whitespacesAndNewlines))
+            guard epoch == env.sessionEpoch else { return }
             token = newToken
+            var warning: String?
             if !env.isDemoMode {
-                try? env.keychain.saveString(newToken, forKey: KeychainKey.washToken)
-                try? env.keychain.saveString(phone, forKey: KeychainKey.washPhone)
+                warning = NishiKeychainWrite.save(env, newToken, forKey: KeychainKey.washToken)
+                    ?? NishiKeychainWrite.save(env, target, forKey: KeychainKey.washPhone)
             }
-            show("洗衣账号已登录", error: false)
+            show(warning ?? "洗衣账号已登录", error: warning != nil)
             await loadAccountData()
         } catch {
+            if nishiIsCancellation(error) { return }
+            if nishiIsSessionExpired(error) { expireWashSession() }
             show(error.localizedDescription, error: true)
         }
     }
 
     private func loadAccountData() async {
+        let epoch = env.sessionEpoch
         guard !token.isEmpty else { return }
-        user = try? await env.washService.validateSession(token: token)
         do {
-            devices = try await env.washService.latestUsed(token: token)
-            if selectedID == nil {
-                selectedID = devices.first?.goodsId
-            }
-            let page = try await env.washService.orderList(token: token, page: 1, pageSize: 20)
-            orders = page.items ?? []
+            let info = try await env.washService.validateSession(token: token)
+            guard epoch == env.sessionEpoch else { return }
+            user = info
         } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            if nishiIsSessionExpired(error) { expireWashSession() }
+            show(error.localizedDescription, error: true)
+            return
+        }
+        do {
+            let list = try await env.washService.latestUsed(token: token)
+            guard epoch == env.sessionEpoch else { return }
+            devices = list
+            if selectedID == nil || !list.contains(where: { $0.goodsId == selectedID }) {
+                selectedID = list.first?.goodsId
+            }
+        } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            if nishiIsSessionExpired(error) { expireWashSession() }
+            show(error.localizedDescription, error: true)
+        }
+        await loadOrders(reset: true)
+        await loadRunningClocks(epoch: epoch)
+    }
+
+    private func loadOrders(reset: Bool) async {
+        let epoch = env.sessionEpoch
+        guard !token.isEmpty, !ordersLoading else { return }
+        let page = reset ? 1 : orderPage + 1
+        ordersLoading = true
+        defer { ordersLoading = false }
+        do {
+            let result = try await env.washService.orderList(token: token, page: page, pageSize: 20)
+            guard epoch == env.sessionEpoch else { return }
+            let items = result.items ?? []
+            if reset {
+                orders = items
+            } else {
+                let seen = Set(orders.map(\.stableId))
+                orders.append(contentsOf: items.filter { !seen.contains($0.stableId) })
+            }
+            orderPage = page
+            orderHasMore = items.count >= 20
+        } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            if nishiIsSessionExpired(error) { expireWashSession() }
             show(error.localizedDescription, error: true)
         }
     }
 
+    private func loadRunningClocks(epoch: Int) async {
+        guard !token.isEmpty else { return }
+        let heads = Array(orders.prefix(8))
+        var clocks: [Int: WashRunningClock] = [:]
+        for order in heads {
+            let orderNo = order.orderNo ?? order.id ?? ""
+            guard !orderNo.isEmpty else { continue }
+            guard let detail = try? await env.washService.orderDetail(token: token, orderId: orderNo) else { continue }
+            guard epoch == env.sessionEpoch else { return }
+            guard let finish = washDate(detail.completeTime), finish > Date() else { continue }
+            guard let goodsId = detail.lineItems?.first?.goodsId, goodsId > 0 else { continue }
+            let start = washDate(detail.createTime) ?? finish
+            clocks[goodsId] = WashRunningClock(
+                finishAt: finish,
+                totalSeconds: max(1, Int(finish.timeIntervalSince(start)))
+            )
+        }
+        guard epoch == env.sessionEpoch else { return }
+        running = clocks
+    }
+
     private func loadSelection() async {
+        let epoch = env.sessionEpoch
         guard let goodsID = selectedID, !token.isEmpty else {
             detail = nil
             skus = []
             addons = []
             return
         }
+        detail = nil
+        skus = []
+        addons = []
+        func stillHere() -> Bool {
+            epoch == env.sessionEpoch && selectedID == goodsID && !Task.isCancelled
+        }
         do {
-            detail = try await env.washService.goodsDetails(token: token, goodsId: goodsID)
-            skus = try await env.washService.goodsSkus(token: token, goodsId: goodsID)
-            addons = try await env.washService.attachList(token: token, goodsId: goodsID)
+            let fetchedDetail = try await env.washService.goodsDetails(token: token, goodsId: goodsID)
+            guard stillHere() else { return }
+            detail = fetchedDetail
         } catch {
+            if nishiIsCancellation(error) || !stillHere() { return }
             show(error.localizedDescription, error: true)
+            return
+        }
+        do {
+            let fetchedSkus = try await env.washService.goodsSkus(token: token, goodsId: goodsID)
+            guard stillHere() else { return }
+            skus = fetchedSkus
+        } catch {
+            if nishiIsCancellation(error) || !stillHere() { return }
+            show(error.localizedDescription, error: true)
+            return
+        }
+        do {
+            let fetchedAddons = try await env.washService.attachList(token: token, goodsId: goodsID)
+            guard stillHere() else { return }
+            addons = fetchedAddons
+        } catch {
+            if nishiIsCancellation(error) || !stillHere() { return }
+            show("加购加载失败，套餐仍可查看", error: true)
         }
     }
 
     private func open(_ order: WashOrderItem) async {
-        openedOrder = OpenedWashOrder(order: order)
+        let epoch = env.sessionEpoch
+        let selection = OpenedWashOrder(order: order)
+        openedOrder = selection
         orderDetail = nil
         let identifier = order.orderNo ?? order.id ?? ""
         guard !identifier.isEmpty else { return }
-        orderDetail = try? await env.washService.orderDetail(token: token, orderId: identifier)
+        let fetched = try? await env.washService.orderDetail(token: token, orderId: identifier)
+        guard epoch == env.sessionEpoch, openedOrder?.id == selection.id else { return }
+        orderDetail = fetched
     }
 
     private func logout() {
+        phone = ""
+        smsCode = ""
+        expireWashSession()
+        if !env.isDemoMode {
+            env.keychain.delete(forKey: KeychainKey.washPhone)
+        }
+        show("已退出洗衣账号", error: false)
+    }
+
+    private func expireWashSession() {
         token = ""
         user = nil
         devices = []
         orders = []
+        orderPage = 1
+        orderHasMore = false
+        running = [:]
         selectedID = nil
         detail = nil
         skus = []
@@ -327,7 +451,6 @@ struct WashServiceView: View {
         if !env.isDemoMode {
             env.keychain.delete(forKey: KeychainKey.washToken)
         }
-        show("已退出洗衣账号", error: false)
     }
 
     private func show(_ text: String, error: Bool) {
@@ -409,6 +532,44 @@ private struct WashOrderSheet: View {
         guard let raw, !raw.isEmpty else { return "--" }
         return raw.hasSuffix("元") ? raw : "\(raw) 元"
     }
+}
+
+private struct WashRunningClock: Equatable {
+    var finishAt: Date
+    var totalSeconds: Int
+}
+
+private struct WashRemainLabel: View {
+    let finishAt: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let remain = Int(finishAt.timeIntervalSince(context.date))
+            if remain <= 0 {
+                Text("已结束")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkTertiary)
+            } else {
+                Text(String(format: "预计剩余 %02d:%02d", remain / 60, remain % 60))
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(NishiTheme.signalTeal)
+            }
+        }
+    }
+}
+
+private func washDate(_ raw: String?) -> Date? {
+    guard let raw else { return nil }
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return nil }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+    for pattern in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss"] {
+        formatter.dateFormat = pattern
+        if let date = formatter.date(from: text) { return date }
+    }
+    return nil
 }
 
 private struct OpenedWashOrder: Identifiable {

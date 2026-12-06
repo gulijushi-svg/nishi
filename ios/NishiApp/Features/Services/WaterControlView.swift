@@ -10,6 +10,7 @@ struct WaterControlView: View {
     @State private var smsCode = ""
     @State private var captchaKey = ""
     @State private var captchaData: Data?
+    @State private var smsPhone = ""
     @State private var token = ""
     @State private var devices: [WaterDevice] = []
     @State private var statuses: [String: WaterDeviceStatus] = [:]
@@ -41,7 +42,15 @@ struct WaterControlView: View {
         }
         .navigationTitle("校园饮水")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: phone) { _, _ in
+            captchaKey = ""
+            captchaData = nil
+            graphCode = ""
+            smsCode = ""
+            smsPhone = ""
+        }
         .task { await restore() }
+        .task { await restoreCooldown() }
     }
 
     private var loginSection: some View {
@@ -65,10 +74,7 @@ struct WaterControlView: View {
             .disabled(isBusy || !phoneOK || smsCode.isEmpty)
             if env.isDemoMode {
                 Button("使用演示账号") {
-                    phone = "13800001234"
-                    graphCode = "0000"
-                    smsCode = "000000"
-                    Task { await login() }
+                    Task { await loginDemo() }
                 }
             }
         }
@@ -204,13 +210,24 @@ struct WaterControlView: View {
         }
     }
 
+    private func restoreCooldown() async {
+        let left = WaterControlCooldown.remaining()
+        guard left > 0 else { return }
+        await countdown(left) { startSeconds = $0 }
+    }
+
     private func loginDemo() async {
+        let epoch = env.sessionEpoch
+        phone = "13800001234"
         isBusy = true
         defer { isBusy = false }
         do {
-            token = try await env.waterService.login(phone: "13800001234", code: "000000")
+            let newToken = try await env.waterService.login(phone: "13800001234", code: "000000")
+            guard epoch == env.sessionEpoch else { return }
+            token = newToken
             await loadDevices()
         } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
             show(error.localizedDescription, error: true)
         }
     }
@@ -238,50 +255,80 @@ struct WaterControlView: View {
 
     private func sendSMS() async {
         guard canSendSMS else { return }
+        let epoch = env.sessionEpoch
+        let target = phone
+        let key = captchaKey
+        let code = graphCode.trimmingCharacters(in: .whitespacesAndNewlines)
         isBusy = true
         do {
-            try await env.waterService.sendSmsCode(phone: phone, captcha: graphCode.trimmingCharacters(in: .whitespacesAndNewlines), key: captchaKey)
+            try await env.waterService.sendSmsCode(phone: target, captcha: code, key: key)
         } catch {
             isBusy = false
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
             show(error.localizedDescription, error: true)
             return
         }
         isBusy = false
-        show("短信已发送", error: false)
+        guard epoch == env.sessionEpoch, phone == target else {
+            show("手机号已更改，请重新获取验证码", error: true)
+            return
+        }
+        smsPhone = target
+        show("短信已发送，请查收", error: false)
         await countdown(60) { smsSeconds = $0 }
     }
 
     private func login() async {
         guard phoneOK, !smsCode.isEmpty else { return }
+        guard smsPhone == phone else {
+            show("请先获取短信验证码", error: true)
+            return
+        }
+        let epoch = env.sessionEpoch
+        let target = phone
         isBusy = true
         defer { isBusy = false }
         do {
-            let newToken = try await env.waterService.login(phone: phone, code: smsCode.trimmingCharacters(in: .whitespacesAndNewlines))
+            let newToken = try await env.waterService.login(phone: target, code: smsCode.trimmingCharacters(in: .whitespacesAndNewlines))
+            guard epoch == env.sessionEpoch, phone == target else { return }
             token = newToken
+            var warning: String?
             if !env.isDemoMode {
-                try? env.keychain.saveString(newToken, forKey: KeychainKey.waterToken)
-                try? env.keychain.saveString(phone, forKey: KeychainKey.waterPhone)
+                warning = NishiKeychainWrite.save(env, newToken, forKey: KeychainKey.waterToken)
+                    ?? NishiKeychainWrite.save(env, target, forKey: KeychainKey.waterPhone)
             }
-            show("饮水账号已登录", error: false)
+            show(warning ?? "饮水账号已登录", error: warning != nil)
             await loadDevices()
         } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            if nishiIsSessionExpired(error) { expireWaterSession() }
             show(error.localizedDescription, error: true)
         }
     }
 
     private func loadDevices() async {
+        let epoch = env.sessionEpoch
         guard !token.isEmpty else { return }
         do {
-            devices = try await env.waterService.fetchDevices(token: token)
-            for device in devices {
-                statuses[device.id] = try? await env.waterService.deviceStatus(token: token, id: device.id)
+            let fetched = try await env.waterService.fetchDevices(token: token)
+            guard epoch == env.sessionEpoch else { return }
+            var nextStatuses: [String: WaterDeviceStatus] = [:]
+            for device in fetched {
+                if let status = try? await env.waterService.deviceStatus(token: token, id: device.id) {
+                    nextStatuses[device.id] = status
+                }
+                guard epoch == env.sessionEpoch else { return }
             }
-            if env.settings.waterSelectedId.isEmpty, let first = devices.first {
+            devices = fetched
+            statuses = nextStatuses
+            if env.settings.waterSelectedId.isEmpty, let first = fetched.first {
                 NishiFeatureStore.updateSettings(env) { settings in
                     settings.waterSelectedId = first.id
                 }
             }
         } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            if nishiIsSessionExpired(error) { expireWaterSession() }
             show(error.localizedDescription, error: true)
         }
     }
@@ -296,16 +343,74 @@ struct WaterControlView: View {
     }
 
     private func start(_ device: WaterDevice) async {
+        let epoch = env.sessionEpoch
+        if WaterControlCooldown.remaining() > 0 {
+            show("刚发送过启动请求，请先确认设备状态", error: true)
+            return
+        }
         guard canStart(device) else {
             show(statusLine(device.id), error: true)
             return
         }
         isBusy = true
-        do {
-            try await startDevice(id: device.id, payType: 91)
-        } catch {
+        if let status = try? await env.waterService.deviceStatus(token: token, id: device.id) {
+            guard epoch == env.sessionEpoch else {
+                isBusy = false
+                return
+            }
+            statuses[device.id] = status
+            if status.offline {
+                isBusy = false
+                show("设备当前不在线，请稍后再试", error: true)
+                return
+            }
+            if status.disabled {
+                isBusy = false
+                show("设备已被禁用，请联系管理员", error: true)
+                return
+            }
+        }
+        guard epoch == env.sessionEpoch else {
             isBusy = false
-            show(error.localizedDescription, error: true)
+            return
+        }
+        WaterControlCooldown.mark()
+        do {
+            try await env.waterService.startDevice(token: token, id: device.id, payType: 91)
+        } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch {
+                isBusy = false
+                return
+            }
+            if nishiIsTimeout(error) {
+                isBusy = false
+                show("启动结果未确认，请先查看设备状态，避免重复启动", error: true)
+                return
+            }
+            guard waterPaymentFallback(error) else {
+                isBusy = false
+                if nishiIsSessionExpired(error) { expireWaterSession() }
+                show(error.localizedDescription, error: true)
+                return
+            }
+            let original = error.localizedDescription
+            do {
+                try await env.waterService.startDevice(token: token, id: device.id, payType: 21)
+            } catch {
+                isBusy = false
+                if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+                if nishiIsTimeout(error) {
+                    show("启动结果未确认，请先查看设备状态，避免重复启动", error: true)
+                } else if isWaterBusinessFailure(error) {
+                    show(original, error: true)
+                } else {
+                    show(error.localizedDescription, error: true)
+                }
+                return
+            }
+        }
+        guard epoch == env.sessionEpoch else {
+            isBusy = false
             return
         }
         NishiFeatureStore.updateSettings(env) { settings in
@@ -314,17 +419,19 @@ struct WaterControlView: View {
         isBusy = false
         show("设备已启动，请在饮水机上选择水温并接水", error: false)
         await countdown(10) { startSeconds = $0 }
-        statuses[device.id] = try? await env.waterService.deviceStatus(token: token, id: device.id)
+        if epoch == env.sessionEpoch, let status = try? await env.waterService.deviceStatus(token: token, id: device.id) {
+            statuses[device.id] = status
+        }
     }
 
-    private func startDevice(id: String, payType: Int) async throws {
-        do {
-            try await env.waterService.startDevice(token: token, id: id, payType: payType)
-        } catch {
-            let text = error.localizedDescription
-            guard payType == 91, text.contains("支付") || text.contains("免密") else { throw error }
-            try await env.waterService.startDevice(token: token, id: id, payType: 21)
-        }
+    private func waterPaymentFallback(_ error: Error) -> Bool {
+        guard case NishiError.server(let message) = error else { return false }
+        return WaterPaymentFallback.messages.contains(message)
+    }
+
+    private func isWaterBusinessFailure(_ error: Error) -> Bool {
+        if case NishiError.server = error { return true }
+        return false
     }
 
     private func bindDevice() async {
@@ -344,16 +451,31 @@ struct WaterControlView: View {
 
     private func logout() {
         token = ""
+        phone = ""
+        smsPhone = ""
         devices = []
         statuses = [:]
         captchaKey = ""
         captchaData = nil
         smsCode = ""
         graphCode = ""
+        NishiFeatureStore.updateSettings(env) { settings in
+            settings.waterSelectedId = ""
+        }
+        if !env.isDemoMode {
+            env.keychain.delete(forKey: KeychainKey.waterToken)
+            env.keychain.delete(forKey: KeychainKey.waterPhone)
+        }
+        show("已退出饮水账号", error: false)
+    }
+
+    private func expireWaterSession() {
+        token = ""
+        devices = []
+        statuses = [:]
         if !env.isDemoMode {
             env.keychain.delete(forKey: KeychainKey.waterToken)
         }
-        show("已退出饮水账号", error: false)
     }
 
     private func countdown(_ seconds: Int, apply: @escaping (Int) -> Void) async {
@@ -368,5 +490,31 @@ struct WaterControlView: View {
     private func show(_ text: String, error: Bool) {
         message = text
         messageIsError = error
+    }
+}
+
+private enum WaterPaymentFallback {
+    /// Messages produced for business codes -82, -88, and -20.
+    static let messages: Set<String> = [
+        "请先在慧生活798完成支付",
+        "请先在慧生活798完成代扣签约",
+        "请先在慧生活798绑定一卡通账户",
+    ]
+}
+
+private enum WaterControlCooldown {
+    private static let key = "nishi.water.lastControlAttempt"
+    private static let window: TimeInterval = 10
+
+    static func mark() {
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
+    }
+
+    static func remaining() -> Int {
+        let last = UserDefaults.standard.double(forKey: key)
+        guard last > 0 else { return 0 }
+        let left = window - (Date().timeIntervalSince1970 - last)
+        guard left > 0 else { return 0 }
+        return Int(ceil(left))
     }
 }

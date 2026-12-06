@@ -49,7 +49,7 @@ public struct ServicesEntryView: View {
                     .accessibilityLabel("刷新校园服务")
                 }
             }
-            .task {
+            .task(id: env.sessionEpoch) {
                 await refreshSummaries()
             }
         }
@@ -223,24 +223,33 @@ public struct ServicesEntryView: View {
     }
 
     private func refreshElectricity() async {
+        let epoch = env.sessionEpoch
         let stored = env.keychain.loadString(forKey: KeychainKey.electricityAccount) ?? ""
         let account = stored.isEmpty ? (env.schedule?.student.studentId ?? "") : stored
         let normalized = ElectricityAccount.normalize(account)
-        guard !normalized.isEmpty else { return }
-        do {
-            let parsed = try await env.electricityService.fetchRooms(account: normalized)
-            if case .success(let snapshot) = parsed {
-                NishiFeatureStore.saveElectricity(env, snapshot)
-                if !env.isDemoMode {
-                    try? env.keychain.saveString(normalized, forKey: KeychainKey.electricityAccount)
-                }
-            }
-        } catch {
-            statusMessage = error.localizedDescription
+        let watched = env.isDemoMode ? [] : WatchedElectricityStore.all()
+        guard !normalized.isEmpty || !watched.isEmpty else { return }
+        guard let merged = await ElectricityRoomRefresh.merged(
+            service: env.electricityService,
+            account: normalized,
+            previous: env.electricitySnapshot?.rooms ?? [],
+            watched: watched,
+            queryServer: !normalized.isEmpty,
+            stillCurrent: { epoch == env.sessionEpoch && !Task.isCancelled }
+        ) else { return }
+        NishiFeatureStore.saveElectricity(
+            env,
+            ElectricitySnapshot(rooms: merged.rooms, fetchedAt: Int64(Date().timeIntervalSince1970 * 1000))
+        )
+        if !env.isDemoMode, !normalized.isEmpty, let warning = NishiKeychainWrite.save(env, normalized, forKey: KeychainKey.electricityAccount) {
+            statusMessage = warning
+        } else if merged.server == nil, let text = merged.serverError, merged.rooms.isEmpty {
+            statusMessage = text
         }
     }
 
     private func refreshWater() async {
+        let epoch = env.sessionEpoch
         do {
             let token: String
             if env.isDemoMode {
@@ -251,8 +260,15 @@ public struct ServicesEntryView: View {
                 waterDevices = []
                 return
             }
-            waterDevices = try await env.waterService.fetchDevices(token: token)
+            let devices = try await env.waterService.fetchDevices(token: token)
+            guard epoch == env.sessionEpoch else { return }
+            waterDevices = devices
         } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            if nishiIsSessionExpired(error), !env.isDemoMode {
+                env.keychain.delete(forKey: KeychainKey.waterToken)
+                waterDevices = []
+            }
             if waterDevices.isEmpty {
                 statusMessage = "饮水：\(error.localizedDescription)"
             }
@@ -260,6 +276,7 @@ public struct ServicesEntryView: View {
     }
 
     private func refreshWash() async {
+        let epoch = env.sessionEpoch
         do {
             let token: String
             if env.isDemoMode {
@@ -271,10 +288,19 @@ public struct ServicesEntryView: View {
                 return
             }
             if let user = try? await env.washService.validateSession(token: token) {
+                guard epoch == env.sessionEpoch else { return }
                 washBalance = user.balance
             }
-            washDevices = try await env.washService.latestUsed(token: token)
+            let devices = try await env.washService.latestUsed(token: token)
+            guard epoch == env.sessionEpoch else { return }
+            washDevices = devices
         } catch {
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            if nishiIsSessionExpired(error), !env.isDemoMode {
+                env.keychain.delete(forKey: KeychainKey.washToken)
+                washDevices = []
+                washBalance = nil
+            }
             if washDevices.isEmpty {
                 statusMessage = "洗衣：\(error.localizedDescription)"
             }
