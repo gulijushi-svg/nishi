@@ -185,7 +185,7 @@ final class AcademicCookieProbe {
         }
         return cookies.compactMap { cookie in
             let domain = cookie.domain.lowercased()
-            guard domain.contains("zznu.edu.cn") else { return nil }
+            guard domain == "jwgl.zznu.edu.cn" || domain == "zznu.edu.cn" || domain.hasSuffix(".zznu.edu.cn") else { return nil }
             let name = cookie.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let value = cookie.value.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, !value.isEmpty else { return nil }
