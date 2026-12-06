@@ -453,7 +453,7 @@ public final class AppEnvironment {
     }
 
     public static func normalizedPeriodTimes(_ raw: [PeriodTime]) -> [PeriodTime] {
-        let defaults = PeriodTime.defaultPeriodTimes()
+        let defaults = defaultPeriodTimes()
         var byPeriod: [Int: PeriodTime] = [:]
         for p in raw where p.period >= 1 {
             if byPeriod[p.period] == nil {
@@ -498,13 +498,8 @@ public final class AppEnvironment {
     }
 
     public func customCourse(matching block: CourseBlock) -> CustomCourse? {
-        guard block.isCustom else { return nil }
-        return customCourses.first { course in
-            "custom-\(course.id)" == block.lessonId ||
-            (course.name == block.name &&
-             course.dayOfWeek == block.dayOfWeek &&
-             course.startPeriod == block.startPeriod &&
-             course.endPeriod == block.endPeriod)
+        customCourses.first { course in
+            course.toCourseBlock().stableKey == block.stableKey
         }
     }
 

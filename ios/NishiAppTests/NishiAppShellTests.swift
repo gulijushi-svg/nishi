@@ -227,7 +227,7 @@ final class NishiAppShellTests: XCTestCase {
         let store = makeTempStore()
         let keychain = InMemoryKeychainStore()
         var legacySettings = AppSettings()
-        legacySettings.periodTimes = Array(PeriodTime.defaultPeriodTimes().prefix(12))
+        legacySettings.periodTimes = Array(defaultPeriodTimes().prefix(12))
         store.saveSettings(legacySettings)
 
         let env = AppEnvironment(localStore: store, keychain: keychain, launchDemo: false)

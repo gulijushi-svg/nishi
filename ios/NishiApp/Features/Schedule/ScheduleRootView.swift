@@ -107,7 +107,7 @@ public struct ScheduleRootView: View {
                                 week: env.selectedWeek,
                                 courses: env.courses(forWeek: env.selectedWeek),
                                 periodTimes: env.settings.periodTimes,
-                                termLabel: env.settings.termLabel(),
+                                termLabel: env.settings.currentTerm.label,
                                 showWeekend: env.showWeekend
                             )
                             NishiHaptics.impact(.light)
