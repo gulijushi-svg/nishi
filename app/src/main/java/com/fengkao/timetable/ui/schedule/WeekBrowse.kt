@@ -227,11 +227,12 @@ internal fun WeekBrowseGrid(
 
 @Composable
 private fun WeekdayHeader(weekStart: LocalDate, highlight: LocalDate, today: LocalDate) {
+    // 高度跟着两行字走。写死高度时日期会画出标题，被第 1 节的课程块盖住。
     Row(
-        Modifier.fillMaxWidth().height(44.dp),
+        Modifier.fillMaxWidth().padding(bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Spacer(Modifier.width(LeftColumn))
+        Spacer(Modifier.width(LeftColumn).height(36.dp))
         for (day in 1..7) {
             val date = weekStart.plusDays((day - 1).toLong())
             val focused = date == highlight
@@ -244,7 +245,7 @@ private fun WeekdayHeader(weekStart: LocalDate, highlight: LocalDate, today: Loc
             Column(
                 Modifier
                     .weight(1f)
-                    .padding(horizontal = 1.dp, vertical = 3.dp)
+                    .padding(horizontal = 1.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(
                         when {
@@ -253,21 +254,23 @@ private fun WeekdayHeader(weekStart: LocalDate, highlight: LocalDate, today: Loc
                             else -> Color.Transparent
                         },
                     )
-                    .padding(vertical = 1.dp),
+                    .padding(vertical = 3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
                     if (isToday) "今" else DayChars[day - 1],
                     color = labelColor,
                     fontSize = 12.sp,
+                    lineHeight = 14.sp,
                     fontWeight = if (focused || isToday) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                 )
                 Text(
                     date.dayOfMonth.toString(),
                     color = labelColor,
-                    fontSize = 11.sp,
-                    fontWeight = if (focused || isToday) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = 12.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = if (focused || isToday) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                 )
             }
