@@ -352,11 +352,13 @@ public enum NoticeExtract {
             let parts = text.components(separatedBy: CharacterSet(charactersIn: "-、,，.")).compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
             if let lo = parts.min(), let hi = parts.max(), !parts.isEmpty { return (lo, hi) }
         }
+        // Recognize period 13 before splitting compact lists such as "345".
+        if digits == "13" { return (13, 13) }
         if digits.count >= 2 {
-            let nums = digits.compactMap { Int(String($0)) }.filter { (1...12).contains($0) }
+            let nums = digits.compactMap { Int(String($0)) }.filter { (1...13).contains($0) }
             if nums.count >= 2, let lo = nums.min(), let hi = nums.max() { return (lo, hi) }
         }
-        if let single = Int(digits), (1...12).contains(single) { return (single, single) }
+        if let single = Int(digits), (1...13).contains(single) { return (single, single) }
         return nil
     }
 
