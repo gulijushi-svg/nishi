@@ -278,11 +278,23 @@ final class NishiAppShellTests: XCTestCase {
         let block = env.courses(forWeek: 2, dayOfWeek: 3).first!
         XCTAssertEqual(env.customCourse(matching: block)?.id, "c1")
 
-        env.setCourseHidden(block, hidden: true)
-        XCTAssertTrue(env.courses(forWeek: 2, dayOfWeek: 3).isEmpty)
+        let imported = CourseBlock(
+            name: "微积分",
+            place: "一号楼 101",
+            teacher: "李老师",
+            dayOfWeek: 4,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [2]
+        )
+        env.schedule = CachedSchedule(xnm: 2026, term: 1, fetchedAt: 1_700_000_000_000, courses: [imported], maxWeek: 18)
+        XCTAssertEqual(env.courses(forWeek: 2, dayOfWeek: 4).count, 1)
+
+        env.setCourseHidden(imported, hidden: true)
+        XCTAssertTrue(env.courses(forWeek: 2, dayOfWeek: 4).isEmpty)
 
         env.restoreAllHiddenCourses()
-        XCTAssertEqual(env.courses(forWeek: 2, dayOfWeek: 3).count, 1)
+        XCTAssertEqual(env.courses(forWeek: 2, dayOfWeek: 4).count, 1)
 
         env.deleteCustomCourse(id: "c1")
         XCTAssertTrue(env.customCourses.isEmpty)
