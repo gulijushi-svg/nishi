@@ -27,11 +27,11 @@ public struct LearningEntryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    header
+                    noticesCard
+                    academicHeader
                     if let snapshot = snapshot(for: term) {
                         statsGrid(snapshot)
                     }
-                    noticesCard
                     Picker("学习内容", selection: $section) {
                         ForEach(LearningSection.allCases) { item in
                             Text(item.title).tag(item)
@@ -101,20 +101,51 @@ public struct LearningEntryView: View {
         }
     }
 
-    private var header: some View {
+    private var academicHeader: some View {
         HStack(alignment: .center, spacing: 8) {
+            Text("教务学业")
+                .font(.headline)
+                .foregroundStyle(NishiTheme.inkPrimary)
+            if env.isDemoMode {
+                NishiStatusPill(text: "离线演示", tint: NishiTheme.signalIndigo)
+            }
+            Spacer(minLength: 8)
+            termMenu
+        }
+        .padding(.top, 2)
+    }
+
+    private var termMenu: some View {
+        Menu {
             Picker("学期", selection: Binding(get: { term }, set: { selectedTerm = $0 })) {
                 ForEach(termOptions) { item in
                     Text(item.label).tag(item)
                 }
             }
-            .pickerStyle(.menu)
-            .accessibilityLabel("切换学期")
-            Spacer(minLength: 0)
-            if env.isDemoMode {
-                NishiStatusPill(text: "离线演示", tint: NishiTheme.signalIndigo)
+        } label: {
+            HStack(spacing: 5) {
+                Text(compactTermLabel(term))
+                    .font(.subheadline.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(NishiTheme.inkPrimary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkSecondary)
             }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(NishiTheme.cardBackground, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(NishiTheme.hairline.opacity(0.32), lineWidth: 0.5)
+            )
         }
+        .accessibilityLabel("切换学期")
+    }
+
+    private func compactTermLabel(_ item: TermSpec) -> String {
+        "\(item.xnm)-\(item.xnm + 1) · 第\(item.term)学期"
     }
 
     private var noticesCard: some View {
