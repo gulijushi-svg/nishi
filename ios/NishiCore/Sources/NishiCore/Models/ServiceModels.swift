@@ -810,6 +810,52 @@ extension WashPrePay {
     }
 }
 
+extension WashGoodsScan {
+    enum CodingKeys: String, CodingKey {
+        case id, categoryCode, categoryName, type
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: c.flexString(.id),
+            categoryCode: c.flexString(.categoryCode),
+            categoryName: c.flexString(.categoryName),
+            type: c.flexString(.type)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(id, forKey: .id)
+        try c.encodeIfPresent(categoryCode, forKey: .categoryCode)
+        try c.encodeIfPresent(categoryName, forKey: .categoryName)
+        try c.encodeIfPresent(type, forKey: .type)
+    }
+}
+
+extension WashUserInfo {
+    enum CodingKeys: String, CodingKey {
+        case id, phone, balance
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: c.flexString(.id),
+            phone: c.flexString(.phone),
+            balance: c.flexString(.balance)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(id, forKey: .id)
+        try c.encodeIfPresent(phone, forKey: .phone)
+        try c.encodeIfPresent(balance, forKey: .balance)
+    }
+}
+
 // MARK: - Update Checker
 
 public struct AppReleaseInfo: Sendable, Equatable {

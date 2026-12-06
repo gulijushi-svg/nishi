@@ -102,5 +102,19 @@ final class NishiParsersTests: XCTestCase {
         XCTAssertEqual(page.items?.first?.machineName, "2-1西")
         XCTAssertEqual(page.items?.first?.orderStatus, 1)
         XCTAssertEqual(page.items?.first?.payPrice, "2.00")
+
+        let scan = try JSONDecoder().decode(WashGoodsScan.self, from: Data("""
+        {"id":128945,"categoryCode":1,"categoryName":"洗衣机"}
+        """.utf8))
+        XCTAssertEqual(scan.id, "128945")
+        XCTAssertEqual(scan.categoryCode, "1")
+        XCTAssertEqual(scan.categoryName, "洗衣机")
+
+        let user = try JSONDecoder().decode(WashUserInfo.self, from: Data("""
+        {"id":99,"phone":13800001234,"balance":18.5}
+        """.utf8))
+        XCTAssertEqual(user.id, "99")
+        XCTAssertEqual(user.phone, "13800001234")
+        XCTAssertEqual(user.balance, "18.5")
     }
 }

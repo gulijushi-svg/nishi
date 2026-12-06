@@ -33,6 +33,8 @@ struct WashServiceView: View {
     @State private var detailLoading = false
     @State private var detailError: String?
     @State private var payingSkuID: Int?
+    @State private var selectedExtraSkuIDs: Set<Int> = []
+    @State private var selectedAddonKeys: Set<String> = []
 
     var body: some View {
         ScrollView {
@@ -84,7 +86,9 @@ struct WashServiceView: View {
                 detail: detail,
                 skus: skus.filter { !$0.isAddon },
                 extras: skus.filter(\.isAddon),
-                addons: addons,
+                addons: addons.filter { !$0.goodsId.isEmpty && !$0.skuId.isEmpty },
+                selectedExtraSkuIDs: $selectedExtraSkuIDs,
+                selectedAddonKeys: $selectedAddonKeys,
                 isLoading: detailLoading,
                 errorText: detailError,
                 isBusy: isBusy || payingSkuID != nil,
@@ -487,6 +491,8 @@ struct WashServiceView: View {
         detail = nil
         skus = []
         addons = []
+        selectedExtraSkuIDs = []
+        selectedAddonKeys = []
         detailError = nil
         detailLoading = true
         defer { detailLoading = false }
@@ -555,6 +561,8 @@ struct WashServiceView: View {
         detail = nil
         skus = []
         addons = []
+        selectedExtraSkuIDs = []
+        selectedAddonKeys = []
         if !env.isDemoMode {
             env.keychain.delete(forKey: KeychainKey.washToken)
         }
@@ -617,13 +625,38 @@ struct WashServiceView: View {
                 "promotionId": "0",
                 "promotionType": "4",
             ]]
-            let items: [[String: String]] = [[
+            var items: [[String: String]] = [[
                 "amount": "1",
                 "goodsId": String(detail.goodsId),
                 "num": "1",
                 "skuId": String(sku.skuId),
                 "soldType": "1",
             ]]
+            for extra in skus where extra.isAddon && selectedExtraSkuIDs.contains(extra.skuId) {
+                items.append([
+                    "amount": "1",
+                    "goodsId": String(detail.goodsId),
+                    "num": "1",
+                    "skuId": String(extra.skuId),
+                    "soldType": "1",
+                ])
+            }
+            let modeName = sku.name ?? ""
+            let supportsAddons = sku.attach != 0
+                || (!modeName.isEmpty && !modeName.contains("桶自洁") && !modeName.contains("单脱水"))
+            if supportsAddons {
+                for addon in addons where !addon.goodsId.isEmpty && !addon.skuId.isEmpty {
+                    let key = "\(addon.goodsId):\(addon.skuId)"
+                    guard selectedAddonKeys.contains(key) else { continue }
+                    items.append([
+                        "amount": String(max(1, addon.copies)),
+                        "goodsId": addon.goodsId,
+                        "num": "1",
+                        "skuId": addon.skuId,
+                        "soldType": "1",
+                    ])
+                }
+            }
             let promotionsJSON = String(data: try JSONSerialization.data(withJSONObject: promotions), encoding: .utf8) ?? "[]"
             let itemsJSON = String(data: try JSONSerialization.data(withJSONObject: items), encoding: .utf8) ?? "[]"
             let trade = try await env.washService.createTrade(token: token, promotions: promotionsJSON, items: itemsJSON)
@@ -847,6 +880,8 @@ private struct WashDetailSheet: View {
     let skus: [WashSku]
     let extras: [WashSku]
     let addons: [WashAddon]
+    @Binding var selectedExtraSkuIDs: Set<Int>
+    @Binding var selectedAddonKeys: Set<String>
     let isLoading: Bool
     let errorText: String?
     let isBusy: Bool
@@ -944,37 +979,70 @@ private struct WashDetailSheet: View {
                         }
                     }
                     if !extras.isEmpty || !addons.isEmpty {
-                        Text("洗护用品")
+                        Text("洗护用品（可选加购）")
                             .font(.title3.weight(.bold))
                         ForEach(extras) { sku in
-                            HStack {
-                                Text(sku.name ?? "加购")
-                                    .font(.body.weight(.semibold))
-                                Spacer()
-                                Text(priceLabel(sku.price))
-                                    .monospacedDigit()
+                            let selected = selectedExtraSkuIDs.contains(sku.skuId)
+                            Button {
+                                if selected {
+                                    selectedExtraSkuIDs.remove(sku.skuId)
+                                } else {
+                                    selectedExtraSkuIDs.insert(sku.skuId)
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(selected ? Color(uiColor: .systemBlue) : NishiTheme.inkTertiary)
+                                    Text(sku.name ?? "加购")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(NishiTheme.inkPrimary)
+                                    Spacer()
+                                    Text(priceLabel(sku.price))
+                                        .monospacedDigit()
+                                        .foregroundStyle(NishiTheme.inkPrimary)
+                                }
+                                .padding(14)
+                                .nishiCard(cornerRadius: 16)
                             }
-                            .padding(14)
-                            .nishiCard(cornerRadius: 16)
+                            .buttonStyle(.plain)
+                            .disabled(isBusy)
                         }
                         ForEach(addons) { addon in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(addon.name.isEmpty ? "加购" : addon.name)
-                                        .font(.body.weight(.semibold))
-                                    Spacer()
-                                    Text(priceLabel(addon.price))
-                                        .monospacedDigit()
+                            let key = "\(addon.goodsId):\(addon.skuId)"
+                            let selected = selectedAddonKeys.contains(key)
+                            Button {
+                                if selected {
+                                    selectedAddonKeys.remove(key)
+                                } else {
+                                    selectedAddonKeys.insert(key)
                                 }
-                                let note = [addon.feature, addon.description].filter { !$0.isEmpty }.joined(separator: " · ")
-                                if !note.isEmpty {
-                                    Text(note)
-                                        .font(.caption)
-                                        .foregroundStyle(NishiTheme.inkSecondary)
+                            } label: {
+                                HStack(alignment: .center, spacing: 10) {
+                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(selected ? Color(uiColor: .systemBlue) : NishiTheme.inkTertiary)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack {
+                                            Text(addon.name.isEmpty ? "加购" : addon.name)
+                                                .font(.body.weight(.semibold))
+                                                .foregroundStyle(NishiTheme.inkPrimary)
+                                            Spacer()
+                                            Text(priceLabel(addon.price))
+                                                .monospacedDigit()
+                                                .foregroundStyle(NishiTheme.inkPrimary)
+                                        }
+                                        let note = [addon.feature, addon.description].filter { !$0.isEmpty }.joined(separator: " · ")
+                                        if !note.isEmpty {
+                                            Text(note)
+                                                .font(.caption)
+                                                .foregroundStyle(NishiTheme.inkSecondary)
+                                        }
+                                    }
                                 }
+                                .padding(14)
+                                .nishiCard(cornerRadius: 16)
                             }
-                            .padding(14)
-                            .nishiCard(cornerRadius: 16)
+                            .buttonStyle(.plain)
+                            .disabled(isBusy)
                         }
                     }
                 }
