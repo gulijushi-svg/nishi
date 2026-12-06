@@ -1,7 +1,6 @@
 // CURSOR-OWNED: laundry login, devices, SKUs, add-ons, and orders.
 import NishiCore
 import SwiftUI
-import UIKit
 
 struct WashServiceView: View {
     @Environment(AppEnvironment.self) private var env
@@ -31,6 +30,8 @@ struct WashServiceView: View {
     @State private var showManual = false
     @State private var manualCode = ""
     @State private var showDetail = false
+    @State private var detailLoading = false
+    @State private var detailError: String?
     @State private var payingSkuID: Int?
 
     var body: some View {
@@ -84,8 +85,11 @@ struct WashServiceView: View {
                 skus: skus.filter { !$0.isAddon },
                 extras: skus.filter(\.isAddon),
                 addons: addons,
+                isLoading: detailLoading,
+                errorText: detailError,
                 isBusy: isBusy || payingSkuID != nil,
                 payingSkuID: payingSkuID,
+                onRetry: { Task { await loadSelection() } },
                 onPay: { sku in Task { await pay(sku) } }
             )
         }
@@ -483,6 +487,9 @@ struct WashServiceView: View {
         detail = nil
         skus = []
         addons = []
+        detailError = nil
+        detailLoading = true
+        defer { detailLoading = false }
         func stillHere() -> Bool {
             epoch == env.sessionEpoch && selectedID == goodsID && !Task.isCancelled
         }
@@ -492,7 +499,7 @@ struct WashServiceView: View {
             detail = fetchedDetail
         } catch {
             if nishiIsCancellation(error) || !stillHere() { return }
-            show(error.localizedDescription, error: true)
+            detailError = error.localizedDescription
             return
         }
         do {
@@ -501,7 +508,7 @@ struct WashServiceView: View {
             skus = fetchedSkus
         } catch {
             if nishiIsCancellation(error) || !stillHere() { return }
-            show(error.localizedDescription, error: true)
+            detailError = error.localizedDescription
             return
         }
         do {
@@ -510,7 +517,7 @@ struct WashServiceView: View {
             addons = fetchedAddons
         } catch {
             if nishiIsCancellation(error) || !stillHere() { return }
-            show("加购加载失败，套餐仍可查看", error: true)
+            detailError = "加购加载失败，套餐仍可查看"
         }
     }
 
@@ -610,7 +617,7 @@ struct WashServiceView: View {
                 "promotionId": "0",
                 "promotionType": "4",
             ]]
-            var items: [[String: String]] = [[
+            let items: [[String: String]] = [[
                 "amount": "1",
                 "goodsId": String(detail.goodsId),
                 "num": "1",
@@ -632,29 +639,26 @@ struct WashServiceView: View {
                 show("支付参数为空", error: true)
                 return
             }
-            let opened = await openAlipay(param)
-            if opened {
-                show("已打开支付宝，支付完成后请按洗衣机面板提示开始洗衣", error: false)
+            let outcome = await withCheckedContinuation { continuation in
+                AlipayPay.start(param) { result in
+                    continuation.resume(returning: result)
+                }
+            }
+            guard epoch == env.sessionEpoch else { return }
+            switch outcome {
+            case .success:
+                show("支付成功，请按洗衣机面板提示开始洗衣", error: false)
                 await loadAccountData()
-            } else {
-                show("未安装支付宝，订单已创建", error: true)
+            case .cancelled:
+                show("已取消支付", error: true)
+            case .failed(let text):
+                show(text, error: true)
             }
         } catch {
             if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
             if nishiIsSessionExpired(error) { expireWashSession() }
             show(error.localizedDescription, error: true)
         }
-    }
-
-    private func openAlipay(_ param: String) async -> Bool {
-        let trimmed = param.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
-           ["http", "https", "alipay", "alipays"].contains(scheme) {
-            return await UIApplication.shared.open(url)
-        }
-        let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? trimmed
-        guard let url = URL(string: "alipay://alipayclient/?\(encoded)") else { return false }
-        return await UIApplication.shared.open(url)
     }
 
     private func show(_ text: String, error: Bool) {
@@ -843,14 +847,30 @@ private struct WashDetailSheet: View {
     let skus: [WashSku]
     let extras: [WashSku]
     let addons: [WashAddon]
+    let isLoading: Bool
+    let errorText: String?
     let isBusy: Bool
     let payingSkuID: Int?
+    var onRetry: () -> Void
     var onPay: (WashSku) -> Void
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if let errorText {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(errorText)
+                                .font(.body)
+                                .foregroundStyle(NishiTheme.signalRed)
+                            Button("重试", action: onRetry)
+                                .buttonStyle(.borderedProminent)
+                                .disabled(isLoading)
+                        }
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .nishiCard(cornerRadius: 20)
+                    }
                     if let detail {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(detail.name ?? "洗衣机 \(detail.goodsId)")
@@ -867,14 +887,24 @@ private struct WashDetailSheet: View {
                         .padding(18)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .nishiCard(cornerRadius: 20)
-                    } else {
+                    } else if isLoading {
                         ProgressView("正在读取洗衣机")
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 40)
+                    } else if errorText == nil {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("没有读到这台洗衣机")
+                                .font(.body.weight(.semibold))
+                            Button("重试", action: onRetry)
+                                .buttonStyle(.borderedProminent)
+                        }
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .nishiCard(cornerRadius: 20)
                     }
                     if skus.isEmpty {
-                        if detail != nil {
-                            Text(isBusy ? "正在读取套餐" : "这台设备没有返回套餐")
+                        if detail != nil, errorText == nil {
+                            Text(isBusy || isLoading ? "正在读取套餐" : "这台设备没有返回套餐")
                                 .foregroundStyle(NishiTheme.inkSecondary)
                         }
                     } else {

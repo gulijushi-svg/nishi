@@ -29,6 +29,8 @@ targets:
         excludes:
           - "Resources/Info.plist"
           - "Resources/NishiApp.entitlements"
+      - path: Vendor/AlipaySDK.bundle
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.fengkao.timetable.ios
@@ -37,10 +39,17 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
+        OTHER_LDFLAGS: "$(inherited) -ObjC -lc++ -lz"
     dependencies:
       - package: NishiCore
       - target: NishiWidget
         embed: true
+      - framework: Vendor/AlipaySDK.xcframework
+        embed: false
+      - sdk: SystemConfiguration.framework
+      - sdk: CoreTelephony.framework
+      - sdk: CoreMotion.framework
+      - sdk: CFNetwork.framework
 
   NishiAppSideload:
     type: application
@@ -50,6 +59,8 @@ targets:
         excludes:
           - "Resources/Info.plist"
           - "Resources/NishiApp.entitlements"
+      - path: Vendor/AlipaySDK.bundle
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.fengkao.timetable.ios
@@ -59,8 +70,15 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NISHI_SIDELOAD_ONLY"
+        OTHER_LDFLAGS: "$(inherited) -ObjC -lc++ -lz"
     dependencies:
       - package: NishiCore
+      - framework: Vendor/AlipaySDK.xcframework
+        embed: false
+      - sdk: SystemConfiguration.framework
+      - sdk: CoreTelephony.framework
+      - sdk: CoreMotion.framework
+      - sdk: CFNetwork.framework
 
   NishiWidget:
     type: app-extension

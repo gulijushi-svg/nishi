@@ -174,20 +174,32 @@ struct WaterControlView: View {
                 }
             }
             if let device {
-                Button {
-                    Task { await start(device) }
-                } label: {
-                    Label(
-                        startSeconds > 0 ? "已发送启动指令 \(startSeconds)s" : "启动饮水设备",
-                        systemImage: "power"
-                    )
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await start(device) }
+                    } label: {
+                        Label(
+                            startSeconds > 0 ? "已发送启动指令 \(startSeconds)s" : "启动饮水设备",
+                            systemImage: "power"
+                        )
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(isBusy || !canStart(device))
+                    Button {
+                        Task { await refreshStatus(device) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 52, height: 48)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isBusy)
+                    .accessibilityLabel("刷新饮水设备")
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(isBusy || !canStart(device))
                 Text("启动后，在设备上选择水温并接水")
                     .font(.footnote)
                     .foregroundStyle(NishiTheme.inkSecondary)
@@ -463,10 +475,16 @@ struct WaterControlView: View {
     }
 
     private func refreshStatus(_ device: WaterDevice) async {
+        let epoch = env.sessionEpoch
+        isBusy = true
+        defer { isBusy = false }
         do {
-            statuses[device.id] = try await env.waterService.deviceStatus(token: token, id: device.id)
+            let status = try await env.waterService.deviceStatus(token: token, id: device.id)
+            guard epoch == env.sessionEpoch else { return }
+            statuses[device.id] = status
             show("已更新「\(device.name)」的状态", error: false)
         } catch {
+            if epoch != env.sessionEpoch { return }
             show(error.localizedDescription, error: true)
         }
     }

@@ -9,6 +9,17 @@
 		<string>alipay</string>
 		<string>alipays</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.fengkao.timetable.ios</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>nishi</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>

@@ -23,6 +23,9 @@ struct NishiApp: App {
             }
             .environment(env)
             .preferredColorScheme(env.preferredColorScheme)
+            .onOpenURL { url in
+                AlipayPay.handleReturn(url)
+            }
         }
     }
 }
