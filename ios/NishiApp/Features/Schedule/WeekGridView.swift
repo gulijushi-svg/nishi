@@ -42,7 +42,9 @@ public struct WeekGridView: View {
     }
 
     public var body: some View {
-        let weekStartDate = TermCalculator.weekStart(termStart: termStart, week: week)
+        let weekStartDate = NishiDisplayUtils.mondayAlignedWeekStart(
+            from: TermCalculator.weekStart(termStart: termStart, week: week)
+        )
         let displayedDays = showWeekend ? 7 : 5
         let visibleCourses = courses.filter { $0.dayOfWeek >= 1 && $0.dayOfWeek <= displayedDays }
         let maxPeriod = max(
@@ -132,6 +134,7 @@ public struct WeekGridView: View {
                                             .font(.system(size: 11, weight: .semibold))
                                             .foregroundStyle(pal.title)
                                             .lineLimit(3)
+                                            .minimumScaleFactor(0.85)
                                         if !course.place.isEmpty {
                                             Text(course.place)
                                                 .font(.system(size: 9.5))

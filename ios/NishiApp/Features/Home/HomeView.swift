@@ -180,6 +180,10 @@ public struct HomeView: View {
         let cleanRoom = NishiDisplayUtils.cleanDormRoomName(elecRoom?.roomName)
         let taskCount = env.pendingTasks.count
 
+        let gpaSubtitle = validSnapshot.map {
+            "\($0.xnm % 100)-\(($0.xnm + 1) % 100) 第\($0.term)学期"
+        } ?? "暂无成绩"
+
         return HStack(spacing: 10) {
             Button {
                 NishiHaptics.selection()
@@ -188,7 +192,7 @@ public struct HomeView: View {
                 NishiStatTile(
                     title: "平均绩点",
                     value: gpaText,
-                    subtitle: validSnapshot?.termLabel() ?? "暂无成绩",
+                    subtitle: gpaSubtitle,
                     icon: "graduationcap.fill",
                     tint: NishiTheme.signalIndigo
                 )

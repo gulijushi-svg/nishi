@@ -150,7 +150,9 @@ public struct ScheduleRootView: View {
     }
 
     private func weekNavigatorBar(currentWeek: Int) -> some View {
-        let weekStart = TermCalculator.weekStart(termStart: env.settings.termStartDate, week: env.selectedWeek)
+        let weekStart = NishiDisplayUtils.mondayAlignedWeekStart(
+            from: TermCalculator.weekStart(termStart: env.settings.termStartDate, week: env.selectedWeek)
+        )
         let weekEnd = NishiFormat.shanghaiCalendar.date(byAdding: .day, value: env.showWeekend ? 6 : 4, to: weekStart) ?? weekStart
         let rangeText = "\(shortMD(weekStart)) – \(shortMD(weekEnd))"
 

@@ -101,6 +101,7 @@ public struct NishiStatTile: View {
                 .font(.caption2)
                 .foregroundStyle(NishiTheme.inkSecondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.82)
         }
         .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
         .padding(12)
@@ -255,13 +256,13 @@ public struct NishiMonogramAvatar: View {
 }
 
 public enum NishiDisplayUtils {
-    /// Shortens verbose electricity dorm names such as "西校区_怡馨公寓 2_1层_9113房间" to "怡馨公寓 2 · 9113".
+    /// Shortens verbose electricity dorm names such as "西校区_怡馨公寓 2_1层_9113房间" or "东校区 · 3号公寓 412".
     public static func cleanDormRoomName(_ raw: String?) -> String {
         let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty else { return "" }
 
         let parts = trimmed
-            .split(separator: "_")
+            .components(separatedBy: CharacterSet(charactersIn: "_·•"))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
 
@@ -273,7 +274,7 @@ public enum NishiDisplayUtils {
         }
 
         let filtered = parts.enumerated().compactMap { idx, token -> String? in
-            if idx == 0 && token.hasSuffix("校区") && parts.count >= 3 {
+            if idx == 0 && token.hasSuffix("校区") && parts.count >= 2 {
                 return nil
             }
             if token.range(of: #"^\d+层$"#, options: .regularExpression) != nil && parts.count >= 3 {
@@ -286,5 +287,13 @@ public enum NishiDisplayUtils {
         }
 
         return (filtered.isEmpty ? parts : filtered).joined(separator: " · ")
+    }
+
+    public static func mondayAlignedWeekStart(from date: Date) -> Date {
+        let cal = NishiFormat.shanghaiCalendar
+        let start = cal.startOfDay(for: date)
+        let weekday = cal.component(.weekday, from: start) // 1=Sun, 2=Mon..7=Sat
+        let daysSinceMonday = (weekday + 5) % 7
+        return cal.date(byAdding: .day, value: -daysSinceMonday, to: start) ?? start
     }
 }

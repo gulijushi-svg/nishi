@@ -240,8 +240,17 @@ final class NishiAppShellTests: XCTestCase {
 
     func testDisplayUtilsCleansVerboseDormRoomNames() {
         XCTAssertEqual(NishiDisplayUtils.cleanDormRoomName("西校区_怡馨公寓 2_1层_9113房间"), "怡馨公寓 2 · 9113")
+        XCTAssertEqual(NishiDisplayUtils.cleanDormRoomName("东校区 · 3号公寓 412"), "3号公寓 412")
         XCTAssertEqual(NishiDisplayUtils.cleanDormRoomName("9113房间"), "9113室")
         XCTAssertEqual(NishiDisplayUtils.cleanDormRoomName(nil), "")
+
+        let cal = NishiFormat.shanghaiCalendar
+        let sunday = cal.date(from: DateComponents(year: 2026, month: 12, day: 6))!
+        let aligned = NishiDisplayUtils.mondayAlignedWeekStart(from: sunday)
+        let comps = cal.dateComponents([.year, .month, .day], from: aligned)
+        XCTAssertEqual(comps.year, 2026)
+        XCTAssertEqual(comps.month, 11)
+        XCTAssertEqual(comps.day, 30)
     }
 
     func testCustomCourseCrudAndHiddenCourseToggle() {
