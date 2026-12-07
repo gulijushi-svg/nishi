@@ -120,7 +120,7 @@ kotlin {
     }
 }
 
-// 旧版 Chaquopy/Python 教务直连已移除；默认课表来源为学习通，网页导入由 WebView 完成。
+// 旧版 Chaquopy/Python 教务直连已移除：教务直连改由 Kotlin（GradeRepository）实现，学习通为备用来源，网页导入由 WebView 完成。
 // 构建不再需要 Python 3.13、vendor wheel 或 Chaquopy 的 pip 补丁脚本。
 
 dependencies {
