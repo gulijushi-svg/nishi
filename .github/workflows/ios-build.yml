@@ -3,8 +3,12 @@ name: iOS Build & Test
 on:
   push:
     branches:
+      - main
       - "feat/ios-*"
       - "fix/ios-*"
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
   pull_request:
     paths:
       - "ios/**"
