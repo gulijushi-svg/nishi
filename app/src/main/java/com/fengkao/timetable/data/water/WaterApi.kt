@@ -1,5 +1,6 @@
 package com.fengkao.timetable.data.water
 
+import com.fengkao.timetable.data.net.SharedHttp
 import com.fengkao.timetable.BuildConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -27,7 +28,7 @@ class WaterApiException(message: String, val code: Int) : IOException(message)
 class WaterApi(
     private val gateway: String = BuildConfig.WATER_API_GATEWAY,
     private val cid: String = BuildConfig.WATER_API_CID,
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = SharedHttp.base.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false).build(),
 ) {

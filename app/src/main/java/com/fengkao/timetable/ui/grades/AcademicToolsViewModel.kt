@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import android.os.Build
 
 data class AcademicToolsState(
     val exams: List<ExamRecord> = emptyList(),
@@ -63,11 +66,9 @@ class AcademicToolsViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(message = message) }
     }
 
-    fun exportSchedule(schedule: CachedSchedule) {
-        val path = runCatching {
-            AcademicPdfExporter.schedule(getApplication(), schedule)
-        }.getOrElse { fail(it.message ?: "导出课表失败"); return }
-        _state.update { it.copy(pdfPath = path, message = "课表 PDF 已保存到下载目录") }
+    // PDF 绘制与写文件放到 IO 线程，避免在主线程卡顿（课表/成绩较多时可能 ANR）。
+    fun exportSchedule(schedule: CachedSchedule) = export("课表", "导出课表失败") {
+        AcademicPdfExporter.schedule(getApplication(), schedule)
     }
 
     fun exportGrades() {
@@ -75,10 +76,22 @@ class AcademicToolsViewModel(app: Application) : AndroidViewModel(app) {
             fail("还没有成绩，无法导出")
             return
         }
-        val path = runCatching {
-            AcademicPdfExporter.grades(getApplication(), snapshot)
-        }.getOrElse { fail(it.message ?: "导出成绩单失败"); return }
-        _state.update { it.copy(pdfPath = path, message = "成绩单 PDF 已保存到下载目录") }
+        export("成绩单", "导出成绩单失败") { AcademicPdfExporter.grades(getApplication(), snapshot) }
+    }
+
+    private fun export(label: String, failMessage: String, write: () -> String) {
+        if (_state.value.loading != null) return
+        _state.update { it.copy(loading = "导出$label", message = null, error = false) }
+        viewModelScope.launch {
+            val path = runCatching { withContext(Dispatchers.IO) { write() } }.getOrElse {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                fail(it.message ?: failMessage)
+                return@launch
+            }
+            // Android 9 及以下写入的是 App 专属目录（Android/data/.../Download/泥石），不是公共“下载”目录，提示要说实话。
+            val where = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "下载/泥石 目录" else "Android/data/${getApplication<Application>().packageName}/files/Download/泥石"
+            _state.update { it.copy(loading = null, pdfPath = path, message = "$label PDF 已保存到 $where") }
+        }
     }
 
     private fun fail(message: String) {

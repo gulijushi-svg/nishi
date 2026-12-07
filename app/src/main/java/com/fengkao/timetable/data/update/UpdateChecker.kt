@@ -1,5 +1,6 @@
 package com.fengkao.timetable.data.update
 
+import com.fengkao.timetable.data.net.SharedHttp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -37,7 +38,7 @@ class UpdateChecker(
     private val currentVersion: String,
 ) {
 
-    private val http = OkHttpClient.Builder()
+    private val http = SharedHttp.base.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)

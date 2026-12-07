@@ -1,5 +1,6 @@
 package com.fengkao.timetable.data.grades
 
+import com.fengkao.timetable.data.net.SharedHttp
 import android.content.Context
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.TermSpec
@@ -33,7 +34,7 @@ import javax.crypto.Cipher
  */
 class GradeRepository(
     @Suppress("UNUSED_PARAMETER") private val context: Context? = null,
-    baseClient: OkHttpClient = OkHttpClient.Builder().build(),
+    baseClient: OkHttpClient = SharedHttp.base,
     private val sessionStore: AcademicSessionStore? = null,
     baseUrlOverride: String = AcademicSessionStore.DEFAULT_JWGLXT_URL,
 ) {

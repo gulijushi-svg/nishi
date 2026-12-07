@@ -39,7 +39,7 @@ class AppContainer(context: Context) {
     val notes = CourseNoteStore(appContext)
     val grades = GradeStore(appContext)
     val electricityStore = ElectricityStore(appContext)
-    val httpClient = OkHttpClient.Builder()
+    val httpClient = com.fengkao.timetable.data.net.SharedHttp.base.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)

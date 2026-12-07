@@ -1,5 +1,6 @@
 package com.fengkao.timetable.data.xuexitong
 
+import com.fengkao.timetable.data.net.SharedHttp
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -27,7 +28,7 @@ class XuexitongApi(
     client: OkHttpClient? = null,
 ) {
 
-    private val http: OkHttpClient = (client ?: OkHttpClient())
+    private val http: OkHttpClient = (client ?: SharedHttp.base)
         .newBuilder()
         .cookieJar(cookieJar)
         .connectTimeout(15, TimeUnit.SECONDS)

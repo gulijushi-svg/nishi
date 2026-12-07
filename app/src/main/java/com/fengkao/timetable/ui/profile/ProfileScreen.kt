@@ -62,6 +62,7 @@ fun ProfileScreen(
     fun back() { stack = popProfilePage(stack) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     var confirm by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmXuexitongImport by rememberSaveable { mutableStateOf(false) }
     val s = state.settings
     val student = state.schedule?.student
     val name = student?.name?.takeIf { it.isNotBlank() } ?: s.account.ifBlank { "当前用户" }
@@ -161,7 +162,7 @@ fun ProfileScreen(
                         SettingsSwitchItem("自动更新课程表", Icons.Outlined.Sync,
                             "每 ${SyncScheduler.PERIOD_LABEL}后台自动同步；关闭后只手动同步", s.autoSync, viewModel::setAutoSync, divider = true)
                         SettingsItem("从学习通导入课表", Icons.Outlined.MenuBook,
-                            "使用学习通课程表覆盖本地课表", divider = true) { viewModel.importXuexitongSchedule() }
+                            "使用学习通课程表覆盖本地课表", divider = true) { confirmXuexitongImport = true }
                         SettingsItem("从教务网页导入课表", Icons.Outlined.Language,
                             "郑州师范学院网页登录 · 不保存密码", divider = true) {
                             webImportLauncher.launch(Intent(context, com.fengkao.timetable.ui.login.ScheduleWebImportActivity::class.java))
@@ -221,6 +222,18 @@ fun ProfileScreen(
         }
         }
         ProfileEditors(editor, s, start, viewModel) { editor = null }
+        // 覆盖式导入会替换整份本地课表（含学期起始日与上课时间），先确认，避免误触丢失当前课表。
+        if (confirmXuexitongImport) {
+            AlertDialog(onDismissRequest = { confirmXuexitongImport = false },
+                title = { Text("用学习通课表覆盖本地课表？") },
+                text = { Text("将用学习通当前学期的课程表替换本机课表，并同步学期第一天与上课时间。当前课表会被覆盖，无法恢复。") },
+                confirmButton = { TextButton(enabled = !state.syncing, onClick = {
+                    confirmXuexitongImport = false
+                    viewModel.importXuexitongSchedule()
+                }) { Text("覆盖导入", color = DangerFg) } },
+                dismissButton = { TextButton(onClick = { confirmXuexitongImport = false }) { Text("取消") } },
+                containerColor = CardWhite)
+        }
         confirm?.let { action ->
             val user = action == "user"
             val waterAction = action.startsWith("water")

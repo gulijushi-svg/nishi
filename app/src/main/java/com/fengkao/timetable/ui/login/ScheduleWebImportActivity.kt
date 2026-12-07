@@ -146,7 +146,7 @@ private fun WebImportScreen(
             settings.useWideViewPort = true
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
-            addJavascriptInterface(bridge, "NishiBridge")
+            installOriginBridge("NishiBridge", HOST, bridge, bridge::onResult)
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     loading = true
@@ -279,12 +279,13 @@ private const val SCHEDULE_URL = "https://$HOST$BASE_PATH/kbcx/xskbcx_cxXskbcxIn
  * Classy 的 zf_new 抓取逻辑精简版：只保留郑州师范学院的新正方路径，
  * 使用 WebView 中的登录 Cookie 请求 kbList，不引入学校列表或其它协议。
  */
-private const val FETCH_JS = """(function(){
+private val FETCH_JS = """(function(){
+  ${bridgeSendJs("NishiBridge")}
   function fail(kind, err){
-    NishiBridge.onResult(JSON.stringify({ok:false,kind:kind,err:err||''}));
+    __nishiSend(JSON.stringify({ok:false,kind:kind,err:err||''}));
   }
   function ok(data, xnm, xqm){
-    NishiBridge.onResult(JSON.stringify({ok:true,data:JSON.stringify(data),xnm:xnm,xqm:xqm}));
+    __nishiSend(JSON.stringify({ok:true,data:JSON.stringify(data),xnm:xnm,xqm:xqm}));
   }
   try {
     if (location.protocol !== 'https:' || location.host !== 'jwgl.zznu.edu.cn') {
