@@ -1,5 +1,6 @@
 package com.fengkao.timetable.data.wash
 
+import com.fengkao.timetable.data.net.SharedHttp
 import android.content.Context
 import com.google.gson.Gson
 import okhttp3.OkHttpClient
@@ -21,7 +22,7 @@ class WashRepository(context: Context) {
     private val api: WashApiService
 
     init {
-        val client = OkHttpClient.Builder()
+        val client = SharedHttp.base.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(25, TimeUnit.SECONDS)

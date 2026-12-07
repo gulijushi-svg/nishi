@@ -14,12 +14,14 @@
 
 # Retrofit / Gson model retention
 -keepattributes Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
--keep,allowobfuscation interface com.fengkao.timetable.data.** { *; }
+# 只有洗衣服务（Retrofit + Gson 反射）需要保留字段名；其余 data 层用 kotlinx.serialization / org.json，
+# 不依赖反射，交给 R8 正常混淆与裁剪（原来整个 data.** 原样保留，包体更大、也更容易被逆向）。
+-keep,allowobfuscation interface com.fengkao.timetable.data.wash.** { *; }
 -keepclassmembers,allowobfuscation class * {
     @retrofit2.http.* <methods>;
 }
--keep class com.fengkao.timetable.data.** { *; }
--keepclassmembers class com.fengkao.timetable.data.** { *; }
+-keep class com.fengkao.timetable.data.wash.** { *; }
+-keepclassmembers class com.fengkao.timetable.data.wash.** { *; }
 -dontwarn retrofit2.**
 -dontwarn okhttp3.**
 -dontwarn javax.annotation.**

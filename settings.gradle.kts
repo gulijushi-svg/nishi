@@ -30,7 +30,10 @@ dependencyResolutionManagement {
         maven("https://maven.aliyun.com/repository/public")
         google()
         mavenCentral()
-        maven("https://jitpack.io")
+        // JitPack 只用于 QuickieExtended（扫码），限定 group，避免其它依赖被 JitPack 上的同名包劫持。
+        maven("https://jitpack.io") {
+            content { includeGroupByRegex("com\\.github\\.T8RIN.*") }
+        }
     }
 }
 

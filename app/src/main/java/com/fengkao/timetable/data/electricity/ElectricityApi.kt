@@ -1,5 +1,6 @@
 package com.fengkao.timetable.data.electricity
 
+import com.fengkao.timetable.data.net.SharedHttp
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -208,7 +209,7 @@ class ElectricityApi(
     }
 }
 
-private fun defaultElectricityClient(): OkHttpClient = OkHttpClient.Builder()
+private fun defaultElectricityClient(): OkHttpClient = SharedHttp.base.newBuilder()
     .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(20, TimeUnit.SECONDS)
     .callTimeout(25, TimeUnit.SECONDS)

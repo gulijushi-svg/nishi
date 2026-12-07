@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   build:
-    name: assembleDebug + testDebugUnitTest
+    name: unit tests + debug/release build
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -50,6 +50,10 @@ jobs:
 
       - name: Assemble debug APK
         run: ./gradlew --no-daemon assembleDebug
+
+      - name: Assemble release APK (R8 / 混淆规则校验，未签名)
+        # 只验证 R8 能通过；没有密钥库时 build.gradle.kts 会生成未签名包，不上传。
+        run: ./gradlew --no-daemon assembleRelease
 
       - name: Upload test reports
         if: always()

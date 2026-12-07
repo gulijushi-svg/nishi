@@ -153,7 +153,7 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
             settings.useWideViewPort = true
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
-            addJavascriptInterface(bridge, "NishiGradeBridge")
+            installOriginBridge("NishiGradeBridge", HOST, bridge, bridge::onResult)
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     loading = true
@@ -269,6 +269,7 @@ private fun buildFetchGradesJs(term: TermSpec): String {
         else -> "3"
     }
     return """(function(){
+  ${bridgeSendJs("NishiGradeBridge")}
   var xnm = '${term.xnm}';
   var xqm = '$xqm';
   var form = 'xnm=' + encodeURIComponent(xnm) +
@@ -281,7 +282,7 @@ private fun buildFetchGradesJs(term: TermSpec): String {
   ];
   function tryAt(idx) {
     if (idx >= urls.length) {
-      NishiGradeBridge.onResult(JSON.stringify({ok:false}));
+      __nishiSend(JSON.stringify({ok:false}));
       return;
     }
     fetch(urls[idx], {
@@ -297,7 +298,7 @@ private fun buildFetchGradesJs(term: TermSpec): String {
       return r.text();
     }).then(function(txt){
       if (!txt || txt.indexOf('login_slogin') >= 0) throw new Error('expired');
-      NishiGradeBridge.onResult(JSON.stringify({ok:true, body:txt, xqm:xqm}));
+      __nishiSend(JSON.stringify({ok:true, body:txt, xqm:xqm}));
     }).catch(function(){
       tryAt(idx + 1);
     });
