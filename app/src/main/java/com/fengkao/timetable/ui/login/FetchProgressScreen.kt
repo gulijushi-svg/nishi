@@ -177,7 +177,10 @@ fun FetchProgressScreen(
                         onClick = onRetry,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandGreen),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BrandGreen,
+                            contentColor = Color.White,
+                        ),
                     ) {
                         Text("重试")
                     }
