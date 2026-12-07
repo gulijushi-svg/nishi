@@ -21,7 +21,10 @@ class XuexitongStore(context: Context) {
         val changed = phone() != phone
         val editor = prefs.edit()
             .putString(KEY_PHONE, phone)
-            .putString(KEY_PASSWORD, runCatching { Crypto.encrypt(password) }.getOrDefault(""))
+            // 加密失败时不能存空串假装成功：后台通知轮询会因此静默失效。直接报错让用户重试。
+            .putString(KEY_PASSWORD, runCatching { Crypto.encrypt(password) }.getOrElse {
+                throw IllegalStateException("学习通密码无法安全保存（系统密钥库不可用），请重试")
+            })
             .putString(KEY_COOKIES, runCatching { Crypto.encrypt(cookiesJson) }.getOrDefault(""))
             .putBoolean(KEY_SESSION_EXPIRED, false)
         if (changed) {

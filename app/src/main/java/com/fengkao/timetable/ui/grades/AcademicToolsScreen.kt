@@ -13,11 +13,16 @@ import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -132,8 +137,34 @@ internal fun AcademicBlocksPage(
             }
         }
     }
-    if (state.blocks.isNotEmpty()) BlockCard(state.blocks, account, onSelect)
+    // 选课会直接提交到教务系统且无法在 App 内撤销：先二次确认，请求进行中禁用所有选课按钮防止重复提交。
+    var pending by remember { mutableStateOf<BlockCourse?>(null) }
+    if (state.blocks.isNotEmpty()) BlockCard(state.blocks, account, enabled = state.loading == null) { pending = it }
     else if (state.loading == null) SettingsHint("选择板块后读取可选课程；当前可能不在选课时间。")
+    pending?.let { course ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text("确认选课") },
+            text = {
+                Text(
+                    listOf(
+                        course.title,
+                        listOf(course.teacher, course.credit.takeIf { it.isNotBlank() }?.let { "$it 学分" }.orEmpty())
+                            .filter { it.isNotBlank() }.joinToString(" · "),
+                        listOf(course.time, course.place).filter { it.isNotBlank() }.joinToString(" · "),
+                        "提交后将直接写入教务系统，如需退选请到教务系统操作。",
+                    ).filter { it.isNotBlank() }.joinToString("\n"),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pending = null
+                    onSelect(course)
+                }) { Text("确认选课") }
+            },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("取消") } },
+        )
+    }
 }
 
 @Composable
@@ -205,7 +236,7 @@ private fun SelectedCard(courses: List<SelectedCourse>) {
 }
 
 @Composable
-private fun BlockCard(courses: List<BlockCourse>, account: String, onSelect: (BlockCourse) -> Unit) {
+private fun BlockCard(courses: List<BlockCourse>, account: String, enabled: Boolean, onSelect: (BlockCourse) -> Unit) {
     SettingsSection("板块课") {
         courses.take(30).forEach { course ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -215,7 +246,9 @@ private fun BlockCard(courses: List<BlockCourse>, account: String, onSelect: (Bl
                         course.place, course.time).filter { it.isNotBlank() }.joinToString(" · "),
                         color = InkGray, fontSize = 11.sp)
                 }
-                OutlinedButton(onClick = { onSelect(course) }) { Text("选课", color = BrandGreen, fontSize = 12.sp) }
+                OutlinedButton(onClick = { onSelect(course) }, enabled = enabled) {
+                    Text("选课", color = if (enabled) BrandGreen else InkGray, fontSize = 12.sp)
+                }
             }
         }
     }

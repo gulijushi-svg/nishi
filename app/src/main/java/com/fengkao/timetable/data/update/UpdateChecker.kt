@@ -32,8 +32,8 @@ data class UpdateInfo(
  */
 class UpdateChecker(
     private val apiBase: String = "https://api.github.com",
-    private val owner: String = "f3ngka0",
-    private val repo: String = "nishi",
+    private val owner: String = RELEASE_OWNER,
+    private val repo: String = RELEASE_REPO,
     private val currentVersion: String,
 ) {
 
@@ -55,7 +55,8 @@ class UpdateChecker(
                     throw IOException(
                         when (response.code) {
                             403, 429 -> "请求太频繁，稍后再试"
-                            404 -> "还没有发布过版本"
+                            // 404 既可能是没发布过，也可能是更新源配置错了；不要误导用户“没有新版本”。
+                            404 -> "更新源暂不可用，请到发布页手动查看"
                             else -> "服务器返回 ${response.code}"
                         }
                     )
@@ -85,6 +86,10 @@ class UpdateChecker(
     }
 
     companion object {
+        /** 发布仓库。必须与 GitHub 上实际发布 Release 的仓库一致（iOS 端同样使用这一仓库）。 */
+        const val RELEASE_OWNER = "gulijushi-svg"
+        const val RELEASE_REPO = "nishi"
+
         /** "v1.2.0" / "1.2.0-beta" -> "1.2.0" */
         fun normalizeVersion(raw: String): String =
             raw.trim().removePrefix("v").removePrefix("V")

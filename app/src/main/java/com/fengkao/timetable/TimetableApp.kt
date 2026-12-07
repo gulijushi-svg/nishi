@@ -91,12 +91,22 @@ class SyncWorker(
         val container = app.container
         val s = runCatching { container.settings.first() }.getOrNull()
             ?: return Result.retry()
-        if (!s.autoSync || s.account.isBlank() || s.passwordEnc.isBlank()) {
+        if (!s.autoSync || s.account.isBlank()) {
+            return Result.success()
+        }
+        // 自动同步已开启但凭据不可用：必须显式告诉用户，而不是静默“成功”让课表永远停在旧版本。
+        if (s.passwordEnc.isBlank()) {
+            container.backgroundSyncError.value = CREDENTIALS_UNAVAILABLE
             return Result.success()
         }
         val password = runCatching { Crypto.decrypt(s.passwordEnc) }.getOrNull()
-            ?: return Result.success()
-        return when (val outcome = container.gradeRepository.loginAndFetch(s.account, password, includeSchedule = true)) {
+        if (password.isNullOrBlank()) {
+            container.backgroundSyncError.value = CREDENTIALS_UNAVAILABLE
+            return Result.success()
+        }
+        return when (val outcome = container.gradeRepository.loginAndFetch(
+            s.account, password, includeSchedule = true, reuseSession = true,
+        )) {
             is com.fengkao.timetable.data.grades.GradeRepository.Outcome.Success -> {
                 val schedule = outcome.schedule
                 if (schedule == null) {
@@ -116,11 +126,22 @@ class SyncWorker(
             }
         }
     }
+
+    companion object {
+        const val CREDENTIALS_UNAVAILABLE = "自动同步无法读取已保存的教务密码，请在“我的 → 教务系统账户”重新登录并勾选记住密码"
+    }
 }
 
 object SyncScheduler {
     const val WORK_NAME = "timetable_periodic_sync"
-    const val PERIOD_MINUTES = 30L
+    /**
+     * 课表一学期内很少变化：6 小时同步一次足够及时（与 README 描述一致），
+     * 同时避免每 30 分钟一次完整登录带来的耗电、流量与教务风控风险。
+     * 需要立即更新时可在“我的 → 课表同步”手动同步。
+     */
+    const val PERIOD_MINUTES = 360L
+    /** 给界面展示的同步间隔文案 */
+    const val PERIOD_LABEL = "6 小时"
 
     fun ensure(context: Context) {
         val request = PeriodicWorkRequestBuilder<SyncWorker>(Duration.ofMinutes(PERIOD_MINUTES))

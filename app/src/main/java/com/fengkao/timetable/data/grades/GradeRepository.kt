@@ -184,14 +184,31 @@ class GradeRepository(
         }
     }
 
+    /**
+     * 登录并读取课表/成绩。
+     *
+     * [reuseSession] 为 true 时（后台定时同步），先用已保存的教务 Cookie 直接读课表，
+     * 复用失败（会话失效或读取异常）才走完整的账号密码登录，减少登录请求次数与被风控的概率。
+     * 仅在 [includeSchedule] 为 true 时生效：课表接口能可靠识别会话失效。
+     */
     suspend fun loginAndFetch(
         account: String,
         password: String,
         includeSchedule: Boolean = false,
+        reuseSession: Boolean = false,
     ): Outcome = withContext(Dispatchers.IO) {
+        if (reuseSession && includeSchedule && ensureCookieInJar()) {
+            val reused = fetchWithCurrentSession(includeSchedule = true)
+            // 只接受成功结果；会话失效、空课表等任何失败都退回完整登录，行为与旧版一致。
+            if (reused is Outcome.Success) return@withContext reused
+        }
         val loginErr = loginSessionOnly(account, password)
         if (loginErr != null) return@withContext Outcome.Failure(loginErr)
-        try {
+        fetchWithCurrentSession(includeSchedule)
+    }
+
+    private suspend fun fetchWithCurrentSession(includeSchedule: Boolean): Outcome {
+        return try {
             val term = TermCalculator.autoTerm()
             val xqm = xqmOf(term.term)
             var schedule: CachedSchedule? = null
@@ -211,13 +228,13 @@ class GradeRepository(
                 ).execute().use { resp ->
                     if (isSessionExpiredCode(resp.code) || isLoginRedirect(resp.request.url)) {
                         invalidateSession()
-                        return@withContext Outcome.Failure("教务会话已失效，请重新登录")
+                        return Outcome.Failure(SESSION_EXPIRED_MESSAGE)
                     }
                     resp.body?.string().orEmpty()
                 }
                 if (loginPage(scheduleBody)) {
                     invalidateSession()
-                    return@withContext Outcome.Failure("教务会话已失效，请重新登录")
+                    return Outcome.Failure(SESSION_EXPIRED_MESSAGE)
                 }
                 val scheduleJson = runCatching { JSONObject(scheduleBody) }.getOrNull()
                 if (scheduleJson != null) {
@@ -227,11 +244,11 @@ class GradeRepository(
                         .put("data", scheduleJson.toString())
                     schedule = WebScheduleParser.parse(wrappedSchedule)
                 }
-                if (schedule == null) return@withContext Outcome.Failure("没有读取到课表，请稍后重试")
+                if (schedule == null) return Outcome.Failure("没有读取到课表，请稍后重试")
             }
             val snapshot = (fetchGrades(term) as? Outcome.Success)?.snapshot
             if (snapshot == null && schedule == null) {
-                return@withContext Outcome.Failure("当前学期暂无成绩，或成绩尚未公布")
+                return Outcome.Failure("当前学期暂无成绩，或成绩尚未公布")
             }
             Outcome.Success(snapshot = snapshot, schedule = schedule)
         } catch (e: Exception) {
@@ -962,6 +979,7 @@ class GradeRepository(
     }
 
     private companion object {
+        const val SESSION_EXPIRED_MESSAGE = "教务会话已失效，请重新登录"
         const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"

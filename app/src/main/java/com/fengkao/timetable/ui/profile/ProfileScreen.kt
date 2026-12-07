@@ -159,7 +159,7 @@ fun ProfileScreen(
                     SyncSummary(state, viewModel::refresh)
                     SettingsSection {
                         SettingsSwitchItem("自动更新课程表", Icons.Outlined.Sync,
-                            "每 ${SyncScheduler.PERIOD_MINUTES} 分钟后台自动同步；关闭后只手动同步", s.autoSync, viewModel::setAutoSync, divider = true)
+                            "每 ${SyncScheduler.PERIOD_LABEL}后台自动同步；关闭后只手动同步", s.autoSync, viewModel::setAutoSync, divider = true)
                         SettingsItem("从学习通导入课表", Icons.Outlined.MenuBook,
                             "使用学习通课程表覆盖本地课表", divider = true) { viewModel.importXuexitongSchedule() }
                         SettingsItem("从教务网页导入课表", Icons.Outlined.Language,

@@ -162,6 +162,51 @@ class GradeRepositoryTest {
         assertEquals("大学英语", (grades as GradeRepository.Outcome.Success).snapshot!!.records.single().title)
     }
 
+    @Test
+    fun `background sync reuses saved session without logging in again`() = runBlocking {
+        sessionStore.saveCookieHeader("JSESSIONID=SAVED; route=R1")
+        val kb = """{"kcmc":"高等数学","cdmc":"A-201","xm":"陈老师","xqj":"1","jc":"1-2","zcd":"1-16周"}"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/jwglxt/kbcx/xskbcx_cxXsKb.html") ->
+                        MockResponse().setBody("""{"xsxx":{"XM":"演示"},"kbList":[$kb]}""")
+                    path.startsWith("/jwglxt/xtgl/login_slogin.html") ->
+                        MockResponse().setResponseCode(500)
+                    else -> MockResponse().setBody("""{"items":[]}""")
+                }
+            }
+        }
+
+        val outcome = repository.loginAndFetch("20240001", "secret", includeSchedule = true, reuseSession = true)
+        assertTrue("Expected Success, got $outcome", outcome is GradeRepository.Outcome.Success)
+        assertEquals("高等数学", (outcome as GradeRepository.Outcome.Success).schedule!!.courses.first().name)
+        val paths = (0 until server.requestCount).map { server.takeRequest().path.orEmpty() }
+        assertTrue("Should not hit login page: $paths", paths.none { it.contains("login_slogin") })
+    }
+
+    @Test
+    fun `background sync falls back to full login when saved session is expired`() = runBlocking {
+        sessionStore.saveCookieHeader("JSESSIONID=STALE")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/jwglxt/kbcx/xskbcx_cxXsKb.html") -> MockResponse().setResponseCode(901)
+                    // 登录页不可达：说明确实尝试了完整登录
+                    path.startsWith("/jwglxt/xtgl/login_slogin.html") -> MockResponse().setResponseCode(503)
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val outcome = repository.loginAndFetch("20240001", "secret", includeSchedule = true, reuseSession = true)
+        assertTrue("Expected Failure, got $outcome", outcome is GradeRepository.Outcome.Failure)
+        val paths = (0 until server.requestCount).map { server.takeRequest().path.orEmpty() }
+        assertTrue("Should retry with full login: $paths", paths.any { it.contains("login_slogin") })
+    }
+
     private class FakeAcademicSessionStore : AcademicSessionStore(null, null) {
         private var header: String? = null
         override suspend fun cookieHeader(): String? = header

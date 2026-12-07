@@ -318,7 +318,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             firstFetchActive = false,
                             firstFetchFailed = false,
                             fetchLogs = emptyList(),
-                            syncMessage = if (outcome.snapshot == null) "课表已导入，成绩暂未公布" else "课表和成绩已导入",
+                            syncMessage = when {
+                                // 选择了记住密码但加密保存失败：明确提示，避免用户以为自动同步已生效。
+                                remember && s.passwordEnc.isBlank() -> "课表已导入，但密码未能安全保存，自动同步不可用"
+                                outcome.snapshot == null -> "课表已导入，成绩暂未公布"
+                                else -> "课表和成绩已导入"
+                            },
                         )
                     }
                     if (s.autoSync && s.passwordEnc.isNotBlank()) {
