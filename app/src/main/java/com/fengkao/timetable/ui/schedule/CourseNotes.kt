@@ -69,7 +69,10 @@ import androidx.compose.ui.unit.sp
 import com.fengkao.timetable.data.model.CourseNote
 import com.fengkao.timetable.data.model.NoteKind
 import com.fengkao.timetable.ui.glass.liquidPress
+import com.fengkao.timetable.ui.theme.ChipSurface
 import com.fengkao.timetable.ui.theme.GlassControlColor
+import com.fengkao.timetable.ui.theme.IsDark
+import com.fengkao.timetable.ui.theme.OnInkDark
 import com.fengkao.timetable.ui.theme.GlassEdge
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
@@ -173,7 +176,7 @@ fun CourseNotesSection(
                 fontSize = 12.5.sp,
                 lineHeight = 17.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                color = OnInkDark,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(InkDark)
@@ -214,7 +217,7 @@ private fun NoteRow(note: CourseNote, onOpen: () -> Unit, onToggleDone: () -> Un
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.85f))
+            .background(if (IsDark) GlassControlColor else Color.White.copy(alpha = 0.85f))
             .liquidPress(pressedScale = 0.985f, onClick = onOpen)
             .padding(start = 8.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -236,7 +239,7 @@ private fun NoteRow(note: CourseNote, onOpen: () -> Unit, onToggleDone: () -> Un
                 contentAlignment = Alignment.Center,
             ) {
                 if (note.done) {
-                    Icon(Icons.Filled.Check, null, Modifier.size(12.dp), tint = Color.White)
+                    Icon(Icons.Filled.Check, null, Modifier.size(12.dp), tint = OnInkDark)
                 }
             }
         }
@@ -392,7 +395,7 @@ fun NoteEditorSheet(
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) Color.White else InkMid,
+                        color = if (selected) OnInkDark else InkMid,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .weight(1f)
@@ -503,7 +506,7 @@ fun NoteEditorSheet(
                     color = InkDark,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.9f))
+                        .background(ChipSurface)
                         .clickable {
                             remindEnabled = !remindEnabled
                             if (remindEnabled && remindText.isBlank()) {
@@ -530,7 +533,7 @@ fun NoteEditorSheet(
                             color = InkMid,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.9f))
+                                .background(ChipSurface)
                                 .clickable {
                                     remindAt = quickRemind(offset)
                                     remindText = label
@@ -547,7 +550,7 @@ fun NoteEditorSheet(
                         color = InkDark,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.9f))
+                            .background(ChipSurface)
                             .clickable { showPicker = true }
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                     )
@@ -580,7 +583,7 @@ fun NoteEditorSheet(
                 fontSize = 15.sp,
                 lineHeight = 20.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (canSave) Color.White else InkGray,
+                color = if (canSave) OnInkDark else InkGray,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()

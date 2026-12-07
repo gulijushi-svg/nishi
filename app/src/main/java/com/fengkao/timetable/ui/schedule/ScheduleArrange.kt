@@ -46,6 +46,7 @@ import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.CustomCourse
 import com.fengkao.timetable.data.model.PeriodTime
 import com.fengkao.timetable.ui.theme.BrandGreen
+import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.GlassControlColor
 import com.fengkao.timetable.ui.theme.GlassEdge
 import com.fengkao.timetable.ui.theme.IsDark
@@ -416,7 +417,7 @@ fun ArrangePanel(
                     fontSize = 11.5.sp,
                     lineHeight = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = BrandGreen,
+                    color = BrandInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -430,14 +431,14 @@ fun ArrangePanel(
                     .clickable { state.addSlot() }
                     .padding(horizontal = 9.dp, vertical = 6.dp)
             ) {
-                Icon(Icons.Filled.Add, null, tint = BrandGreen, modifier = Modifier.size(13.dp))
+                Icon(Icons.Filled.Add, null, tint = BrandInk, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(3.dp))
                 Text(
                     "加时段",
                     fontSize = 11.5.sp,
                     lineHeight = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = BrandGreen,
+                    color = BrandInk,
                 )
             }
         }

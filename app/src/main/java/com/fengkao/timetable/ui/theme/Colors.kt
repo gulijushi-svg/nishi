@@ -29,6 +29,21 @@ val InkGray: Color get() = if (themeDark) Color(0x85EBEBF5) else Color(0x6B3C3C4
 
 // ---------------- 泥石主强调色：RGB 23 / 75 / 142 ----------------
 val BrandGreen: Color get() = Color(0xFF174B8E)
+/**
+ * 品牌色用于“前景”（文字、图标、细线、进度条）时用这个：深色模式下 #174B8E 落在深色卡片上对比度只有 ~1.6:1，
+ * 这里换成同色相的浅蓝，保证 ≥ 4.5:1。浅色模式与 BrandGreen 完全相同。
+ * BrandGreen 本身继续用于填充背景（配白字）。
+ */
+val BrandInk: Color get() = if (themeDark) Color(0xFF8AB4F8) else Color(0xFF174B8E)
+/** 放在 BrandInk 填充背景上的文字色 */
+val OnBrandInk: Color get() = if (themeDark) Color(0xFF0B1F3A) else Color.White
+
+/** 放在 InkDark 填充背景（深色模式下接近白色）上的文字/图标色，避免“白字白底”。 */
+val OnInkDark: Color get() = if (themeDark) Color(0xFF1D1D1F) else Color.White
+
+/** 卡片内的浅色胶囊/小块底色：浅色模式保持原来的半透明白，深色模式用深灰，配 InkDark/InkMid 文字。 */
+val ChipSurface: Color get() = if (themeDark) Color(0xFF2E2E35) else Color.White.copy(alpha = 0.9f)
+
 val BrandGreenSoft: Color get() = if (themeDark) Color(0xFF132C4F) else Color(0xFFE8EDF4)
 
 internal val CampusCard: Color get() = if (themeDark) Color(0xFF1D2635) else Color.White

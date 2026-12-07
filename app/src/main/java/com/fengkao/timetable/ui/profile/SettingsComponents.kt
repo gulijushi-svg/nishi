@@ -1,5 +1,6 @@
 package com.fengkao.timetable.ui.profile
 
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -27,14 +28,14 @@ internal val DangerFg: Color get() = if (IsDark) Color(0xFFFF9B95) else Color(0x
 
 @Composable
 internal fun SettingsTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(primary = BrandGreen, onPrimary = Color.White,
+    MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(primary = BrandInk, onPrimary = OnBrandInk,
         surface = CardWhite, onSurface = InkDark, onSurfaceVariant = InkMid, background = SageBg, onBackground = InkDark), content = content)
 }
 
 @Composable
 internal fun SettingsPage(title: String, onBack: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().background(appBackground()).statusBarsPadding().imePadding()
-        .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 116.dp),
+        .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = bottomBarClearance()),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconButton(onClick = onBack) {
@@ -58,7 +59,7 @@ internal fun SettingsSection(title: String? = null, danger: Boolean = false, con
 @Composable
 internal fun SettingsItem(title: String, icon: ImageVector, subtitle: String? = null, value: String? = null,
     enabled: Boolean = true, danger: Boolean = false, divider: Boolean = false,
-    valueColor: Color = InkGray, iconTint: Color = BrandGreen, onClick: () -> Unit) {
+    valueColor: Color = InkGray, iconTint: Color = BrandInk, onClick: () -> Unit) {
     SettingsRow(title, icon, subtitle, enabled, danger, onClick, iconTint = iconTint) {
         if (value != null) Text(value, color = valueColor, fontSize = 12.sp)
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = if (danger) DangerFg else InkGray, modifier = Modifier.size(20.dp))
@@ -69,7 +70,7 @@ internal fun SettingsItem(title: String, icon: ImageVector, subtitle: String? = 
 @Composable
 internal fun SettingsSwitchItem(title: String, icon: ImageVector, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit,
     enabled: Boolean = true, divider: Boolean = false, subtitleColor: Color = InkGray) {
-    SettingsRow(title, icon, subtitle, enabled, false, { onChange(!checked) }, subtitleColor) {
+    SettingsRow(title, icon, subtitle, enabled, false, { onChange(!checked) }, subtitleColor, role = null) {
         Switch(checked, onChange, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = BrandGreen))
     }
     if (divider) SettingsDivider()
@@ -78,8 +79,8 @@ internal fun SettingsSwitchItem(title: String, icon: ImageVector, subtitle: Stri
 @Composable
 internal fun AccountItem(title: String, icon: ImageVector, account: String, loggedIn: Boolean, busy: Boolean, onClick: () -> Unit, divider: Boolean = false) {
     SettingsRow(title, icon, account.ifBlank { "未登录" }, true, false, onClick) {
-        val tint = if (loggedIn) BrandGreen else InkGray
-        if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = BrandGreen)
+        val tint = if (loggedIn) BrandInk else InkGray
+        if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = BrandInk)
         else Text(if (loggedIn) "已登录" else "未登录", color = tint, fontSize = 11.sp,
             modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(tint.copy(alpha = 0.10f)).padding(horizontal = 9.dp, vertical = 5.dp))
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkGray, modifier = Modifier.size(20.dp))
@@ -89,8 +90,10 @@ internal fun AccountItem(title: String, icon: ImageVector, account: String, logg
 
 @Composable
 private fun SettingsRow(title: String, icon: ImageVector, subtitle: String?, enabled: Boolean, danger: Boolean,
-    onClick: () -> Unit, subtitleColor: Color = InkGray, iconTint: Color = BrandGreen, trailing: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).heightIn(min = if (subtitle == null) 56.dp else 72.dp)
+    onClick: () -> Unit, subtitleColor: Color = InkGray, iconTint: Color = BrandInk, role: Role? = Role.Button,
+    trailing: @Composable RowScope.() -> Unit) {
+    // 默认声明为按钮，读屏会播报“按钮”；开关行由 Switch 自己承担语义（role = null）。
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = role, onClick = onClick).heightIn(min = if (subtitle == null) 56.dp else 72.dp)
         .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(icon, null, tint = (if (danger) DangerFg else iconTint).copy(alpha = if (enabled) 1f else .4f), modifier = Modifier.size(24.dp))

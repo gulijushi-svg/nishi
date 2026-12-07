@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fengkao.timetable.ui.theme.BrandGreen
+import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.CardWhite
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
@@ -110,7 +111,7 @@ fun FetchProgressScreen(
                     Icon(
                         Icons.Outlined.CloudDownload,
                         contentDescription = null,
-                        tint = BrandGreen,
+                        tint = BrandInk,
                         modifier = Modifier.size(28.dp),
                     )
                 }
@@ -123,7 +124,7 @@ fun FetchProgressScreen(
             if (!failed) {
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth(),
-                    color = BrandGreen,
+                    color = BrandInk,
                     trackColor = Color(0xFFE8ECDF),
                 )
             } else {
@@ -183,7 +184,7 @@ fun FetchProgressScreen(
                 }
                 if (onUseXuexitong != null) {
                     TextButton(onClick = onUseXuexitong, modifier = Modifier.fillMaxWidth()) {
-                        Text("改用学习通课表导入", color = BrandGreen, fontSize = 13.sp)
+                        Text("改用学习通课表导入", color = BrandInk, fontSize = 13.sp)
                     }
                 }
                 if (message != null) {
@@ -193,7 +194,7 @@ fun FetchProgressScreen(
             } else {
                 Spacer(Modifier.height(16.dp))
                 CircularProgressIndicator(
-                    color = BrandGreen,
+                    color = BrandInk,
                     strokeWidth = 2.5.dp,
                     modifier = Modifier.size(22.dp),
                 )

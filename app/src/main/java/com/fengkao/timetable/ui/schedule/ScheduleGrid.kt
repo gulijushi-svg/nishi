@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.PeriodTime
 import com.fengkao.timetable.ui.theme.BrandGreen
+import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.CoursePalette
 import com.fengkao.timetable.ui.theme.IsDark
 import com.fengkao.timetable.ui.theme.InkDark
@@ -125,14 +126,14 @@ fun ScheduleGrid(
                         fontSize = 20.sp,
                         lineHeight = 21.sp,
                         fontWeight = FontWeight.Bold,
-                        color = BrandGreen,
+                        color = BrandInk,
                     )
                     Text(
                         MONTH_EN[weekStart.monthValue - 1],
                         fontSize = 8.sp,
                         lineHeight = 10.sp,
                         letterSpacing = 1.sp,
-                        color = BrandGreen.copy(alpha = 0.65f),
+                        color = BrandInk.copy(alpha = 0.65f),
                     )
                 }
             }

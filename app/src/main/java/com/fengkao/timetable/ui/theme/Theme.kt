@@ -22,34 +22,40 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import android.app.Activity
 
+// 注意：配色方案里只能用固定色值，不能引用 SageBg / InkDark 这类按 themeDark 计算的 getter。
+// 旧实现把 getter 放进顶层 val，在首次访问（此时 themeDark 还是 false）时就被定格成浅色值，
+// 导致深色模式下 Material 组件（对话框、输入框、按钮等）全部拿到浅色配色。
 private val LightScheme = lightColorScheme(
-    primary = BrandGreen,
+    primary = Color(0xFF174B8E),
     onPrimary = Color.White,
-    primaryContainer = BrandGreenSoft,
-    onPrimaryContainer = BrandGreen,
+    primaryContainer = Color(0xFFE8EDF4),
+    onPrimaryContainer = Color(0xFF174B8E),
     secondary = Color(0xFF5A6172),
-    background = SageBg,
-    onBackground = InkDark,
-    surface = CardWhite,
-    onSurface = InkDark,
+    background = Color(0xFFF5F5F7),
+    onBackground = Color(0xFF1D1D1F),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF1D1D1F),
     surfaceVariant = Color(0xFFE6ECFA),
-    onSurfaceVariant = InkMid,
+    onSurfaceVariant = Color(0xB83C3C43),
     outlineVariant = Color(0xFFD8E0F2),
     error = Color(0xFFD64541),
 )
 
 private val DarkScheme = darkColorScheme(
-    primary = BrandGreen,
-    onPrimary = Color.White,
-    primaryContainer = BrandGreenSoft,
+    // 深色下主色用同色相的浅蓝：#174B8E 作为文字/按钮前景在深色底上对比度不足。
+    primary = Color(0xFF8AB4F8),
+    onPrimary = Color(0xFF0B1F3A),
+    primaryContainer = Color(0xFF132C4F),
     onPrimaryContainer = Color(0xFFA8CFFF),
     secondary = Color(0xFF9AA1B0),
-    background = SageBg,
-    onBackground = InkDark,
-    surface = CardWhite,
-    onSurface = InkDark,
+    background = Color(0xFF060608),
+    onBackground = Color(0xF5FFFFFF),
+    surface = Color(0xFF1C1C20),
+    onSurface = Color(0xF5FFFFFF),
     surfaceVariant = Color(0xFF23262E),
-    onSurfaceVariant = InkMid,
+    onSurfaceVariant = Color(0xBDEBEBF5),
+    surfaceContainerHigh = Color(0xFF2A2A31),
+    surfaceContainerHighest = Color(0xFF303038),
     outlineVariant = Color(0xFF2A2D36),
     error = Color(0xFFFF6B61),
 )
@@ -98,8 +104,10 @@ fun TimetableTheme(content: @Composable () -> Unit) {
     }
     val view = LocalView.current
     val context = LocalContext.current
+    // 在组合阶段同步写入（而不是 LaunchedEffect），保证本帧所有读取 IsDark / InkDark 等 getter 的组件
+    // 一开始就拿到正确的明暗值，避免冷启动先闪一帧浅色。值没变时这是无操作。
+    updateThemeDark(dark)
     LaunchedEffect(dark) {
-        updateThemeDark(dark)
         // 强制浅色/深色时同步系统栏图标明暗，避免深色页面配深色状态栏文字。
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
         WindowCompat.getInsetsController(window, view).apply {

@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fengkao.timetable.data.electricity.ElectricityRoom
 import com.fengkao.timetable.ui.theme.BrandGreen
+import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.CardWhite
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
@@ -96,9 +97,9 @@ fun ElectricityScreen(model: ElectricityViewModel, modifier: Modifier = Modifier
                     }
                     IconButton(onClick = model::refresh, enabled = !state.busy) {
                         if (state.busy) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = BrandGreen)
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = BrandInk)
                         } else {
-                            Icon(Icons.Outlined.Refresh, "刷新电费", tint = BrandGreen)
+                            Icon(Icons.Outlined.Refresh, "刷新电费", tint = BrandInk)
                         }
                     }
                 }
@@ -111,7 +112,7 @@ fun ElectricityScreen(model: ElectricityViewModel, modifier: Modifier = Modifier
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = BrandGreen)
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = BrandInk)
                             Text("正在从已登录的教务个人信息中恢复学号…", color = InkMid, fontSize = 13.sp)
                         }
                     }
@@ -273,7 +274,7 @@ private fun ElectricityRoomCard(room: ElectricityRoom, threshold: Int, onUnbind:
                 Text("已用 ${formatNumber(room.usedKwh)} 度", color = InkGray, fontSize = 12.sp)
                 Text(
                     if (room.isPoweredOn) "供电正常" else "当前未供电",
-                    color = if (room.isPoweredOn) BrandGreen else InkGray,
+                    color = if (room.isPoweredOn) BrandInk else InkGray,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                 )
@@ -290,7 +291,7 @@ private fun ThresholdCard(threshold: Int, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(Icons.Outlined.Notifications, null, tint = BrandGreen)
+            Icon(Icons.Outlined.Notifications, null, tint = BrandInk)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text("低电量提醒", color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text("阈值 $threshold 度 · 每天最多一次", color = InkGray, fontSize = 12.sp)

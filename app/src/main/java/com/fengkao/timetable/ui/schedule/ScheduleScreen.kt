@@ -49,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import com.fengkao.timetable.ui.theme.bottomBarClearance
 import com.fengkao.timetable.ui.theme.CampusCard
 import com.fengkao.timetable.ui.theme.CampusCardEdge
 import androidx.compose.material3.ModalBottomSheet
@@ -94,6 +95,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import com.fengkao.timetable.ui.glass.GlassElevation
 import com.fengkao.timetable.ui.glass.liquidGlassSurface
 import com.fengkao.timetable.ui.theme.BrandGreen
+import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.IsDark
 import com.fengkao.timetable.ui.theme.GlassControlColor
 import com.fengkao.timetable.ui.theme.GlassEdge
@@ -538,7 +540,7 @@ fun ScheduleScreen(
                     TextButton(onClick = {
                         viewModel.jumpToday()
                         showWeekSheet = false
-                    }) { Text("回到本周", color = BrandGreen) }
+                    }) { Text("回到本周", color = BrandInk) }
                 }
                 val realWeek = TermCalculator.weekOf(termStart, today)
                 if (today.isBefore(termStart) || realWeek > settings.termWeeks) {
@@ -703,7 +705,7 @@ private fun WeekGrid(
             draft = draft,
             onCourseClick = onCourseClick,
         )
-        Spacer(Modifier.height(116.dp))
+        Spacer(Modifier.height(bottomBarClearance()))
     }
 }
 
@@ -753,7 +755,7 @@ private fun PlusAction(
             .padding(horizontal = 10.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(20.dp), tint = if (tint == InkDark) BrandGreen else tint)
+        Icon(icon, null, Modifier.size(20.dp), tint = if (tint == InkDark) BrandInk else tint)
         Spacer(Modifier.width(12.dp))
         Text(title, fontSize = 14.sp, color = tint)
     }
