@@ -266,7 +266,8 @@ private fun WelcomeLayout(
                 modifier = Modifier.padding(bottom = 8.dp))
             Button(onClick = onNext, enabled = nextEnabled, interactionSource = interaction,
                 modifier = Modifier.fillMaxWidth().height(52.dp).graphicsLayer { scaleX = scale; scaleY = scale },
-                shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = BrandGreen)) {
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = BrandGreen, contentColor = Color.White)) {
                 if (saving) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
                 else {
                     AnimatedContent(nextLabel, transitionSpec = {

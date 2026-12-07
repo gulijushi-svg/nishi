@@ -71,7 +71,7 @@ internal fun SettingsItem(title: String, icon: ImageVector, subtitle: String? = 
 internal fun SettingsSwitchItem(title: String, icon: ImageVector, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit,
     enabled: Boolean = true, divider: Boolean = false, subtitleColor: Color = InkGray) {
     SettingsRow(title, icon, subtitle, enabled, false, { onChange(!checked) }, subtitleColor, role = null) {
-        Switch(checked, onChange, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = BrandGreen))
+        Switch(checked, onChange, enabled = enabled, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = BrandGreen))
     }
     if (divider) SettingsDivider()
 }
