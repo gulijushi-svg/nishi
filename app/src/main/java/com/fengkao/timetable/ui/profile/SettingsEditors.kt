@@ -131,7 +131,7 @@ internal fun PeriodEditorDialog(
                     )
                 }
                 onSave(parsed)
-            }) { Text("保存", color = BrandGreen) }
+            }) { Text("保存", color = BrandInk) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
         containerColor = CardWhite,

@@ -1,5 +1,13 @@
 package com.fengkao.timetable.ui.login
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.theme.BrandGreen
+import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
 import com.fengkao.timetable.ui.theme.CardWhite
 import com.fengkao.timetable.ui.theme.InkDark
@@ -98,7 +107,7 @@ fun LoginScreen(viewModel: MainViewModel) {
                 Modifier.size(64.dp).clip(CircleShape).background(BrandGreenSoft),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Outlined.CalendarMonth, null, tint = BrandGreen, modifier = Modifier.size(30.dp))
+                Icon(Icons.Outlined.CalendarMonth, null, tint = BrandInk, modifier = Modifier.size(30.dp))
             }
             Spacer(Modifier.height(14.dp))
             Text("泥石", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = InkDark)
@@ -114,7 +123,7 @@ fun LoginScreen(viewModel: MainViewModel) {
                 modifier = Modifier.fillMaxWidth().height(46.dp),
                 shape = RoundedCornerShape(16.dp),
             ) {
-                Text("使用教务网页登录导入", color = BrandGreen, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("使用教务网页登录导入", color = BrandInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
 
             Spacer(Modifier.height(18.dp))
@@ -171,8 +180,9 @@ internal fun AcademicLoginForm(
             label = { Text("学号") },
             placeholder = { Text("请输入学号", color = InkGray) },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-            modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Next),
+            // 让系统密码管理器/自动填充识别学号与密码字段
+            modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username },
         )
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
@@ -182,25 +192,36 @@ internal fun AcademicLoginForm(
             placeholder = { Text("请输入密码", color = InkGray) },
             singleLine = true,
             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                if (!state.loginBusy && account.isNotBlank() && password.isNotBlank()) {
+                    viewModel.login(account.trim(), password, state.settings.baseUrl, remember)
+                }
+            }),
             trailingIcon = {
-                Icon(
-                    if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                    "显示/隐藏密码",
-                    tint = InkGray,
-                    modifier = Modifier.size(20.dp).clickable { showPassword = !showPassword },
-                )
+                // IconButton 提供 48dp 触控热区（原来只有 20dp），并按状态播报“显示/隐藏密码”
+                IconButton(onClick = { showPassword = !showPassword }) {
+                    Icon(
+                        if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        if (showPassword) "隐藏密码" else "显示密码",
+                        tint = InkGray,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().clickable { remember = !remember }.padding(top = 2.dp),
+            // 整行作为一个复选框：读屏只播报一次，点文字也能切换
+            modifier = Modifier.fillMaxWidth()
+                .toggleable(value = remember, role = Role.Checkbox, onValueChange = { remember = it })
+                .padding(top = 2.dp),
         ) {
             Checkbox(
                 checked = remember,
-                onCheckedChange = { remember = it },
-                colors = CheckboxDefaults.colors(checkedColor = BrandGreen),
+                onCheckedChange = null,
+                colors = CheckboxDefaults.colors(checkedColor = BrandInk),
             )
             Text("记住密码并自动更新课表", fontSize = 13.sp, color = InkMid)
         }
@@ -209,7 +230,13 @@ internal fun AcademicLoginForm(
             onClick = { viewModel.login(account.trim(), password, state.settings.baseUrl, remember) },
             enabled = !state.loginBusy && account.isNotBlank() && password.isNotBlank(),
             shape = RoundedCornerShape(24.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = BrandGreen, contentColor = Color.White),
+            // 禁用态保留品牌色的淡化版本：原来默认的灰底在卡片上几乎看不出是按钮
+            colors = ButtonDefaults.buttonColors(
+                containerColor = BrandGreen,
+                contentColor = Color.White,
+                disabledContainerColor = BrandGreen.copy(alpha = 0.38f),
+                disabledContentColor = Color.White.copy(alpha = 0.9f),
+            ),
             modifier = Modifier.fillMaxWidth().height(48.dp),
         ) {
             if (state.loginBusy) {

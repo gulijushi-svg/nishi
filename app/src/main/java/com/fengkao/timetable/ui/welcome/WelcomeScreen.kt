@@ -266,7 +266,8 @@ private fun WelcomeLayout(
                 modifier = Modifier.padding(bottom = 8.dp))
             Button(onClick = onNext, enabled = nextEnabled, interactionSource = interaction,
                 modifier = Modifier.fillMaxWidth().height(52.dp).graphicsLayer { scaleX = scale; scaleY = scale },
-                shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = BrandGreen)) {
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = BrandGreen, contentColor = Color.White)) {
                 if (saving) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
                 else {
                     AnimatedContent(nextLabel, transitionSpec = {
@@ -312,7 +313,7 @@ private fun WelcomeProgressBar(step: WelcomeStep) {
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             WelcomeStep.entries.forEach { item -> Text(item.label, Modifier.weight(1f),
-                color = if (item == step) BrandGreen else InkMid, textAlign = TextAlign.Center,
+                color = if (item == step) BrandInk else InkMid, textAlign = TextAlign.Center,
                 fontSize = 12.sp, fontWeight = if (item == step) FontWeight.SemiBold else FontWeight.Normal) }
         }
     }
@@ -330,7 +331,7 @@ private fun WelcomeBody(step: WelcomeStep, title: String, subtitle: String, isSe
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(title, color = InkDark, fontSize = 27.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f))
-                    if (step == WelcomeStep.SERVICES && !isService) Text("可选", color = BrandGreen, fontSize = 12.sp,
+                    if (step == WelcomeStep.SERVICES && !isService) Text("可选", color = BrandInk, fontSize = 12.sp,
                         modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(BrandGreenSoft).padding(horizontal = 10.dp, vertical = 5.dp))
                 }
                 Text(subtitle, color = InkMid, fontSize = 14.sp, lineHeight = 22.sp)
@@ -388,7 +389,7 @@ private fun IntroReveal(delayMillis: Long, scale: Boolean = false, content: @Com
 private fun WelcomeFeature(title: String, detail: String, icon: ImageVector) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Icon(icon, null, tint = BrandGreen, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = BrandInk, modifier = Modifier.size(22.dp))
         Text(title, color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         Text(detail, color = InkMid, fontSize = 13.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
     }
@@ -399,7 +400,7 @@ private fun TeachingSetup(state: MainUiState, model: MainViewModel) {
     when {
         state.firstFetchActive || state.syncing -> LifeCard {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CircularProgressIndicator(Modifier.size(22.dp), color = BrandGreen, strokeWidth = 2.dp)
+                CircularProgressIndicator(Modifier.size(22.dp), color = BrandInk, strokeWidth = 2.dp)
                 Text("正在同步教务课程", color = InkDark, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.height(12.dp))
@@ -407,7 +408,7 @@ private fun TeachingSetup(state: MainUiState, model: MainViewModel) {
         }
         state.loggedIn && !state.firstFetchFailed -> {
             LifeCard {
-                Icon(Icons.Outlined.CheckCircle, null, tint = BrandGreen, modifier = Modifier.size(36.dp))
+                Icon(Icons.Outlined.CheckCircle, null, tint = BrandInk, modifier = Modifier.size(36.dp))
                 Spacer(Modifier.height(12.dp))
                 Text(if (state.schedule != null) "课表已同步" else "教务账户已连接",
                     color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -437,14 +438,14 @@ private fun SetupAccountItem(title: String, icon: ImageVector, subtitle: String,
     connected: Boolean, busy: Boolean, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(enabled = !connected && !busy, onClick = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, null, tint = BrandGreen, modifier = Modifier.size(26.dp))
+        Icon(icon, null, tint = BrandInk, modifier = Modifier.size(26.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, color = InkDark, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             Text(subtitle, color = InkMid, fontSize = 13.sp, lineHeight = 20.sp)
         }
         if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-        else if (connected) Icon(Icons.Outlined.CheckCircle, "已登录", tint = BrandGreen, modifier = Modifier.size(22.dp))
-        else Text("登录", color = BrandGreen, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        else if (connected) Icon(Icons.Outlined.CheckCircle, "已登录", tint = BrandInk, modifier = Modifier.size(22.dp))
+        else Text("登录", color = BrandInk, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -453,7 +454,7 @@ private fun ReadyMark() {
     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.size(80.dp), contentAlignment = Alignment.Center) {
             Image(painterResource(R.drawable.ic_app_logo), null, modifier = Modifier.size(64.dp))
-            Icon(Icons.Outlined.CheckCircle, "设置完成", tint = BrandGreen,
+            Icon(Icons.Outlined.CheckCircle, "设置完成", tint = BrandInk,
                 modifier = Modifier.align(Alignment.BottomEnd).size(24.dp).clip(CircleShape).background(CardWhite))
         }
     }
@@ -463,6 +464,6 @@ private fun ReadyMark() {
 private fun SetupStatus(title: String, status: String, connected: Boolean) {
     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = InkDark, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        Text(status, color = if (connected) BrandGreen else InkMid, fontSize = 13.sp)
+        Text(status, color = if (connected) BrandInk else InkMid, fontSize = 13.sp)
     }
 }

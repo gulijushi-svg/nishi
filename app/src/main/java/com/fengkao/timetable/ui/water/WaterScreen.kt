@@ -358,7 +358,7 @@ internal fun LifePage(
             .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)
-            .padding(top = if (embedded) 10.dp else 12.dp, bottom = 120.dp),
+            .padding(top = if (embedded) 10.dp else 12.dp, bottom = bottomBarClearance() + 4.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
 }
 

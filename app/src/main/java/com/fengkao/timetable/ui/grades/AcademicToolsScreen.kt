@@ -37,6 +37,7 @@ import com.fengkao.timetable.ui.profile.SettingsItem
 import com.fengkao.timetable.ui.profile.SettingsSection
 import com.fengkao.timetable.ui.profile.SettingsValue
 import com.fengkao.timetable.ui.theme.BrandGreen
+import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
@@ -132,7 +133,7 @@ internal fun AcademicBlocksPage(
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(1, 2, 3).forEach { block ->
                 OutlinedButton(onClick = { onLoad(block) }, modifier = Modifier.weight(1f)) {
-                    Text("板块 $block", color = BrandGreen, fontSize = 12.sp)
+                    Text("板块 $block", color = BrandInk, fontSize = 12.sp)
                 }
             }
         }
@@ -247,7 +248,7 @@ private fun BlockCard(courses: List<BlockCourse>, account: String, enabled: Bool
                         color = InkGray, fontSize = 11.sp)
                 }
                 OutlinedButton(onClick = { onSelect(course) }, enabled = enabled) {
-                    Text("选课", color = if (enabled) BrandGreen else InkGray, fontSize = 12.sp)
+                    Text("选课", color = if (enabled) BrandInk else InkGray, fontSize = 12.sp)
                 }
             }
         }

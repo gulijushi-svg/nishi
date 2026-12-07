@@ -284,7 +284,7 @@ private fun WashDeviceCard(
                     free -> "空闲"
                     else -> "使用中"
                 },
-                color = if (free) BrandGreen else if (running != null) ServiceKind.Laundry.ink else InkGray,
+                color = if (free) BrandInk else if (running != null) ServiceKind.Laundry.ink else InkGray,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
             )

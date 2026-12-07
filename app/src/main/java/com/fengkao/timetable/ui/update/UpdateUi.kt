@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.fengkao.timetable.BuildConfig
 import com.fengkao.timetable.data.update.UpdateInfo
 import com.fengkao.timetable.ui.theme.BrandGreen
+import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
 import com.fengkao.timetable.ui.theme.CardWhite
 import com.fengkao.timetable.ui.theme.InkDark
@@ -77,7 +78,7 @@ fun UpdateDialog(
             TextButton(onClick = onDownload) {
                 Text(
                     if (info.apkUrl != null) "去下载" else "查看发布页",
-                    color = BrandGreen,
+                    color = BrandInk,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -119,7 +120,7 @@ fun UpdateRow(
                     latest != null -> "发现新版本 ${latest.version}"
                     else -> "检查更新"
                 },
-                color = if (latest != null) BrandGreen else InkDark,
+                color = if (latest != null) BrandInk else InkDark,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
             )
@@ -140,7 +141,7 @@ fun UpdateRow(
         TextButton(onClick = onCheck, enabled = !checking) {
             Text(
                 if (latest != null) "更新" else "检查",
-                color = if (checking) InkGray else BrandGreen,
+                color = if (checking) InkGray else BrandInk,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier

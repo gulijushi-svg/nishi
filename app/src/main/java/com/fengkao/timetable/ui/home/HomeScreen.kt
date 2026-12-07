@@ -85,6 +85,7 @@ import com.fengkao.timetable.ui.schedule.AgendaNavigation
 import com.fengkao.timetable.ui.schedule.expandCourseDates
 import com.fengkao.timetable.ui.schedule.nextCourseAfter
 import com.fengkao.timetable.ui.schedule.shortWeekday
+import com.fengkao.timetable.ui.theme.bottomBarClearance
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
 import com.fengkao.timetable.ui.theme.CampusCard
 import com.fengkao.timetable.ui.theme.CampusCardEdge
@@ -248,7 +249,7 @@ private fun HomeDashboard(
     ) {
         Column(
             Modifier.widthIn(max = 600.dp).fillMaxSize().verticalScroll(scrollState)
-                .padding(horizontal = 20.dp).padding(top = 20.dp, bottom = 118.dp),
+                .padding(horizontal = 20.dp).padding(top = 20.dp, bottom = bottomBarClearance()),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {

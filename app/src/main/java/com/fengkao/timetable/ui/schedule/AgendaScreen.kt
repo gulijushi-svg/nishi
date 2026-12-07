@@ -68,6 +68,7 @@ import com.fengkao.timetable.data.model.PeriodTime
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.collectMainPageState
 import com.fengkao.timetable.ui.theme.BrandGreen
+import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
 import com.fengkao.timetable.ui.theme.Hairline
 import com.fengkao.timetable.ui.theme.InkDark
@@ -398,8 +399,8 @@ private fun AgendaTopBar(
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下个月", tint = InkDark)
             }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "搜索课程", tint = BrandGreen) }
-            IconButton(onClick = onAdd) { Icon(Icons.Outlined.Add, "添加课程", tint = BrandGreen) }
+            IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "搜索课程", tint = BrandInk) }
+            IconButton(onClick = onAdd) { Icon(Icons.Outlined.Add, "添加课程", tint = BrandInk) }
         }
     }
     Row(
@@ -415,10 +416,10 @@ private fun AgendaTopBar(
         }
         if (mode == AgendaMode.WEEK) {
             IconButton(onClick = onNotice) {
-                Icon(Icons.Outlined.Notifications, "通知", tint = BrandGreen)
+                Icon(Icons.Outlined.Notifications, "通知", tint = BrandInk)
             }
             IconButton(onClick = onAdd) {
-                Icon(Icons.Outlined.Add, "新增", tint = BrandGreen)
+                Icon(Icons.Outlined.Add, "新增", tint = BrandInk)
             }
         }
         Spacer(Modifier.weight(1f))
@@ -505,7 +506,7 @@ private fun AgendaDayHeader(date: LocalDate, highlighted: Boolean) {
     ) {
         Text(
             "${longWeekday(date)} ${date.monthValue}月${date.dayOfMonth}日",
-            color = if (highlighted) BrandGreen else InkDark,
+            color = if (highlighted) BrandInk else InkDark,
             fontSize = 19.sp,
             fontWeight = FontWeight.Bold,
         )
