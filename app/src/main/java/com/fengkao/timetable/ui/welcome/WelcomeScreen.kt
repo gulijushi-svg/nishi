@@ -196,7 +196,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                                 "显示周六、周日", main.settings.showWeekend,
                                                 mainModel::setShowWeekend, divider = true, subtitleColor = InkMid)
                                             SettingsSwitchItem("自动更新课程表", Icons.Outlined.Sync,
-                                                "每 ${SyncScheduler.PERIOD_MINUTES} 分钟后台自动同步",
+                                                "每 ${SyncScheduler.PERIOD_LABEL}后台自动同步",
                                                 main.settings.autoSync, mainModel::setAutoSync, subtitleColor = InkMid)
                                         }
                                         SettingsSection("学期与作息") {

@@ -184,14 +184,37 @@ class GradeRepository(
         }
     }
 
+    /**
+     * 登录并读取课表/成绩。
+     *
+     * [reuseSession] 为 true 时（后台定时同步），先用已保存的教务 Cookie 直接读课表，
+     * 复用失败（会话失效或读取异常）才走完整的账号密码登录，减少登录请求次数与被风控的概率。
+     * 仅在 [includeSchedule] 为 true 时生效：复用会话返回的课表学号必须和登录账号一致。
+     */
     suspend fun loginAndFetch(
         account: String,
         password: String,
         includeSchedule: Boolean = false,
+        reuseSession: Boolean = false,
     ): Outcome = withContext(Dispatchers.IO) {
+        if (reuseSession && includeSchedule && ensureCookieInJar()) {
+            val reused = fetchWithCurrentSession(includeSchedule = true, expectedStudentId = account.trim())
+            // 会话失效、空课表或无法核对学号时，按保存的账号密码重新登录。
+            if (reused is Outcome.Success) return@withContext reused
+        }
         val loginErr = loginSessionOnly(account, password)
         if (loginErr != null) return@withContext Outcome.Failure(loginErr)
-        try {
+        fetchWithCurrentSession(includeSchedule)
+    }
+
+    private suspend fun fetchWithCurrentSession(
+        includeSchedule: Boolean,
+        expectedStudentId: String? = null,
+    ): Outcome {
+        // 验证学号和读取成绩要使用同一份会话，避免期间 WebView 登录替换共享 Cookie。
+        val reusedCookies = expectedStudentId?.let { cookieJar.copyForHost(targetHost) }
+        val scheduleClient = reusedCookies?.let { client.newBuilder().cookieJar(it).build() } ?: client
+        return try {
             val term = TermCalculator.autoTerm()
             val xqm = xqmOf(term.term)
             var schedule: CachedSchedule? = null
@@ -200,7 +223,7 @@ class GradeRepository(
                     .add("xnm", term.xnm.toString())
                     .add("xqm", xqm)
                     .build()
-                val scheduleBody = client.newCall(
+                val scheduleBody = scheduleClient.newCall(
                     Request.Builder()
                         .url(baseUrl + "kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151")
                         .header("User-Agent", BROWSER_USER_AGENT)
@@ -211,13 +234,13 @@ class GradeRepository(
                 ).execute().use { resp ->
                     if (isSessionExpiredCode(resp.code) || isLoginRedirect(resp.request.url)) {
                         invalidateSession()
-                        return@withContext Outcome.Failure("教务会话已失效，请重新登录")
+                        return Outcome.Failure(SESSION_EXPIRED_MESSAGE)
                     }
                     resp.body?.string().orEmpty()
                 }
                 if (loginPage(scheduleBody)) {
                     invalidateSession()
-                    return@withContext Outcome.Failure("教务会话已失效，请重新登录")
+                    return Outcome.Failure(SESSION_EXPIRED_MESSAGE)
                 }
                 val scheduleJson = runCatching { JSONObject(scheduleBody) }.getOrNull()
                 if (scheduleJson != null) {
@@ -227,11 +250,17 @@ class GradeRepository(
                         .put("data", scheduleJson.toString())
                     schedule = WebScheduleParser.parse(wrappedSchedule)
                 }
-                if (schedule == null) return@withContext Outcome.Failure("没有读取到课表，请稍后重试")
+                if (schedule == null) return Outcome.Failure("没有读取到课表，请稍后重试")
+                if (expectedStudentId != null &&
+                    (expectedStudentId.isBlank() || schedule.student.studentId != expectedStudentId)
+                ) {
+                    return Outcome.Failure("无法确认教务会话与当前学号一致")
+                }
             }
-            val snapshot = (fetchGrades(term) as? Outcome.Success)?.snapshot
+            val grades = if (reusedCookies == null) fetchGrades(term) else fetchGrades(term, reusedCookies.header(targetHost))
+            val snapshot = (grades as? Outcome.Success)?.snapshot
             if (snapshot == null && schedule == null) {
-                return@withContext Outcome.Failure("当前学期暂无成绩，或成绩尚未公布")
+                return Outcome.Failure("当前学期暂无成绩，或成绩尚未公布")
             }
             Outcome.Success(snapshot = snapshot, schedule = schedule)
         } catch (e: Exception) {
@@ -590,10 +619,13 @@ class GradeRepository(
     suspend fun fetchGradesWithSession(): Outcome = fetchGrades(TermCalculator.autoTerm())
 
     suspend fun fetchGrades(term: TermSpec): Outcome = withContext(Dispatchers.IO) {
-        val cookie = resolveCookieHeader()
-        if (cookie.isBlank()) return@withContext Outcome.Failure("请先登录教务系统")
+        fetchGrades(term, resolveCookieHeader())
+    }
+
+    private suspend fun fetchGrades(term: TermSpec, cookie: String): Outcome {
+        if (cookie.isBlank()) return Outcome.Failure("请先登录教务系统")
         val xqm = xqmOf(term.term)
-        try {
+        return try {
             val endpoints = discoverGradeEndpoints(cookie)
             var lastHttpFailure: IOException? = null
             for (endpoint in endpoints) {
@@ -602,7 +634,7 @@ class GradeRepository(
                     if (snapshot != null) {
                         lastGradeEndpoint = endpoint.queryUrl
                         sessionReady = true
-                        return@withContext Outcome.Success(snapshot = snapshot)
+                        return Outcome.Success(snapshot = snapshot)
                     }
                 } catch (e: SessionExpiredException) {
                     throw e
@@ -958,10 +990,18 @@ class GradeRepository(
             }
         }
 
+        fun copyForHost(host: String): MemoryCookieJar {
+            val copy = MemoryCookieJar()
+            val bucket = store[host] ?: return copy
+            copy.store[host] = synchronized(bucket) { bucket.toMutableList() }
+            return copy
+        }
+
         fun clear() = store.clear()
     }
 
     private companion object {
+        const val SESSION_EXPIRED_MESSAGE = "教务会话已失效，请重新登录"
         const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"

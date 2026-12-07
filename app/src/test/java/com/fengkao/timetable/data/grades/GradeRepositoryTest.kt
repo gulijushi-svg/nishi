@@ -162,6 +162,96 @@ class GradeRepositoryTest {
         assertEquals("大学英语", (grades as GradeRepository.Outcome.Success).snapshot!!.records.single().title)
     }
 
+    @Test
+    fun `background sync reuses saved session without logging in again`() = runBlocking {
+        sessionStore.saveCookieHeader("JSESSIONID=SAVED; route=R1")
+        val kb = """{"kcmc":"高等数学","cdmc":"A-201","xm":"陈老师","xqj":"1","jc":"1-2","zcd":"1-16周"}"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/jwglxt/kbcx/xskbcx_cxXsKb.html") ->
+                        MockResponse().setBody("""{"xsxx":{"XH_ID":"20240001"},"kbList":[$kb]}""")
+                    path.startsWith("/jwglxt/xtgl/login_slogin.html") ->
+                        MockResponse().setResponseCode(500)
+                    else -> MockResponse().setBody("""{"items":[]}""")
+                }
+            }
+        }
+
+        val outcome = repository.loginAndFetch("20240001", "secret", includeSchedule = true, reuseSession = true)
+        assertTrue("Expected Success, got $outcome", outcome is GradeRepository.Outcome.Success)
+        assertEquals("高等数学", (outcome as GradeRepository.Outcome.Success).schedule!!.courses.first().name)
+        val paths = (0 until server.requestCount).map { server.takeRequest().path.orEmpty() }
+        assertTrue("Should not hit login page: $paths", paths.none { it.contains("login_slogin") })
+    }
+
+    @Test
+    fun `background sync falls back to full login when saved session is expired`() = runBlocking {
+        sessionStore.saveCookieHeader("JSESSIONID=STALE")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/jwglxt/kbcx/xskbcx_cxXsKb.html") -> MockResponse().setResponseCode(901)
+                    // 登录页不可达：说明确实尝试了完整登录
+                    path.startsWith("/jwglxt/xtgl/login_slogin.html") -> MockResponse().setResponseCode(503)
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val outcome = repository.loginAndFetch("20240001", "secret", includeSchedule = true, reuseSession = true)
+        assertTrue("Expected Failure, got $outcome", outcome is GradeRepository.Outcome.Failure)
+        val paths = (0 until server.requestCount).map { server.takeRequest().path.orEmpty() }
+        assertTrue("Should retry with full login: $paths", paths.any { it.contains("login_slogin") })
+    }
+
+    @Test
+    fun `background sync logs in when the reused timetable belongs to another account`() = runBlocking {
+        assertBackgroundSyncLogsIn("""{"XH_ID":"20240002"}""")
+    }
+
+    @Test
+    fun `background sync logs in when the reused timetable has no student ID`() = runBlocking {
+        assertBackgroundSyncLogsIn("""{"XM":"其他账号"}""")
+    }
+
+    private suspend fun assertBackgroundSyncLogsIn(reusedStudent: String) {
+        sessionStore.saveCookieHeader("JSESSIONID=WEBVIEW")
+        val loginPath = "/jwglxt/xtgl/login_slogin.html"
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith(loginPath) && request.method == "GET" -> MockResponse()
+                        .addHeader("Set-Cookie", "JSESSIONID=LOGGED_IN; Path=/jwglxt; HttpOnly")
+                        .setBody("""<input name="mmsfjm" value="0"><input name="csrftoken" value="test">""")
+                    path.startsWith(loginPath) -> MockResponse().setBody("<html>index_initMenu</html>")
+                    path.startsWith("/jwglxt/kbcx/xskbcx_cxXsKb.html") -> {
+                        val loggedIn = request.getHeader("Cookie").orEmpty().contains("JSESSIONID=LOGGED_IN")
+                        val student = if (loggedIn) """{"XH_ID":"20240001"}""" else reusedStudent
+                        val course = if (loggedIn) "当前账号课程" else "其他账号课程"
+                        MockResponse().setBody(
+                            """{"xsxx":$student,"kbList":[{"kcmc":"$course","xqj":"1","jc":"1-2","zcd":"1-16周"}]}""",
+                        )
+                    }
+                    else -> MockResponse().setBody("""{"items":[]}""")
+                }
+            }
+        }
+
+        val outcome = repository.loginAndFetch("20240001", "secret", includeSchedule = true, reuseSession = true)
+        assertTrue("Expected Success after logging in, got $outcome", outcome is GradeRepository.Outcome.Success)
+        val schedule = (outcome as GradeRepository.Outcome.Success).schedule!!
+        assertEquals("20240001", schedule.student.studentId)
+        assertEquals("当前账号课程", schedule.courses.single().name)
+        val requests = (0 until server.requestCount).map { server.takeRequest() }
+        assertTrue(requests.first().getHeader("Cookie").orEmpty().contains("JSESSIONID=WEBVIEW"))
+        val login = requests.single { it.method == "POST" && it.path.orEmpty().startsWith(loginPath) }
+        assertTrue(login.body.readUtf8().contains("yhm=20240001"))
+    }
+
     private class FakeAcademicSessionStore : AcademicSessionStore(null, null) {
         private var header: String? = null
         override suspend fun cookieHeader(): String? = header
