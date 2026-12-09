@@ -1,6 +1,7 @@
 package com.fengkao.timetable.data.wash
 
 import com.google.gson.Gson
+import com.google.gson.JsonPrimitive
 import com.google.gson.reflect.TypeToken
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,6 +62,15 @@ class WashTradeTest {
         assertTrue(skus[0].timeTiers.isEmpty())
         assertTrue(skus[0].portAvailable)
         assertFalse(washDeviceIsTimed(null, skus))
+    }
+
+    @Test fun scanAvailableRejectsFalseStringEncodings() {
+        assertFalse(washPortAvailable(1, JsonPrimitive("0")))
+        assertFalse(washPortAvailable(1, JsonPrimitive("false")))
+        assertFalse(washPortAvailable(1, JsonPrimitive("no")))
+        assertTrue(washPortAvailable(1, JsonPrimitive("1")))
+        assertTrue(washPortAvailable(1, JsonPrimitive("yes")))
+        assertTrue(washPortAvailable(0, null))
     }
 
     @Test fun washerOrderStaysOnePiece() {

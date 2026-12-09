@@ -62,7 +62,10 @@ fun washPortAvailable(stockState: Int, scanAvailable: JsonElement?): Boolean {
     val primitive = scan.asJsonPrimitive
     return when {
         primitive.isBoolean -> primitive.asBoolean
-        primitive.isString -> !primitive.asString.equals("false", ignoreCase = true)
+        primitive.isString -> {
+            val normalized = primitive.asString.trim().lowercase()
+            normalized != "0" && normalized != "false" && normalized != "no"
+        }
         primitive.isNumber -> primitive.asInt != 0
         else -> true
     }
