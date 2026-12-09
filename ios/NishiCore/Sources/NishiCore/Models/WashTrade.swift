@@ -40,9 +40,16 @@ public func washTimeTiers(extAttr: String?) -> [WashTimeTier] {
     return tiers.sorted { $0.minutes > $1.minutes }
 }
 
-public func washPortAvailable(stockState: Int, scanAvailable: Bool?) -> Bool {
-    guard stockState == 0 || stockState == 1 else { return false }
-    return scanAvailable != false
+public func washPortAvailable(stockState: Int?, scanAvailable: Bool?, extAttr: String? = nil) -> Bool {
+    if let stockState, stockState != 1 { return false }
+    let effectiveScan = scanAvailable ?? washExtAttrScanAvailable(extAttr)
+    return effectiveScan != false
+}
+
+public func washPortSummary(_ ports: [WashSku]) -> String {
+    guard !ports.isEmpty else { return "" }
+    let free = ports.filter(\.portAvailable).count
+    return free == 0 ? "全部使用中" : "\(free)/\(ports.count) 空闲"
 }
 
 public func washMoney(_ raw: String?) -> String {
@@ -78,6 +85,13 @@ public func washPaidMessage(categoryCode: String?, portName: String?, minutes: I
     return "支付成功。\(label)会在到账后自动启动\(port)，约 \(minutes) 分钟"
 }
 
+private func washExtAttrScanAvailable(_ extAttr: String?) -> Bool? {
+    guard let extAttr, !extAttr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          let data = extAttr.data(using: .utf8),
+          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    return washFlexBoolOrNil(root["scanAvailable"])
+}
+
 private func washFlexInt(_ value: Any?) -> Int? {
     switch value {
     case let number as Int: return number
@@ -99,12 +113,20 @@ private func washFlexText(_ value: Any?) -> String? {
     }
 }
 
-private func washFlexEnabled(_ value: Any?) -> Bool {
+private func washFlexBoolOrNil(_ value: Any?) -> Bool? {
     switch value {
-    case nil: return true
+    case nil, is NSNull: return nil
     case let flag as Bool: return flag
     case let number as NSNumber: return number.intValue != 0
-    case let text as String: return text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "false"
-    default: return true
+    case let text as String:
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if ["1", "true", "yes"].contains(normalized) { return true }
+        if ["0", "false", "no"].contains(normalized) { return false }
+        return nil
+    default: return nil
     }
+}
+
+private func washFlexEnabled(_ value: Any?) -> Bool {
+    washFlexBoolOrNil(value) != false
 }

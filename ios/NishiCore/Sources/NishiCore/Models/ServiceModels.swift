@@ -271,7 +271,7 @@ public struct WashSku: Codable, Sendable, Equatable, Identifiable {
     public var vipDiscountPrice: String?
     public var discountPrice: String?
     public var unit: String?
-    public var stockState: Int
+    public var stockState: Int?
     public var attach: Int
     public var hasAttachData: Bool
     /// 吹风机、烘干机时长档的原始 JSON。可能是字符串，也可能直接是对象。
@@ -288,9 +288,9 @@ public struct WashSku: Codable, Sendable, Equatable, Identifiable {
 
     public var timeTiers: [WashTimeTier] { washTimeTiers(extAttr: extAttr) }
 
-    public var portAvailable: Bool { washPortAvailable(stockState: stockState, scanAvailable: scanAvailable) }
+    public var portAvailable: Bool { washPortAvailable(stockState: stockState, scanAvailable: scanAvailable, extAttr: extAttr) }
 
-    public init(skuId: Int = 0, name: String? = nil, feature: String? = nil, price: String? = nil, vipDiscountPrice: String? = nil, discountPrice: String? = nil, unit: String? = nil, stockState: Int = 0, attach: Int = 0, hasAttachData: Bool = false, extAttr: String? = nil, scanAvailable: Bool? = nil) {
+    public init(skuId: Int = 0, name: String? = nil, feature: String? = nil, price: String? = nil, vipDiscountPrice: String? = nil, discountPrice: String? = nil, unit: String? = nil, stockState: Int? = nil, attach: Int = 0, hasAttachData: Bool = false, extAttr: String? = nil, scanAvailable: Bool? = nil) {
         self.skuId = skuId
         self.name = name
         self.feature = feature
@@ -520,6 +520,10 @@ private enum WashJSONValue: Decodable {
 
 extension KeyedDecodingContainer {
     func flexInt(_ key: Key, fallback: Int = 0) -> Int {
+        flexIntOrNil(key) ?? fallback
+    }
+
+    func flexIntOrNil(_ key: Key) -> Int? {
         if let value = try? decodeIfPresent(Int.self, forKey: key) { return value }
         if let value = try? decodeIfPresent(Double.self, forKey: key) { return Int(value) }
         if let value = try? decodeIfPresent(Bool.self, forKey: key) { return value ? 1 : 0 }
@@ -528,7 +532,7 @@ extension KeyedDecodingContainer {
             if let value = Int(trimmed) { return value }
             if let value = Double(trimmed) { return Int(value) }
         }
-        return fallback
+        return nil
     }
 
     func flexString(_ key: Key) -> String? {
@@ -695,7 +699,7 @@ extension WashSku {
             vipDiscountPrice: c.flexString(.vipDiscountPrice),
             discountPrice: c.flexString(.discountPrice),
             unit: c.flexString(.unit),
-            stockState: c.flexInt(.stockState),
+            stockState: c.flexIntOrNil(.stockState),
             attach: c.flexInt(.attach),
             hasAttachData: c.flexBool(.hasAttachData),
             extAttr: c.flexJSONText(.extAttr),
@@ -712,7 +716,7 @@ extension WashSku {
         try c.encodeIfPresent(vipDiscountPrice, forKey: .vipDiscountPrice)
         try c.encodeIfPresent(discountPrice, forKey: .discountPrice)
         try c.encodeIfPresent(unit, forKey: .unit)
-        try c.encode(stockState, forKey: .stockState)
+        try c.encodeIfPresent(stockState, forKey: .stockState)
         try c.encode(attach, forKey: .attach)
         try c.encode(hasAttachData, forKey: .hasAttachData)
         try c.encodeIfPresent(extAttr, forKey: .extAttr)

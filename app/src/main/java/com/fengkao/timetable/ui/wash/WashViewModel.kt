@@ -307,13 +307,17 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val detail = withContext(Dispatchers.IO) { repository.goodsDetails(goodsId) }
                 val skus = withContext(Dispatchers.IO) { repository.goodsSkus(goodsId) }
-                val addons = withContext(Dispatchers.IO) {
-                    runCatching {
-                        repository.fetchAddons(goodsId)
-                    }.getOrDefault(emptyList())
+                val timed = washDeviceIsTimed(detail.categoryCode, skus)
+                val addons = if (timed) {
+                    emptyList()
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            repository.fetchAddons(goodsId)
+                        }.getOrDefault(emptyList())
+                    }
                 }
                 val addonGroups = addons.groupBy { it.name }
-                val timed = washDeviceIsTimed(detail.categoryCode, skus)
                 val port = if (timed) defaultWashPort(skus) else null
                 _state.update {
                     it.copy(
@@ -584,7 +588,6 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
 
         fun defaultWashPort(skus: List<WashSku>): WashSku? =
             skus.firstOrNull { it.timeTiers.isNotEmpty() && it.portAvailable }
-                ?: skus.firstOrNull { it.timeTiers.isNotEmpty() }
 
         fun defaultWashMinutes(sku: WashSku): Int? =
             sku.timeTiers.filter { it.enabled }.maxByOrNull { it.minutes }?.minutes

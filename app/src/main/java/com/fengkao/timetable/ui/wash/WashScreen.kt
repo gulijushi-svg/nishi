@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -31,6 +32,7 @@ import com.fengkao.timetable.data.wash.enabledWashTier
 import com.fengkao.timetable.data.wash.washCategoryKind
 import com.fengkao.timetable.data.wash.washDeviceIsTimed
 import com.fengkao.timetable.data.wash.washMoney
+import com.fengkao.timetable.data.wash.washPortSummary
 import com.fengkao.timetable.ui.navigation.LocalPageActive
 import com.fengkao.timetable.ui.service.rememberDeviceQrScanner
 import com.fengkao.timetable.ui.theme.*
@@ -244,7 +246,7 @@ private fun WashDeviceCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = free && !busy, onClick = onClick),
+            .clickable(enabled = !busy, onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
         shape = RoundedCornerShape(20.dp),
     ) {
@@ -283,16 +285,24 @@ private fun WashDeviceCard(
                     )
                 }
             }
-            Text(
-                when {
-                    running != null -> formatRemaining(running.finishAtMillis - now)
-                    free -> "空闲"
-                    else -> "使用中"
-                },
-                color = if (free) BrandInk else if (running != null) ServiceKind.Laundry.ink else InkGray,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    when {
+                        running != null -> formatRemaining(running.finishAtMillis - now)
+                        free -> "空闲"
+                        else -> "使用中"
+                    },
+                    color = if (free) BrandInk else if (running != null) ServiceKind.Laundry.ink else InkGray,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Icon(
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = InkGray,
+                )
+            }
         }
     }
 }
@@ -355,11 +365,20 @@ private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: B
     val timed = washDeviceIsTimed(state.detail?.categoryCode, state.skus)
     val kind = if (timed) washCategoryKind(state.detail?.categoryCode).let { if (it == "设备") "计时设备" else it } else "洗衣机"
     LifePage(embedded = embedded) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = model::closeDetail) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回设备列表", tint = InkDark)
             }
-            Text("$kind 详情", color = InkDark, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("${kind}详情", color = InkDark, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            val detailId = state.detail?.goodsId
+            if (detailId != null && detailId > 0) {
+                IconButton(
+                    onClick = { model.openDevice(detailId) },
+                    enabled = !state.detailLoading && !state.busy && state.payingSkuId == null,
+                ) {
+                    Icon(Icons.Outlined.Refresh, "刷新设备状态", tint = InkDark)
+                }
+            }
         }
         if (state.detailLoading) {
             Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
@@ -447,7 +466,8 @@ private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: B
 private fun WashTimedOptions(model: WashViewModel, state: WashUiState, kind: String) {
     val activity = LocalActivity.current
     val ports = state.skus.filter { it.timeTiers.isNotEmpty() }
-    val selected = ports.firstOrNull { it.skuId == state.selectedPortSkuId }
+    val freeCount = ports.count { it.portAvailable }
+    val selected = ports.firstOrNull { it.skuId == state.selectedPortSkuId && it.portAvailable }
     val tier = selected?.let { sku -> state.selectedMinutes?.let { enabledWashTier(sku, it) } }
     val paying = state.payingSkuId != null || state.busy
     if (ports.isEmpty()) {
@@ -460,10 +480,21 @@ private fun WashTimedOptions(model: WashViewModel, state: WashUiState, kind: Str
         }
         return
     }
-    Text("选择出风口", color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("选择出风口", color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        val summary = washPortSummary(ports)
+        if (summary.isNotEmpty()) {
+            Text(
+                summary,
+                color = if (freeCount > 0) BrandInk else InkGray,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ports.forEach { port ->
-            val chosen = port.skuId == selected?.skuId
+            val chosen = port.portAvailable && port.skuId == selected?.skuId
             val enabled = port.portAvailable && !paying
             Card(
                 modifier = Modifier
@@ -486,17 +517,27 @@ private fun WashTimedOptions(model: WashViewModel, state: WashUiState, kind: Str
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    if (!port.portAvailable) {
-                        Text("暂不可用", color = InkGray, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
-                    }
+                    Text(
+                        if (port.portAvailable) "空闲" else "使用中",
+                        color = if (port.portAvailable) {
+                            if (chosen) ServiceKind.Laundry.ink else BrandInk
+                        } else {
+                            InkGray
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
                 }
             }
         }
     }
     Text("选择${kind}时间", color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold)
     val tiers = selected?.timeTiers.orEmpty()
-    if (selected == null || !selected.portAvailable) {
-        LifeCard { Text("请选择一个可用的出风口", color = InkMid, fontSize = 14.sp) }
+    if (freeCount == 0) {
+        LifeCard { Text("这台${kind}的出风口目前都在使用中，请稍后点右上角刷新查看", color = InkMid, fontSize = 14.sp) }
+    } else if (selected == null) {
+        LifeCard { Text("请选择一个空闲的出风口", color = InkMid, fontSize = 14.sp) }
     } else if (tiers.none { it.enabled }) {
         LifeCard { Text("这个出风口暂时没有可买的时长", color = InkMid, fontSize = 14.sp) }
     } else {
@@ -541,12 +582,23 @@ private fun WashTimedOptions(model: WashViewModel, state: WashUiState, kind: Str
         enabled = price != null && !paying,
         modifier = Modifier.fillMaxWidth().height(52.dp),
         shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = ServiceKind.Laundry.action),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = ServiceKind.Laundry.action,
+            contentColor = Color.White,
+        ),
     ) {
         if (state.payingSkuId != null) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
         } else {
-            Text(if (price == null) "请选择时长" else "支付 ¥$price", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                when {
+                    freeCount == 0 -> "暂无可用出风口"
+                    price == null -> "请选择时长"
+                    else -> "支付 ¥$price"
+                },
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
     Text("付款成功后由胖乖自动启动所选出风口，不需要在机器上再点开始。", color = InkGray, fontSize = 12.sp)

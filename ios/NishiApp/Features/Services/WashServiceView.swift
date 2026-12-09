@@ -245,15 +245,20 @@ struct WashServiceView: View {
                                 }
                             }
                             Spacer()
-                            Text(device.isIdle && running[device.goodsId] == nil ? "空闲" : "使用中")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(device.isIdle && running[device.goodsId] == nil ? NishiTheme.signalGreen : NishiTheme.inkSecondary)
+                            HStack(spacing: 4) {
+                                Text(device.isIdle && running[device.goodsId] == nil ? "空闲" : "使用中")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(device.isIdle && running[device.goodsId] == nil ? NishiTheme.signalGreen : NishiTheme.inkSecondary)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(NishiTheme.inkTertiary)
+                            }
                         }
                         .padding(16)
                         .nishiCard(cornerRadius: 20)
                     }
                     .buttonStyle(.plain)
-                    .disabled(isBusy || !(device.isIdle && running[device.goodsId] == nil))
+                    .disabled(isBusy)
                 }
             }
             if let user {
@@ -516,6 +521,9 @@ struct WashServiceView: View {
         } catch {
             if nishiIsCancellation(error) || !stillHere() { return }
             detailError = error.localizedDescription
+            return
+        }
+        if washDeviceIsTimed(categoryCode: detail?.categoryCode, skus: skus) {
             return
         }
         do {
@@ -902,7 +910,8 @@ private struct WashDetailSheet: View {
         return name == "设备" ? "计时设备" : name
     }
     private var ports: [WashSku] { skus.filter { !$0.timeTiers.isEmpty } }
-    private var selectedPort: WashSku? { ports.first { $0.skuId == selectedPortID } }
+    private var freePortCount: Int { ports.filter(\.portAvailable).count }
+    private var selectedPort: WashSku? { ports.first { $0.skuId == selectedPortID && $0.portAvailable } }
     private var selectedTier: WashTimeTier? {
         guard let selectedPort, let selectedMinutes else { return nil }
         return enabledWashTier(selectedPort, minutes: selectedMinutes)
@@ -1011,17 +1020,23 @@ private struct WashDetailSheet: View {
             .navigationTitle("\(kind)详情")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear(perform: chooseDefaults)
-            .onChange(of: skus.map(\.skuId)) { _, _ in chooseDefaults() }
+            .onChange(of: skus) { _, _ in chooseDefaults() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
+                }
+                if detail != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("刷新", action: onRetry)
+                            .disabled(isLoading || isBusy)
+                    }
                 }
             }
         }
     }
 
     private func chooseDefaults() {
-        let available = ports.first { $0.portAvailable } ?? ports.first
+        let available = ports.first { $0.portAvailable }
         selectedPortID = available?.skuId
         selectedMinutes = available?.timeTiers.first { $0.enabled }?.minutes
     }
@@ -1036,11 +1051,20 @@ private struct WashDetailSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .nishiCard(cornerRadius: 18)
         } else {
-            Text("选择出风口")
-                .font(.title3.weight(.bold))
+            HStack {
+                Text("选择出风口")
+                    .font(.title3.weight(.bold))
+                Spacer()
+                let summary = washPortSummary(ports)
+                if !summary.isEmpty {
+                    Text(summary)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(freePortCount > 0 ? NishiTheme.signalGreen : NishiTheme.inkSecondary)
+                }
+            }
             HStack(spacing: 10) {
                 ForEach(ports) { port in
-                    let chosen = port.skuId == selectedPort?.skuId
+                    let chosen = port.portAvailable && port.skuId == selectedPort?.skuId
                     Button {
                         guard port.portAvailable, !isBusy else { return }
                         nishiLightHaptic()
@@ -1052,10 +1076,13 @@ private struct WashDetailSheet: View {
                         VStack(spacing: 4) {
                             Text(port.name ?? "出风口")
                                 .font(.body.weight(.semibold))
-                            if !port.portAvailable {
-                                Text("暂不可用")
-                                    .font(.caption2)
-                            }
+                            Text(port.portAvailable ? "空闲" : "使用中")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(
+                                    port.portAvailable
+                                        ? (chosen ? NishiTheme.accentBlue : NishiTheme.signalGreen)
+                                        : NishiTheme.inkTertiary
+                                )
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
@@ -1075,38 +1102,55 @@ private struct WashDetailSheet: View {
             }
             Text("选择\(kind)时间")
                 .font(.title3.weight(.bold))
-            if let selectedPort, selectedPort.portAvailable {
-                ForEach(selectedPort.timeTiers.filter(\.enabled), id: \.minutes) { option in
-                    let chosen = option.minutes == selectedTier?.minutes
-                    Button {
-                        guard option.enabled, !isBusy else { return }
-                        nishiLightHaptic()
-                        selectedMinutes = option.minutes
-                    } label: {
-                        HStack {
-                            Text("\(option.minutes)分钟")
-                                .font(.body.weight(.medium))
-                            Spacer()
-                            Text(option.enabled ? priceLabel(option.price) : "暂不可用")
-                                .font(.body.weight(.bold))
-                                .monospacedDigit()
+            if freePortCount == 0 {
+                Text("这台\(kind)的出风口目前都在使用中，请稍后点右上角「刷新」查看。")
+                    .font(.subheadline)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .nishiCard(cornerRadius: 18)
+            } else if let selectedPort {
+                let enabledTiers = selectedPort.timeTiers.filter(\.enabled)
+                if enabledTiers.isEmpty {
+                    Text("这个出风口暂时没有可买的时长")
+                        .font(.subheadline)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .nishiCard(cornerRadius: 18)
+                } else {
+                    ForEach(enabledTiers, id: \.minutes) { option in
+                        let chosen = option.minutes == selectedTier?.minutes
+                        Button {
+                            guard option.enabled, !isBusy else { return }
+                            nishiLightHaptic()
+                            selectedMinutes = option.minutes
+                        } label: {
+                            HStack {
+                                Text("\(option.minutes)分钟")
+                                    .font(.body.weight(.medium))
+                                Spacer()
+                                Text(option.enabled ? priceLabel(option.price) : "暂不可用")
+                                    .font(.body.weight(.bold))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(option.enabled ? NishiTheme.inkPrimary : NishiTheme.inkTertiary)
+                            .padding(16)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(chosen ? NishiTheme.accentBlue.opacity(0.14) : NishiTheme.cardBackground)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(chosen ? NishiTheme.accentBlue : NishiTheme.hairline.opacity(0.28), lineWidth: chosen ? 1.5 : 0.5)
+                            )
                         }
-                        .foregroundStyle(option.enabled ? NishiTheme.inkPrimary : NishiTheme.inkTertiary)
-                        .padding(16)
-                        .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(chosen ? NishiTheme.accentBlue.opacity(0.14) : NishiTheme.cardBackground)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(chosen ? NishiTheme.accentBlue : NishiTheme.hairline.opacity(0.28), lineWidth: chosen ? 1.5 : 0.5)
-                        )
+                        .buttonStyle(.plain)
+                        .disabled(!option.enabled || isBusy)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!option.enabled || isBusy)
                 }
             } else {
-                Text("请选择一个可用的出风口")
+                Text("请选择一个空闲的出风口")
                     .foregroundStyle(NishiTheme.inkSecondary)
             }
             Button {
@@ -1116,6 +1160,9 @@ private struct WashDetailSheet: View {
                 Group {
                     if payingSkuID != nil {
                         ProgressView()
+                    } else if freePortCount == 0 {
+                        Text("暂无可用出风口")
+                            .font(.body.weight(.semibold))
                     } else if let selectedTier {
                         Text("支付 \(priceLabel(selectedTier.price))")
                             .font(.body.weight(.semibold))

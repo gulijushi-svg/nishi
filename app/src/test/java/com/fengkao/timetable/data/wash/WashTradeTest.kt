@@ -64,13 +64,74 @@ class WashTradeTest {
         assertFalse(washDeviceIsTimed(null, skus))
     }
 
-    @Test fun scanAvailableRejectsFalseStringEncodings() {
+    @Test fun scanAvailableAndStockStateDistinguishOccupiedPorts() {
         assertFalse(washPortAvailable(1, JsonPrimitive("0")))
         assertFalse(washPortAvailable(1, JsonPrimitive("false")))
         assertFalse(washPortAvailable(1, JsonPrimitive("no")))
         assertTrue(washPortAvailable(1, JsonPrimitive("1")))
         assertTrue(washPortAvailable(1, JsonPrimitive("yes")))
-        assertTrue(washPortAvailable(0, null))
+        assertTrue(washPortAvailable(null, null))
+        assertFalse(washPortAvailable(0, null))
+        assertFalse(washPortAvailable(2, null))
+        assertFalse(
+            washPortAvailable(
+                1,
+                null,
+                JsonPrimitive("""{"perPrice":[{"time":5,"price":"1","status":"0"}],"scanAvailable":false}"""),
+            ),
+        )
+        assertFalse(
+            washPortAvailable(
+                null,
+                null,
+                JsonPrimitive("""{"scanAvailable":"0"}"""),
+            ),
+        )
+        assertTrue(
+            washPortAvailable(
+                1,
+                JsonPrimitive(true),
+                JsonPrimitive("""{"scanAvailable":false}"""),
+            ),
+        )
+    }
+
+    @Test fun hairDryerExtAttrAvailabilityAndSummaryReflectPartialOccupancy() {
+        val skus: List<WashSku> = Gson().fromJson(
+            """
+            [
+              {
+                "skuId": 21,
+                "name": "左边1号",
+                "price": "0.20",
+                "stockState": 0,
+                "extAttr": "{\"perPrice\":[{\"time\":5,\"price\":\"1\",\"status\":\"0\"},{\"time\":10,\"price\":\"2\",\"status\":\"no\"},{\"time\":15,\"price\":\"3\",\"status\":\"1\"}]}"
+              },
+              {
+                "skuId": 22,
+                "name": "右边2号",
+                "price": "0.20",
+                "stockState": 1,
+                "extAttr": "{\"perPrice\":[{\"time\":5,\"price\":\"1\",\"status\":true}],\"scanAvailable\":\"false\"}"
+              },
+              {
+                "skuId": 23,
+                "name": "中间3号",
+                "price": "0.20",
+                "extAttr": "{\"perPrice\":[{\"time\":5,\"price\":\"1\",\"status\":true}]}"
+              }
+            ]
+            """.trimIndent(),
+            object : TypeToken<List<WashSku>>() {}.type,
+        )
+        assertFalse(skus[0].portAvailable)
+        assertEquals(listOf(15), skus[0].timeTiers.filter { it.enabled }.map { it.minutes })
+        assertFalse(skus[1].portAvailable)
+        assertTrue(skus[2].portAvailable)
+        assertEquals("1/3 空闲", washPortSummary(skus))
+        assertEquals("全部使用中", washPortSummary(skus.take(2)))
+        assertEquals("1/1 空闲", washPortSummary(listOf(skus[2])))
+        assertEquals("", washPortSummary(emptyList()))
     }
 
     @Test fun washerOrderStaysOnePiece() {

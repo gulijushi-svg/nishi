@@ -84,7 +84,8 @@ data class WashSku(
     val vipDiscountPrice: String? = null,
     val discountPrice: String? = null,
     val unit: String? = null,
-    val stockState: Int = 0,
+    /** 库存/可用状态：1 为可售，明确为 0 或其它非 1 值时不可用，缺省（null）按可售兼容。 */
+    val stockState: Int? = null,
     /** 官方 Sku.attach：1 表示该模式支持洗护用品加购。 */
     val attach: Int = 0,
     val hasAttachData: Boolean = false,
@@ -109,7 +110,7 @@ data class WashSku(
     /** 吹风机 / 烘干机：一个 SKU 是一个出风口，下面再分时长档。 */
     val timeTiers: List<WashTimeTier> get() = parseWashTimeTiers(extAttr)
 
-    val portAvailable: Boolean get() = washPortAvailable(stockState, scanAvailable)
+    val portAvailable: Boolean get() = washPortAvailable(stockState, scanAvailable, extAttr)
 }
 
 data class WashGoodsScan(

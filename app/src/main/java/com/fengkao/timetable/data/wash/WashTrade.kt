@@ -51,24 +51,26 @@ fun parseWashTimeTiers(extAttr: JsonElement?): List<WashTimeTier> {
 }
 
 /**
- * 库存字段缺省时 Gson 会落到 0。官方客户端把缺省当成可售，只有明确不是 1 的库存才不可用。
- * 因此 0 与 1 都视为可售，避免把没带 stockState 的出风口全部藏掉。
+ * 出风口是否可用：
+ * - `stockState` 缺省（null）时按可售兼容，明确为 0 或其它非 1 值时视为占用/不可用；
+ * - `scanAvailable` 优先读顶层字段，缺失时回退读 `extAttr` 内嵌的 `scanAvailable`。
  */
-fun washPortAvailable(stockState: Int, scanAvailable: JsonElement?): Boolean {
-    if (stockState != 0 && stockState != 1) return false
-    val scan = scanAvailable ?: return true
-    if (scan.isJsonNull) return true
-    if (!scan.isJsonPrimitive) return true
-    val primitive = scan.asJsonPrimitive
-    return when {
-        primitive.isBoolean -> primitive.asBoolean
-        primitive.isString -> {
-            val normalized = primitive.asString.trim().lowercase()
-            normalized != "0" && normalized != "false" && normalized != "no"
-        }
-        primitive.isNumber -> primitive.asInt != 0
-        else -> true
-    }
+fun washPortAvailable(
+    stockState: Int?,
+    scanAvailable: JsonElement?,
+    extAttr: JsonElement? = null,
+): Boolean {
+    if (stockState != null && stockState != 1) return false
+    val effectiveScan = scanAvailable?.takeUnless { it.isJsonNull }
+        ?: extAttrObject(extAttr)?.get("scanAvailable")
+    return jsonFlagOrNull(effectiveScan) != false
+}
+
+/** 汇总多口设备空闲情况，如 `"1/2 空闲"`、`"2/2 空闲"` 或 `"全部使用中"`。 */
+fun washPortSummary(ports: List<WashSku>): String {
+    if (ports.isEmpty()) return ""
+    val free = ports.count { it.portAvailable }
+    return if (free == 0) "全部使用中" else "$free/${ports.size} 空闲"
 }
 
 fun washMoney(raw: String?): String {
@@ -132,15 +134,21 @@ private fun com.google.gson.JsonObject.flexText(name: String): String? {
     return text.takeIf { it.isNotEmpty() }
 }
 
-private fun com.google.gson.JsonObject.flexEnabled(name: String): Boolean {
-    val value = get(name) ?: return true
-    if (value.isJsonNull || !value.isJsonPrimitive) return true
+private fun com.google.gson.JsonObject.flexEnabled(name: String): Boolean =
+    jsonFlagOrNull(get(name)) != false
+
+private fun jsonFlagOrNull(value: JsonElement?): Boolean? {
+    if (value == null || value.isJsonNull || !value.isJsonPrimitive) return null
     val primitive = value.asJsonPrimitive
     return when {
         primitive.isBoolean -> primitive.asBoolean
         primitive.isNumber -> primitive.asInt != 0
-        primitive.isString -> !primitive.asString.equals("false", ignoreCase = true)
-        else -> true
+        primitive.isString -> when (primitive.asString.trim().lowercase()) {
+            "1", "true", "yes" -> true
+            "0", "false", "no" -> false
+            else -> null
+        }
+        else -> null
     }
 }
 
