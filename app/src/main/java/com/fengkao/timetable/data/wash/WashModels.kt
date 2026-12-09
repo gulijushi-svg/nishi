@@ -1,5 +1,7 @@
 package com.fengkao.timetable.data.wash
 
+import com.google.gson.JsonElement
+
 /**
  * 「胖乖生活」洗衣服务的网络模型。
  *
@@ -86,6 +88,14 @@ data class WashSku(
     /** 官方 Sku.attach：1 表示该模式支持洗护用品加购。 */
     val attach: Int = 0,
     val hasAttachData: Boolean = false,
+    /**
+     * 吹风机、烘干机的时长档藏在这里。官方把它做成字符串，内容是
+     * `{"perPrice":[{"time":15,"price":"3","status":true}, ...]}`。
+     * 外面的 [price] 只是每分钟单价（校园里常见 0.20），不能当成一次的售价。
+     */
+    val extAttr: JsonElement? = null,
+    /** 出风口能否扫码使用。缺省视为可用；明确为 false 时这个口暂不可用。 */
+    val scanAvailable: JsonElement? = null,
 ) {
     /** 洗衣模式之外的洗涤用品（洗衣液、消毒液等）。 */
     val isAddon: Boolean
@@ -95,6 +105,11 @@ data class WashSku(
                 text.contains(it, ignoreCase = true)
             }
         }
+
+    /** 吹风机 / 烘干机：一个 SKU 是一个出风口，下面再分时长档。 */
+    val timeTiers: List<WashTimeTier> get() = parseWashTimeTiers(extAttr)
+
+    val portAvailable: Boolean get() = washPortAvailable(stockState, scanAvailable)
 }
 
 data class WashGoodsScan(

@@ -146,4 +146,34 @@ final class NishiParsersTests: XCTestCase {
         XCTAssertEqual(user.phone, "13800001234")
         XCTAssertEqual(user.balance, "18.5")
     }
+
+    func testHairDryerTiersComeFromExtAttr() throws {
+        let skus = try JSONDecoder().decode([WashSku].self, from: Data("""
+        [{
+          "skuId":"11",
+          "name":"左边1号",
+          "price":"0.20",
+          "stockState":1,
+          "scanAvailable":true,
+          "extAttr":"{\\"perPrice\\":[{\\"time\\":5,\\"price\\":\\"1\\",\\"status\\":true},{\\"time\\":15,\\"price\\":\\"3.00\\",\\"status\\":true},{\\"time\\":10,\\"price\\":\\"2\\",\\"status\\":true},{\\"time\\":20,\\"price\\":\\"4\\",\\"status\\":false}]}"
+        },{
+          "skuId":12,
+          "name":"右边2号",
+          "price":0.2,
+          "scanAvailable":"false",
+          "extAttr":{"perPrice":[{"time":"5","price":1,"status":true}]}
+        }]
+        """.utf8))
+        XCTAssertEqual(skus[0].timeTiers.filter(\.enabled).map(\.minutes), [15, 10, 5])
+        XCTAssertEqual(skus[0].timeTiers.first?.price, "3.00")
+        XCTAssertTrue(skus[0].portAvailable)
+        XCTAssertFalse(skus[1].portAvailable)
+        XCTAssertEqual(skus[1].timeTiers.first?.minutes, 5)
+        XCTAssertEqual(washPrimaryTradeItem(goodsId: "99", skuId: "11", quantity: "15")["amount"], "15")
+        XCTAssertEqual(washPrimaryTradeItem(goodsId: "99", skuId: "11", quantity: "15")["num"], "15")
+        XCTAssertEqual(washPaidMessage(categoryCode: "3", portName: "左边1号", minutes: 15), "支付成功。吹风机会在到账后自动启动，请使用左边1号，约 15 分钟")
+        XCTAssertTrue(washDeviceIsTimed(categoryCode: "03", skus: skus))
+        XCTAssertEqual(washMoney("3.00"), "3")
+        XCTAssertFalse(isTimedWashCategory("00"))
+    }
 }
