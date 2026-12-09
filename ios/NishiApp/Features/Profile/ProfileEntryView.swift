@@ -766,11 +766,11 @@ private struct CourseManageView: View {
 
 enum NishiAppVersion {
     static var short: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.2"
     }
 
     static var build: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "51"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "52"
     }
 }
 

@@ -291,7 +291,7 @@ public final class GitHubUpdateChecker: UpdateChecking, @unchecked Sendable {
     public func fetchLatestRelease() async throws -> AppReleaseInfo? {
         guard let url = URL(string: urlString) else { return nil }
         var req = URLRequest(url: url)
-        req.setValue("nishi-ios/1.2.1", forHTTPHeaderField: "User-Agent")
+        req.setValue("nishi-ios/1.2.2", forHTTPHeaderField: "User-Agent")
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),

@@ -26,26 +26,49 @@ jobs:
       IS_PRERELEASE: ${{ github.event.release.prerelease || false }}
       TARGET: ${{ github.event.release.target_commitish || 'main' }}
     steps:
-      - name: Download GitHub release assets
+      - name: Download GitHub release assets & metadata
+        id: gh_release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           mkdir -p assets
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets || echo "该 Release 没有附件，跳过下载"
+          if [ -z "${RELEASE_BODY}" ]; then
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,body,isPrerelease > release_meta.json
+            python3 - <<'PY'
+          import json
+          meta = json.load(open("release_meta.json", encoding="utf-8"))
+          with open("release_name.txt", "w", encoding="utf-8") as f:
+              f.write(meta.get("name") or "")
+          with open("release_body.txt", "w", encoding="utf-8") as f:
+              f.write(meta.get("body") or "")
+          with open("release_pre.txt", "w", encoding="utf-8") as f:
+              f.write("true" if meta.get("isPrerelease") else "false")
+          PY
+          else
+            printf '%s' "$RELEASE_NAME" > release_name.txt
+            printf '%s' "$RELEASE_BODY" > release_body.txt
+            printf '%s' "$IS_PRERELEASE" > release_pre.txt
+          fi
 
       - name: Create Gitee release (skip if exists)
         id: gitee_release
         run: |
           set -e
+          FINAL_NAME=$(cat release_name.txt)
+          FINAL_NAME=${FINAL_NAME:-${RELEASE_NAME:-$TAG}}
+          FINAL_PRE=$(cat release_pre.txt)
+          FINAL_PRE=${FINAL_PRE:-false}
           release_id=$(curl -s "$GITEE_API/releases/tags/$TAG?access_token=$GITEE_TOKEN" \
             | python3 -c "import sys, json; d = json.load(sys.stdin); print(d.get('id', ''))" 2>/dev/null || echo "")
           if [ -z "$release_id" ]; then
             release_id=$(curl --fail --show-error --connect-timeout 20 --max-time 900 --retry 3 --retry-all-errors -X POST "$GITEE_API/releases" \
               -d "access_token=$GITEE_TOKEN" \
               --data-urlencode "tag_name=$TAG" \
-              --data-urlencode "name=${RELEASE_NAME:-$TAG}" \
-              --data-urlencode "body=$RELEASE_BODY" \
-              -d "prerelease=$IS_PRERELEASE" \
+              --data-urlencode "name=$FINAL_NAME" \
+              --data-urlencode "body@release_body.txt" \
+              -d "prerelease=$FINAL_PRE" \
               -d "target_commitish=$TARGET" \
               | python3 -c "import sys, json; d = json.load(sys.stdin); print(d.get('id', ''))")
           fi

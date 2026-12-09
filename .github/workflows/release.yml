@@ -1,0 +1,314 @@
+name: Release Android & iOS
+
+# 手动触发正式发布（遵守 VERSIONING.md）：
+# 1. 使用 GitHub Secrets 中的正式签名密钥构建并校验 Android Release APK；
+# 2. 复用指定 iOS CI Run 的 1.2.x 双 IPA，或在未指定 ios_run_id 时现场用 macOS 打包；
+# 3. 在当前分支打带注释的 Git 标签并发布 GitHub Release（附带 Android APK + iOS 双 IPA）。
+#
+# 所需 Repository Secrets：
+# - ANDROID_KEYSTORE_BASE64
+# - ANDROID_STORE_PASSWORD
+# - ANDROID_KEY_ALIAS
+# - ANDROID_KEY_PASSWORD
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.2.2)"
+        required: true
+      title:
+        description: "Release title (default: 泥石 <tag>)"
+        required: false
+        default: ""
+      notes:
+        description: "Release notes (Markdown)"
+        required: false
+        default: ""
+      ios_run_id:
+        description: "Optional existing iOS Build & Test run ID to reuse IPAs (leave blank to build on macOS)"
+        required: false
+        default: ""
+      prerelease:
+        description: "Mark as pre-release"
+        type: boolean
+        required: false
+        default: false
+      draft:
+        description: "Create as draft release"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  android-release:
+    name: Build & verify signed Android Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      apk_name: ${{ steps.meta.outputs.apk_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate tag matches app/build.gradle.kts versionName
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          IS_PRE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_TAG#v}"
+          GRADLE_VER=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "Tag: $INPUT_TAG -> version=$VERSION, gradle versionName=$GRADLE_VER"
+          if [ "$IS_PRE" != "true" ] && [ "$VERSION" != "$GRADLE_VER" ]; then
+            echo "ERROR: Tag version ($VERSION) does not match app/build.gradle.kts versionName ($GRADLE_VER)"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "apk_name=nishi-${VERSION}-release.apk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Use official Gradle distribution on CI
+        run: |
+          sed -i 's#https\\://mirrors.cloud.tencent.com/gradle/#https\\://services.gradle.org/distributions/#' gradle/wrapper/gradle-wrapper.properties
+          chmod +x gradlew
+
+      - name: Restore Android release signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "ERROR: Missing required Android signing secrets"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > timetable-release.jks
+          cat > keystore.properties <<EOF
+          storeFile=timetable-release.jks
+          storePassword=${STORE_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASSWORD}
+          EOF
+
+      - name: Unit tests & lint
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug
+
+      - name: Assemble signed Release APK
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Verify APK badging and signing certificate
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: Signed release APK not found at $APK"
+            ls -la app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          AAPT2=$(find "$SDK_DIR/build-tools" -name aapt2 | sort -V | tail -n 1)
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner | sort -V | tail -n 1)
+
+          BADGING=$("$AAPT2" dump badging "$APK")
+          echo "$BADGING" | grep -E "package:|application-label:|native-code:"
+          echo "$BADGING" | grep -q "name='com.fengkao.timetable'"
+          echo "$BADGING" | grep -q "versionName='${EXPECTED_VERSION}'"
+          echo "$BADGING" | grep -q "arm64-v8a"
+
+          VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK")
+          echo "$VERIFY_OUT"
+          # 与 v1.2.1 正式版证书 SHA-256 一致，确保老用户可无缝覆盖升级。
+          echo "$VERIFY_OUT" | grep -qi "1ce1f97cc9d712dbc775fcb267d7c40d2023a11280cf797b8f7f234ad1b9ad08"
+
+          mkdir -p release-out
+          cp "$APK" "release-out/${APK_NAME}"
+          sha256sum "release-out/${APK_NAME}"
+
+      - name: Clean up signing materials
+        if: always()
+        run: rm -f timetable-release.jks keystore.properties
+
+      - name: Upload signed Android Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android-apk
+          path: release-out/${{ steps.meta.outputs.apk_name }}
+          retention-days: 1
+
+  ios-release:
+    name: Build iOS Release IPAs (when ios_run_id is blank)
+    needs: android-release
+    if: inputs.ios_run_id == ''
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run NishiCore unit tests
+        run: |
+          cd ios/NishiCore
+          swift test
+
+      - name: Install XcodeGen & generate Xcode project
+        run: |
+          brew install xcodegen
+          cd ios
+          xcodegen generate
+
+      - name: Build & package Sideload IPA (No Widget Extension)
+        env:
+          VERSION: ${{ needs.android-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd ios
+          xcodebuild \
+            -project Nishi.xcodeproj \
+            -scheme NishiAppSideload \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-sideload" \
+            build
+          mkdir -p build/ipa-sideload/Payload
+          cp -R build/Release-sideload/NishiApp.app build/ipa-sideload/Payload/
+          if [ -d build/ipa-sideload/Payload/NishiApp.app/PlugIns ]; then
+            echo "ERROR: PlugIns found inside sideload IPA!"
+            exit 1
+          fi
+          cd build/ipa-sideload
+          zip -qry "../nishi-ios-${VERSION}-sideload.ipa" Payload
+
+      - name: Build & package Full Unsigned IPA
+        env:
+          VERSION: ${{ needs.android-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd ios
+          xcodebuild \
+            -project Nishi.xcodeproj \
+            -scheme NishiApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" \
+            build
+          mkdir -p build/ipa/Payload
+          cp -R build/Release-iphoneos/NishiApp.app build/ipa/Payload/
+          cd build/ipa
+          zip -qry "../nishi-ios-${VERSION}-unsigned.ipa" Payload
+
+      - name: Upload iOS Release IPAs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ios-ipas
+          path: |
+            ios/build/nishi-ios-${{ needs.android-release.outputs.version }}-sideload.ipa
+            ios/build/nishi-ios-${{ needs.android-release.outputs.version }}-unsigned.ipa
+          retention-days: 1
+
+  publish-release:
+    name: Create annotated tag & publish GitHub Release
+    needs: [android-release, ios-release]
+    if: always() && needs.android-release.result == 'success' && (needs.ios-release.result == 'success' || needs.ios-release.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download Android Release APK
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android-apk
+          path: release-assets
+
+      - name: Download newly built iOS IPAs
+        if: inputs.ios_run_id == ''
+        uses: actions/download-artifact@v4
+        with:
+          name: release-ios-ipas
+          path: release-assets
+
+      - name: Download iOS IPAs from specified CI run
+        if: inputs.ios_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IOS_RUN_ID: ${{ inputs.ios_run_id }}
+          VERSION: ${{ needs.android-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p ios-dl release-assets
+          gh run download "$IOS_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            -n nishi-ios-sideload-ipa \
+            -n nishi-ios-unsigned-ipa \
+            -D ios-dl
+          cp "ios-dl/nishi-ios-sideload-ipa/nishi-ios-${VERSION}-sideload.ipa" release-assets/
+          cp "ios-dl/nishi-ios-unsigned-ipa/nishi-ios-${VERSION}-unsigned.ipa" release-assets/
+
+      - name: Verify release assets
+        env:
+          VERSION: ${{ needs.android-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -lh release-assets/
+          test -f "release-assets/nishi-${VERSION}-release.apk"
+          test -f "release-assets/nishi-ios-${VERSION}-sideload.ipa"
+          test -f "release-assets/nishi-ios-${VERSION}-unsigned.ipa"
+          sha256sum release-assets/*
+
+      - name: Create annotated tag & publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_NOTES: ${{ inputs.notes }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+          IS_DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          TITLE="${INPUT_TITLE:-泥石 ${TAG}}"
+          printf '%s\n' "$INPUT_NOTES" > release-notes.md
+
+          if [ "$IS_DRAFT" != "true" ]; then
+            if ! git rev-parse "refs/tags/${TAG}" >/dev/null 2>&1; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git tag -a "$TAG" -m "$TITLE"
+              git push origin "refs/tags/${TAG}"
+            fi
+          fi
+
+          ARGS=(release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file release-notes.md)
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          if [ "$IS_DRAFT" = "true" ]; then
+            ARGS+=(--draft)
+          fi
+          gh "${ARGS[@]}"
