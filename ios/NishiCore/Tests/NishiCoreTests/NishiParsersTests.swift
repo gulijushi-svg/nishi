@@ -164,8 +164,9 @@ final class NishiParsersTests: XCTestCase {
           "extAttr":{"perPrice":[{"time":"5","price":1,"status":true}]}
         }]
         """.utf8))
-        XCTAssertEqual(skus[0].timeTiers.filter(\.enabled).map(\.minutes), [15, 10, 5])
-        XCTAssertEqual(skus[0].timeTiers.first?.price, "3.00")
+        let enabled = skus[0].timeTiers.filter(\.enabled)
+        XCTAssertEqual(enabled.map(\.minutes), [15, 10, 5])
+        XCTAssertEqual(enabled.first?.price, "3.00")
         XCTAssertTrue(skus[0].portAvailable)
         XCTAssertFalse(skus[1].portAvailable)
         XCTAssertEqual(skus[1].timeTiers.first?.minutes, 5)

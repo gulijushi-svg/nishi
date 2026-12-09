@@ -47,9 +47,12 @@ public func washPortAvailable(stockState: Int, scanAvailable: Bool?) -> Bool {
 
 public func washMoney(_ raw: String?) -> String {
     let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    guard !text.isEmpty else { return "--" }
-    guard let amount = Decimal(string: text) else { return text }
-    return NSDecimalNumber(decimal: amount).stringValue
+    guard !text.isEmpty, Decimal(string: text) != nil else { return text.isEmpty ? "--" : text }
+    guard text.contains(".") else { return text }
+    var trimmed = text
+    while trimmed.last == "0" { trimmed.removeLast() }
+    if trimmed.last == "." { trimmed.removeLast() }
+    return trimmed.isEmpty ? "0" : trimmed
 }
 
 public func washPrimaryTradeItem(goodsId: String, skuId: String, quantity: String) -> [String: String] {
