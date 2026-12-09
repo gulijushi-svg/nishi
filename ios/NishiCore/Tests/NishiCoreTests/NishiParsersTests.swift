@@ -146,4 +146,70 @@ final class NishiParsersTests: XCTestCase {
         XCTAssertEqual(user.phone, "13800001234")
         XCTAssertEqual(user.balance, "18.5")
     }
+
+    func testHairDryerTiersComeFromExtAttr() throws {
+        let skus = try JSONDecoder().decode([WashSku].self, from: Data("""
+        [{
+          "skuId":"11",
+          "name":"左边1号",
+          "price":"0.20",
+          "stockState":1,
+          "scanAvailable":true,
+          "extAttr":"{\\"perPrice\\":[{\\"time\\":5,\\"price\\":\\"1\\",\\"status\\":true},{\\"time\\":15,\\"price\\":\\"3.00\\",\\"status\\":true},{\\"time\\":10,\\"price\\":\\"2\\",\\"status\\":true},{\\"time\\":20,\\"price\\":\\"4\\",\\"status\\":false}]}"
+        },{
+          "skuId":12,
+          "name":"右边2号",
+          "price":0.2,
+          "scanAvailable":"false",
+          "extAttr":{"perPrice":[{"time":"5","price":1,"status":true}]}
+        }]
+        """.utf8))
+        let enabled = skus[0].timeTiers.filter(\.enabled)
+        XCTAssertEqual(enabled.map(\.minutes), [15, 10, 5])
+        XCTAssertEqual(enabled.first?.price, "3.00")
+        XCTAssertTrue(skus[0].portAvailable)
+        XCTAssertFalse(skus[1].portAvailable)
+        XCTAssertEqual(skus[1].timeTiers.first?.minutes, 5)
+        XCTAssertEqual(washPrimaryTradeItem(goodsId: "99", skuId: "11", quantity: "15")["amount"], "15")
+        XCTAssertEqual(washPrimaryTradeItem(goodsId: "99", skuId: "11", quantity: "15")["num"], "15")
+        XCTAssertEqual(washPaidMessage(categoryCode: "3", portName: "左边1号", minutes: 15), "支付成功。吹风机会在到账后自动启动，请使用左边1号，约 15 分钟")
+        XCTAssertTrue(washDeviceIsTimed(categoryCode: "03", skus: skus))
+        XCTAssertEqual(washMoney("3.00"), "3")
+        XCTAssertFalse(isTimedWashCategory("00"))
+        XCTAssertEqual(washPortSummary(skus), "1/2 空闲")
+    }
+
+    func testHairDryerPortAvailabilityChecksStockStateAndExtAttr() throws {
+        let skus = try JSONDecoder().decode([WashSku].self, from: Data("""
+        [{
+          "skuId":21,
+          "name":"左边1号",
+          "price":"0.20",
+          "stockState":0,
+          "extAttr":"{\\"perPrice\\":[{\\"time\\":5,\\"price\\":\\"1\\",\\"status\\":\\"0\\"},{\\"time\\":10,\\"price\\":\\"2\\",\\"status\\":\\"no\\"},{\\"time\\":15,\\"price\\":\\"3\\",\\"status\\":\\"1\\"}]}"
+        },{
+          "skuId":22,
+          "name":"右边2号",
+          "price":"0.20",
+          "stockState":1,
+          "extAttr":"{\\"perPrice\\":[{\\"time\\":5,\\"price\\":\\"1\\",\\"status\\":true}],\\"scanAvailable\\":\\"false\\"}"
+        },{
+          "skuId":23,
+          "name":"中间3号",
+          "price":"0.20",
+          "extAttr":{"perPrice":[{"time":5,"price":"1","status":true}]}
+        }]
+        """.utf8))
+        XCTAssertFalse(skus[0].portAvailable)
+        XCTAssertEqual(skus[0].timeTiers.filter(\.enabled).map(\.minutes), [15])
+        XCTAssertFalse(skus[1].portAvailable)
+        XCTAssertTrue(skus[2].portAvailable)
+        XCTAssertEqual(washPortSummary(skus), "1/3 空闲")
+        XCTAssertEqual(washPortSummary(Array(skus.prefix(2))), "全部使用中")
+        XCTAssertEqual(washPortSummary([]), "")
+        XCTAssertTrue(washPortAvailable(stockState: nil, scanAvailable: nil))
+        XCTAssertFalse(washPortAvailable(stockState: 0, scanAvailable: nil))
+        XCTAssertFalse(washPortAvailable(stockState: 1, scanAvailable: nil, extAttr: #"{"scanAvailable":"0"}"#))
+        XCTAssertTrue(washPortAvailable(stockState: 1, scanAvailable: true, extAttr: #"{"scanAvailable":false}"#))
+    }
 }

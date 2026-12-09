@@ -13,6 +13,11 @@ import com.fengkao.timetable.data.wash.WashRepository
 import com.fengkao.timetable.data.wash.WashSessionExpired
 import com.fengkao.timetable.data.wash.WashSku
 import com.fengkao.timetable.data.wash.WashStore
+import com.fengkao.timetable.data.wash.enabledWashTier
+import com.fengkao.timetable.data.wash.isTimedWashCategory
+import com.fengkao.timetable.data.wash.washDeviceIsTimed
+import com.fengkao.timetable.data.wash.washPaidMessage
+import com.fengkao.timetable.data.wash.washPrimaryTradeItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,6 +61,8 @@ data class WashUiState(
     val selectedAddonKeys: Set<String> = emptySet(),
     val addonQuantities: Map<String, Int> = emptyMap(),
     val payingSkuId: Int? = null,
+    val selectedPortSkuId: Int? = null,
+    val selectedMinutes: Int? = null,
     val message: String? = null,
     val error: Boolean = false,
 ) {
@@ -290,6 +297,8 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                 selectedAddonIds = emptySet(),
                 selectedAddonKeys = emptySet(),
                 addonQuantities = emptyMap(),
+                selectedPortSkuId = null,
+                selectedMinutes = null,
                 message = null,
                 error = false,
             )
@@ -298,12 +307,18 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val detail = withContext(Dispatchers.IO) { repository.goodsDetails(goodsId) }
                 val skus = withContext(Dispatchers.IO) { repository.goodsSkus(goodsId) }
-                val addons = withContext(Dispatchers.IO) {
-                    runCatching {
-                        repository.fetchAddons(goodsId)
-                    }.getOrDefault(emptyList())
+                val timed = washDeviceIsTimed(detail.categoryCode, skus)
+                val addons = if (timed) {
+                    emptyList()
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            repository.fetchAddons(goodsId)
+                        }.getOrDefault(emptyList())
+                    }
                 }
                 val addonGroups = addons.groupBy { it.name }
+                val port = if (timed) defaultWashPort(skus) else null
                 _state.update {
                     it.copy(
                         detail = detail,
@@ -313,6 +328,8 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                             .filterValues { variants -> variants.any { it.checkbox } }
                             .keys,
                         addonQuantities = addonGroups.keys.associateWith { 0 },
+                        selectedPortSkuId = port?.skuId,
+                        selectedMinutes = port?.let(::defaultWashMinutes),
                         detailLoading = false,
                     )
                 }
@@ -335,8 +352,28 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                 selectedAddonIds = emptySet(),
                 selectedAddonKeys = emptySet(),
                 addonQuantities = emptyMap(),
+                selectedPortSkuId = null,
+                selectedMinutes = null,
                 payingSkuId = null,
             )
+        }
+    }
+
+    fun selectPort(skuId: Int) {
+        _state.update { current ->
+            val sku = current.skus.firstOrNull { it.skuId == skuId && it.portAvailable && it.timeTiers.isNotEmpty() }
+                ?: return@update current
+            val minutes = current.selectedMinutes?.takeIf { enabledWashTier(sku, it) != null }
+                ?: defaultWashMinutes(sku)
+            current.copy(selectedPortSkuId = skuId, selectedMinutes = minutes, message = null, error = false)
+        }
+    }
+
+    fun selectMinutes(minutes: Int) {
+        _state.update { current ->
+            val sku = current.skus.firstOrNull { it.skuId == current.selectedPortSkuId } ?: return@update current
+            if (enabledWashTier(sku, minutes) == null) return@update current
+            current.copy(selectedMinutes = minutes, message = null, error = false)
         }
     }
 
@@ -394,33 +431,44 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun pay(activity: Activity?, sku: WashSku) {
+    fun paySelected(activity: Activity?) {
+        val current = _state.value
+        val sku = current.skus.firstOrNull { it.skuId == current.selectedPortSkuId }
+            ?: return message("请选择出风口")
+        val minutes = current.selectedMinutes ?: return message("请选择时长")
+        pay(activity, sku, minutes)
+    }
+
+    fun pay(activity: Activity?, sku: WashSku, minutes: Int? = null) {
         if (!repository.isLoggedIn()) return message("请先登录洗衣账户")
         val detail = _state.value.detail ?: return message("设备信息尚未加载完成")
         if (activity == null) return message("当前页面无法发起支付")
         if (_state.value.busy || _state.value.payingSkuId != null) return
+        val timed = sku.timeTiers.isNotEmpty() || isTimedWashCategory(detail.categoryCode)
+        if (timed) {
+            if (!sku.portAvailable) return message("这个出风口暂不可用")
+            if (minutes == null || enabledWashTier(sku, minutes) == null) return message("请选择能用的时长")
+        }
         _state.update { it.copy(payingSkuId = sku.skuId, message = null, error = false) }
         viewModelScope.launch {
             try {
-                val promotions = listOf(
-                    mapOf(
-                        "assetId" to "0",
-                        "oldPromotionId" to "3482",
-                        "orgId" to detail.orgId.toString(),
-                        "promotionId" to "0",
-                        "promotionType" to "4",
-                    )
-                )
-                val items = buildList {
-                    add(
+                val promotions = if (timed) {
+                    emptyList()
+                } else {
+                    listOf(
                         mapOf(
-                            "amount" to "1",
-                            "goodsId" to detail.goodsId.toString(),
-                            "num" to "1",
-                            "skuId" to sku.skuId.toString(),
-                            "soldType" to "1",
+                            "assetId" to "0",
+                            "oldPromotionId" to "3482",
+                            "orgId" to detail.orgId.toString(),
+                            "promotionId" to "0",
+                            "promotionType" to "4",
                         )
                     )
+                }
+                val quantity = if (timed) requireNotNull(minutes).toString() else "1"
+                val items = buildList {
+                    add(washPrimaryTradeItem(detail.goodsId.toString(), sku.skuId.toString(), quantity))
+                    if (timed) return@buildList
                     // 洗衣液 / 消毒液等洗涤用品作为同一订单的附加项。
                     _state.value.skus
                         .filter { it.isAddon && it.skuId in _state.value.selectedAddonIds }
@@ -477,7 +525,11 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update {
                         it.copy(
                             payingSkuId = null,
-                            message = "支付成功，请按洗衣机面板提示开始洗衣",
+                            message = washPaidMessage(
+                                categoryCode = detail.categoryCode,
+                                portName = sku.name,
+                                minutes = if (timed) minutes else null,
+                            ),
                             error = false,
                         )
                     }
@@ -533,5 +585,11 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         val DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+        fun defaultWashPort(skus: List<WashSku>): WashSku? =
+            skus.firstOrNull { it.timeTiers.isNotEmpty() && it.portAvailable }
+
+        fun defaultWashMinutes(sku: WashSku): Int? =
+            sku.timeTiers.filter { it.enabled }.maxByOrNull { it.minutes }?.minutes
     }
 }

@@ -251,6 +251,18 @@ public struct WashAddon: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public struct WashTimeTier: Sendable, Equatable {
+    public var minutes: Int
+    public var price: String
+    public var enabled: Bool
+
+    public init(minutes: Int, price: String, enabled: Bool) {
+        self.minutes = minutes
+        self.price = price
+        self.enabled = enabled
+    }
+}
+
 public struct WashSku: Codable, Sendable, Equatable, Identifiable {
     public var skuId: Int
     public var name: String?
@@ -259,9 +271,13 @@ public struct WashSku: Codable, Sendable, Equatable, Identifiable {
     public var vipDiscountPrice: String?
     public var discountPrice: String?
     public var unit: String?
-    public var stockState: Int
+    public var stockState: Int?
     public var attach: Int
     public var hasAttachData: Bool
+    /// 吹风机、烘干机时长档的原始 JSON。可能是字符串，也可能直接是对象。
+    public var extAttr: String?
+    /// 出风口能否使用。缺省为可用。
+    public var scanAvailable: Bool?
 
     public var id: Int { skuId }
 
@@ -270,7 +286,11 @@ public struct WashSku: Codable, Sendable, Equatable, Identifiable {
         return ["消毒", "洗衣液", "洗衣粉", "柔顺", "除菌", "护理"].contains { text.contains($0) }
     }
 
-    public init(skuId: Int = 0, name: String? = nil, feature: String? = nil, price: String? = nil, vipDiscountPrice: String? = nil, discountPrice: String? = nil, unit: String? = nil, stockState: Int = 0, attach: Int = 0, hasAttachData: Bool = false) {
+    public var timeTiers: [WashTimeTier] { washTimeTiers(extAttr: extAttr) }
+
+    public var portAvailable: Bool { washPortAvailable(stockState: stockState, scanAvailable: scanAvailable, extAttr: extAttr) }
+
+    public init(skuId: Int = 0, name: String? = nil, feature: String? = nil, price: String? = nil, vipDiscountPrice: String? = nil, discountPrice: String? = nil, unit: String? = nil, stockState: Int? = nil, attach: Int = 0, hasAttachData: Bool = false, extAttr: String? = nil, scanAvailable: Bool? = nil) {
         self.skuId = skuId
         self.name = name
         self.feature = feature
@@ -281,6 +301,8 @@ public struct WashSku: Codable, Sendable, Equatable, Identifiable {
         self.stockState = stockState
         self.attach = attach
         self.hasAttachData = hasAttachData
+        self.extAttr = extAttr
+        self.scanAvailable = scanAvailable
     }
 }
 
@@ -457,8 +479,51 @@ public struct WashUserInfo: Codable, Sendable, Equatable {
     }
 }
 
+private enum WashJSONValue: Decodable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case object([String: WashJSONValue])
+    case array([WashJSONValue])
+    case null
+
+    var object: Any {
+        switch self {
+        case .string(let value): return value
+        case .number(let value): return value
+        case .bool(let value): return value
+        case .object(let value): return value.mapValues(\.object)
+        case .array(let value): return value.map(\.object)
+        case .null: return NSNull()
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Double.self) {
+            self = .number(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? container.decode([String: WashJSONValue].self) {
+            self = .object(value)
+        } else if let value = try? container.decode([WashJSONValue].self) {
+            self = .array(value)
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "extAttr")
+        }
+    }
+}
+
 extension KeyedDecodingContainer {
     func flexInt(_ key: Key, fallback: Int = 0) -> Int {
+        flexIntOrNil(key) ?? fallback
+    }
+
+    func flexIntOrNil(_ key: Key) -> Int? {
         if let value = try? decodeIfPresent(Int.self, forKey: key) { return value }
         if let value = try? decodeIfPresent(Double.self, forKey: key) { return Int(value) }
         if let value = try? decodeIfPresent(Bool.self, forKey: key) { return value ? 1 : 0 }
@@ -467,7 +532,7 @@ extension KeyedDecodingContainer {
             if let value = Int(trimmed) { return value }
             if let value = Double(trimmed) { return Int(value) }
         }
-        return fallback
+        return nil
     }
 
     func flexString(_ key: Key) -> String? {
@@ -485,12 +550,32 @@ extension KeyedDecodingContainer {
     }
 
     func flexBool(_ key: Key, fallback: Bool = false) -> Bool {
+        flexBoolOrNil(key) ?? fallback
+    }
+
+    func flexBoolOrNil(_ key: Key) -> Bool? {
         if let value = try? decodeIfPresent(Bool.self, forKey: key) { return value }
         if let value = try? decodeIfPresent(Int.self, forKey: key) { return value != 0 }
         if let text = try? decodeIfPresent(String.self, forKey: key) {
-            return ["1", "true", "yes"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if ["1", "true", "yes"].contains(normalized) { return true }
+            if ["0", "false", "no"].contains(normalized) { return false }
         }
-        return fallback
+        return nil
+    }
+
+    func flexJSONText(_ key: Key) -> String? {
+        guard let value = try? decodeIfPresent(WashJSONValue.self, forKey: key) else { return nil }
+        switch value {
+        case .string(let text):
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        default:
+            guard JSONSerialization.isValidJSONObject(value.object),
+                  let data = try? JSONSerialization.data(withJSONObject: value.object),
+                  let text = String(data: data, encoding: .utf8), !text.isEmpty else { return nil }
+            return text
+        }
     }
 
     func flexInts(_ key: Key) -> [Int]? {
@@ -601,7 +686,7 @@ extension WashAddon {
 
 extension WashSku {
     enum CodingKeys: String, CodingKey {
-        case skuId, name, feature, price, vipDiscountPrice, discountPrice, unit, stockState, attach, hasAttachData
+        case skuId, name, feature, price, vipDiscountPrice, discountPrice, unit, stockState, attach, hasAttachData, extAttr, scanAvailable
     }
 
     public init(from decoder: Decoder) throws {
@@ -614,9 +699,11 @@ extension WashSku {
             vipDiscountPrice: c.flexString(.vipDiscountPrice),
             discountPrice: c.flexString(.discountPrice),
             unit: c.flexString(.unit),
-            stockState: c.flexInt(.stockState),
+            stockState: c.flexIntOrNil(.stockState),
             attach: c.flexInt(.attach),
-            hasAttachData: c.flexBool(.hasAttachData)
+            hasAttachData: c.flexBool(.hasAttachData),
+            extAttr: c.flexJSONText(.extAttr),
+            scanAvailable: c.flexBoolOrNil(.scanAvailable)
         )
     }
 
@@ -629,9 +716,11 @@ extension WashSku {
         try c.encodeIfPresent(vipDiscountPrice, forKey: .vipDiscountPrice)
         try c.encodeIfPresent(discountPrice, forKey: .discountPrice)
         try c.encodeIfPresent(unit, forKey: .unit)
-        try c.encode(stockState, forKey: .stockState)
+        try c.encodeIfPresent(stockState, forKey: .stockState)
         try c.encode(attach, forKey: .attach)
         try c.encode(hasAttachData, forKey: .hasAttachData)
+        try c.encodeIfPresent(extAttr, forKey: .extAttr)
+        try c.encodeIfPresent(scanAvailable, forKey: .scanAvailable)
     }
 }
 
