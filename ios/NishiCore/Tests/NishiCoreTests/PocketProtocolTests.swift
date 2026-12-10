@@ -276,11 +276,16 @@ final class PocketProtocolTests: XCTestCase {
         let share = "https://h5.pocketuni.net/share/activityDetail?activityId=392549955928069&sid=204033791164416"
         XCTAssertEqual(PocketLinks.activityId(share), 392549955928069)
         XCTAssertEqual(PocketLinks.activityId("https://h5.pocketuni.net/share/activityDetail/?activityId=392549955928069"), 392549955928069)
+        XCTAssertEqual(PocketLinks.activityId("http://h5.pocketuni.net/share/activityDetail?activityId=392549955928069"), 392549955928069)
+        XCTAssertEqual(PocketLinks.activityId("https://h5.pocketuni.net/#/share/activityDetail?activityId=392549955928069&sid=204033791164416"), 392549955928069)
         XCTAssertNil(PocketLinks.activityId("https://example.com/share/activityDetail?activityId=392549955928069"))
         XCTAssertNil(PocketLinks.activityId("https://h5.pocketuni.net/share/weibo?activityId=9"))
+        XCTAssertNil(PocketLinks.activityId("nishi://other/activity/392549955928069"))
         let ext = #"{"redirect_url":"","relation_id":"392549955928069","redirect_type":"event"}"#
             .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)!
         XCTAssertEqual(PocketLinks.activityId("puapp://pocketuni.net/share?ExtPar=\(ext)"), 392549955928069)
+        XCTAssertEqual(PocketLinks.activityId("puapp://pocketuni.net?ExtPar=\(ext)"), 392549955928069)
+        XCTAssertEqual(PocketLinks.activityId("puapp://pocketuni.net/share?activityId=392549955928069"), 392549955928069)
         let tribe = #"{"relation_id":"99","redirect_type":"tribe"}"#.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)!
         XCTAssertNil(PocketLinks.activityId("puapp://pocketuni.net/share?ExtPar=\(tribe)"))
 
@@ -291,5 +296,13 @@ final class PocketProtocolTests: XCTestCase {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
         XCTAssertEqual(PocketLinks.activityId("puapp://pocketuni.net/share?param=\(urlSafe)"), 392549955928069)
+
+        XCTAssertEqual(PocketLinks.activityId("nishi://pocket/activity/392549955928069"), 392549955928069)
+        XCTAssertEqual(PocketLinks.activityId("nishi://pocket?activityId=392549955928069"), 392549955928069)
+        XCTAssertEqual(PocketLinks.activityId("xyhui://activity/392549955928069/99"), 392549955928069)
+        XCTAssertEqual(PocketLinks.activityId("xyhui://event/392549955928069"), 392549955928069)
+        XCTAssertEqual(PocketLinks.extractActivityId("【PU口袋校园】邀请你参加活动：\(share)，快来看看吧！"), 392549955928069)
+        XCTAssertEqual(PocketLinks.extractActivityId("点这里直达：nishi://pocket/activity/392549955928069。"), 392549955928069)
+        XCTAssertNil(PocketLinks.extractActivityId("普通聊天文字"))
     }
 }

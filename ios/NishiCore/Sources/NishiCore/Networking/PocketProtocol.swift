@@ -943,6 +943,11 @@ func pocketParseEntries(_ body: String) -> [(name: String, code: String)] {
 }
 
 public enum PocketLinks {
+    private static let embeddedUrlRegex = try? NSRegularExpression(
+        pattern: #"(?:https?://h5\.pocketuni\.net|puapp://pocketuni\.net|nishi://pocket|xyhui://)[^\s"'<>）)】》」』]+"#,
+        options: [.caseInsensitive]
+    )
+
     /// 仅允许 `https://pocketuni.net` 及其子域进入携带会话桥接的内置网页。
     public static func isTrustedWebUrl(_ raw: String?) -> Bool {
         let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -954,29 +959,84 @@ public enum PocketLinks {
         return host == "pocketuni.net" || host.hasSuffix(".pocketuni.net")
     }
 
+    /// 从整段聊天/分享文案或纯链接中提取活动编号。
+    public static func extractActivityId(_ raw: String?) -> Int64? {
+        let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !text.isEmpty else { return nil }
+        if let direct = activityId(text) { return direct }
+        guard let regex = embeddedUrlRegex else { return nil }
+        let nsRange = NSRange(text.startIndex..., in: text)
+        let trimChars = CharacterSet(charactersIn: ".,;!?。，；！？")
+        for match in regex.matches(in: text, range: nsRange) {
+            guard let range = Range(match.range, in: text) else { continue }
+            let candidate = String(text[range]).trimmingCharacters(in: trimChars)
+            if let id = activityId(candidate) { return id }
+        }
+        return nil
+    }
+
     public static func activityId(_ raw: String?) -> Int64? {
         let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty, let components = URLComponents(string: text) else { return nil }
         let scheme = components.scheme?.lowercased() ?? ""
         let host = components.host?.lowercased() ?? ""
         switch scheme {
-        case "https":
-            guard host == "h5.pocketuni.net", pocketIsActivityPath(components.path) else { return nil }
-            return pocketPositiveId(components.queryItems?.first { $0.name == "activityId" }?.value)
+        case "https", "http":
+            guard host == "h5.pocketuni.net" else { return nil }
+            return pocketActivityIdFromH5(components)
         case "puapp":
             guard host == "pocketuni.net", pocketIsSharePath(components.path) else { return nil }
-            if let ext = components.queryItems?.first(where: { $0.name == "ExtPar" })?.value,
+            if let ext = pocketQueryValue(components.queryItems, named: "ExtPar"),
                let id = pocketActivityIdFromExtPar(ext) {
                 return id
             }
-            if let param = components.queryItems?.first(where: { $0.name == "param" })?.value {
-                return pocketActivityIdFromParam(param)
+            if let param = pocketQueryValue(components.queryItems, named: "param"),
+               let id = pocketActivityIdFromParam(param) {
+                return id
             }
-            return nil
+            return pocketPositiveId(pocketQueryValue(components.queryItems, named: "activityId"))
+        case "nishi":
+            guard host == "pocket" else { return nil }
+            return pocketActivityIdFromNishi(components)
+        case "xyhui":
+            guard host == "activity" || host == "event" else { return nil }
+            let firstSegment = components.path.split(separator: "/").first.map(String.init)
+            return pocketPositiveId(firstSegment)
         default:
             return nil
         }
     }
+}
+
+private func pocketActivityIdFromH5(_ components: URLComponents) -> Int64? {
+    if pocketIsActivityPath(components.path) {
+        return pocketPositiveId(pocketQueryValue(components.queryItems, named: "activityId"))
+    }
+    guard let fragment = components.fragment?.trimmingCharacters(in: .whitespacesAndNewlines), !fragment.isEmpty else {
+        return nil
+    }
+    let parts = fragment.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+    guard pocketIsActivityPath(String(parts[0])), parts.count == 2 else { return nil }
+    let fragComponents = URLComponents(string: "https://h5.pocketuni.net/?" + parts[1])
+    return pocketPositiveId(pocketQueryValue(fragComponents?.queryItems, named: "activityId"))
+}
+
+private func pocketActivityIdFromNishi(_ components: URLComponents) -> Int64? {
+    if let direct = pocketPositiveId(pocketQueryValue(components.queryItems, named: "activityId")) {
+        return direct
+    }
+    let parts = components.path.split(separator: "/").map(String.init)
+    if parts.count >= 2 {
+        let head = parts[0].lowercased()
+        if head == "activity" || head == "event" {
+            return pocketPositiveId(parts[1])
+        }
+    }
+    return nil
+}
+
+private func pocketQueryValue(_ items: [URLQueryItem]?, named key: String) -> String? {
+    items?.first { $0.name.caseInsensitiveCompare(key) == .orderedSame }?.value
 }
 
 private func pocketIsActivityPath(_ path: String) -> Bool {

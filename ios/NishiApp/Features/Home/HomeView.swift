@@ -1,17 +1,21 @@
 import NishiCore
 import SwiftUI
 
+private enum HomeRoute: Hashable {
+    case notices
+}
+
 public struct HomeView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedCourse: CourseBlock?
-    @State private var showPocket = false
+    @State private var path = NavigationPath()
     @State private var pocketAccount = PocketAccountSnapshot()
 
     public init() {}
 
     public var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     let todayList = todayCourses(at: context.date)
@@ -42,30 +46,48 @@ public struct HomeView: View {
             .sheet(item: $selectedCourse) { course in
                 CourseDetailSheet(course: course)
             }
-            .navigationDestination(isPresented: $showPocket) {
-                PocketHomeView(handlesLinks: true)
+            .navigationDestination(for: HomeRoute.self) { route in
+                switch route {
+                case .notices:
+                    NoticesEntryView()
+                }
             }
-            .pocketNavigationDestinations()
+            .pocketNavigationDestinations(path: $path)
             .onAppear {
                 pocketAccount = env.pocketService.snapshot()
-                if env.pendingPocketActivityId != nil { showPocket = true }
+                if let id = env.pendingPocketActivityId { openPendingPocketActivity(id) }
             }
             .onChange(of: env.pendingPocketActivityId) { _, id in
-                if id != nil { showPocket = true }
+                if let id { openPendingPocketActivity(id) }
             }
             .onChange(of: env.sessionEpoch) { _, _ in
                 pocketAccount = env.pocketService.snapshot()
             }
-            .onChange(of: showPocket) { _, shown in
-                if !shown { pocketAccount = env.pocketService.snapshot() }
+            .onChange(of: path.count) { _, count in
+                if count == 0 { pocketAccount = env.pocketService.snapshot() }
             }
+        }
+    }
+
+    private func openPendingPocketActivity(_ id: Int64) {
+        guard env.pendingPocketActivityId == id else { return }
+        if env.pocketService.snapshot().loggedIn {
+            env.consumePocketActivity()
+            var next = NavigationPath()
+            next.append(PocketRoute.home(handlesLinks: true))
+            next.append(PocketRoute.detail(id))
+            path = next
+        } else {
+            var next = NavigationPath()
+            next.append(PocketRoute.home(handlesLinks: true))
+            path = next
         }
     }
 
     private var pocketEntry: some View {
         Button {
             NishiHaptics.selection()
-            showPocket = true
+            path.append(PocketRoute.home(handlesLinks: true))
         } label: {
             HStack(spacing: 12) {
                 NishiIconBadge(systemName: "text.book.closed.fill", tint: NishiTheme.signalGreen)
@@ -343,9 +365,7 @@ public struct HomeView: View {
     private var noticesPreviewSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             NishiSectionHeader(title: "动态与待办", trailing: "查看全部 ›")
-            NavigationLink {
-                NoticesEntryView()
-            } label: {
+            NavigationLink(value: HomeRoute.notices) {
                 VStack(spacing: 0) {
                     ForEach(Array(env.pendingTasks.prefix(2).enumerated()), id: \.element.id) { idx, task in
                         HStack(spacing: 12) {

@@ -7,10 +7,18 @@ import java.util.Base64
 
 /**
  * PU 口袋活动分享链接与可信网页域校验。
- * 网页形如 `https://h5.pocketuni.net/share/activityDetail?activityId=…&sid=…`。
- * 页面上的「立即打开」使用 `puapp://pocketuni.net/share?ExtPar=…`，其中 relation_id 就是活动编号。
+ * 支持：
+ * - `https://h5.pocketuni.net/share/activityDetail?activityId=…&sid=…`（含 http 与 hash 路由形式）
+ * - `puapp://pocketuni.net/share?ExtPar=…` / `?param=…`
+ * - `nishi://pocket/activity/…` / `nishi://pocket?activityId=…`
+ * - `xyhui://activity/…` / `xyhui://event/…`
  */
 object PocketLinks {
+    private val EMBEDDED_URL = Regex(
+        """(?:https?://h5\.pocketuni\.net|puapp://pocketuni\.net|nishi://pocket|xyhui://)[^\s"'<>）)】》]+""",
+        RegexOption.IGNORE_CASE,
+    )
+
     /**
      * 仅允许 `https://pocketuni.net` 及其子域进入携带会话桥接的内置网页。
      * 避免扫描二维码或外链跳转到第三方网站时泄露 PU 口袋 Token。
@@ -25,6 +33,18 @@ object PocketLinks {
         return host == "pocketuni.net" || host.endsWith(".pocketuni.net")
     }
 
+    /** 从整段聊天/分享文案或纯链接中提取活动编号。 */
+    fun extractActivityId(raw: String?): Long? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        activityId(text)?.let { return it }
+        for (match in EMBEDDED_URL.findAll(text)) {
+            val candidate = match.value.trimEnd('.', ',', ';', '!', '?', '。', '，', '；', '！', '？')
+            activityId(candidate)?.let { return it }
+        }
+        return null
+    }
+
     fun activityId(raw: String?): Long? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
@@ -32,14 +52,26 @@ object PocketLinks {
         val scheme = uri.scheme?.lowercase() ?: return null
         val host = uri.host?.lowercase() ?: return null
         return when (scheme) {
-            "https" -> if (host == "h5.pocketuni.net" && isActivityPath(uri.path)) {
-                positiveId(query(uri, "activityId"))
+            "https", "http" -> if (host == "h5.pocketuni.net") {
+                activityIdFromH5(uri)
             } else {
                 null
             }
             "puapp" -> if (host == "pocketuni.net" && isSharePath(uri.path)) {
-                query(uri, "ExtPar")?.let(::activityIdFromExtPar)
-                    ?: query(uri, "param")?.let(::activityIdFromParam)
+                query(uri.rawQuery, "ExtPar")?.let(::activityIdFromExtPar)
+                    ?: query(uri.rawQuery, "param")?.let(::activityIdFromParam)
+                    ?: positiveId(query(uri.rawQuery, "activityId"))
+            } else {
+                null
+            }
+            "nishi" -> if (host == "pocket") {
+                activityIdFromNishi(uri)
+            } else {
+                null
+            }
+            "xyhui" -> if (host == "activity" || host == "event") {
+                val segment = uri.path?.trim('/')?.substringBefore('/')
+                positiveId(segment)
             } else {
                 null
             }
@@ -47,9 +79,33 @@ object PocketLinks {
         }
     }
 
+    private fun activityIdFromH5(uri: URI): Long? {
+        if (isActivityPath(uri.path)) {
+            return positiveId(query(uri.rawQuery, "activityId"))
+        }
+        val fragment = uri.rawFragment?.trim().orEmpty()
+        if (fragment.isEmpty()) return null
+        val fragPath = fragment.substringBefore('?')
+        val fragQuery = fragment.substringAfter('?', "")
+        return if (isActivityPath(fragPath) && fragQuery.isNotEmpty()) {
+            positiveId(query(fragQuery, "activityId"))
+        } else {
+            null
+        }
+    }
+
+    private fun activityIdFromNishi(uri: URI): Long? {
+        positiveId(query(uri.rawQuery, "activityId"))?.let { return it }
+        val parts = uri.path?.trim('/')?.split('/')?.filter { it.isNotEmpty() }.orEmpty()
+        if (parts.size >= 2 && (parts[0] == "activity" || parts[0] == "event")) {
+            return positiveId(parts[1])
+        }
+        return null
+    }
+
     private fun isActivityPath(path: String?): Boolean {
         val normalized = path?.trimEnd('/').orEmpty()
-        return normalized == "/share/activityDetail"
+        return normalized == "/share/activityDetail" || normalized == "share/activityDetail"
     }
 
     private fun isSharePath(path: String?): Boolean {
@@ -95,13 +151,13 @@ object PocketLinks {
         return text.toLongOrNull()?.takeIf { it > 0L }
     }
 
-    private fun query(uri: URI, name: String): String? {
-        val raw = uri.rawQuery ?: return null
+    private fun query(rawQuery: String?, name: String): String? {
+        val raw = rawQuery ?: return null
         return raw.split('&').firstNotNullOfOrNull { part ->
             val eq = part.indexOf('=')
             if (eq <= 0) return@firstNotNullOfOrNull null
             val key = decodeComponent(part.substring(0, eq))
-            if (key != name) return@firstNotNullOfOrNull null
+            if (!key.equals(name, ignoreCase = true)) return@firstNotNullOfOrNull null
             decodeComponent(part.substring(eq + 1))
         }
     }

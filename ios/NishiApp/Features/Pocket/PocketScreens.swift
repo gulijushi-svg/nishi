@@ -2,8 +2,10 @@ import CoreLocation
 import NishiCore
 import Observation
 import SwiftUI
+import UIKit
 
 enum PocketRoute: Hashable {
+    case home(handlesLinks: Bool)
     case detail(Int64)
     case tribes
     case tribe(Int64)
@@ -20,10 +22,15 @@ enum PocketRoute: Hashable {
 }
 
 extension View {
-    /// 挂在外层 `HomeView` / `ProfileEntryView` 的 `NavigationStack` 上，避免嵌套 `NavigationStack`。
-    func pocketNavigationDestinations() -> some View {
+    /// 挂在外层 `HomeView` / `ProfileEntryView` 的 `NavigationStack(path:)` 上，
+    /// 全部走值路由，避免混用 `isPresented:`/`item:` 与 `NavigationLink(value:)` 导致导航栈错位。
+    func pocketNavigationDestinations(path: Binding<NavigationPath>) -> some View {
         navigationDestination(for: PocketRoute.self) { route in
             switch route {
+            case .home(let handlesLinks):
+                PocketHomeView(handlesLinks: handlesLinks) { next in
+                    path.wrappedValue.append(next)
+                }
             case .detail(let id):
                 PocketDetailView(id: id)
             case .tribes:
@@ -53,6 +60,51 @@ extension View {
             }
         }
     }
+}
+
+private func pocketStatusTint(_ status: String) -> Color {
+    if status.contains("进行") || status.contains("签到") { return NishiTheme.signalGreen }
+    if status.contains("未开始") || status.contains("报名") { return NishiTheme.accentBlue }
+    if status.contains("审核") || status.contains("待") { return NishiTheme.signalOrange }
+    if status.contains("结束") || status.contains("完结") || status.contains("取消") { return NishiTheme.inkTertiary }
+    return NishiTheme.signalIndigo
+}
+
+private func pocketShortTime(_ raw: String) -> String {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.count == 19, text.hasSuffix(":00") {
+        return String(text.dropLast(3))
+    }
+    return text
+}
+
+private func pocketTimeRange(_ start: String, _ end: String) -> String {
+    let s = pocketShortTime(start)
+    let e = pocketShortTime(end)
+    if s.isEmpty { return e }
+    if e.isEmpty { return s }
+    if s.count >= 16, e.count >= 16, s.prefix(10) == e.prefix(10) {
+        return "\(s) – \(e.dropFirst(11))"
+    }
+    if s.count >= 5, e.count >= 5, s.prefix(5) == e.prefix(5) {
+        return "\(s) – \(e.dropFirst(5))"
+    }
+    return "\(s) – \(e)"
+}
+
+private func pocketH5Meta(_ code: String) -> (icon: String, tint: Color) {
+    switch code {
+    case "apply": ("rosette", NishiTheme.signalIndigo)
+    case "nationwide_activity": ("sparkles", NishiTheme.signalOrange)
+    case "youthnews": ("newspaper.fill", NishiTheme.accentBlue)
+    case "survey": ("checklist", NishiTheme.signalTeal)
+    default: ("safari", NishiTheme.accentBlue)
+    }
+}
+
+private func pocketNonZero(_ value: String) -> Bool {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    return !trimmed.isEmpty && trimmed != "0" && trimmed != "0.0" && trimmed != "0.00"
 }
 
 private enum PocketMine: Int, CaseIterable, Identifiable {
@@ -215,11 +267,14 @@ final class PocketModel {
 
 struct PocketHomeView: View {
     var handlesLinks = false
+    var onOpenRoute: (PocketRoute) -> Void = { _ in }
     @Environment(AppEnvironment.self) private var env
     @State private var model: PocketModel?
     @State private var tab = 0
     @State private var requestedId: Int64?
-    @State private var linkedActivity: Int64?
+    @State private var showLinkSheet = false
+    @State private var linkInput = ""
+    @State private var linkError: String?
 
     var body: some View {
         Group {
@@ -233,9 +288,6 @@ struct PocketHomeView: View {
         }
         .navigationTitle("PU 口袋")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $linkedActivity) { activityId in
-            PocketDetailView(id: activityId)
-        }
         .task {
             if model == nil { prepareModel() }
             if handlesLinks, let id = env.pendingPocketActivityId { openLink(id) }
@@ -247,6 +299,59 @@ struct PocketHomeView: View {
         .onChange(of: env.pendingPocketActivityId) { _, id in
             if handlesLinks, let id { openLink(id) }
         }
+        .sheet(isPresented: $showLinkSheet) {
+            NavigationStack {
+                Form {
+                    Section {
+                        TextField("粘贴 PU 活动链接或微信/QQ 分享文案", text: $linkInput, axis: .vertical)
+                            .lineLimit(2...5)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button {
+                            let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            if clip.isEmpty {
+                                linkError = "剪贴板为空"
+                            } else {
+                                linkInput = clip
+                                linkError = nil
+                            }
+                        } label: {
+                            Label("粘贴剪贴板内容", systemImage: "doc.on.clipboard")
+                        }
+                    } footer: {
+                        Text("支持 h5.pocketuni.net、puapp://、nishi:// 或包含活动链接的整段分享文字。")
+                    }
+                    if let linkError {
+                        Section {
+                            Text(linkError)
+                                .font(.footnote)
+                                .foregroundStyle(NishiTheme.signalRed)
+                        }
+                    }
+                }
+                .navigationTitle("通过链接打开活动")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { showLinkSheet = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("打开") {
+                            if let id = PocketLinks.extractActivityId(linkInput) {
+                                linkError = nil
+                                showLinkSheet = false
+                                NishiHaptics.selection()
+                                onOpenRoute(.detail(id))
+                            } else {
+                                linkError = "未识别到有效的 PU 活动链接"
+                            }
+                        }
+                        .disabled(linkInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+        }
     }
 
     private func prepareModel() {
@@ -256,6 +361,7 @@ struct PocketHomeView: View {
     }
 
     private func openLink(_ id: Int64) {
+        guard env.pendingPocketActivityId == id else { return }
         guard model != nil else {
             requestedId = id
             return
@@ -263,10 +369,16 @@ struct PocketHomeView: View {
         env.consumePocketActivity()
         if model?.account.loggedIn == true {
             requestedId = nil
-            linkedActivity = id
+            onOpenRoute(.detail(id))
         } else {
             requestedId = id
         }
+    }
+
+    private func presentLinkSheet() {
+        linkError = nil
+        linkInput = ""
+        showLinkSheet = true
     }
 
     @ViewBuilder
@@ -281,14 +393,22 @@ struct PocketHomeView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 if tab == 0 {
-                    PocketActivityHome(model: model)
+                    PocketActivityHome(model: model, onOpenLinkSheet: presentLinkSheet)
                 } else {
-                    PocketMineHome()
+                    PocketMineHome(account: model.account)
                 }
             }
             .background(NishiTheme.canvasBackground)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        NishiHaptics.selection()
+                        presentLinkSheet()
+                    } label: {
+                        Image(systemName: "link")
+                    }
+                    .accessibilityLabel("通过链接打开活动")
+
                     Button("退出") {
                         NishiHaptics.impact(.light)
                         model.logout()
@@ -298,8 +418,8 @@ struct PocketHomeView: View {
         } else {
             PocketLoginView(model: model, studentId: academicStudentId(env), openingShared: requestedId != nil) {
                 if let requestedId {
-                    linkedActivity = requestedId
                     self.requestedId = nil
+                    onOpenRoute(.detail(requestedId))
                 }
             }
         }
@@ -405,108 +525,314 @@ private struct PocketLoginView: View {
 
 private struct PocketActivityHome: View {
     @Bindable var model: PocketModel
+    let onOpenLinkSheet: () -> Void
 
     var body: some View {
-        List {
-            Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        shortcut("二课部落", "person.3.fill", .tribes)
-                        shortcut("活动日历", "calendar", .calendar)
-                        shortcut("扫码签到", "qrcode.viewfinder", .scan)
-                        shortcut("我的活动", "list.bullet", .mine(PocketMine.upcoming.rawValue))
-                        shortcut("消息", "bell.fill", .messages)
-                        ForEach(pocketH5Pages()) { page in
-                            shortcut(page.name, "safari", .web(page.name, page.url))
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                quickDock
+                    .padding(.horizontal, 16)
+
+                serviceStrip
+
+                if let message = model.message {
+                    NishiBanner(text: message, tint: model.isError ? NishiTheme.signalRed : NishiTheme.signalGreen)
+                        .padding(.horizontal, 16)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    NishiSectionHeader(
+                        title: model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "校园活动" : "搜索结果",
+                        trailing: model.activities.isEmpty ? nil : "\(model.activities.count) 场"
+                    )
+                    if model.activities.isEmpty && model.busy {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 36)
+                    } else if model.activities.isEmpty {
+                        NishiEmptyState(systemName: "calendar.badge.exclamationmark", title: "暂无活动", message: "换个关键词搜索，或下拉刷新。")
+                            .nishiCard(cornerRadius: 16)
+                    } else {
+                        ForEach(model.activities) { activity in
+                            NavigationLink(value: PocketRoute.detail(activity.id)) {
+                                PocketActivityCard(activity: activity)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if model.activitiesMore {
+                            Button {
+                                Task { await model.loadActivities(reset: false) }
+                            } label: {
+                                Group {
+                                    if model.busy {
+                                        ProgressView()
+                                    } else {
+                                        Text("加载更多活动")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(NishiTheme.accentBlue)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .nishiCard(cornerRadius: 14)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.busy)
                         }
                     }
                 }
+                .padding(.horizontal, 16)
             }
-            if let message = model.message {
-                Section {
-                    NishiBanner(text: message, tint: model.isError ? NishiTheme.signalRed : NishiTheme.signalGreen)
-                }
-            }
-            Section {
-                if model.activities.isEmpty && !model.busy {
-                    NishiEmptyState(systemName: "calendar", title: "没有活动", message: "换个关键词，或下拉刷新。")
-                }
-                ForEach(model.activities) { activity in
-                    NavigationLink(value: PocketRoute.detail(activity.id)) {
-                        PocketActivityRow(activity: activity)
-                    }
-                }
-                if model.activitiesMore {
-                    Button("加载更多") { Task { await model.loadActivities(reset: false) } }
-                        .disabled(model.busy)
-                }
+            .padding(.top, 6)
+            .padding(.bottom, 24)
+        }
+        .background(NishiTheme.canvasBackground)
+        .searchable(text: $model.query, prompt: "搜索活动名称")
+        .onSubmit(of: .search) { Task { await model.loadActivities(reset: true) } }
+        .onChange(of: model.query) { oldValue, newValue in
+            if !oldValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Task { await model.loadActivities(reset: true) }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(NishiTheme.canvasBackground)
-        .searchable(text: $model.query, prompt: "搜索活动")
-        .onSubmit(of: .search) { Task { await model.loadActivities(reset: true) } }
         .refreshable { await model.loadActivities(reset: true) }
         .task { await model.ensureActivities() }
     }
 
-    private func shortcut(_ title: String, _ icon: String, _ route: PocketRoute) -> some View {
+    private var quickDock: some View {
+        HStack(spacing: 4) {
+            dockItem("二课部落", "person.3.fill", NishiTheme.signalIndigo, .tribes)
+            dockItem("活动日历", "calendar", NishiTheme.accentBlue, .calendar)
+            dockItem("扫码签到", "qrcode.viewfinder", NishiTheme.signalGreen, .scan)
+            dockItem("我的活动", "list.bullet.rectangle.portrait.fill", NishiTheme.signalOrange, .mine(PocketMine.upcoming.rawValue))
+            dockItem("消息", "bell.fill", NishiTheme.signalRed, .messages)
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 6)
+        .nishiCard(cornerRadius: 18)
+    }
+
+    private func dockItem(_ title: String, _ icon: String, _ tint: Color, _ route: PocketRoute) -> some View {
         NavigationLink(value: route) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
+            VStack(spacing: 6) {
+                NishiIconBadge(systemName: icon, tint: tint, size: 38)
                 Text(title)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(NishiTheme.inkPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(NishiTheme.secondarySurface, in: Capsule())
+            .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
+    }
+
+    private var serviceStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Button {
+                    NishiHaptics.selection()
+                    onOpenLinkSheet()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "link")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NishiTheme.signalGreen)
+                        Text("粘贴链接")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NishiTheme.inkPrimary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .nishiCard(cornerRadius: 20)
+                }
+                .buttonStyle(.plain)
+
+                ForEach(pocketH5Pages()) { page in
+                    let meta = pocketH5Meta(page.code)
+                    NavigationLink(value: PocketRoute.web(page.name, page.url)) {
+                        HStack(spacing: 6) {
+                            Image(systemName: meta.icon)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(meta.tint)
+                            Text(page.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(NishiTheme.inkPrimary)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .nishiCard(cornerRadius: 20)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
     }
 }
 
 private struct PocketMineHome: View {
     @Environment(AppEnvironment.self) private var env
+    let account: PocketAccountSnapshot
     @State private var stats = PocketStats()
     @State private var message: String?
 
+    private var displayName: String {
+        if !account.realname.isEmpty { return account.realname }
+        if !account.userName.isEmpty { return account.userName }
+        return "PU 同学"
+    }
+
     var body: some View {
-        List {
-            if let message {
-                Section { NishiBanner(text: message, tint: NishiTheme.signalRed) }
-            }
-            Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 14) {
+                    NishiMonogramAvatar(name: displayName, isSignedIn: true, size: 52)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(displayName)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(NishiTheme.inkPrimary)
+                        Text([PocketIdentity.schoolName, account.studentId.isEmpty ? account.userName : account.studentId]
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(NishiTheme.inkSecondary)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .nishiCard(cornerRadius: 18)
+
+                if let message {
+                    NishiBanner(text: message, tint: NishiTheme.signalRed)
+                }
+
                 HStack(alignment: .top, spacing: 10) {
                     NishiStatTile(title: "实践学时", value: stats.credit.isEmpty ? "--" : stats.credit, subtitle: "第二课堂", icon: "graduationcap.fill", tint: NishiTheme.signalIndigo)
-                    NishiStatTile(title: "诚信度", value: stats.cx.isEmpty ? "--" : stats.cx, subtitle: "当前", icon: "checkmark.seal.fill", tint: NishiTheme.signalTeal)
-                    NishiStatTile(title: "PU 银豆", value: stats.puAmount.isEmpty ? "--" : stats.puAmount, subtitle: "余额", icon: "bitcoinsign.circle.fill", tint: NishiTheme.signalOrange)
+                    NishiStatTile(title: "诚信度", value: stats.cx.isEmpty ? "--" : stats.cx, subtitle: "当前评级", icon: "checkmark.seal.fill", tint: NishiTheme.signalTeal)
+                    NishiStatTile(title: "PU 银豆", value: stats.puAmount.isEmpty ? "--" : stats.puAmount, subtitle: "账户余额", icon: "bitcoinsign.circle.fill", tint: NishiTheme.signalOrange)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    NishiSectionHeader(title: "待办事项")
+                    HStack(spacing: 10) {
+                        todoTile("待签到", count: stats.signIn, icon: "location.fill", tint: NishiTheme.signalGreen, route: .todo("signInTodo"))
+                        todoTile("待签退", count: stats.signOut, icon: "flag.checkered", tint: NishiTheme.signalOrange, route: .todo("signOutTodo"))
+                        todoTile("待评价", count: stats.evaluate, icon: "star.bubble.fill", tint: NishiTheme.accentBlue, route: .todo("evaluate"))
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    NishiSectionHeader(title: "我的活动")
+                    VStack(spacing: 0) {
+                        ForEach(Array(PocketMine.allCases.enumerated()), id: \.element.id) { idx, item in
+                            NavigationLink(value: PocketRoute.mine(item.rawValue)) {
+                                NishiSettingRow(
+                                    icon: mineIcon(item),
+                                    tint: mineTint(item),
+                                    title: item.title,
+                                    showsChevron: true
+                                )
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                            }
+                            .buttonStyle(.plain)
+                            Divider().padding(.leading, 56)
+                            if idx == PocketMine.allCases.count - 1 {
+                                NavigationLink(value: PocketRoute.collects) {
+                                    NishiSettingRow(
+                                        icon: "star.fill",
+                                        tint: NishiTheme.signalOrange,
+                                        title: "我的收藏",
+                                        showsChevron: true
+                                    )
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 11)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .nishiCard(cornerRadius: 16)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    NishiSectionHeader(title: "第二课堂与服务")
+                    VStack(spacing: 0) {
+                        settingLink("二课部落", icon: "person.3.fill", tint: NishiTheme.signalIndigo, route: .tribes)
+                        Divider().padding(.leading, 56)
+                        settingLink("活动日历", icon: "calendar", tint: NishiTheme.accentBlue, route: .calendar)
+                        Divider().padding(.leading, 56)
+                        settingLink("扫码签到", icon: "qrcode.viewfinder", tint: NishiTheme.signalGreen, route: .scan)
+                        Divider().padding(.leading, 56)
+                        settingLink("消息通知", icon: "bell.fill", tint: NishiTheme.signalRed, route: .messages)
+                        ForEach(pocketH5Pages()) { page in
+                            let meta = pocketH5Meta(page.code)
+                            Divider().padding(.leading, 56)
+                            settingLink(page.name, icon: meta.icon, tint: meta.tint, route: .web(page.name, page.url))
+                        }
+                    }
+                    .nishiCard(cornerRadius: 16)
                 }
             }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
-            Section("我的活动") {
-                ForEach(PocketMine.allCases) { item in
-                    NavigationLink(item.title, value: PocketRoute.mine(item.rawValue))
-                }
-                NavigationLink("我的收藏", value: PocketRoute.collects)
-            }
-            Section("第二课堂") {
-                NavigationLink("活动日历", value: PocketRoute.calendar)
-                NavigationLink("扫码签到", value: PocketRoute.scan)
-                ForEach(pocketH5Pages()) { page in
-                    NavigationLink(page.name, value: PocketRoute.web(page.name, page.url))
-                }
-            }
-            Section("待办") {
-                NavigationLink("待签到 \(stats.signIn)", value: PocketRoute.todo("signInTodo"))
-                NavigationLink("待签退 \(stats.signOut)", value: PocketRoute.todo("signOutTodo"))
-                NavigationLink("待评价 \(stats.evaluate)", value: PocketRoute.todo("evaluate"))
-            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 24)
         }
-        .scrollContentBackground(.hidden)
         .background(NishiTheme.canvasBackground)
         .refreshable { await loadStats() }
         .task { await loadStats() }
+    }
+
+    private func todoTile(_ title: String, count: Int, icon: String, tint: Color, route: PocketRoute) -> some View {
+        NavigationLink(value: route) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    NishiIconBadge(systemName: icon, tint: count > 0 ? tint : NishiTheme.inkTertiary, size: 26)
+                    Spacer()
+                    Text("\(count)")
+                        .font(.title3.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(count > 0 ? tint : NishiTheme.inkTertiary)
+                }
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkPrimary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .nishiCard(cornerRadius: 14)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func settingLink(_ title: String, icon: String, tint: Color, route: PocketRoute) -> some View {
+        NavigationLink(value: route) {
+            NishiSettingRow(icon: icon, tint: tint, title: title, showsChevron: true)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func mineIcon(_ item: PocketMine) -> String {
+        switch item {
+        case .upcoming: "clock.fill"
+        case .running: "flame.fill"
+        case .review: "hourglass"
+        case .finished: "checkmark.circle.fill"
+        case .done: "rosette"
+        }
+    }
+
+    private func mineTint(_ item: PocketMine) -> Color {
+        switch item {
+        case .upcoming: NishiTheme.accentBlue
+        case .running: NishiTheme.signalGreen
+        case .review: NishiTheme.signalOrange
+        case .finished: NishiTheme.signalTeal
+        case .done: NishiTheme.signalIndigo
+        }
     }
 
     private func loadStats() async {
@@ -521,32 +847,111 @@ private struct PocketMineHome: View {
     }
 }
 
-struct PocketActivityRow: View {
+struct PocketActivityCard: View {
     let activity: PocketActivity
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        PocketActivityRow(activity: activity, showChevron: true)
+            .padding(14)
+            .nishiCard(cornerRadius: 16)
+    }
+}
+
+struct PocketActivityRow: View {
+    let activity: PocketActivity
+    var showChevron = false
+
+    private var statusTint: Color { pocketStatusTint(activity.statusName) }
+
+    private var capacityRatio: Double? {
+        guard let joined = Double(activity.joinUserCount),
+              let allowed = Double(activity.allowUserCount),
+              allowed > 0 else { return nil }
+        return min(max(joined / allowed, 0), 1)
+    }
+
+    private var capacityTint: Color {
+        guard let ratio = capacityRatio else { return NishiTheme.accentBlue }
+        if ratio >= 0.98 { return NishiTheme.signalRed }
+        if ratio >= 0.8 { return NishiTheme.signalOrange }
+        return statusTint
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 11) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    if !activity.statusName.isEmpty {
+                        NishiStatusPill(text: activity.statusName, tint: statusTint)
+                    }
+                    if pocketNonZero(activity.credit) {
+                        NishiStatusPill(text: "+\(activity.credit) 学时", tint: NishiTheme.signalIndigo)
+                    }
+                    if pocketNonZero(activity.puAmount) {
+                        NishiStatusPill(text: "+\(activity.puAmount) 银豆", tint: NishiTheme.signalOrange)
+                    }
+                    Spacer(minLength: 4)
+                    if showChevron {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NishiTheme.inkTertiary)
+                    }
+                }
+
                 Text(activity.name)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(NishiTheme.inkPrimary)
                     .lineLimit(2)
-                Spacer(minLength: 8)
-                if !activity.statusName.isEmpty {
-                    NishiStatusPill(text: activity.statusName, tint: NishiTheme.signalGreen)
+                    .multilineTextAlignment(.leading)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    if !activity.startTime.isEmpty {
+                        HStack(spacing: 5) {
+                            Image(systemName: "clock")
+                                .font(.caption2)
+                                .foregroundStyle(NishiTheme.inkTertiary)
+                            Text(pocketShortTime(activity.startTime))
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(NishiTheme.inkSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    if !activity.address.isEmpty {
+                        HStack(spacing: 5) {
+                            Image(systemName: "mappin.and.ellipse")
+                                .font(.caption2)
+                                .foregroundStyle(NishiTheme.inkTertiary)
+                            Text(activity.address)
+                                .font(.caption)
+                                .foregroundStyle(NishiTheme.inkSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+
+                if let headcount {
+                    HStack(spacing: 8) {
+                        if let ratio = capacityRatio {
+                            ProgressView(value: ratio)
+                                .tint(capacityTint)
+                        }
+                        Text(headcount)
+                            .font(.caption2.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(capacityRatio != nil && capacityRatio! >= 0.8 ? capacityTint : NishiTheme.inkTertiary)
+                            .fixedSize()
+                    }
                 }
             }
-            Text([activity.startTime, activity.address].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.caption)
-                .foregroundStyle(NishiTheme.inkSecondary)
-                .lineLimit(1)
-            if !activity.credit.isEmpty || !activity.joinUserCount.isEmpty {
-                Text([activity.credit.isEmpty ? nil : "\(activity.credit) 学时", headcount].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption2)
-                    .foregroundStyle(NishiTheme.inkTertiary)
-            }
         }
-        .padding(.vertical, 4)
+        .padding(.leading, 10)
+        .overlay(alignment: .leading) {
+            Capsule()
+                .fill(statusTint)
+                .frame(width: 3.5)
+                .padding(.vertical, 2)
+        }
     }
 
     private var headcount: String? {
@@ -558,6 +963,7 @@ struct PocketActivityRow: View {
 
 struct PocketDetailView: View {
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.colorScheme) private var colorScheme
     let id: Int64
     @State private var detail: PocketActivityDetail?
     @State private var busy = false
@@ -577,89 +983,24 @@ struct PocketDetailView: View {
             if let detail {
                 VStack(spacing: 0) {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(alignment: .top, spacing: 12) {
-                                if detail.logoUrl.hasPrefix("https://"), let url = URL(string: detail.logoUrl) {
-                                    AsyncImage(url: url) { phase in
-                                        if let image = phase.image {
-                                            image.resizable().scaledToFill()
-                                        } else {
-                                            NishiTheme.signalIndigo.opacity(0.12)
-                                        }
-                                    }
-                                    .frame(width: 76, height: 76)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                }
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text(detail.name)
-                                        .font(.title3.weight(.bold))
-                                        .foregroundStyle(NishiTheme.inkPrimary)
-                                    tagRow(detail)
-                                }
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .nishiCard()
+                        VStack(alignment: .leading, spacing: 14) {
+                            heroHeader(detail)
                             if detail.endAtMillis > 0 {
-                                TimelineView(.periodic(from: .now, by: 1)) { context in
-                                    let now = Int64(context.date.timeIntervalSince1970 * 1000)
-                                    HStack {
-                                        Image(systemName: "timer")
-                                            .foregroundStyle(NishiTheme.signalIndigo)
-                                        Text("距离活动结束")
-                                            .font(.subheadline)
-                                            .foregroundStyle(NishiTheme.inkPrimary)
-                                        Spacer()
-                                        Text(pocketCountdownText(endAtMillis: detail.endAtMillis, nowMillis: now))
-                                            .font(.headline)
-                                            .foregroundStyle(NishiTheme.signalIndigo)
-                                    }
-                                    .padding(14)
-                                    .nishiCard()
-                                }
+                                countdownCard(detail)
                             }
-                            detailFacts(detail)
-                            HStack {
-                                NavigationLink(value: PocketRoute.notices(detail.id)) { shortcut("megaphone", "活动公告") }
-                                Button { signOut = false; showSign = true } label: { shortcut("checkmark.circle", "签到") }
-                                    .buttonStyle(.plain)
-                                NavigationLink(value: PocketRoute.signLog(detail.id)) { shortcut("list.clipboard", "签到记录") }
-                                NavigationLink(value: PocketRoute.members(detail.id)) { shortcut("person.3", "全部成员") }
-                            }
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity)
-                            .nishiCard()
+                            metricsRow(detail)
+                            quickActionBar(detail)
+                            scheduleCard(detail)
+                            signRuleCard(detail)
                             detailStory(detail)
-                            detailPeople(detail)
-                            if !detail.ruleName.isEmpty {
-                                Text("取消规则：\(detail.ruleName)")
-                                    .font(.caption)
-                                    .foregroundStyle(NishiTheme.inkTertiary)
-                            }
+                            organizerCard(detail)
                             if let message {
                                 NishiBanner(text: message, tint: isError ? NishiTheme.signalRed : NishiTheme.signalGreen)
                             }
                         }
                         .padding(16)
                     }
-                    HStack(spacing: 8) {
-                        Button {
-                            Task { await perform(detail.collected ? "cancelCollect" : "collect") }
-                        } label: {
-                            VStack(spacing: 2) {
-                                Image(systemName: detail.collected ? "star.fill" : "star")
-                                Text("收藏").font(.caption2)
-                            }
-                            .foregroundStyle(NishiTheme.signalIndigo)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(busy)
-                        Button(detail.actionLabel) { handle(detail) }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!detail.actionEnabled || busy)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    stickyActionBar(detail)
                 }
             } else if busy {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -726,105 +1067,371 @@ struct PocketDetailView: View {
         }
     }
 
-    private func detailFacts(_ detail: PocketActivityDetail) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            detailLine("活动时间", [detail.startTime, detail.endTime].filter { !$0.isEmpty }.joined(separator: " ~ "))
-            detailLine("报名时间", [detail.joinStartTime, detail.joinEndTime].filter { !$0.isEmpty }.joined(separator: " ~ "))
-            detailLine("活动时长", detail.duration)
-            detailLine("活动地点", detail.address)
-            detailLine("签到方式", detail.signTypeName)
-            detailLine("签到地点", detail.signInAddress)
-            detailLine("签到开始", detail.signStartTime)
-            detailLine("签退地点", detail.signOutAddress)
-            detailLine("签退开始", detail.signOutStartTime)
-            detailLine("签退要求", detail.signOutRule)
-            detailLine("实践学时", detail.credit.isEmpty ? "" : "\(detail.credit) 学时")
-            detailLine("PU银豆", detail.puAmount)
-            detailLine("可报名人数", detail.allowUserCount)
-            detailLine("已报名人数", detail.joinUserCount)
-            detailLine("已签到/已签退", "\(detail.signInUserCount) / \(detail.signOutUserCount)")
-            detailLine("报名范围", detail.joinScope)
-            detailLine("主办方", detail.creatorName)
-            detailLine("联系人", detail.contact)
-            detailLine("活动评分", detail.averageStar.isEmpty ? "" : "\(detail.averageStar) 星")
+    private func heroHeader(_ detail: PocketActivityDetail) -> some View {
+        let statusTint = pocketStatusTint(detail.statusName)
+        return HStack(alignment: .top, spacing: 14) {
+            if detail.logoUrl.hasPrefix("https://"), let url = URL(string: detail.logoUrl) {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        coverPlaceholder(tint: statusTint)
+                    }
+                }
+                .frame(width: 72, height: 72)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else {
+                coverPlaceholder(tint: statusTint)
+                    .frame(width: 72, height: 72)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(detail.name)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(NishiTheme.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                tagRow(detail)
+            }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nishiCard()
+        .background(
+            LinearGradient(
+                colors: [
+                    statusTint.opacity(colorScheme == .dark ? 0.16 : 0.09),
+                    Color.clear,
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+        .nishiCard(cornerRadius: 18)
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(statusTint.opacity(0.22), lineWidth: 0.75)
+        )
+    }
+
+    private func coverPlaceholder(tint: Color) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(tint.opacity(0.14))
+            Image(systemName: "text.book.closed.fill")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(tint)
+        }
+    }
+
+    private func countdownCard(_ detail: PocketActivityDetail) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = Int64(context.date.timeIntervalSince1970 * 1000)
+            let ended = now >= detail.endAtMillis
+            let tint = ended ? NishiTheme.inkTertiary : NishiTheme.signalIndigo
+            HStack(spacing: 10) {
+                NishiIconBadge(systemName: ended ? "checkmark.circle.fill" : "timer", tint: tint, size: 30)
+                Text(ended ? "活动状态" : "距离活动结束")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(NishiTheme.inkSecondary)
+                Spacer()
+                Text(pocketCountdownText(endAtMillis: detail.endAtMillis, nowMillis: now))
+                    .font(.headline.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(tint)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .nishiCard(cornerRadius: 16)
+        }
+    }
+
+    private func metricsRow(_ detail: PocketActivityDetail) -> some View {
+        let creditVal = detail.credit.isEmpty ? "--" : detail.credit
+        let joinVal: String = {
+            if detail.joinUserCount.isEmpty && detail.allowUserCount.isEmpty { return "--" }
+            if detail.allowUserCount.isEmpty { return detail.joinUserCount }
+            return "\(detail.joinUserCount.isEmpty ? "0" : detail.joinUserCount)/\(detail.allowUserCount)"
+        }()
+        let signSubtitle = detail.signInUserCount.isEmpty ? "当前人数" : "已签 \(detail.signInUserCount) · 退 \(detail.signOutUserCount.isEmpty ? "0" : detail.signOutUserCount)"
+        let thirdTitle = pocketNonZero(detail.puAmount) ? "PU 银豆" : (detail.averageStar.isEmpty ? "PU 银豆" : "活动评分")
+        let thirdVal = pocketNonZero(detail.puAmount) ? detail.puAmount : (detail.averageStar.isEmpty ? "0" : "\(detail.averageStar) ★")
+        let thirdSub = pocketNonZero(detail.puAmount) ? "完成可获" : (detail.averageStar.isEmpty ? "暂无奖励" : "综合评分")
+        let thirdIcon = pocketNonZero(detail.puAmount) ? "bitcoinsign.circle.fill" : "star.fill"
+        return HStack(spacing: 10) {
+            NishiStatTile(title: "实践学时", value: creditVal, subtitle: detail.duration.isEmpty ? "二课学时" : detail.duration, icon: "graduationcap.fill", tint: NishiTheme.signalIndigo)
+            NishiStatTile(title: "报名人数", value: joinVal, subtitle: signSubtitle, icon: "person.2.fill", tint: NishiTheme.accentBlue)
+            NishiStatTile(title: thirdTitle, value: thirdVal, subtitle: thirdSub, icon: thirdIcon, tint: NishiTheme.signalOrange)
+        }
+    }
+
+    private func quickActionBar(_ detail: PocketActivityDetail) -> some View {
+        HStack(spacing: 4) {
+            NavigationLink(value: PocketRoute.notices(detail.id)) {
+                actionTile("megaphone.fill", "活动公告", NishiTheme.accentBlue)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                NishiHaptics.selection()
+                signOut = false
+                showSign = true
+            } label: {
+                actionTile("checkmark.seal.fill", "现场签到", NishiTheme.signalGreen)
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink(value: PocketRoute.signLog(detail.id)) {
+                actionTile("list.clipboard.fill", "签到记录", NishiTheme.signalIndigo)
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink(value: PocketRoute.members(detail.id)) {
+                actionTile("person.3.fill", "全部成员", NishiTheme.signalOrange)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 6)
+        .nishiCard(cornerRadius: 16)
+    }
+
+    private func actionTile(_ symbol: String, _ title: String, _ tint: Color) -> some View {
+        VStack(spacing: 6) {
+            NishiIconBadge(systemName: symbol, tint: tint, size: 36)
+            Text(title)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(NishiTheme.inkPrimary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private func scheduleCard(_ detail: PocketActivityDetail) -> some View {
+        let rows: [(String, String, String)] = [
+            ("calendar", "活动时间", pocketTimeRange(detail.startTime, detail.endTime)),
+            ("clock.badge.checkmark", "报名时间", pocketTimeRange(detail.joinStartTime, detail.joinEndTime)),
+            ("hourglass", "活动时长", detail.duration),
+            ("mappin.and.ellipse", "活动地点", detail.address),
+            ("person.crop.rectangle.stack", "报名范围", detail.joinScope),
+        ].filter { !$0.2.isEmpty }
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                NishiSectionHeader(title: "时间与地点")
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { idx, row in
+                        if idx > 0 { Divider().padding(.leading, 26) }
+                        infoRow(icon: row.0, title: row.1, value: row.2)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .nishiCard(cornerRadius: 16)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func signRuleCard(_ detail: PocketActivityDetail) -> some View {
+        let rows: [(String, String, String)] = [
+            ("qrcode.viewfinder", "签到方式", detail.signTypeName),
+            ("clock", "签到开始", pocketShortTime(detail.signStartTime)),
+            ("location.fill", "签到地点", detail.signInAddress),
+            ("clock.arrow.circlepath", "签退开始", pocketShortTime(detail.signOutStartTime)),
+            ("mappin.circle", "签退地点", detail.signOutAddress),
+            ("checkmark.shield", "签退要求", detail.signOutRule),
+            ("info.circle", "取消规则", detail.ruleName),
+        ].filter { !$0.2.isEmpty }
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                NishiSectionHeader(title: "签到与规则")
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { idx, row in
+                        if idx > 0 { Divider().padding(.leading, 26) }
+                        infoRow(icon: row.0, title: row.1, value: row.2)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .nishiCard(cornerRadius: 16)
+            }
+        }
     }
 
     @ViewBuilder
     private func detailStory(_ detail: PocketActivityDetail) -> some View {
-        if !detail.content.isEmpty || !detail.pictures.isEmpty {
+        if !detail.newsTitle.isEmpty || !detail.newsContent.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("详情").font(.headline).foregroundStyle(NishiTheme.inkPrimary)
-                if !detail.content.isEmpty {
-                    Text(detail.content).font(.body).foregroundStyle(NishiTheme.inkPrimary)
-                }
-                ForEach(detail.pictures, id: \.self) { picture in
-                    if picture.hasPrefix("https://"), let url = URL(string: picture) {
-                        AsyncImage(url: url) { phase in
-                            if let image = phase.image {
-                                image.resizable().scaledToFit()
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                NishiSectionHeader(title: "最新公告")
+                VStack(alignment: .leading, spacing: 4) {
+                    if !detail.newsTitle.isEmpty {
+                        Text(detail.newsTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NishiTheme.inkPrimary)
+                    }
+                    if !detail.newsContent.isEmpty {
+                        Text(detail.newsContent)
+                            .font(.subheadline)
+                            .foregroundStyle(NishiTheme.inkSecondary)
+                            .lineSpacing(3)
                     }
                 }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(NishiTheme.accentBlue)
+                        .frame(width: 3)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .nishiCard(cornerRadius: 16)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .nishiCard()
         }
-        if !detail.newsTitle.isEmpty || !detail.newsContent.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("最新公告").font(.headline).foregroundStyle(NishiTheme.inkPrimary)
-                if !detail.newsTitle.isEmpty {
-                    Text(detail.newsTitle).font(.subheadline.weight(.semibold)).foregroundStyle(NishiTheme.inkPrimary)
+        if !detail.content.isEmpty || !detail.pictures.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                NishiSectionHeader(title: "活动简介")
+                VStack(alignment: .leading, spacing: 10) {
+                    if !detail.content.isEmpty {
+                        Text(detail.content)
+                            .font(.subheadline)
+                            .foregroundStyle(NishiTheme.inkPrimary)
+                            .lineSpacing(4)
+                    }
+                    ForEach(detail.pictures, id: \.self) { picture in
+                        if picture.hasPrefix("https://"), let url = URL(string: picture) {
+                            AsyncImage(url: url) { phase in
+                                if let image = phase.image {
+                                    image.resizable().scaledToFit()
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    }
                 }
-                if !detail.newsContent.isEmpty {
-                    Text(detail.newsContent).font(.body).foregroundStyle(NishiTheme.inkPrimary)
-                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .nishiCard(cornerRadius: 16)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .nishiCard()
         }
     }
 
-    private func detailPeople(_ detail: PocketActivityDetail) -> some View {
-        NavigationLink(value: PocketRoute.members(detail.id)) {
-            HStack {
-                Text("活动成员").font(.headline).foregroundStyle(NishiTheme.inkPrimary)
-                Spacer()
-                Text("查看").font(.caption).foregroundStyle(NishiTheme.inkTertiary)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(NishiTheme.inkTertiary)
+    @ViewBuilder
+    private func organizerCard(_ detail: PocketActivityDetail) -> some View {
+        let rows: [(String, String, String)] = [
+            ("building.2.fill", "主办方", detail.creatorName),
+            ("phone.fill", "联系人", detail.contact),
+        ].filter { !$0.2.isEmpty }
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                NishiSectionHeader(title: "主办信息")
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { idx, row in
+                        if idx > 0 { Divider().padding(.leading, 26) }
+                        infoRow(icon: row.0, title: row.1, value: row.2)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .nishiCard(cornerRadius: 16)
             }
         }
-        .buttonStyle(.plain)
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .nishiCard()
+    }
+
+    private func stickyActionBar(_ detail: PocketActivityDetail) -> some View {
+        let isDestructive = detail.actionEvent == "cancel" || detail.actionEvent == "cancel_apply"
+        let isSignAction = detail.actionEvent == "signIn" || detail.actionEvent == "signOut"
+        let ctaTint: Color = if !detail.actionEnabled {
+            NishiTheme.inkTertiary
+        } else if isDestructive {
+            NishiTheme.signalRed
+        } else if isSignAction {
+            NishiTheme.signalGreen
+        } else {
+            NishiTheme.accentBlue
+        }
+        return VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 12) {
+                Button {
+                    NishiHaptics.impact(.light)
+                    Task { await perform(detail.collected ? "cancelCollect" : "collect") }
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: detail.collected ? "star.fill" : "star")
+                            .font(.body.weight(.semibold))
+                        Text(detail.collected ? "已藏" : "收藏")
+                            .font(.caption2.weight(.medium))
+                    }
+                    .foregroundStyle(detail.collected ? NishiTheme.signalOrange : NishiTheme.inkSecondary)
+                    .frame(width: 54, height: 48)
+                    .background(
+                        (detail.collected ? NishiTheme.signalOrange.opacity(0.14) : NishiTheme.secondarySurface),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+
+                Button {
+                    handle(detail)
+                } label: {
+                    HStack(spacing: 6) {
+                        if busy {
+                            ProgressView()
+                                .tint(.white)
+                        }
+                        Text(detail.actionLabel)
+                            .font(.body.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(
+                        ctaTint.opacity(detail.actionEnabled && !busy ? 1 : 0.45),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!detail.actionEnabled || busy)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(NishiTheme.cardBackground)
+        }
     }
 
     private func tagRow(_ detail: PocketActivityDetail) -> some View {
-        let tags = [detail.statusName, detail.needAudit ? "需审核" : "", detail.levelName, detail.categoryName].filter { !$0.isEmpty }
+        let tags: [(String, Color)] = [
+            (detail.statusName, pocketStatusTint(detail.statusName)),
+            (detail.needAudit ? "需审核" : "", NishiTheme.signalOrange),
+            (detail.levelName, NishiTheme.signalIndigo),
+            (detail.categoryName, NishiTheme.signalTeal),
+        ].filter { !$0.0.isEmpty }
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(tags, id: \.self) { tag in
-                    NishiStatusPill(text: tag, tint: NishiTheme.signalIndigo)
+                ForEach(Array(tags.enumerated()), id: \.offset) { _, tag in
+                    NishiStatusPill(text: tag.0, tint: tag.1)
                 }
             }
         }
     }
 
-    private func shortcut(_ symbol: String, _ title: String) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: symbol).foregroundStyle(NishiTheme.signalIndigo)
-            Text(title).font(.caption).foregroundStyle(NishiTheme.inkPrimary)
+    private func infoRow(icon: String, title: String, value: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(NishiTheme.inkTertiary)
+                .frame(width: 16, alignment: .center)
+                .padding(.top, 2)
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(NishiTheme.inkSecondary)
+                .frame(width: 68, alignment: .leading)
+            Text(value)
+                .font(.subheadline)
+                .foregroundStyle(NishiTheme.inkPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity)
     }
 
     private func handle(_ detail: PocketActivityDetail) {
@@ -876,17 +1483,6 @@ struct PocketDetailView: View {
             message = error.localizedDescription
             isError = true
             NishiHaptics.notify(.error)
-        }
-    }
-
-    private func detailLine(_ title: String, _ value: String) -> some View {
-        Group {
-            if !value.isEmpty {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(title).font(.subheadline).foregroundStyle(NishiTheme.inkSecondary).frame(width: 96, alignment: .leading)
-                    Text(value).font(.subheadline).foregroundStyle(NishiTheme.inkPrimary)
-                }
-            }
         }
     }
 }
@@ -1303,48 +1899,70 @@ struct PocketActivityPage: View {
     }
 
     var body: some View {
-        List {
-            if isMineList {
-                Section {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if isMineList {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(PocketMine.allCases) { tab in
                                 let selected = activeMineType == tab.rawValue
                                 Button(tab.title) {
                                     guard !selected else { return }
+                                    NishiHaptics.selection()
                                     activeMineType = tab.rawValue
                                 }
                                 .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
                                 .foregroundStyle(selected ? Color.white : NishiTheme.inkPrimary)
-                                .background(selected ? NishiTheme.accentBlue : NishiTheme.secondarySurface, in: Capsule())
+                                .background(selected ? NishiTheme.accentBlue : NishiTheme.cardBackground, in: Capsule())
                                 .buttonStyle(.plain)
                             }
                         }
+                        .padding(.horizontal, 16)
                     }
                 }
-            }
-            if let message, !items.isEmpty {
-                Section { NishiBanner(text: message, tint: NishiTheme.signalRed) }
-            }
-            if items.isEmpty && !busy {
-                NishiEmptyState(systemName: "tray", title: "这里是空的", message: message ?? "暂时没有内容")
-            }
-            if busy && items.isEmpty {
-                ProgressView().frame(maxWidth: .infinity)
-            }
-            ForEach(items) { activity in
-                NavigationLink(value: PocketRoute.detail(activity.id)) {
-                    PocketActivityRow(activity: activity)
+                if let message, !items.isEmpty {
+                    NishiBanner(text: message, tint: NishiTheme.signalRed)
+                        .padding(.horizontal, 16)
                 }
+                if items.isEmpty && !busy {
+                    NishiEmptyState(systemName: "tray", title: "这里是空的", message: message ?? "暂时没有内容")
+                        .nishiCard(cornerRadius: 16)
+                        .padding(.horizontal, 16)
+                }
+                if busy && items.isEmpty {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 36)
+                }
+                VStack(spacing: 10) {
+                    ForEach(items) { activity in
+                        NavigationLink(value: PocketRoute.detail(activity.id)) {
+                            PocketActivityCard(activity: activity)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if more {
+                        Button {
+                            Task { await load(reset: false) }
+                        } label: {
+                            Text("加载更多")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NishiTheme.accentBlue)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .nishiCard(cornerRadius: 14)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                    }
+                }
+                .padding(.horizontal, 16)
             }
-            if more {
-                Button("加载更多") { Task { await load(reset: false) } }
-                    .disabled(busy)
-            }
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
-        .scrollContentBackground(.hidden)
         .background(NishiTheme.canvasBackground)
         .navigationTitle(currentTitle)
         .navigationBarTitleDisplayMode(.inline)

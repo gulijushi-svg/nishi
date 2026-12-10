@@ -12,11 +12,12 @@ public struct ProfileEntryView: View {
     @State private var release: AppReleaseInfo?
     @State private var updateSummary: String?
     @State private var pocketAccount = PocketAccountSnapshot()
+    @State private var path = NavigationPath()
 
     public init() {}
 
     public var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if let banner {
                     Section {
@@ -159,9 +160,7 @@ public struct ProfileEntryView: View {
                         }
                     }
 
-                    NavigationLink {
-                        PocketHomeView()
-                    } label: {
+                    NavigationLink(value: PocketRoute.home(handlesLinks: false)) {
                         NishiSettingRow(
                             icon: "text.book.closed.fill",
                             tint: NishiTheme.signalGreen,
@@ -289,9 +288,12 @@ public struct ProfileEntryView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("我的")
-        .pocketNavigationDestinations()
-        .onAppear { pocketAccount = env.pocketService.snapshot() }
-        .onChange(of: env.sessionEpoch) { _, _ in pocketAccount = env.pocketService.snapshot() }
+            .pocketNavigationDestinations(path: $path)
+            .onAppear { pocketAccount = env.pocketService.snapshot() }
+            .onChange(of: env.sessionEpoch) { _, _ in pocketAccount = env.pocketService.snapshot() }
+            .onChange(of: path.count) { _, count in
+                if count == 0 { pocketAccount = env.pocketService.snapshot() }
+            }
             .sheet(isPresented: $showSync) {
                 XuexitongSyncSheet()
                     .environment(env)

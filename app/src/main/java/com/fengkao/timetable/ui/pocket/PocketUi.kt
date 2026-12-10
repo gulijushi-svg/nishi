@@ -6,11 +6,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -21,7 +32,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,6 +61,54 @@ val Ink: Color get() = InkDark
 val InkMid: Color get() = ThemeInkMid
 val InkGray: Color get() = ThemeInkGray
 val DotAccent: Color get() = if (IsDark) Color(0xFFF59E0B) else Color(0xFFE37B00)
+val AccentBlue: Color get() = if (IsDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+val AccentIndigo: Color get() = if (IsDark) Color(0xFFA78BFA) else Color(0xFF5B5CE6)
+val AccentTeal: Color get() = if (IsDark) Color(0xFF2DD4BF) else Color(0xFF0D9488)
+val AccentRed: Color get() = if (IsDark) Color(0xFFF87171) else Color(0xFFDC2626)
+
+fun pocketStatusTint(status: String): Color = when {
+    status.contains("进行") || status.contains("签到") -> Brand
+    status.contains("未开始") || status.contains("报名") -> AccentBlue
+    status.contains("审核") || status.contains("待") -> DotAccent
+    status.contains("结束") || status.contains("完结") || status.contains("取消") -> InkGray
+    else -> AccentIndigo
+}
+
+fun pocketNonZero(value: String): Boolean {
+    val trimmed = value.trim()
+    return trimmed.isNotEmpty() && trimmed != "0" && trimmed != "0.0" && trimmed != "0.00"
+}
+
+fun pocketShortTime(raw: String): String {
+    val text = raw.trim()
+    return if (text.length == 19 && text.endsWith(":00")) text.dropLast(3) else text
+}
+
+fun pocketTimeRange(start: String, end: String): String {
+    val s = pocketShortTime(start)
+    val e = pocketShortTime(end)
+    if (s.isEmpty()) return e
+    if (e.isEmpty()) return s
+    if (s.length >= 16 && e.length >= 16 && s.substring(0, 10) == e.substring(0, 10)) {
+        return "$s – ${e.substring(11)}"
+    }
+    if (s.length >= 5 && e.length >= 5 && s.substring(0, 5) == e.substring(0, 5)) {
+        return "$s – ${e.substring(5)}"
+    }
+    return "$s – $e"
+}
+
+@Composable
+fun PocketIconBadge(icon: ImageVector, tint: Color, sizeDp: Int = 36) {
+    Box(
+        Modifier
+            .size(sizeDp.dp)
+            .background(tint.copy(alpha = 0.14f), RoundedCornerShape((sizeDp * 0.28f).dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size((sizeDp * 0.52f).dp))
+    }
+}
 
 private val PocketLightScheme = lightColorScheme(
     primary = Color(0xFF1B7F4E),
@@ -88,7 +149,7 @@ private val PocketDarkScheme = darkColorScheme(
 fun pocketColors() = if (IsDark) PocketDarkScheme else PocketLightScheme
 
 @Composable
-fun PocketPill(text: String, tint: Color = Brand, bg: Color = BrandSoft) {
+fun PocketPill(text: String, tint: Color = Brand, bg: Color = tint.copy(alpha = 0.14f)) {
     Box(
         Modifier
             .background(bg, CircleShape)
@@ -100,14 +161,56 @@ fun PocketPill(text: String, tint: Color = Brand, bg: Color = BrandSoft) {
 
 @Composable
 fun ActivityRow(activity: PocketActivity, onClick: () -> Unit) {
+    val statusTint = pocketStatusTint(activity.statusName)
+    val joined = activity.joinUserCount.toFloatOrNull()
+    val allowed = activity.allowUserCount.toFloatOrNull()?.takeIf { it > 0f }
+    val ratio = if (joined != null && allowed != null) (joined / allowed).coerceIn(0f, 1f) else null
+    val capacityTint = when {
+        ratio == null -> AccentBlue
+        ratio >= 0.98f -> AccentRed
+        ratio >= 0.8f -> DotAccent
+        else -> statusTint
+    }
     Surface(
         color = CardBg,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(0.5.dp, CardBorder),
         modifier = Modifier.fillMaxWidth().clickable(onClickLabel = activity.name, role = Role.Button, onClick = onClick),
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.height(IntrinsicSize.Min).padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                Modifier
+                    .width(3.5.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 2.dp)
+                    .clip(CircleShape)
+                    .background(statusTint),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (activity.statusName.isNotBlank()) {
+                        PocketPill(activity.statusName, tint = statusTint)
+                    }
+                    if (pocketNonZero(activity.credit)) {
+                        PocketPill("+${activity.credit} 学时", tint = AccentIndigo)
+                    }
+                    if (pocketNonZero(activity.puAmount)) {
+                        PocketPill("+${activity.puAmount} 银豆", tint = DotAccent)
+                    }
+                    Box(Modifier.weight(1f))
+                    Icon(
+                        Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = InkGray,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
                 Text(
                     activity.name,
                     color = Ink,
@@ -115,25 +218,60 @@ fun ActivityRow(activity: PocketActivity, onClick: () -> Unit) {
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
                 )
-                if (activity.statusName.isNotBlank()) {
-                    PocketPill(activity.statusName, tint = OnBrandSoft, bg = BrandSoft)
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (activity.startTime.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(Icons.Outlined.Schedule, null, tint = InkGray, modifier = Modifier.size(13.dp))
+                            Text(pocketShortTime(activity.startTime), color = InkMid, fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+                    if (activity.address.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(Icons.Outlined.LocationOn, null, tint = InkGray, modifier = Modifier.size(13.dp))
+                            Text(
+                                activity.address,
+                                color = InkMid,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                val headcount = if (activity.joinUserCount.isNotBlank()) {
+                    activity.joinUserCount + activity.allowUserCount.takeIf { it.isNotBlank() }?.let { "/$it" }.orEmpty() + " 人"
+                } else {
+                    ""
+                }
+                if (headcount.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (ratio != null) {
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                color = capacityTint,
+                                trackColor = CardBorder.copy(alpha = 0.6f),
+                                modifier = Modifier.weight(1f).height(4.dp).clip(CircleShape),
+                            )
+                        }
+                        Text(
+                            headcount,
+                            color = if (ratio != null && ratio >= 0.8f) capacityTint else InkGray,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
             }
-            val meta = listOfNotNull(
-                activity.startTime.takeIf { it.isNotBlank() }?.let { if (it.length >= 16) it.substring(0, 16) else it },
-                activity.address.takeIf { it.isNotBlank() },
-            ).joinToString(" · ")
-            if (meta.isNotBlank()) {
-                Text(meta, color = InkMid, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            val extra = listOfNotNull(
-                activity.credit.takeIf { it.isNotBlank() && it != "0" && it != "0.0" }?.let { "学时 $it" },
-                activity.puAmount.takeIf { it.isNotBlank() && it != "0" && it != "0.0" }?.let { "银豆 $it" },
-                "参与 ${activity.joinUserCount.ifBlank { "0" }}" + activity.allowUserCount.takeIf { it.isNotBlank() }?.let { "/$it" }.orEmpty(),
-            ).joinToString(" · ")
-            Text(extra, color = InkGray, fontSize = 12.sp)
         }
     }
 }

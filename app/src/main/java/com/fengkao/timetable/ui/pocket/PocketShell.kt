@@ -1,8 +1,10 @@
 package com.fengkao.timetable.ui.pocket
 
+import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,18 +21,36 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Assignment
+import androidx.compose.material.icons.automirrored.outlined.EventNote
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.MonetizationOn
+import androidx.compose.material.icons.outlined.Newspaper
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.RateReview
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material.icons.outlined.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,14 +69,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -65,11 +90,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.pocket.PocketIdentity
+import com.fengkao.timetable.data.pocket.PocketLinks
 import com.fengkao.timetable.data.pocket.pocketH5Pages
 import com.fengkao.timetable.ui.navigation.LocalPageActive
 
@@ -88,6 +118,7 @@ fun PocketApp(pendingActivityId: Long?, onActivityOpened: () -> Unit, onExit: ()
         val state by model.state.collectAsStateWithLifecycle()
         var stack by rememberSaveable { mutableStateOf(listOf("root")) }
         var tab by rememberSaveable { mutableIntStateOf(0) }
+        var showLinkDialog by rememberSaveable { mutableStateOf(false) }
         val route = stack.last()
         val context = LocalContext.current
 
@@ -137,6 +168,7 @@ fun PocketApp(pendingActivityId: Long?, onActivityOpened: () -> Unit, onExit: ()
                 onBack = {
                     if (state.loggedIn && stack.size > 1) stack = stack.dropLast(1) else onExit()
                 },
+                onOpenLink = if (state.loggedIn && route == "root") ({ showLinkDialog = true }) else null,
                 onRefresh = if (state.loggedIn) refreshHandler(route, tab, model) else null,
             )
             if (state.busy && screenNeedsSpinner(route, tab, state)) {
@@ -144,8 +176,13 @@ fun PocketApp(pendingActivityId: Long?, onActivityOpened: () -> Unit, onExit: ()
             }
             Box(Modifier.weight(1f)) {
                 when {
-                    !state.loggedIn -> LoginPage(model, state)
-                    route == "root" && tab == 0 -> FeedPage(state, model, onOpen = { stack = stack + it })
+                    !state.loggedIn -> LoginPage(model, state, openingShared = route.startsWith("detail:"))
+                    route == "root" && tab == 0 -> FeedPage(
+                        state = state,
+                        model = model,
+                        onOpen = { stack = stack + it },
+                        onOpenLinkDialog = { showLinkDialog = true },
+                    )
                     route == "root" && tab == 1 -> MinePage(state, model, onOpen = { stack = stack + it })
                     route == "calendar" -> CalendarPage(state, model, onOpen = { stack = stack + "detail:$it" })
                     route == "scan" -> StaffScanPage(
@@ -226,6 +263,15 @@ fun PocketApp(pendingActivityId: Long?, onActivityOpened: () -> Unit, onExit: ()
                 }
             }
         }
+        if (showLinkDialog) {
+            PasteActivityLinkDialog(
+                onDismiss = { showLinkDialog = false },
+                onOpenActivity = { id ->
+                    showLinkDialog = false
+                    stack = stack + "detail:$id"
+                },
+            )
+        }
     }
 }
 
@@ -282,7 +328,12 @@ private fun todoTitle(name: String) = when (name) {
 }
 
 @Composable
-private fun TopBar(title: String, onBack: () -> Unit, onRefresh: (() -> Unit)? = null) {
+private fun TopBar(
+    title: String,
+    onBack: () -> Unit,
+    onOpenLink: (() -> Unit)? = null,
+    onRefresh: (() -> Unit)? = null,
+) {
     Row(
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -295,6 +346,9 @@ private fun TopBar(title: String, onBack: () -> Unit, onRefresh: (() -> Unit)? =
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f).semantics { heading() },
         )
+        if (onOpenLink != null) {
+            IconButton(onClick = onOpenLink) { Icon(Icons.Outlined.Link, "通过链接打开活动", tint = InkMid) }
+        }
         if (onRefresh != null) {
             IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Refresh, "刷新", tint = InkMid) }
         }
@@ -302,7 +356,7 @@ private fun TopBar(title: String, onBack: () -> Unit, onRefresh: (() -> Unit)? =
 }
 
 @Composable
-private fun LoginPage(model: PocketViewModel, state: PocketUiState) {
+private fun LoginPage(model: PocketViewModel, state: PocketUiState, openingShared: Boolean = false) {
     var account by rememberSaveable { mutableStateOf(state.account) }
     var password by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
@@ -330,8 +384,12 @@ private fun LoginPage(model: PocketViewModel, state: PocketUiState) {
             modifier = Modifier.semantics { heading() },
         )
         Text(
-            "学校已固定为${PocketIdentity.SCHOOL_NAME}。学号默认预填教务学号，不对时可直接改成实际的 PU 口袋账号，再输入密码。",
-            color = InkMid,
+            if (openingShared) {
+                "登录 PU 口袋后会自动打开你点开的这场活动。学校已固定为${PocketIdentity.SCHOOL_NAME}，学号可改成实际的 PU 口袋账号。"
+            } else {
+                "学校已固定为${PocketIdentity.SCHOOL_NAME}。学号默认预填教务学号，不对时可直接改成实际的 PU 口袋账号，再输入密码。"
+            },
+            color = if (openingShared) Brand else InkMid,
             fontSize = 14.sp,
             lineHeight = 20.sp,
         )
@@ -421,91 +479,136 @@ private fun LoginPage(model: PocketViewModel, state: PocketUiState) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FeedPage(state: PocketUiState, model: PocketViewModel, onOpen: (String) -> Unit) {
+private fun FeedPage(
+    state: PocketUiState,
+    model: PocketViewModel,
+    onOpen: (String) -> Unit,
+    onOpenLinkDialog: () -> Unit,
+) {
     var query by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text("搜索活动") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { model.searchActivities(query) }),
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = {
-                                query = ""
-                                model.searchActivities("")
-                            }) { Icon(Icons.Outlined.Clear, "清空", tint = InkMid) }
-                        }
-                        IconButton(onClick = { model.searchActivities(query) }) {
-                            Icon(Icons.Outlined.Search, "搜索", tint = Brand)
-                        }
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("搜索活动名称") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { model.searchActivities(query) }),
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = {
+                            query = ""
+                            model.searchActivities("")
+                        }) { Icon(Icons.Outlined.Clear, "清空", tint = InkMid) }
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = false, onClick = { onOpen("tribes") }, label = { Text("二课部落") })
-                FilterChip(selected = false, onClick = { onOpen("calendar") }, label = { Text("活动日历") })
-                FilterChip(selected = false, onClick = { onOpen("scan") }, label = { Text("扫码签到") })
-                FilterChip(selected = false, onClick = { onOpen("mine:1") }, label = { Text("我的活动") })
-                FilterChip(selected = false, onClick = { onOpen("messages") }, label = { Text("消息") })
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pocketH5Pages().forEach { page ->
-                    FilterChip(
-                        selected = false,
-                        onClick = { WebActivity.open(context, page.url, page.name) },
-                        label = { Text(page.name) },
-                    )
+                    IconButton(onClick = { model.searchActivities(query) }) {
+                        Icon(Icons.Outlined.Search, "搜索", tint = Brand)
+                    }
                 }
-            }
-        }
+            },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        )
         PullToRefreshBox(
             isRefreshing = state.busy && state.activities.isNotEmpty(),
             onRefresh = { model.loadActivities(reset = true) },
             modifier = Modifier.weight(1f),
         ) {
             LazyColumn(
-                Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp),
+                Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
             ) {
+                item(key = "dock") {
+                    Surface(
+                        color = CardBg,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(0.5.dp, CardBorder),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            PocketDockTile("二课部落", Icons.Outlined.Groups, AccentIndigo, Modifier.weight(1f)) { onOpen("tribes") }
+                            PocketDockTile("活动日历", Icons.Outlined.CalendarMonth, AccentBlue, Modifier.weight(1f)) { onOpen("calendar") }
+                            PocketDockTile("扫码签到", Icons.Outlined.QrCodeScanner, Brand, Modifier.weight(1f)) { onOpen("scan") }
+                            PocketDockTile("我的活动", Icons.AutoMirrored.Outlined.EventNote, DotAccent, Modifier.weight(1f)) { onOpen("mine:1") }
+                            PocketDockTile("消息", Icons.Outlined.Notifications, AccentRed, Modifier.weight(1f)) { onOpen("messages") }
+                        }
+                    }
+                }
+                item(key = "h5") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PocketServicePill("粘贴链接", Icons.Outlined.Link, Brand, onOpenLinkDialog)
+                        pocketH5Pages().forEach { page ->
+                            val (icon, tint) = h5Meta(page.code)
+                            PocketServicePill(page.name, icon, tint) { WebActivity.open(context, page.url, page.name) }
+                        }
+                    }
+                }
                 state.message?.let { message ->
                     item(key = "note") {
-                        PocketNote(
-                            message = message,
-                            error = state.error,
-                            onDismiss = model::dismissMessage,
-                            actionLabel = if (state.error) "重试" else null,
-                            onAction = if (state.error) ({ model.loadActivities(reset = true) }) else null,
+                        Box(Modifier.padding(horizontal = 16.dp)) {
+                            PocketNote(
+                                message = message,
+                                error = state.error,
+                                onDismiss = model::dismissMessage,
+                                actionLabel = if (state.error) "重试" else null,
+                                onAction = if (state.error) ({ model.loadActivities(reset = true) }) else null,
+                            )
+                        }
+                    }
+                }
+                item(key = "section-header") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (query.isBlank()) "校园活动" else "搜索结果",
+                            color = Ink,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
                         )
+                        if (state.activities.isNotEmpty()) {
+                            Text("${state.activities.size} 场", color = InkMid, fontSize = 13.sp)
+                        }
                     }
                 }
                 if (state.activities.isEmpty() && !state.busy) {
                     item(key = "empty") {
-                        PocketEmptyBlock(
-                            title = "暂无活动",
-                            hint = if (query.isNotBlank()) "换个关键词试试" else "下拉或点下方重试",
-                            retryLabel = "重新加载",
-                            onRetry = { model.loadActivities(reset = true) },
-                        )
+                        Box(Modifier.padding(horizontal = 16.dp)) {
+                            PocketEmptyBlock(
+                                title = "暂无活动",
+                                hint = if (query.isNotBlank()) "换个关键词试试" else "下拉或点下方重试",
+                                retryLabel = "重新加载",
+                                onRetry = { model.loadActivities(reset = true) },
+                            )
+                        }
                     }
                 }
                 items(state.activities, key = { it.id }, contentType = { "activity" }) { activity ->
-                    ActivityRow(activity) { onOpen("detail:${activity.id}") }
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        ActivityRow(activity) { onOpen("detail:${activity.id}") }
+                    }
                 }
                 if (state.activitiesMore) {
                     item(key = "more") {
-                        TextButton(
+                        OutlinedButton(
                             onClick = { model.loadActivities(reset = false) },
                             enabled = !state.busy,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("加载更多") }
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        ) { Text("加载更多活动") }
                     }
                 }
             }
@@ -513,9 +616,75 @@ private fun FeedPage(state: PocketUiState, model: PocketViewModel, onOpen: (Stri
     }
 }
 
+@Composable
+private fun PocketDockTile(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        PocketIconBadge(icon = icon, tint = tint, sizeDp = 38)
+        Text(label, color = Ink, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun PocketServicePill(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        color = CardBg,
+        shape = CircleShape,
+        border = BorderStroke(0.5.dp, CardBorder),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+            Text(label, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+}
+
+private fun h5Meta(code: String): Pair<ImageVector, Color> = when (code) {
+    "apply" -> Icons.Outlined.WorkspacePremium to AccentIndigo
+    "nationwide_activity" -> Icons.Outlined.AutoAwesome to DotAccent
+    "youthnews" -> Icons.Outlined.Newspaper to AccentBlue
+    "survey" -> Icons.AutoMirrored.Outlined.Assignment to AccentTeal
+    else -> Icons.Outlined.Link to AccentBlue
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MinePage(state: PocketUiState, model: PocketViewModel, onOpen: (String) -> Unit) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var directOpenEnabled by remember { mutableStateOf(PocketLinkSettings.isDirectOpenEnabled(context)) }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                directOpenEnabled = PocketLinkSettings.isDirectOpenEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val displayName = state.realname.ifBlank { state.userName }.ifBlank { "同学" }
     PullToRefreshBox(
         isRefreshing = state.busy,
         onRefresh = model::loadStats,
@@ -523,64 +692,126 @@ private fun MinePage(state: PocketUiState, model: PocketViewModel, onOpen: (Stri
     ) {
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
         ) {
             item(key = "who") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        state.realname.ifBlank { state.userName }.ifBlank { "同学" },
-                        color = Ink,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text("${state.schoolName} · ${state.account.ifBlank { state.userName }}", color = InkMid, fontSize = 13.sp)
+                Surface(
+                    color = CardBg,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(0.5.dp, CardBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            Modifier.size(48.dp).clip(CircleShape).background(BrandSoft),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                displayName.firstOrNull()?.toString() ?: "P",
+                                color = OnBrandSoft,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(displayName, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${state.schoolName} · ${state.account.ifBlank { state.userName }}",
+                                color = InkMid,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
                 }
             }
             state.message?.let { message ->
                 item(key = "note") { PocketNote(message, state.error, model::dismissMessage) }
             }
             item(key = "stats") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PocketKpiTile("实践学时", state.stats.credit.ifBlank { "—" }, "第二课堂", Icons.Outlined.School, AccentIndigo, Modifier.weight(1f))
+                    PocketKpiTile("诚信度", state.stats.cx.ifBlank { "—" }, "当前评级", Icons.Outlined.Verified, AccentTeal, Modifier.weight(1f))
+                    PocketKpiTile("PU 银豆", state.stats.puAmount.ifBlank { "—" }, "账户余额", Icons.Outlined.MonetizationOn, DotAccent, Modifier.weight(1f))
+                }
+            }
+            item(key = "todos") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PocketTodoTile("待签到", state.stats.signIn, Icons.Outlined.LocationOn, Brand, Modifier.weight(1f)) { onOpen("todo:signInTodo") }
+                    PocketTodoTile("待签退", state.stats.signOut, Icons.Outlined.Flag, DotAccent, Modifier.weight(1f)) { onOpen("todo:signOutTodo") }
+                    PocketTodoTile("待评价", state.stats.evaluate, Icons.Outlined.RateReview, AccentBlue, Modifier.weight(1f)) { onOpen("todo:evaluate") }
+                }
+            }
+            item(key = "menu") {
                 Surface(
                     color = CardBg,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(0.5.dp, CardBorder),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatLine("实践学时", state.stats.credit.ifBlank { "—" })
-                        StatLine("诚信度", state.stats.cx.ifBlank { "—" })
-                        StatLine("PU 银豆", state.stats.puAmount.ifBlank { "—" })
+                    val menuItems = listOf(
+                        Triple("我的活动", Icons.AutoMirrored.Outlined.EventNote to DotAccent, "mine:1"),
+                        Triple("我的收藏", Icons.Outlined.Star to DotAccent, "collects"),
+                        Triple("活动日历", Icons.Outlined.CalendarMonth to AccentBlue, "calendar"),
+                        Triple("扫码签到", Icons.Outlined.QrCodeScanner to Brand, "scan"),
+                        Triple("二课部落", Icons.Outlined.Groups to AccentIndigo, "tribes"),
+                        Triple("消息通知", Icons.Outlined.Notifications to AccentRed, "messages"),
+                    )
+                    Column {
+                        menuItems.forEachIndexed { index, (label, iconTint, route) ->
+                            if (index > 0) HorizontalDivider(Modifier.padding(start = 56.dp), thickness = 0.5.dp, color = CardBorder)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpen(route) }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                PocketIconBadge(iconTint.first, iconTint.second, sizeDp = 30)
+                                Text(label, Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkGray)
+                            }
+                        }
                     }
                 }
             }
-            item(key = "todos") {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = false, onClick = { onOpen("todo:signInTodo") }, label = { Text("待签到 ${state.stats.signIn}") })
-                    FilterChip(selected = false, onClick = { onOpen("todo:signOutTodo") }, label = { Text("待签退 ${state.stats.signOut}") })
-                    FilterChip(selected = false, onClick = { onOpen("todo:evaluate") }, label = { Text("待评价 ${state.stats.evaluate}") })
-                }
-            }
-            item(key = "tools") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onOpen("calendar") }) { Text("活动日历") }
-                    OutlinedButton(onClick = { onOpen("scan") }) { Text("扫码签到") }
-                }
-            }
-            items(
-                listOf("我的活动" to "mine:1", "我的收藏" to "collects", "消息" to "messages", "二课部落" to "tribes"),
-                key = { it.second },
-            ) { (label, route) ->
-                Surface(
-                    onClick = { onOpen(route) },
-                    color = CardBg,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(0.5.dp, CardBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(label, Modifier.weight(1f), color = Ink, fontSize = 16.sp)
-                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkMid)
+            if (directOpenEnabled != null) {
+                item(key = "direct-open") {
+                    val enabled = directOpenEnabled == true
+                    Surface(
+                        onClick = { PocketLinkSettings.openDefaultLinkSettings(context) },
+                        color = CardBg,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(0.5.dp, CardBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            Modifier.padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PocketIconBadge(Icons.Outlined.Link, if (enabled) Brand else AccentBlue, sizeDp = 32)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("点活动链接直接进泥石", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (enabled) {
+                                        "已授权接管 h5.pocketuni.net（微信内点「用浏览器打开」或分享给泥石即可直达）"
+                                    } else {
+                                        "在系统「默认打开 → 添加链接」勾选 h5.pocketuni.net 即可一点直跳泥石"
+                                    },
+                                    color = InkMid,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                )
+                            }
+                            PocketPill(if (enabled) "已开启" else "去设置", tint = if (enabled) Brand else AccentBlue)
+                            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkGray)
+                        }
                     }
                 }
             }
@@ -592,9 +823,144 @@ private fun MinePage(state: PocketUiState, model: PocketViewModel, onOpen: (Stri
 }
 
 @Composable
-private fun StatLine(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = InkMid, fontSize = 14.sp)
-        Text(value, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+private fun PocketKpiTile(
+    title: String,
+    value: String,
+    subtitle: String,
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = CardBg,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(0.5.dp, CardBorder),
+        modifier = modifier,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PocketIconBadge(icon, tint, sizeDp = 24)
+                Text(title, color = InkMid, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(value, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = InkGray, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
+}
+
+@Composable
+private fun PocketTodoTile(
+    title: String,
+    count: Int,
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val activeTint = if (count > 0) tint else InkGray
+    Surface(
+        onClick = onClick,
+        color = CardBg,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(0.5.dp, CardBorder),
+        modifier = modifier,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PocketIconBadge(icon, activeTint, sizeDp = 26)
+                Text(count.toString(), color = activeTint, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(title, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun PasteActivityLinkDialog(
+    onDismiss: () -> Unit,
+    onOpenActivity: (Long) -> Unit,
+) {
+    val context = LocalContext.current
+    var input by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun readClipboardText(): String? = runCatching {
+        val manager = context.getSystemService(ClipboardManager::class.java)
+        manager?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+    }.getOrNull()
+
+    LaunchedEffect(Unit) {
+        if (input.isBlank()) {
+            val clip = readClipboardText()
+            if (PocketLinks.extractActivityId(clip) != null) {
+                input = clip.orEmpty().trim()
+            }
+        }
+    }
+
+    fun submit() {
+        val id = PocketLinks.extractActivityId(input)
+        if (id != null) {
+            error = null
+            onOpenActivity(id)
+        } else {
+            error = "未识别到有效的 PU 活动链接（支持 h5.pocketuni.net、puapp://、nishi:// 或包含链接的分享文案）"
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("通过链接打开活动") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "粘贴 PU 口袋活动分享链接或整段微信/QQ 分享文字，即可直接跳到对应活动详情页。",
+                    color = InkMid,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = {
+                        input = it
+                        error = null
+                    },
+                    label = { Text("活动链接或分享文案") },
+                    placeholder = { Text("https://h5.pocketuni.net/share/activityDetail?...") },
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        val clip = readClipboardText()?.trim().orEmpty()
+                        if (clip.isNotEmpty()) {
+                            input = clip
+                            error = null
+                        } else {
+                            error = "剪贴板为空"
+                        }
+                    }) { Text("粘贴剪贴板") }
+                    if (input.isNotEmpty()) {
+                        TextButton(onClick = {
+                            input = ""
+                            error = null
+                        }) { Text("清空") }
+                    }
+                }
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, lineHeight = 17.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = ::submit, enabled = input.isNotBlank()) { Text("打开活动") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }

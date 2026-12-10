@@ -17,6 +17,14 @@ class PocketLinksTest {
             392549955928069L,
             PocketLinks.activityId("https://h5.pocketuni.net/share/activityDetail/?activityId=392549955928069&sid=204033791164416"),
         )
+        assertEquals(
+            392549955928069L,
+            PocketLinks.activityId("http://h5.pocketuni.net/share/activityDetail?activityId=392549955928069"),
+        )
+        assertEquals(
+            392549955928069L,
+            PocketLinks.activityId("https://h5.pocketuni.net/#/share/activityDetail?activityId=392549955928069&sid=204033791164416"),
+        )
         assertEquals(392549955928069L, PocketLinks.activityId("  $share  "))
     }
 
@@ -35,7 +43,7 @@ class PocketLinksTest {
         assertNull(PocketLinks.activityId("https://h5.pocketuni.net/share/activityDetail?activityId=12abc"))
         assertNull(PocketLinks.activityId("https://example.com/share/activityDetail?activityId=392549955928069"))
         assertNull(PocketLinks.activityId("https://h5.pocketuni.net/share/weibo?activityId=392549955928069"))
-        assertNull(PocketLinks.activityId("http://h5.pocketuni.net/share/activityDetail?activityId=392549955928069"))
+        assertNull(PocketLinks.activityId("nishi://other/activity/392549955928069"))
     }
 
     @Test fun openInAppLinkUsesTheEventId() {
@@ -46,6 +54,14 @@ class PocketLinksTest {
         assertEquals(
             392549955928069L,
             PocketLinks.activityId("puapp://pocketuni.net/share?param=ignored&ExtPar=$ext"),
+        )
+        assertEquals(
+            392549955928069L,
+            PocketLinks.activityId("puapp://pocketuni.net?ExtPar=$ext"),
+        )
+        assertEquals(
+            392549955928069L,
+            PocketLinks.activityId("puapp://pocketuni.net/share?activityId=392549955928069"),
         )
         assertNull(
             PocketLinks.activityId(
@@ -63,6 +79,22 @@ class PocketLinksTest {
             "UTF-8",
         )
         assertEquals(392549955928069L, PocketLinks.activityId("puapp://pocketuni.net/share?param=$payload"))
+    }
+
+    @Test fun nishiAndXyhuiAndSharedTextExtractActivityId() {
+        assertEquals(392549955928069L, PocketLinks.activityId("nishi://pocket/activity/392549955928069"))
+        assertEquals(392549955928069L, PocketLinks.activityId("nishi://pocket?activityId=392549955928069"))
+        assertEquals(392549955928069L, PocketLinks.activityId("xyhui://activity/392549955928069/99"))
+        assertEquals(392549955928069L, PocketLinks.activityId("xyhui://event/392549955928069"))
+        assertEquals(
+            392549955928069L,
+            PocketLinks.extractActivityId("【PU口袋校园】邀请你参加活动：$share，快来看看吧！"),
+        )
+        assertEquals(
+            392549955928069L,
+            PocketLinks.extractActivityId("点这里进泥石：nishi://pocket/activity/392549955928069。"),
+        )
+        assertNull(PocketLinks.extractActivityId("这里没有链接"))
     }
 
     @Test fun trustedWebUrlOnlyAllowsHttpsPocketUniHosts() {

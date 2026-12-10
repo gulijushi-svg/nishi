@@ -33,7 +33,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleWidgetIntent(intent)
+        if (savedInstanceState == null) {
+            handleWidgetIntent(intent)
+        }
         setContent {
             TimetableTheme {
                 AppRoot(viewModel)
@@ -57,9 +59,16 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    /** 桌面 Widget、学习通通知，以及 PU 口袋活动分享链接。 */
+    /** 桌面 Widget、学习通通知，以及 PU 口袋活动分享链接/文本分享。 */
     private fun handleWidgetIntent(intent: Intent?) {
-        PocketLinks.activityId(intent?.dataString)?.let(viewModel::openPocketActivity)
+        val sharedText = if (intent?.action == Intent.ACTION_SEND) {
+            intent.getStringExtra(Intent.EXTRA_TEXT)
+        } else {
+            null
+        }
+        val pocketId = PocketLinks.extractActivityId(intent?.dataString)
+            ?: PocketLinks.extractActivityId(sharedText)
+        pocketId?.let(viewModel::openPocketActivity)
         when (intent?.action) {
             WidgetClicks.ACTION_OPEN_COURSE -> {
                 val key = intent.getStringExtra(WidgetClicks.EXTRA_COURSE_KEY)

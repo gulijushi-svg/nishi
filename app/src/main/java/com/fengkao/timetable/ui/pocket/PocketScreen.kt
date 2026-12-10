@@ -25,14 +25,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -40,6 +43,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.pocket.PocketIdentity
@@ -108,6 +114,18 @@ fun PocketAccountPage(studentId: String) {
     var code by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var account by rememberSaveable { mutableStateOf(state.account.ifBlank { studentId }) }
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var directOpenEnabled by remember { mutableStateOf(PocketLinkSettings.isDirectOpenEnabled(context)) }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                directOpenEnabled = PocketLinkSettings.isDirectOpenEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(studentId) {
         model.bindStudent(studentId)
         if (account.isBlank() && studentId.isNotBlank()) account = studentId
@@ -202,6 +220,14 @@ fun PocketAccountPage(studentId: String) {
             }
         }
         state.message?.let { PocketNote(it, state.error, model::dismissMessage) }
+        if (directOpenEnabled == false) {
+            OutlinedButton(
+                onClick = { PocketLinkSettings.openDefaultLinkSettings(context) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("开启「点活动链接直接进泥石」")
+            }
+        }
     }
 }
 
