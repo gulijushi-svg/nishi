@@ -142,7 +142,7 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
         } else {
             body = pocketLoginBody(account: id, password: password, sid: sid)
         }
-        let challenge = try pocketApplyLogin(&session, try await post(session: session, path: "uc/user/login", body: body))
+        let challenge = try pocketApplyLogin(&session, body: try await post(session: session, path: "uc/user/login", body: body))
         if challenge == nil && (session.oauthToken.isEmpty || session.oauthSecret.isEmpty) {
             if let pair = try? await legacyLogin(account: id, password: password) {
                 session.oauthToken = pair.0
@@ -170,7 +170,7 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
             "phone": phone,
             "code": code,
         ]
-        let challenge = try pocketApplyLogin(&session, try await post(session: session, path: "uc/user/login", body: body))
+        let challenge = try pocketApplyLogin(&session, body: try await post(session: session, path: "uc/user/login", body: body))
         if challenge != nil { throw PocketError.message("需要再次短信验证") }
         guard session.ready else { throw PocketError.message("登录未完成，请重试") }
         store(session: session, studentId: account.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
@@ -246,7 +246,7 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
     public func collects(page: Int) async throws -> PocketPage<PocketActivity> {
         try await authed {
             let session = self.currentSession()
-            try pocketParseActivities(try await self.call(self.lutRequest(session: session, path: "apis/activity/collect/list?page=\(page)&limit=20", method: "GET", body: nil)))
+            return try pocketParseActivities(try await self.call(self.lutRequest(session: session, path: "apis/activity/collect/list?page=\(page)&limit=20", method: "GET", body: nil)))
         }
     }
 
@@ -345,7 +345,7 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
 
     private func resolveSchool() async throws -> PocketSchool {
         let schools = try pocketParseSchoolList(try await call(plain(lut("uc/school/list"))))
-        let codes = (try? pocketParseLegacySchoolCodes(try await call(plain(legacy("index.php?app=api&mod=Sitelist&act=getSchools"))))) ?? [:]
+        let codes = pocketParseLegacySchoolCodes((try? await call(plain(legacy("index.php?app=api&mod=Sitelist&act=getSchools")))) ?? "")
         guard let school = pocketMatchSchool(pocketMergeSchoolCodes(schools, codes: codes)) else {
             throw PocketError.message("学校列表里没有郑州师范学院，暂时无法登录")
         }
