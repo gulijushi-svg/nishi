@@ -5,6 +5,8 @@ public struct HomeView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedCourse: CourseBlock?
+    @State private var showPocket = false
+    @State private var pocketAccount = PocketAccountSnapshot()
 
     public init() {}
 
@@ -27,6 +29,8 @@ public struct HomeView: View {
                         if !env.pendingTasks.isEmpty || !env.changes.isEmpty {
                             noticesPreviewSection
                         }
+
+                        pocketEntry
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -38,7 +42,61 @@ public struct HomeView: View {
             .sheet(item: $selectedCourse) { course in
                 CourseDetailSheet(course: course)
             }
+            .navigationDestination(isPresented: $showPocket) {
+                PocketHomeView(handlesLinks: true)
+            }
+            .onAppear {
+                pocketAccount = env.pocketService.snapshot()
+                if env.pendingPocketActivityId != nil { showPocket = true }
+            }
+            .onChange(of: env.pendingPocketActivityId) { _, id in
+                if id != nil { showPocket = true }
+            }
+            .onChange(of: env.sessionEpoch) { _, _ in
+                pocketAccount = env.pocketService.snapshot()
+            }
+            .onChange(of: showPocket) { _, shown in
+                if !shown { pocketAccount = env.pocketService.snapshot() }
+            }
         }
+    }
+
+    private var pocketEntry: some View {
+        Button {
+            NishiHaptics.selection()
+            showPocket = true
+        } label: {
+            HStack(spacing: 12) {
+                NishiIconBadge(systemName: "text.book.closed.fill", tint: NishiTheme.signalGreen)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("PU 口袋")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(NishiTheme.inkPrimary)
+                    Text(pocketSubtitle)
+                        .font(.caption)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkTertiary)
+            }
+            .padding(14)
+            .nishiCard(cornerRadius: 16)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("PU 口袋")
+        .accessibilityHint(pocketSubtitle)
+    }
+
+    private var pocketSubtitle: String {
+        if pocketAccount.loggedIn {
+            let who = pocketAccount.realname.isEmpty ? pocketAccount.userName : pocketAccount.realname
+            return "\(who.isEmpty ? "已登录" : who) · 活动、部落和消息"
+        }
+        if academicStudentId(env).isEmpty { return "先登录教务，学号会自动填入" }
+        return "郑州师范学院 · 使用教务学号，只需密码"
     }
 
     private func todayCourses(at date: Date) -> [CourseBlock] {

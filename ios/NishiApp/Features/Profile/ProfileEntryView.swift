@@ -159,6 +159,22 @@ public struct ProfileEntryView: View {
                     }
 
                     NavigationLink {
+                        PocketHomeView()
+                    } label: {
+                        NishiSettingRow(
+                            icon: "text.book.closed.fill",
+                            tint: NishiTheme.signalGreen,
+                            title: "PU 口袋",
+                            subtitle: pocketRowSubtitle
+                        ) {
+                            NishiStatusPill(
+                                text: env.isDemoMode ? "演示" : (pocketLoggedIn ? "已登录" : "未登录"),
+                                tint: (env.isDemoMode || pocketLoggedIn) ? NishiTheme.signalGreen : NishiTheme.inkTertiary
+                            )
+                        }
+                    }
+
+                    NavigationLink {
                         CampusAccountsManageView()
                     } label: {
                         NishiSettingRow(
@@ -352,6 +368,18 @@ public struct ProfileEntryView: View {
             return "学号 \(acct)"
         }
         return hasAcademicState ? "已保留会话" : "未登录正方教务"
+    }
+
+    private var pocketLoggedIn: Bool { env.pocketService.snapshot().loggedIn }
+
+    private var pocketRowSubtitle: String {
+        if env.isDemoMode { return "演示模式不连接 PU 口袋" }
+        let account = env.pocketService.snapshot()
+        if account.loggedIn {
+            let who = account.realname.isEmpty ? account.userName : account.realname
+            return who.isEmpty ? "已登录" : who
+        }
+        return "郑州师范学院 · 只需密码"
     }
 
     private var xuexitongRowSubtitle: String {

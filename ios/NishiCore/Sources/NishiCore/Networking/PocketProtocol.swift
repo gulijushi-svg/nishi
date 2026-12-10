@@ -1,0 +1,733 @@
+import CommonCrypto
+import Foundation
+import Security
+
+/// PU 口袋协议。请求形态对照 Scwizard/vibe-pu-lite 的 `lib_api.dart`（MIT）。
+/// 校园生活不在这里提供入口。
+public enum PocketIdentity {
+    public static let schoolName = "郑州师范学院"
+    public static let userAgent = "client:Android version:7.1.39 Product:Pixel 6 OsVersion:12"
+    public static let device = "app"
+    public static let lutBase = "https://apis.pocketuni.net/"
+    public static let legacyBase = "https://pocketuni.net"
+
+    public static func isPhone(_ account: String) -> Bool {
+        account.count == 11 && account.hasPrefix("1")
+    }
+
+    /// 课表学号优先。学习通课表会把手机号写进学号，那种情况改用教务登录账号。
+    public static func academicStudentId(scheduleStudentId: String?, teachingAccount: String?) -> String {
+        let fromSchedule = scheduleStudentId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let teaching = teachingAccount?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !fromSchedule.isEmpty && !isPhone(fromSchedule) { return fromSchedule }
+        return teaching
+    }
+
+    public static func isCampusLife(name: String, code: String = "") -> Bool {
+        name.trimmingCharacters(in: .whitespacesAndNewlines) == "校园生活" || code.trimmingCharacters(in: .whitespacesAndNewlines) == "CampusLife"
+    }
+}
+
+public struct PocketSchool: Codable, Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var code: String
+
+    public init(id: String, name: String, code: String = "") {
+        self.id = id
+        self.name = name
+        self.code = code
+    }
+}
+
+public struct PocketSession: Codable, Sendable, Equatable {
+    public var lutToken: String = ""
+    public var goId: String = ""
+    public var oauthToken: String = ""
+    public var oauthSecret: String = ""
+    public var uid: String = ""
+    public var userName: String = ""
+    public var realname: String = ""
+    public var avatarUrl: String = ""
+    public var schoolGoId: String = ""
+    public var schoolCode: String = ""
+    public var schoolName: String = PocketIdentity.schoolName
+
+    public var ready: Bool {
+        !lutToken.isEmpty && !uid.isEmpty && !schoolGoId.isEmpty && !goId.isEmpty && goId != "0"
+    }
+
+    public mutating func clear() {
+        self = PocketSession()
+    }
+}
+
+public struct PocketAccountSnapshot: Sendable, Equatable {
+    public var loggedIn: Bool
+    public var studentId: String
+    public var realname: String
+    public var userName: String
+
+    public init(loggedIn: Bool = false, studentId: String = "", realname: String = "", userName: String = "") {
+        self.loggedIn = loggedIn
+        self.studentId = studentId
+        self.realname = realname
+        self.userName = userName
+    }
+}
+
+public struct PocketSmsChallenge: Sendable, Equatable {
+    public var phone: String
+    public var username: String
+    public var sid: String
+}
+
+public struct PocketActivity: Sendable, Equatable, Identifiable {
+    public var id: Int64
+    public var name: String
+    public var address: String
+    public var startTime: String
+    public var endTime: String
+    public var statusName: String
+    public var credit: String
+    public var puAmount: String
+    public var joinUserCount: String
+    public var allowUserCount: String
+}
+
+public struct PocketPage<Item: Sendable>: Sendable {
+    public var items: [Item]
+    public var count: Int
+    public var page: Int
+    public var total: Int
+
+    public func hasMore(loaded: Int, lastBatch: Int, limit: Int) -> Bool {
+        count > 0 ? loaded < count : lastBatch >= limit && lastBatch > 0
+    }
+}
+
+public struct PocketActivityDetail: Sendable, Equatable {
+    public var id: Int64
+    public var name: String
+    public var address: String
+    public var startTime: String
+    public var endTime: String
+    public var statusName: String
+    public var credit: String
+    public var content: String
+    public var actionLabel: String
+    public var actionEvent: String
+    public var actionEnabled: Bool
+    public var collected: Bool
+    public var ruleName: String
+}
+
+public struct PocketTribe: Sendable, Equatable, Identifiable {
+    public var id: Int64
+    public var name: String
+    public var typeName: String
+    public var college: String
+    public var activeNum: String
+}
+
+public struct PocketTribeDetail: Sendable, Equatable {
+    public var id: Int64
+    public var name: String
+    public var typeName: String
+    public var college: String
+    public var intro: String
+    public var member: Bool
+    public var pending: Bool
+}
+
+public struct PocketMessage: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var kind: String
+    public var title: String
+    public var content: String
+    public var time: String
+    public var isUnread: Bool
+}
+
+public struct PocketFeed: Sendable, Equatable {
+    public var items: [PocketMessage]
+    public var more: Bool
+}
+
+public struct PocketStats: Sendable, Equatable {
+    public var credit: String
+    public var cx: String
+    public var puAmount: String
+    public var signIn: Int
+    public var signOut: Int
+    public var evaluate: Int
+
+    public init(credit: String = "", cx: String = "", puAmount: String = "", signIn: Int = 0, signOut: Int = 0, evaluate: Int = 0) {
+        self.credit = credit
+        self.cx = cx
+        self.puAmount = puAmount
+        self.signIn = signIn
+        self.signOut = signOut
+        self.evaluate = evaluate
+    }
+}
+
+public enum PocketError: LocalizedError, Equatable {
+    case message(String)
+    case auth(String)
+    case transient(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .message(let text), .auth(let text), .transient(let text):
+            return text
+        }
+    }
+
+    public var isAuth: Bool {
+        if case .auth = self { return true }
+        return false
+    }
+
+    public var isTransient: Bool {
+        if case .transient = self { return true }
+        return false
+    }
+}
+
+enum PocketSign {
+    private static let key: [UInt8] = [
+        0x79, 0x79, 0x00, 0x13, 0x05, 0x31, 0x02, 0x2b,
+        0x0d, 0x11, 0x0b, 0x09, 0x04, 0x1d, 0x3c, 0x0b,
+    ]
+
+    static func xSign(epochSeconds: Int64, echo: String, iv: [UInt8]) -> String {
+        let plain = #"{"echo":"\#(echo)","client":"android","timestamp":"\#(epochSeconds)"}"#
+        let encrypted = crypt(Data(plain.utf8), iv: iv, operation: CCOperation(kCCEncrypt))
+        var combined = Data(iv.prefix(16))
+        combined.append(encrypted)
+        return combined.base64EncodedString()
+    }
+
+    static func open(_ token: String) -> String? {
+        guard let raw = Data(base64Encoded: token), raw.count > 16 else { return nil }
+        let iv = [UInt8](raw.prefix(16))
+        let plain = crypt(raw.dropFirst(16), iv: iv, operation: CCOperation(kCCDecrypt))
+        return String(data: plain, encoding: .utf8)
+    }
+
+    static func fresh() -> String {
+        var iv = [UInt8](repeating: 0, count: 16)
+        _ = SecRandomCopyBytes(kSecRandomDefault, iv.count, &iv)
+        return xSign(epochSeconds: Int64(Date().timeIntervalSince1970), echo: UUID().uuidString.lowercased(), iv: iv)
+    }
+
+    private static func crypt(_ input: Data, iv: [UInt8], operation: CCOperation) -> Data {
+        var ivBytes = iv
+        var output = [UInt8](repeating: 0, count: input.count + kCCBlockSizeAES128)
+        var written: size_t = 0
+        let status = key.withUnsafeBytes { keyPtr in
+            ivBytes.withUnsafeMutableBytes { ivPtr in
+                input.withUnsafeBytes { inputPtr in
+                    CCCrypt(
+                        operation,
+                        CCAlgorithm(kCCAlgorithmAES),
+                        CCOptions(kCCOptionPKCS7Padding),
+                        keyPtr.baseAddress, key.count,
+                        ivPtr.baseAddress,
+                        inputPtr.baseAddress, input.count,
+                        &output, output.count,
+                        &written
+                    )
+                }
+            }
+        }
+        guard status == kCCSuccess else { return Data() }
+        return Data(output.prefix(written))
+    }
+}
+
+enum PocketJSON {
+    static func object(from body: String) -> [String: Any]? {
+        guard let data = body.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return object
+    }
+
+    static func text(_ value: Any?) -> String {
+        guard let value, !(value is NSNull) else { return "" }
+        if let text = value as? String { return text }
+        if let number = value as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                return number.boolValue ? "1" : "0"
+            }
+            let double = number.doubleValue
+            if double.rounded() == double, abs(double) < Double(Int64.max) {
+                return String(number.int64Value)
+            }
+            return number.stringValue
+        }
+        return String(describing: value)
+    }
+
+    static func long(_ value: Any?) -> Int64 {
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            return number.int64Value
+        }
+        return Int64(text(value)) ?? 0
+    }
+
+    static func dict(_ value: Any?) -> [String: Any]? {
+        value as? [String: Any]
+    }
+
+    static func list(_ value: Any?) -> [[String: Any]] {
+        (value as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
+    }
+
+    static func flag(_ value: Any?) -> Bool {
+        if let number = value as? NSNumber { return number.boolValue }
+        return text(value) == "1" || text(value).lowercased() == "true"
+    }
+}
+
+func pocketMatchSchool(_ schools: [PocketSchool]) -> PocketSchool? {
+    schools.first { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == PocketIdentity.schoolName }
+}
+
+func pocketMergeSchoolCodes(_ schools: [PocketSchool], codes: [String: String]) -> [PocketSchool] {
+    schools.map { school in
+        var copy = school
+        copy.code = codes[school.name] ?? ""
+        return copy
+    }
+}
+
+func pocketEnsureOk(_ body: String) throws -> [String: Any] {
+    guard let json = PocketJSON.object(from: body) else {
+        throw PocketError.message("PU 口袋返回了无法识别的数据")
+    }
+    let code = PocketJSON.text(json["code"])
+    if code == "0" { return json }
+    let message = pocketErrorText(json)
+    if code == "401" || message.contains("登录已过期") || (code == "00001" && message.contains("认证")) {
+        throw PocketError.auth(message)
+    }
+    throw PocketError.message(message)
+}
+
+func pocketErrorText(_ json: [String: Any]) -> String {
+    let code = PocketJSON.text(json["code"])
+    let message = PocketJSON.text(json["message"]).nilIfBlank ?? PocketJSON.text(json["msg"])
+    if code == "401" || message.contains("Please Login") { return "登录已过期，请重新输入密码" }
+    if !message.isEmpty { return message }
+    if !code.isEmpty { return "请求失败（\(code)）" }
+    return "PU 口袋暂时不可用"
+}
+
+func pocketParseSchoolList(_ body: String) throws -> [PocketSchool] {
+    let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
+    return PocketJSON.list(data["list"]).compactMap { item in
+        let name = PocketJSON.text(item["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = PocketJSON.text(item["id"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !id.isEmpty else { return nil }
+        return PocketSchool(id: id, name: name)
+    }
+}
+
+func pocketParseLegacySchoolCodes(_ body: String) -> [String: String] {
+    let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8),
+          let raw = try? JSONSerialization.jsonObject(with: data) else { return [:] }
+    let array: [Any]
+    if let list = raw as? [Any] {
+        array = list
+    } else if let object = raw as? [String: Any] {
+        array = (object["content"] as? [Any]) ?? (PocketJSON.dict(object["data"])?["list"] as? [Any]) ?? []
+    } else {
+        return [:]
+    }
+    var codes: [String: String] = [:]
+    for item in array {
+        guard let object = item as? [String: Any] else { continue }
+        let name = PocketJSON.text(object["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let code = PocketJSON.text(object["school"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty, !code.isEmpty { codes[name] = code }
+    }
+    return codes
+}
+
+func pocketLoginBody(account: String, password: String, sid: Int64, resolvedUserName: String = "") -> [String: Any] {
+    let school = NSNumber(value: sid)
+    if PocketIdentity.isPhone(account) {
+        return ["sid": school, "device": PocketIdentity.device, "phone": account, "userName": resolvedUserName, "password": password]
+    }
+    return ["userName": account, "password": password, "sid": school, "device": PocketIdentity.device]
+}
+
+func pocketApplyLogin(_ session: inout PocketSession, body: String) throws -> PocketSmsChallenge? {
+    let json = try pocketEnsureOk(body)
+    let data = PocketJSON.dict(json["data"]) ?? [:]
+    if let mobile = PocketJSON.dict(data["mobileLogin"]), !mobile.isEmpty,
+       PocketJSON.flag(mobile["needCheck"]) {
+        let sid = PocketJSON.text(mobile["sid"]).nilIfBlank ?? session.schoolGoId
+        return PocketSmsChallenge(phone: PocketJSON.text(mobile["phone"]), username: PocketJSON.text(mobile["username"]), sid: sid)
+    }
+    session.lutToken = PocketJSON.text(data["token"])
+    let sid = PocketJSON.text(data["sid"]).trimmingCharacters(in: .whitespacesAndNewlines)
+    session.goId = sid.isEmpty ? session.schoolGoId : sid
+    let old = PocketJSON.dict(data["oldUserInfo"]) ?? [:]
+    session.oauthToken = PocketJSON.text(old["oauth_token"])
+    session.oauthSecret = PocketJSON.text(old["oauth_token_secret"])
+    let base = PocketJSON.dict(data["baseUserInfo"]) ?? [:]
+    session.avatarUrl = PocketJSON.text(PocketJSON.dict(base["avatar"])?["url"])
+    session.realname = PocketJSON.text(base["realname"])
+    session.uid = PocketJSON.text(base["id"])
+    session.userName = PocketJSON.text(base["username"])
+    if session.uid.isEmpty || session.userName.isEmpty {
+        let info = PocketJSON.dict(old["user_info"]) ?? [:]
+        if session.uid.isEmpty { session.uid = PocketJSON.text(info["uid"]) }
+        if session.userName.isEmpty {
+            session.userName = PocketJSON.text(info["user_name"]).nilIfBlank ?? PocketJSON.text(info["username"])
+        }
+    }
+    if session.uid.isEmpty { throw PocketError.message("登录成功但没有返回用户信息") }
+    if session.goId.isEmpty || session.goId == "0" { throw PocketError.message("登录成功但没有学校编号") }
+    return nil
+}
+
+func pocketExtractOauth(_ body: String) -> (String, String)? {
+    let token = body.pocketFirstGroup(#""oauth_token"\s*:\s*"([^"]+)""#) ?? ""
+    guard !token.isEmpty else { return nil }
+    return (token, body.pocketFirstGroup(#""oauth_token_secret"\s*:\s*"([^"]+)""#) ?? "")
+}
+
+func pocketParseActivities(_ body: String) throws -> PocketPage<PocketActivity> {
+    let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
+    let items = PocketJSON.list(data["list"]).compactMap(pocketActivity)
+    let meta = pocketPageMeta(data)
+    return PocketPage(items: items, count: meta.count, page: meta.page, total: meta.total)
+}
+
+func pocketParseActivityDetail(_ body: String, nowMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) throws -> PocketActivityDetail {
+    let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
+    let base = PocketJSON.dict(data["baseInfo"]) ?? data
+    let userStatus = PocketJSON.dict(data["userStatus"]) ?? [:]
+    let joinInfo = PocketJSON.dict(data["joinInfo"]) ?? [:]
+    let joinState = PocketJSON.dict(data["joinStatus"]) ?? [:]
+    let buttons = PocketJSON.list(data["buttonInfo"])
+    var collectEvent = ""
+    var actionName = ""
+    var actionEvent: String?
+    for button in buttons {
+        let event = PocketJSON.text(button["event"])
+        if event == "collect" || event == "cancelCollect" {
+            collectEvent = event
+        } else if actionEvent == nil {
+            actionEvent = event
+            actionName = PocketJSON.text(button["name"])
+        }
+    }
+    let hasJoin = PocketJSON.text(userStatus["hasJoin"]) == "1"
+    let hasSignIn = PocketJSON.text(userStatus["hasSignIn"]) == "1"
+    let hasSignOut = PocketJSON.text(userStatus["hasSignOut"]) == "1"
+    let statusCode = Int(PocketJSON.long(joinState["joinStatus"]))
+    let action: (String, String, Bool)
+    if let actionEvent {
+        let enabled = !actionEvent.isEmpty
+        action = (actionName.nilIfBlank ?? (enabled ? "确定" : "暂不可操作"), actionEvent, enabled)
+    } else if hasJoin {
+        let label: String
+        if statusCode == 1 { label = "已报名 · 审核中" }
+        else if statusCode == 3 { label = "已报名 · 签到流程中" }
+        else if hasSignOut { label = "已报名 · 已签退" }
+        else if hasSignIn { label = "已报名 · 已签到" }
+        else { label = "已报名" }
+        action = (label, "", false)
+    } else if PocketJSON.text(joinInfo["event"]) == "join" {
+        action = pocketJoinWindow(base, nowMillis: nowMillis)
+    } else {
+        let fallback = buttons.count > 1 ? PocketJSON.text(buttons[1]["name"]) : ""
+        action = (fallback.nilIfBlank ?? "报名未开始", "", false)
+    }
+    let id = PocketJSON.long(base["id"]).nonZero ?? PocketJSON.long(data["id"])
+    return PocketActivityDetail(
+        id: id,
+        name: PocketJSON.text(base["name"]).nilIfBlank ?? "活动",
+        address: PocketJSON.text(base["address"]),
+        startTime: PocketJSON.text(base["startTime"]),
+        endTime: PocketJSON.text(base["endTime"]),
+        statusName: PocketJSON.text(base["statusName"]),
+        credit: PocketJSON.text(base["credit"]),
+        content: pocketPlainText(PocketJSON.text(base["content"])),
+        actionLabel: action.0,
+        actionEvent: action.1,
+        actionEnabled: action.2,
+        collected: collectEvent == "cancelCollect",
+        ruleName: PocketJSON.text(joinState["ruleName"])
+    )
+}
+
+func pocketParseTribes(_ body: String) throws -> PocketPage<PocketTribe> {
+    let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
+    let items: [PocketTribe] = PocketJSON.list(data["list"]).compactMap { item in
+        let id = PocketJSON.long(item["id"])
+        guard id != 0 else { return nil }
+        return PocketTribe(
+            id: id,
+            name: PocketJSON.text(item["name"]).nilIfBlank ?? "部落",
+            typeName: PocketJSON.text(item["typeName"]),
+            college: PocketJSON.text(item["college"]),
+            activeNum: PocketJSON.text(item["activeNum"])
+        )
+    }
+    let meta = pocketPageMeta(data)
+    return PocketPage(items: items, count: meta.count, page: meta.page, total: meta.total)
+}
+
+func pocketParseTribeDetail(infoBody: String, joinBody: String?) -> PocketTribeDetail {
+    let info = (try? pocketEnsureOk(infoBody)).flatMap { PocketJSON.dict($0["data"]) } ?? [:]
+    let join = joinBody.flatMap(PocketJSON.object)
+    let pending = join != nil && PocketJSON.text(join?["code"]) == "0" && PocketJSON.dict(join?["data"]) != nil
+    let member = PocketJSON.text(info["joinStatus"]) == "3"
+    let intro = ["intro", "description", "content", "remark"]
+        .compactMap { PocketJSON.text(info[$0]).nilIfBlank }
+        .first ?? ""
+    return PocketTribeDetail(
+        id: PocketJSON.long(info["id"]),
+        name: PocketJSON.text(info["name"]).nilIfBlank ?? "部落",
+        typeName: PocketJSON.text(info["typeName"]),
+        college: PocketJSON.text(info["college"]),
+        intro: pocketPlainText(intro),
+        member: member,
+        pending: pending && !member
+    )
+}
+
+func pocketParseStats(_ body: String) throws -> PocketStats {
+    let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
+    return PocketStats(credit: PocketJSON.text(data["credit"]), cx: PocketJSON.text(data["cx"]), puAmount: PocketJSON.text(data["puAmount"]))
+}
+
+func pocketParseTodoCount(_ body: String) throws -> Int {
+    let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
+    if let info = PocketJSON.dict(data["pageInfo"]), info["count"] != nil {
+        return Int(PocketJSON.long(info["count"]))
+    }
+    return PocketJSON.list(data["list"]).count
+}
+
+func pocketMergeMessages(system body: String, school schoolBody: String) throws -> PocketFeed {
+    let system = PocketJSON.object(from: body).flatMap { PocketJSON.text($0["code"]) == "0" ? $0 : nil }
+    let school = PocketJSON.object(from: schoolBody).flatMap { PocketJSON.text($0["code"]) == "0" ? $0 : nil }
+    if system == nil && school == nil {
+        let raw = PocketJSON.object(from: body) ?? PocketJSON.object(from: schoolBody)
+        throw PocketError.message(raw.map(pocketErrorText) ?? "消息暂时不可用")
+    }
+    var items: [PocketMessage] = []
+    var more = false
+    if let system {
+        let data = PocketJSON.dict(system["data"]) ?? [:]
+        for item in PocketJSON.list(data["list"]) {
+            let code = PocketJSON.text(item["code"])
+            let time = PocketJSON.text(item["createdAt"])
+            let title = PocketJSON.text(item["title"])
+            items.append(PocketMessage(
+                id: "sys:\(code):\(time):\(title)",
+                kind: "sys",
+                title: title.nilIfBlank ?? "系统通知",
+                content: pocketPlainText(PocketJSON.text(item["content"])),
+                time: time,
+                isUnread: PocketJSON.text(item["isRead"]) == "1"
+            ))
+        }
+        more = more || pocketPageHasMore(data)
+    }
+    if let school {
+        let data = PocketJSON.dict(school["data"]) ?? [:]
+        let list = PocketJSON.list(data["msgList"]).nilIfEmpty ?? PocketJSON.list(data["list"])
+        for item in list {
+            let id = PocketJSON.text(item["id"])
+            let time = PocketJSON.text(item["updatedAt"]).nilIfBlank ?? PocketJSON.text(item["createdAt"])
+            let title = PocketJSON.text(item["title"])
+            items.append(PocketMessage(
+                id: "sch:" + (id.nilIfBlank ?? title + time),
+                kind: "school",
+                title: title.nilIfBlank ?? "校内通知",
+                content: pocketPlainText(PocketJSON.text(item["content"]).nilIfBlank ?? PocketJSON.text(item["shortX"])),
+                time: time,
+                isUnread: true
+            ))
+        }
+        more = more || pocketPageHasMore(data)
+    }
+    items.sort { $0.time > $1.time }
+    return PocketFeed(items: items, more: more)
+}
+
+func pocketParseEntries(_ body: String) -> [(name: String, code: String)] {
+    guard let content = PocketJSON.object(from: body)?["content"] else { return [] }
+    return PocketJSON.list(content).compactMap { item in
+        let name = PocketJSON.text(item["name"])
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let code = PocketJSON.text(item["code"])
+        guard !PocketIdentity.isCampusLife(name: name, code: code) else { return nil }
+        return (name, code)
+    }
+}
+
+public enum PocketLinks {
+    public static func activityId(_ raw: String?) -> Int64? {
+        let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !text.isEmpty, let components = URLComponents(string: text) else { return nil }
+        let scheme = components.scheme?.lowercased() ?? ""
+        let host = components.host?.lowercased() ?? ""
+        switch scheme {
+        case "https":
+            guard host == "h5.pocketuni.net", pocketIsActivityPath(components.path) else { return nil }
+            return pocketPositiveId(components.queryItems?.first { $0.name == "activityId" }?.value)
+        case "puapp":
+            guard host == "pocketuni.net", pocketIsSharePath(components.path) else { return nil }
+            if let ext = components.queryItems?.first(where: { $0.name == "ExtPar" })?.value,
+               let id = pocketActivityIdFromExtPar(ext) {
+                return id
+            }
+            if let param = components.queryItems?.first(where: { $0.name == "param" })?.value {
+                return pocketActivityIdFromParam(param)
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+}
+
+private func pocketIsActivityPath(_ path: String) -> Bool {
+    path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "share/activityDetail"
+        || path == "/share/activityDetail" || path == "/share/activityDetail/"
+}
+
+private func pocketIsSharePath(_ path: String) -> Bool {
+    let normalized = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    return normalized.isEmpty || normalized == "share"
+}
+
+private func pocketPositiveId(_ raw: String?) -> Int64? {
+    let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !text.isEmpty, text.allSatisfy(\.isNumber), let value = Int64(text), value > 0 else { return nil }
+    return value
+}
+
+private func pocketActivityIdFromExtPar(_ raw: String) -> Int64? {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return nil }
+    if let json = PocketJSON.object(from: text) {
+        let type = PocketJSON.text(json["redirect_type"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !type.isEmpty && type != "event" { return nil }
+        let id = PocketJSON.long(json["relation_id"])
+        if id > 0 { return id }
+        return PocketLinks.activityId(PocketJSON.text(json["redirect_url"]))
+    }
+    if let type = text.pocketFirstGroup(#""redirect_type"\s*:\s*"([^"]*)""#), !type.isEmpty, type != "event" {
+        return nil
+    }
+    return text.pocketFirstGroup(#""relation_id"\s*:\s*"?(\d+)"#).flatMap(pocketPositiveId)
+}
+
+private func pocketActivityIdFromParam(_ raw: String) -> Int64? {
+    let compact = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\s", with: "", options: .regularExpression)
+    guard !compact.isEmpty else { return nil }
+    let padded = compact + String(repeating: "=", count: (4 - compact.count % 4) % 4)
+    guard let data = Data(base64Encoded: padded) ?? Data(base64Encoded: padded, options: .ignoreUnknownCharacters),
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    return PocketLinks.activityId(PocketJSON.text(json["url"]))
+}
+
+private func pocketActivity(_ item: [String: Any]) -> PocketActivity? {
+    let id = PocketJSON.long(item["id"]).nonZero ?? PocketJSON.long(item["activityId"])
+    guard id != 0 else { return nil }
+    return PocketActivity(
+        id: id,
+        name: PocketJSON.text(item["name"]).nilIfBlank ?? "活动",
+        address: PocketJSON.text(item["address"]),
+        startTime: PocketJSON.text(item["startTime"]),
+        endTime: PocketJSON.text(item["endTime"]),
+        statusName: PocketJSON.text(item["statusName"]),
+        credit: PocketJSON.text(item["credit"]),
+        puAmount: PocketJSON.text(item["puAmount"]),
+        joinUserCount: PocketJSON.text(item["joinUserCount"]),
+        allowUserCount: PocketJSON.text(item["allowUserCount"])
+    )
+}
+
+private func pocketPageMeta(_ data: [String: Any]) -> (count: Int, page: Int, total: Int) {
+    let info = PocketJSON.dict(data["pageInfo"]) ?? [:]
+    return (Int(PocketJSON.long(info["count"])), Int(PocketJSON.long(info["page"])), Int(PocketJSON.long(info["total"])))
+}
+
+private func pocketPageHasMore(_ data: [String: Any]) -> Bool {
+    guard let info = PocketJSON.dict(data["pageInfo"]) else { return false }
+    let page = max(Int(PocketJSON.long(info["page"])), 1)
+    return Int(PocketJSON.long(info["total"])) > page
+}
+
+private func pocketJoinWindow(_ base: [String: Any], nowMillis: Int64) -> (String, String, Bool) {
+    let start = pocketParseTime(PocketJSON.text(base["joinStartTime"]))
+    let end = pocketParseTime(PocketJSON.text(base["joinEndTime"]))
+    let allow = PocketJSON.long(base["allowUserCount"])
+    let joined = PocketJSON.long(base["joinUserCount"])
+    if let start, nowMillis < start { return ("报名未开始", "", false) }
+    if let end, nowMillis > end { return ("报名已结束", "", false) }
+    if allow > 0 && joined >= allow { return ("名额已满", "", false) }
+    return ("我要报名", "join", true)
+}
+
+private func pocketParseTime(_ raw: String) -> Int64? {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return nil }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+    for format in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss"] {
+        formatter.dateFormat = format
+        if let date = formatter.date(from: text) {
+            return Int64(date.timeIntervalSince1970 * 1000)
+        }
+    }
+    return nil
+}
+
+func pocketPlainText(_ raw: String) -> String {
+    var text = raw
+    text = text.replacingOccurrences(of: "(?i)<br\\s*/?>", with: "\n", options: .regularExpression)
+    text = text.replacingOccurrences(of: "(?i)</p>", with: "\n", options: .regularExpression)
+    text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+    text = text.replacingOccurrences(of: "&nbsp;", with: " ")
+    text = text.replacingOccurrences(of: "&amp;", with: "&")
+    text = text.replacingOccurrences(of: "&lt;", with: "<")
+    text = text.replacingOccurrences(of: "&gt;", with: ">")
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+private extension String {
+    var nilIfBlank: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    func pocketFirstGroup(_ pattern: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: self, range: NSRange(startIndex..., in: self)),
+              match.numberOfRanges > 1,
+              let range = Range(match.range(at: 1), in: self) else { return nil }
+        return String(self[range])
+    }
+}
+
+private extension Int64 {
+    var nonZero: Int64? { self == 0 ? nil : self }
+}
+
+private extension Array {
+    var nilIfEmpty: [Element]? { isEmpty ? nil : self }
+}

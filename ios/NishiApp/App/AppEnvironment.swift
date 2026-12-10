@@ -129,7 +129,9 @@ public final class AppEnvironment {
     public private(set) var electricityService: any ElectricityServicing
     public private(set) var waterService: any WaterServicing
     public private(set) var washService: any WashServicing
+    public private(set) var pocketService: any PocketServicing
     public private(set) var updateChecker: any UpdateChecking
+    public var pendingPocketActivityId: Int64?
 
     public var settings: AppSettings
     public var schedule: CachedSchedule?
@@ -175,6 +177,7 @@ public final class AppEnvironment {
         self.electricityService = ElectricityClient()
         self.waterService = WaterClient()
         self.washService = WashClient()
+        self.pocketService = PocketClient(keychain: keychain)
         self.updateChecker = GitHubUpdateChecker()
 
         self.hasAcademicSession = !(savedAcademicCookie?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
@@ -215,6 +218,7 @@ public final class AppEnvironment {
         electricityService = DemoElectricityService()
         waterService = DemoWaterService()
         washService = DemoWashService()
+        pocketService = DemoPocketService()
         updateChecker = DemoUpdateChecker()
 
         let term = TermCalculator.autoTerm()
@@ -259,6 +263,7 @@ public final class AppEnvironment {
         self.electricityService = ElectricityClient()
         self.waterService = WaterClient()
         self.washService = WashClient()
+        self.pocketService = PocketClient(keychain: keychain)
         self.updateChecker = GitHubUpdateChecker()
 
         self.hasAcademicSession = !(savedAcademicCookie?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
@@ -340,6 +345,15 @@ public final class AppEnvironment {
             keychain.delete(forKey: KeychainKey.xuexitongCookies)
         }
         syncWidgetSnapshot()
+    }
+
+    public func openPocketActivity(_ id: Int64) {
+        selectedTab = .home
+        pendingPocketActivityId = id
+    }
+
+    public func consumePocketActivity() {
+        pendingPocketActivityId = nil
     }
 
     public func signOutAcademic() {

@@ -19,6 +19,14 @@
 				<string>nishi</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>net.pocketuni.puapp</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>puapp</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
