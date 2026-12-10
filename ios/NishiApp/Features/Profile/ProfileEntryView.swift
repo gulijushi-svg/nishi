@@ -379,7 +379,7 @@ public struct ProfileEntryView: View {
             let who = account.realname.isEmpty ? account.userName : account.realname
             return who.isEmpty ? "已登录" : who
         }
-        return "郑州师范学院 · 只需密码"
+        return "郑州师范学院 · 账号可改，再填密码"
     }
 
     private var xuexitongRowSubtitle: String {

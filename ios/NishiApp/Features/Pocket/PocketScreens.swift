@@ -14,6 +14,9 @@ enum PocketRoute: Hashable {
     case notices(Int64)
     case members(Int64)
     case signLog(Int64)
+    case calendar
+    case scan
+    case web(String, String)
 }
 
 private enum PocketMine: Int, CaseIterable, Identifiable {
@@ -114,6 +117,11 @@ final class PocketModel {
         message = nil
     }
 
+    func ensureActivities() async {
+        guard activities.isEmpty else { return }
+        await loadActivities(reset: true)
+    }
+
     func loadActivities(reset: Bool) async {
         guard account.loggedIn else { return }
         if reset { activityPage = 0 }
@@ -188,6 +196,12 @@ struct PocketHomeView: View {
                     PocketMemberListView(id: id)
                 case .signLog(let id):
                     PocketSignRecordView(id: id)
+                case .calendar:
+                    PocketCalendarView()
+                case .scan:
+                    PocketStaffScanView()
+                case .web(let name, let url):
+                    PocketWebPageView(title: name, url: url)
                 }
             }
             .toolbar {
@@ -278,14 +292,17 @@ private struct PocketLoginView: View {
     @State private var password = ""
     @State private var code = ""
     @State private var reveal = false
+    @State private var account = ""
 
     var body: some View {
         Form {
             Section {
                 LabeledContent("学校", value: PocketIdentity.schoolName)
-                LabeledContent("学号", value: studentId.isEmpty ? "登录教务后自动填入" : studentId)
+                TextField("学号或手机号", text: $account)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
             } footer: {
-                Text(openingShared ? "输入密码后会打开分享的这场活动。" : "学校和学号已填好，只需填写 PU 口袋密码。")
+                Text(openingShared ? "输入密码后会打开分享的这场活动。" : "学校固定为郑州师范学院。学号默认是教务学号，可以改成 PU 口袋账号，再填密码。")
             }
             if model.demo {
                 Section {
@@ -302,7 +319,7 @@ private struct PocketLoginView: View {
                         .disabled(model.busy)
                     Button("验证并登录") {
                         Task {
-                            await model.submitSms(studentId: studentId, code: code)
+                            await model.submitSms(studentId: account.trimmingCharacters(in: .whitespacesAndNewlines), code: code)
                             if model.account.loggedIn { onLoggedIn() }
                         }
                     }
@@ -329,7 +346,7 @@ private struct PocketLoginView: View {
                     Button {
                         NishiHaptics.impact(.light)
                         Task {
-                            await model.login(account: studentId, password: password)
+                            await model.login(account: account.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
                             if model.account.loggedIn {
                                 password = ""
                                 onLoggedIn()
@@ -341,7 +358,7 @@ private struct PocketLoginView: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .disabled(model.busy || studentId.isEmpty || password.isEmpty)
+                    .disabled(model.busy || account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
                 } footer: {
                     Text("密码只用本机钥匙串保存，不会上传到泥石的服务器。")
                 }
@@ -352,6 +369,9 @@ private struct PocketLoginView: View {
         }
         .scrollContentBackground(.hidden)
         .background(NishiTheme.canvasBackground)
+        .onAppear {
+            if account.isEmpty { account = studentId }
+        }
     }
 }
 
@@ -364,8 +384,13 @@ private struct PocketActivityHome: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         shortcut("二课部落", "person.3.fill", .tribes)
+                        shortcut("活动日历", "calendar", .calendar)
+                        shortcut("扫码签到", "qrcode.viewfinder", .scan)
                         shortcut("我的活动", "list.bullet", .mine(PocketMine.review.rawValue))
                         shortcut("消息", "bell.fill", .messages)
+                        ForEach(pocketH5Pages()) { page in
+                            shortcut(page.name, "safari", .web(page.name, page.url))
+                        }
                     }
                 }
             }
@@ -388,7 +413,7 @@ private struct PocketActivityHome: View {
         .searchable(text: $model.query, prompt: "搜索活动")
         .onSubmit(of: .search) { Task { await model.loadActivities(reset: true) } }
         .refreshable { await model.loadActivities(reset: true) }
-        .task { await model.loadActivities(reset: true) }
+        .task { await model.ensureActivities() }
         .overlay(alignment: .top) {
             if let message = model.message {
                 NishiBanner(text: message, tint: model.isError ? NishiTheme.signalRed : NishiTheme.signalGreen)
@@ -432,6 +457,13 @@ private struct PocketMineHome: View {
                     NavigationLink(item.title, value: PocketRoute.mine(item.rawValue))
                 }
                 NavigationLink("我的收藏", value: PocketRoute.collects)
+            }
+            Section("第二课堂") {
+                NavigationLink("活动日历", value: PocketRoute.calendar)
+                NavigationLink("扫码签到", value: PocketRoute.scan)
+                ForEach(pocketH5Pages()) { page in
+                    NavigationLink(page.name, value: PocketRoute.web(page.name, page.url))
+                }
             }
             Section("待办") {
                 NavigationLink("待签到 \(stats.signIn)", value: PocketRoute.todo("signInTodo"))
@@ -496,7 +528,6 @@ struct PocketDetailView: View {
     @State private var comment = ""
     @State private var showReason = false
     @State private var reason = ""
-    @State private var members: [PocketMember] = []
 
     var body: some View {
         Group {
@@ -698,33 +729,15 @@ struct PocketDetailView: View {
     }
 
     private func detailPeople(_ detail: PocketActivityDetail) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            NavigationLink(value: PocketRoute.members(detail.id)) {
-                HStack {
-                    Text("活动成员").font(.headline).foregroundStyle(NishiTheme.inkPrimary)
-                    Spacer()
-                    Text("\(members.count)").font(.caption).foregroundStyle(NishiTheme.inkTertiary)
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(NishiTheme.inkTertiary)
-                }
-            }
-            .buttonStyle(.plain)
-            if members.isEmpty {
-                Text("暂无成员").font(.subheadline).foregroundStyle(NishiTheme.inkTertiary)
-            } else {
-                ForEach(Array(members.prefix(8))) { member in
-                    HStack(spacing: 8) {
-                        Text(member.name).font(.subheadline).foregroundStyle(NishiTheme.inkPrimary)
-                        if !member.level.isEmpty {
-                            Text(member.level).font(.caption).foregroundStyle(NishiTheme.signalIndigo)
-                        }
-                        Spacer()
-                        if !member.signName.isEmpty {
-                            Text(member.signName).font(.caption).foregroundStyle(NishiTheme.inkTertiary)
-                        }
-                    }
-                }
+        NavigationLink(value: PocketRoute.members(detail.id)) {
+            HStack {
+                Text("活动成员").font(.headline).foregroundStyle(NishiTheme.inkPrimary)
+                Spacer()
+                Text("查看").font(.caption).foregroundStyle(NishiTheme.inkTertiary)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(NishiTheme.inkTertiary)
             }
         }
+        .buttonStyle(.plain)
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nishiCard()
@@ -771,10 +784,7 @@ struct PocketDetailView: View {
         busy = true
         defer { busy = false }
         do {
-            let loaded = try await env.pocketService.activity(id: id)
-            let people = (try? await env.pocketService.members(id: id, page: 1))?.items ?? []
-            detail = loaded
-            members = people
+            detail = try await env.pocketService.activity(id: id)
             message = nil
         } catch {
             message = error.localizedDescription

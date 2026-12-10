@@ -1,3 +1,4 @@
+import CommonCrypto
 import XCTest
 @testable import NishiCore
 
@@ -62,6 +63,83 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertTrue(detail.collected)
         XCTAssertEqual(detail.content, "你好\n世界")
         XCTAssertEqual(detail.ruleName, "开始前可取消")
+    }
+
+    func testActivityButtonsAcceptTheObjectForm() throws {
+        let detail = try pocketParseActivityDetail(
+            #"{"code":0,"data":{"baseInfo":{"id":8,"name":"茶话"},"buttonInfo":{"0":{"name":"收藏","event":"collect"},"1":{"name":"我要报名","event":"join"}}}}"#
+        )
+        XCTAssertEqual(detail.actionEvent, "join")
+        XCTAssertFalse(detail.collected)
+    }
+
+    func testH5PagesLeaveOutCampusLife() {
+        let pages = pocketH5Pages()
+        XCTAssertEqual(pages.map(\.name), ["学分认定", "活动案例", "青年资讯", "问卷调查"])
+        XCTAssertTrue(pages.allSatisfy { !PocketIdentity.isCampusLife(name: $0.name, code: $0.code) && $0.url.hasPrefix("https://") })
+    }
+
+    func testClassWebKeepsTheHash() {
+        let url = pocketClassWebUrl("https://class.pocketuni.net/#/tribe", token: "tok en", sid: "2040")
+        XCTAssertTrue(url.hasPrefix("https://class.pocketuni.net/?token="))
+        XCTAssertTrue(url.hasSuffix("#/tribe"))
+        XCTAssertTrue(url.contains("sid=2040"))
+        XCTAssertTrue(url.contains("tok%20en"))
+        XCTAssertEqual(pocketClassWebUrl("https://mobile.pocketuni.net/applyNew/#/", token: "", sid: "1"), "https://mobile.pocketuni.net/applyNew/#/")
+    }
+
+    func testMonthRangeAndDayFilterUseShanghai() {
+        let range = pocketMonthEpochRange(year: 2026, month: 3)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let start = Date(timeIntervalSince1970: TimeInterval(range.0))
+        let end = Date(timeIntervalSince1970: TimeInterval(range.1))
+        XCTAssertEqual(calendar.component(.month, from: start), 3)
+        XCTAssertEqual(calendar.component(.day, from: start), 1)
+        XCTAssertEqual(calendar.component(.hour, from: start), 0)
+        XCTAssertEqual(calendar.component(.day, from: end), 31)
+        XCTAssertEqual(calendar.component(.hour, from: end), 23)
+        let day = calendar.date(from: DateComponents(year: 2026, month: 3, day: 2, hour: 12))!
+        let items = [
+            PocketActivity(id: 1, name: "甲", address: "", startTime: "2026-03-02 09:00:00", endTime: "", statusName: "", credit: "", puAmount: "", joinUserCount: "", allowUserCount: ""),
+            PocketActivity(id: 2, name: "乙", address: "", startTime: "2026-03-03 09:00:00", endTime: "", statusName: "", credit: "", puAmount: "", joinUserCount: "", allowUserCount: ""),
+        ]
+        XCTAssertEqual(pocketActivitiesOnDay(items, day: day).map(\.id), [1])
+    }
+
+    func testQrDecryptsTheStaffCode() throws {
+        let plain = Data("xyhui://user/8/1700000000/Li".utf8)
+        let key: [UInt8] = [0x54, 0x46, 0x31, 0x32, 0x32, 0x20, 0x40, 0x23]
+        var output = [UInt8](repeating: 0, count: plain.count + kCCBlockSizeDES)
+        var written: size_t = 0
+        let status = key.withUnsafeBytes { keyPtr in
+            plain.withUnsafeBytes { plainPtr in
+                CCCrypt(
+                    CCOperation(kCCEncrypt),
+                    CCAlgorithm(kCCAlgorithmDES),
+                    CCOptions(kCCOptionPKCS7Padding | kCCOptionECBMode),
+                    keyPtr.baseAddress, key.count,
+                    nil,
+                    plainPtr.baseAddress, plain.count,
+                    &output, output.count,
+                    &written
+                )
+            }
+        }
+        XCTAssertEqual(status, kCCSuccess)
+        let encoded = Data(output.prefix(written)).base64EncodedString()
+        XCTAssertEqual(pocketDesDecrypt(encoded), "xyhui://user/8/1700000000/Li")
+        XCTAssertNil(pocketDesDecrypt("not-base64"))
+        let user = pocketParseQr(encoded)
+        XCTAssertEqual(user.kind, "user")
+        XCTAssertEqual(user.uid, "8")
+        XCTAssertEqual(user.timestamp, 1_700_000_000)
+        XCTAssertEqual(user.name, "Li")
+        XCTAssertEqual(pocketParseQr("xyhui://user/9/1/%E6%9D%8E%E5%9B%9B").name, "李四")
+        XCTAssertEqual(pocketParseQr("xyhui://activity/42/99").activityId, 42)
+        XCTAssertEqual(pocketParseQr("https://mobile.pocketuni.net/a").kind, "url")
+        XCTAssertFalse(pocketQrFresh(timestamp: 1_700_000_000, nowSeconds: 1_700_000_040, limitSeconds: 30))
+        XCTAssertTrue(pocketQrFresh(timestamp: 1_700_000_000, nowSeconds: 1_700_000_010, limitSeconds: 30))
     }
 
     func testActivityDetailKeepsOfficialFields() throws {

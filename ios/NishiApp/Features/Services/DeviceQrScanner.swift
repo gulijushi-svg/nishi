@@ -4,12 +4,16 @@ import SwiftUI
 
 struct DeviceQrScanSheet: View {
     @Environment(\.dismiss) private var dismiss
+    var deniedMessage = "需要相机权限才能扫码，也可手动输入设备编号"
+    var unavailableMessage = "这台设备无法打开相机，请手动输入设备编号"
     var onCode: (String) -> Void
     var onFailure: (String) -> Void
 
     var body: some View {
         NavigationStack {
             DeviceQrScanner(
+                deniedMessage: deniedMessage,
+                unavailableMessage: unavailableMessage,
                 onCode: { code in
                     dismiss()
                     onCode(code)
@@ -32,23 +36,31 @@ struct DeviceQrScanSheet: View {
 }
 
 private struct DeviceQrScanner: UIViewControllerRepresentable {
+    var deniedMessage: String
+    var unavailableMessage: String
     var onCode: (String) -> Void
     var onFailure: (String) -> Void
 
     func makeUIViewController(context: Context) -> DeviceQrScannerController {
         let controller = DeviceQrScannerController()
+        controller.deniedMessage = deniedMessage
+        controller.unavailableMessage = unavailableMessage
         controller.onCode = onCode
         controller.onFailure = onFailure
         return controller
     }
 
     func updateUIViewController(_ controller: DeviceQrScannerController, context: Context) {
+        controller.deniedMessage = deniedMessage
+        controller.unavailableMessage = unavailableMessage
         controller.onCode = onCode
         controller.onFailure = onFailure
     }
 }
 
 final class DeviceQrScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    var deniedMessage = "需要相机权限才能扫码，也可手动输入设备编号"
+    var unavailableMessage = "这台设备无法打开相机，请手动输入设备编号"
     var onCode: (String) -> Void = { _ in }
     var onFailure: (String) -> Void = { _ in }
 
@@ -70,12 +82,12 @@ final class DeviceQrScannerController: UIViewController, AVCaptureMetadataOutput
                     if granted {
                         self?.configure()
                     } else {
-                        self?.fail("需要相机权限才能扫码，也可手动输入设备编号")
+                        self?.fail(self?.deniedMessage ?? "需要相机权限才能扫码")
                     }
                 }
             }
         default:
-            fail("需要相机权限才能扫码，也可手动输入设备编号")
+            fail(deniedMessage)
         }
     }
 
@@ -113,7 +125,7 @@ final class DeviceQrScannerController: UIViewController, AVCaptureMetadataOutput
         guard let device = AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
-            fail("这台设备无法打开相机，请手动输入设备编号")
+            fail(unavailableMessage)
             return
         }
         session.beginConfiguration()
@@ -121,7 +133,7 @@ final class DeviceQrScannerController: UIViewController, AVCaptureMetadataOutput
         let output = AVCaptureMetadataOutput()
         guard session.canAddOutput(output) else {
             session.commitConfiguration()
-            fail("这台设备无法打开相机，请手动输入设备编号")
+            fail(unavailableMessage)
             return
         }
         session.addOutput(output)

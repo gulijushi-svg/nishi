@@ -95,8 +95,8 @@ public struct HomeView: View {
             let who = pocketAccount.realname.isEmpty ? pocketAccount.userName : pocketAccount.realname
             return "\(who.isEmpty ? "已登录" : who) · 活动、部落和消息"
         }
-        if academicStudentId(env).isEmpty { return "先登录教务，学号会自动填入" }
-        return "郑州师范学院 · 使用教务学号，只需密码"
+        if academicStudentId(env).isEmpty { return "郑州师范学院 · 进入后填写账号和密码" }
+        return "郑州师范学院 · 学号已准备好，可以改成 PU 账号"
     }
 
     private func todayCourses(at date: Date) -> [CourseBlock] {

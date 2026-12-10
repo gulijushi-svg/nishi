@@ -343,6 +343,15 @@ enum PocketJSON {
         (value as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
     }
 
+    /// 报名按钮有时是数组，有时是按 "0"、"1" 编号的对象。
+    static func buttonList(_ value: Any?) -> [[String: Any]] {
+        if let rows = value as? [Any] {
+            return rows.compactMap { $0 as? [String: Any] }
+        }
+        guard let object = value as? [String: Any] else { return [] }
+        return object.keys.sorted { (Int($0) ?? Int.max) < (Int($1) ?? Int.max) }.compactMap { object[$0] as? [String: Any] }
+    }
+
     static func flag(_ value: Any?) -> Bool {
         if let number = value as? NSNumber { return number.boolValue }
         return text(value) == "1" || text(value).lowercased() == "true"
@@ -473,7 +482,7 @@ func pocketParseActivityDetail(_ body: String, nowMillis: Int64 = Int64(Date().t
     let userStatus = PocketJSON.dict(data["userStatus"]) ?? [:]
     let joinInfo = PocketJSON.dict(data["joinInfo"]) ?? [:]
     let joinState = PocketJSON.dict(data["joinStatus"]) ?? [:]
-    let buttons = PocketJSON.list(data["buttonInfo"])
+    let buttons = PocketJSON.buttonList(data["buttonInfo"])
     var collectEvent = ""
     var actionName = ""
     var actionEvent: String?
@@ -1034,4 +1043,152 @@ private extension Int64 {
 
 private extension Array {
     var nilIfEmpty: [Element]? { isEmpty ? nil : self }
+}
+
+public struct PocketWebPage: Sendable, Equatable, Identifiable {
+    public var name: String
+    public var code: String
+    public var url: String
+    public var id: String { code }
+
+    public init(name: String, code: String, url: String) {
+        self.name = name
+        self.code = code
+        self.url = url
+    }
+}
+
+public struct PocketWebSession: Sendable, Equatable {
+    public var token: String
+    public var sid: String
+    public var uid: String
+    public var oauthToken: String
+    public var oauthSecret: String
+
+    public init(token: String = "", sid: String = "", uid: String = "", oauthToken: String = "", oauthSecret: String = "") {
+        self.token = token
+        self.sid = sid
+        self.uid = uid
+        self.oauthToken = oauthToken
+        self.oauthSecret = oauthSecret
+    }
+}
+
+public struct PocketQrCode: Sendable, Equatable {
+    public var kind: String
+    public var raw: String
+    public var uid: String
+    public var name: String
+    public var timestamp: Int64?
+    public var activityId: Int64?
+    public var url: String
+}
+
+/// 第二课堂里用网页打开的入口。校园生活不在其中。
+public func pocketH5Pages() -> [PocketWebPage] {
+    [
+        PocketWebPage(name: "学分认定", code: "apply", url: "https://mobile.pocketuni.net/applyNew/#/"),
+        PocketWebPage(name: "活动案例", code: "nationwide_activity", url: "https://mobile.pocketuni.net/activity/#/event"),
+        PocketWebPage(name: "青年资讯", code: "youthnews", url: "https://mobile.pocketuni.net/general/#/news/list"),
+        PocketWebPage(name: "问卷调查", code: "survey", url: "https://mobile.pocketuni.net/applyNew/#/questionnaire"),
+    ]
+}
+
+public func pocketClassWebUrl(_ url: String, token: String, sid: String) -> String {
+    guard url.contains("class.pocketuni.net"), !token.isEmpty else { return url }
+    let hash = url.firstIndex(of: "#")
+    let base = hash.map { String(url[..<$0]) } ?? url
+    let fragment = hash.map { String(url[$0...]) } ?? ""
+    let separator = base.contains("?") ? "&" : "?"
+    var allowed = CharacterSet.urlQueryAllowed
+    allowed.remove(charactersIn: " &=+")
+    let encoded = token.addingPercentEncoding(withAllowedCharacters: allowed) ?? token
+    return base + separator + "token=" + encoded + "&sid=" + sid + fragment
+}
+
+public func pocketMonthEpochRange(year: Int, month: Int) -> (Int64, Int64) {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+    let start = calendar.date(from: DateComponents(year: year, month: month, day: 1)) ?? Date()
+    let next = calendar.date(byAdding: .month, value: 1, to: start) ?? start
+    return (Int64(start.timeIntervalSince1970), Int64(next.timeIntervalSince1970) - 1)
+}
+
+public func pocketActivitiesOnDay(_ items: [PocketActivity], day: Date) -> [PocketActivity] {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+    let parts = calendar.dateComponents([.year, .month, .day], from: day)
+    let key = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    return items.filter { $0.startTime.hasPrefix(key) }
+}
+
+public func pocketQrFresh(timestamp: Int64?, nowSeconds: Int64, limitSeconds: Int64) -> Bool {
+    guard let timestamp else { return true }
+    return abs(nowSeconds - timestamp) <= limitSeconds
+}
+
+public func pocketDesDecrypt(_ encoded: String) -> String? {
+    let compact = encoded.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !compact.isEmpty, let data = Data(base64Encoded: compact), !data.isEmpty, data.count.isMultiple(of: 8) else { return nil }
+    let key: [UInt8] = [0x54, 0x46, 0x31, 0x32, 0x32, 0x20, 0x40, 0x23]
+    var output = [UInt8](repeating: 0, count: data.count + kCCBlockSizeDES)
+    var written: size_t = 0
+    let status = key.withUnsafeBytes { keyPtr in
+        data.withUnsafeBytes { dataPtr in
+            CCCrypt(
+                CCOperation(kCCDecrypt),
+                CCAlgorithm(kCCAlgorithmDES),
+                CCOptions(kCCOptionPKCS7Padding | kCCOptionECBMode),
+                keyPtr.baseAddress, key.count,
+                nil,
+                dataPtr.baseAddress, data.count,
+                &output, output.count,
+                &written
+            )
+        }
+    }
+    guard status == kCCSuccess else { return nil }
+    return String(bytes: output.prefix(written), encoding: .utf8)
+}
+
+public func pocketParseQr(_ scanned: String) -> PocketQrCode {
+    let text = scanned.trimmingCharacters(in: .whitespacesAndNewlines)
+    let decrypted: String?
+    if text.hasPrefix("http://") || text.hasPrefix("https://") {
+        decrypted = nil
+    } else if let plain = pocketDesDecrypt(text), plain.hasPrefix("xyhui://") {
+        decrypted = plain
+    } else {
+        decrypted = nil
+    }
+    let raw = decrypted ?? text
+    if raw.hasPrefix("xyhui://user/") {
+        let parts = raw.dropFirst("xyhui://user/".count).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let nameRaw = parts.dropFirst(2).joined(separator: "/")
+        return PocketQrCode(
+            kind: "user",
+            raw: raw,
+            uid: parts.first ?? "",
+            name: nameRaw.removingPercentEncoding ?? nameRaw,
+            timestamp: parts.count > 1 ? Int64(parts[1]) : nil,
+            activityId: nil,
+            url: ""
+        )
+    }
+    if raw.hasPrefix("xyhui://") {
+        let parts = raw.dropFirst("xyhui://".count).split(separator: "/").map(String.init)
+        return PocketQrCode(
+            kind: parts.first == "activity" ? "activity" : "event",
+            raw: raw,
+            uid: "",
+            name: "",
+            timestamp: parts.count > 2 ? Int64(parts[2]) : nil,
+            activityId: parts.count > 1 ? Int64(parts[1]) : nil,
+            url: ""
+        )
+    }
+    if raw.hasPrefix("http://") || raw.hasPrefix("https://") {
+        return PocketQrCode(kind: "url", raw: raw, uid: "", name: "", timestamp: nil, activityId: nil, url: raw)
+    }
+    return PocketQrCode(kind: "text", raw: raw, uid: "", name: "", timestamp: nil, activityId: nil, url: "")
 }

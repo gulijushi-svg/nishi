@@ -23,6 +23,10 @@ public protocol PocketServicing: Sendable {
     func exitTribe(id: Int64) async throws
     func messages(page: Int) async throws -> PocketFeed
     func stats() async throws -> PocketStats
+    func monthActivities(year: Int, month: Int, mine: Bool) async throws -> [PocketActivity]
+    func canSign() async throws -> [PocketActivity]
+    func scanSign(activityId: Int64, mid: String, signOut: Bool) async throws -> String
+    func webSession() -> PocketWebSession
 }
 
 public struct DemoPocketService: PocketServicing {
@@ -78,6 +82,14 @@ public struct DemoPocketService: PocketServicing {
     public func exitTribe(id: Int64) async throws { throw PocketError.message("演示模式不连接 PU 口袋") }
     public func messages(page: Int) async throws -> PocketFeed { throw PocketError.message("演示模式不连接 PU 口袋") }
     public func stats() async throws -> PocketStats { throw PocketError.message("演示模式不连接 PU 口袋") }
+    public func monthActivities(year: Int, month: Int, mine: Bool) async throws -> [PocketActivity] {
+        throw PocketError.message("演示模式不连接 PU 口袋")
+    }
+    public func canSign() async throws -> [PocketActivity] { [] }
+    public func scanSign(activityId: Int64, mid: String, signOut: Bool) async throws -> String {
+        throw PocketError.message("演示模式不连接 PU 口袋")
+    }
+    public func webSession() -> PocketWebSession { PocketWebSession() }
 }
 
 public final class PocketClient: PocketServicing, @unchecked Sendable {
@@ -127,18 +139,13 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
         )
     }
 
-    public func bindStudent(_ studentId: String) {
-        let academic = studentId.trimmingCharacters(in: .whitespacesAndNewlines)
-        lock.lock()
-        let shouldReset = record.session.ready && !record.studentId.isEmpty && !academic.isEmpty && record.studentId != academic
-        if shouldReset { record = Record() }
-        lock.unlock()
-        if shouldReset { keychain?.delete(forKey: storageKey) }
+    public func bindStudent(_: String) {
+        // 教务学号只用来预填登录框。已经登录的 PU 账号可以和教务学号不同，这里不退出。
     }
 
     public func login(account: String, password: String) async throws -> PocketSmsChallenge? {
         let id = account.trimmingCharacters(in: .whitespacesAndNewlines)
-        if id.isEmpty { throw PocketError.message("请先登录教务系统，学号会自动填入") }
+        if id.isEmpty { throw PocketError.message("请填写 PU 口袋账号") }
         if password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw PocketError.message("请输入 PU 口袋密码") }
         let school = try await resolveSchool()
         var session = currentSession()
@@ -330,6 +337,55 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
             let school = try await self.post(session: session, path: "apis/msg/list", body: ["page": page, "limit": 20])
             return try pocketMergeMessages(system: system, school: school)
         }
+    }
+
+    public func monthActivities(year: Int, month: Int, mine: Bool) async throws -> [PocketActivity] {
+        let range = pocketMonthEpochRange(year: year, month: month)
+        return try await authed {
+            let body: [String: Any] = [
+                "page": 1,
+                "limit": 100,
+                "startTime": NSNumber(value: range.0),
+                "endTime": NSNumber(value: range.1),
+                "my": mine ? 1 : 0,
+            ]
+            return try pocketParseActivities(try await self.post(session: self.currentSession(), path: "apis/activity/list", body: body)).items
+        }
+    }
+
+    public func canSign() async throws -> [PocketActivity] {
+        try await authed {
+            let session = self.currentSession()
+            do {
+                return try pocketParseActivities(try await self.call(self.lutRequest(session: session, path: "apis/activity/canSignList", method: "GET", body: nil))).items
+            } catch let error as PocketError where error.isAuth {
+                throw error
+            } catch {
+                return []
+            }
+        }
+    }
+
+    public func scanSign(activityId: Int64, mid: String, signOut: Bool) async throws -> String {
+        let path = signOut ? "apis/activity/signOut" : "apis/activity/signIn"
+        return try await authed {
+            try self.okMessage(
+                try await self.post(session: self.currentSession(), path: path, body: ["activityId": NSNumber(value: activityId), "mid": mid]),
+                fallback: signOut ? "签退成功" : "签到成功"
+            )
+        }
+    }
+
+    public func webSession() -> PocketWebSession {
+        let session = currentSession()
+        let sid = session.goId.isEmpty || session.goId == "0" ? session.schoolGoId : session.goId
+        return PocketWebSession(
+            token: session.lutToken,
+            sid: sid,
+            uid: session.uid,
+            oauthToken: session.oauthToken,
+            oauthSecret: session.oauthSecret
+        )
     }
 
     public func stats() async throws -> PocketStats {
