@@ -64,6 +64,39 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertEqual(detail.ruleName, "开始前可取消")
     }
 
+    func testActivityDetailKeepsOfficialFields() throws {
+        let detail = try pocketParseActivityDetail(
+            #"{"code":0,"data":{"baseInfo":{"id":9,"name":"茶香漫纸","statusName":"未开始","joinType":2,"levelName":"校级","categoryName":"文体艺术","startTime":"2026-12-18 12:00:00","endTime":"2026-12-23 12:00:00","joinStartTime":"2026-12-16 12:30:00","joinEndTime":"2026-12-18 12:30:00","credit":"2","allowUserCount":200,"joinUserCount":1,"signInUserCount":1,"signOutUserCount":1,"creatorName":"朱鑫淼","description":"简介"}}}"#,
+            nowMillis: 0
+        )
+        XCTAssertEqual(detail.duration, "120小时")
+        XCTAssertEqual(detail.joinStartTime, "2026-12-16 12:30:00")
+        XCTAssertEqual(detail.creatorName, "朱鑫淼")
+        XCTAssertEqual(detail.allowUserCount, "200")
+        XCTAssertEqual(detail.signInUserCount, "1")
+        XCTAssertEqual(detail.signOutUserCount, "1")
+        XCTAssertTrue(detail.needAudit)
+        XCTAssertEqual(detail.content, "简介")
+        XCTAssertEqual(pocketCountdownText(endAtMillis: detail.endAtMillis, nowMillis: detail.endAtMillis - Int64((12 * 86_400 + 22 * 3_600 + 14 * 60) * 1000)), "12天 22:14:00")
+        XCTAssertEqual(pocketCountdownText(endAtMillis: detail.endAtMillis, nowMillis: detail.endAtMillis + 1), "活动已结束")
+        XCTAssertEqual(pocketPlaceText(line: "郑州师范学院", parts: ["河南省"]), "郑州师范学院")
+        XCTAssertEqual(pocketPlaceText(parts: ["河南省", "郑州市", "金水区", "郑州市"]), "河南省郑州市金水区")
+
+        let notices = try pocketParseNotices(#"{"code":0,"data":{"list":[{"id":3,"title":"集合","content":"门口<br>见","createdAt":"2026-12-18 12:00:00","creater":{"realname":"主办"}}],"pageInfo":{"count":1,"page":1,"total":1}}}"#)
+        XCTAssertEqual(notices.items.first?.title, "集合")
+        XCTAssertEqual(notices.items.first?.content, "门口\n见")
+        XCTAssertEqual(notices.items.first?.author, "主办")
+        let members = try pocketParseMembers(#"{"code":0,"data":{"list":[{"uid":8,"realname":"李四","level":"管理员","class":"软工1班","college":"计算机","signName":"已签到"}],"pageInfo":{"count":1,"page":1,"total":1}}}"#)
+        XCTAssertEqual(members.items.first?.name, "李四")
+        XCTAssertEqual(members.items.first?.meta, "软工1班 · 计算机")
+        let record = try pocketParseSignRecord(#"{"code":0,"data":{"isSignIn":1,"signInTime":"12:10","signInAddress":"图书馆","isSignOut":"0","isMidSign":1,"midSignList":[{"name":"中场","createdAt":"12:30"}],"multiSign":true,"multiSignOkCount":1,"multiSignCount":3}}"#)
+        XCTAssertEqual(record.marks.first?.done, true)
+        XCTAssertEqual(record.marks.last?.done, false)
+        XCTAssertEqual(record.midways.first?.title, "中场")
+        XCTAssertTrue(record.multi)
+        XCTAssertEqual(record.multiDone, "1")
+    }
+
     func testMessagesReadSchoolListFromMsgList() throws {
         let feed = try pocketMergeMessages(
             system: #"{"code":0,"data":{"list":[{"code":"n1","title":"系统","content":"甲","createdAt":"2026-03-01 10:00:00","isRead":1}],"pageInfo":{"page":1,"total":2}}}"#,

@@ -1,3 +1,4 @@
+import CoreLocation
 import NishiCore
 import Observation
 import SwiftUI
@@ -10,6 +11,9 @@ enum PocketRoute: Hashable {
     case mine(Int)
     case todo(String)
     case collects
+    case notices(Int64)
+    case members(Int64)
+    case signLog(Int64)
 }
 
 private enum PocketMine: Int, CaseIterable, Identifiable {
@@ -178,6 +182,12 @@ struct PocketHomeView: View {
                     PocketActivityPage(title: pocketTodoTitle(name), kind: .todo(name))
                 case .collects:
                     PocketActivityPage(title: "我的收藏", kind: .collects)
+                case .notices(let id):
+                    PocketNoticeListView(id: id)
+                case .members(let id):
+                    PocketMemberListView(id: id)
+                case .signLog(let id):
+                    PocketSignRecordView(id: id)
                 }
             }
             .toolbar {
@@ -481,7 +491,6 @@ struct PocketDetailView: View {
     @State private var isError = false
     @State private var showSign = false
     @State private var signOut = false
-    @State private var address = PocketIdentity.schoolName
     @State private var showEvaluate = false
     @State private var star = 5
     @State private var comment = ""
@@ -491,36 +500,100 @@ struct PocketDetailView: View {
     var body: some View {
         Group {
             if let detail {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(detail.name)
-                            .font(.title2.weight(.bold))
-                            .foregroundStyle(NishiTheme.inkPrimary)
-                        if !detail.statusName.isEmpty {
-                            NishiStatusPill(text: detail.statusName, tint: NishiTheme.signalGreen)
+                VStack(spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(detail.name)
+                                    .font(.title3.weight(.bold))
+                                    .foregroundStyle(NishiTheme.inkPrimary)
+                                tagRow(detail)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .nishiCard()
+                            if detail.endAtMillis > 0 {
+                                TimelineView(.periodic(from: .now, by: 1)) { context in
+                                    let now = Int64(context.date.timeIntervalSince1970 * 1000)
+                                    HStack {
+                                        Image(systemName: "timer")
+                                            .foregroundStyle(NishiTheme.signalIndigo)
+                                        Text("距离活动结束")
+                                            .font(.subheadline)
+                                            .foregroundStyle(NishiTheme.inkPrimary)
+                                        Spacer()
+                                        Text(pocketCountdownText(endAtMillis: detail.endAtMillis, nowMillis: now))
+                                            .font(.headline)
+                                            .foregroundStyle(NishiTheme.signalIndigo)
+                                    }
+                                    .padding(14)
+                                    .nishiCard()
+                                }
+                            }
+                            VStack(alignment: .leading, spacing: 8) {
+                                detailLine("活动时间", [detail.startTime, detail.endTime].filter { !$0.isEmpty }.joined(separator: " ~ "))
+                                detailLine("报名时间", [detail.joinStartTime, detail.joinEndTime].filter { !$0.isEmpty }.joined(separator: " ~ "))
+                                detailLine("活动时长", detail.duration)
+                                detailLine("活动地点", detail.address)
+                                detailLine("签到地点", detail.signInAddress)
+                                detailLine("签退地点", detail.signOutAddress)
+                                detailLine("实践学时", detail.credit.isEmpty ? "" : "\(detail.credit) 学时")
+                                detailLine("可报名人数", detail.allowUserCount)
+                                detailLine("已报名人数", detail.joinUserCount)
+                                detailLine("已签到/已签退", "\(detail.signInUserCount) / \(detail.signOutUserCount)")
+                                detailLine("主办方", detail.creatorName)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .nishiCard()
+                            HStack {
+                                NavigationLink(value: PocketRoute.notices(detail.id)) { shortcut("megaphone", "活动公告") }
+                                Button { signOut = false; showSign = true } label: { shortcut("checkmark.circle", "签到") }
+                                    .buttonStyle(.plain)
+                                NavigationLink(value: PocketRoute.signLog(detail.id)) { shortcut("list.clipboard", "签到记录") }
+                                NavigationLink(value: PocketRoute.members(detail.id)) { shortcut("person.3", "全部成员") }
+                            }
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity)
+                            .nishiCard()
+                            if !detail.content.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("活动简介").font(.headline).foregroundStyle(NishiTheme.inkPrimary)
+                                    Text(detail.content).font(.body).foregroundStyle(NishiTheme.inkPrimary)
+                                }
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .nishiCard()
+                            }
+                            if !detail.ruleName.isEmpty {
+                                Text("取消规则：\(detail.ruleName)")
+                                    .font(.caption)
+                                    .foregroundStyle(NishiTheme.inkTertiary)
+                            }
+                            if let message {
+                                NishiBanner(text: message, tint: isError ? NishiTheme.signalRed : NishiTheme.signalGreen)
+                            }
                         }
-                        detailLine("时间", [detail.startTime, detail.endTime].filter { !$0.isEmpty }.joined(separator: " — "))
-                        detailLine("地点", detail.address)
-                        detailLine("学时", detail.credit)
-                        if !detail.ruleName.isEmpty { detailLine("规则", detail.ruleName) }
-                        if !detail.content.isEmpty {
-                            Text(detail.content)
-                                .font(.body)
-                                .foregroundStyle(NishiTheme.inkPrimary)
-                        }
-                        if let message {
-                            NishiBanner(text: message, tint: isError ? NishiTheme.signalRed : NishiTheme.signalGreen)
-                        }
-                        Button(detail.collected ? "取消收藏" : "收藏") {
+                        .padding(16)
+                    }
+                    HStack(spacing: 8) {
+                        Button {
                             Task { await perform(detail.collected ? "cancelCollect" : "collect") }
+                        } label: {
+                            VStack(spacing: 2) {
+                                Image(systemName: detail.collected ? "star.fill" : "star")
+                                Text("收藏").font(.caption2)
+                            }
+                            .foregroundStyle(NishiTheme.signalIndigo)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.plain)
+                        .disabled(busy)
                         Button(detail.actionLabel) { handle(detail) }
                             .buttonStyle(.borderedProminent)
                             .disabled(!detail.actionEnabled || busy)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
                 }
             } else if busy {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -533,25 +606,10 @@ struct PocketDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await reload() }
         .sheet(isPresented: $showSign) {
-            NavigationStack {
-                Form {
-                    TextField("签到地点", text: $address)
-                    Button(signOut ? "签退" : "签到") {
-                        let event = signOut ? "signOut" : "signIn"
-                        showSign = false
-                        Task { await perform(event, address: address) }
-                    }
-                    .disabled(busy)
-                }
-                .navigationTitle(signOut ? "签退" : "签到")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { showSign = false }
-                    }
-                }
+            PocketSignSheet(startsAsSignOut: signOut) { event, place in
+                showSign = false
+                Task { await perform(event, address: place) }
             }
-            .presentationDetents([.medium])
         }
         .sheet(isPresented: $showEvaluate) {
             NavigationStack {
@@ -578,6 +636,25 @@ struct PocketDetailView: View {
             Button("提交") { Task { await perform("cancel_apply", reason: reason) } }
             Button("取消", role: .cancel) {}
         }
+    }
+
+    private func tagRow(_ detail: PocketActivityDetail) -> some View {
+        let tags = [detail.statusName, detail.needAudit ? "需审核" : "", detail.levelName, detail.categoryName].filter { !$0.isEmpty }
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(tags, id: \.self) { tag in
+                    NishiStatusPill(text: tag, tint: NishiTheme.signalIndigo)
+                }
+            }
+        }
+    }
+
+    private func shortcut(_ symbol: String, _ title: String) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: symbol).foregroundStyle(NishiTheme.signalIndigo)
+            Text(title).font(.caption).foregroundStyle(NishiTheme.inkPrimary)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func handle(_ detail: PocketActivityDetail) {
@@ -626,9 +703,306 @@ struct PocketDetailView: View {
     }
 
     private func detailLine(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.subheadline).foregroundStyle(NishiTheme.inkSecondary).frame(width: 44, alignment: .leading)
-            Text(value.isEmpty ? "—" : value).font(.subheadline).foregroundStyle(NishiTheme.inkPrimary)
+        Group {
+            if !value.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(title).font(.subheadline).foregroundStyle(NishiTheme.inkSecondary).frame(width: 96, alignment: .leading)
+                    Text(value).font(.subheadline).foregroundStyle(NishiTheme.inkPrimary)
+                }
+            }
+        }
+    }
+}
+
+struct PocketSignSheet: View {
+    let startsAsSignOut: Bool
+    let submit: (String, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var signOut: Bool
+    @State private var address = ""
+    @State private var hint = "正在读取当前位置"
+    @State private var locating = true
+    @State private var locator = PocketLocator()
+
+    init(startsAsSignOut: Bool, submit: @escaping (String, String) -> Void) {
+        self.startsAsSignOut = startsAsSignOut
+        self.submit = submit
+        _signOut = State(initialValue: startsAsSignOut)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("环节", selection: $signOut) {
+                    Text("签到").tag(false)
+                    Text("签退").tag(true)
+                }
+                .pickerStyle(.segmented)
+                TextField("地点", text: $address)
+                if locating { ProgressView() }
+                Text(hint).font(.footnote).foregroundStyle(NishiTheme.inkSecondary)
+                Button(signOut ? "签退" : "签到") {
+                    submit(signOut ? "signOut" : "signIn", address)
+                }
+                .disabled(locating || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .navigationTitle(signOut ? "签退" : "签到")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .task {
+                do {
+                    let text = try await locator.address()
+                    if address.isEmpty { address = text }
+                    hint = "已根据当前位置填入地址，可以修改后再提交。服务器只保存这段文字。"
+                } catch {
+                    hint = error.localizedDescription
+                }
+                locating = false
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+@MainActor
+final class PocketLocator: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private var continuation: CheckedContinuation<String, Error>?
+
+    func address() async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            manager.delegate = self
+            manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+            switch manager.authorizationStatus {
+            case .authorizedAlways, .authorizedWhenInUse:
+                manager.requestLocation()
+            case .notDetermined:
+                manager.requestWhenInUseAuthorization()
+            default:
+                fail("没有定位权限。可以手动填写地点，或在系统设置里允许泥石使用位置。")
+            }
+        }
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        Task { @MainActor in
+            switch status {
+            case .authorizedAlways, .authorizedWhenInUse:
+                manager.requestLocation()
+            case .denied, .restricted:
+                self.fail("没有定位权限。可以手动填写地点，或在系统设置里允许泥石使用位置。")
+            default:
+                break
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let location = locations.last else { return }
+        CLGeocoder().reverseGeocodeLocation(location) { marks, _ in
+            let text = pocketPlaceText(parts: [
+                marks?.first?.administrativeArea,
+                marks?.first?.locality,
+                marks?.first?.subLocality,
+                marks?.first?.thoroughfare,
+                marks?.first?.subThoroughfare,
+                marks?.first?.name,
+            ].compactMap { $0 })
+            Task { @MainActor in
+                if text.isEmpty {
+                    self.fail("已定位，但系统没有解析出地址，请手动填写地点。")
+                } else {
+                    self.finish(text)
+                }
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        Task { @MainActor in
+            self.fail("暂时没有定位结果，请到开阔处重试，或手动填写地点。")
+        }
+    }
+
+    private func finish(_ text: String) {
+        continuation?.resume(returning: text)
+        continuation = nil
+    }
+
+    private func fail(_ message: String) {
+        continuation?.resume(throwing: PocketError.message(message))
+        continuation = nil
+    }
+}
+
+struct PocketNoticeListView: View {
+    @Environment(AppEnvironment.self) private var env
+    let id: Int64
+    @State private var items: [PocketNotice] = []
+    @State private var more = false
+    @State private var page = 0
+    @State private var message: String?
+
+    var body: some View {
+        List {
+            if items.isEmpty {
+                NishiEmptyState(systemName: "megaphone", title: "暂无公告", message: message ?? "主办方还没有发布公告")
+            }
+            ForEach(items) { notice in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(notice.title).font(.headline).foregroundStyle(NishiTheme.inkPrimary)
+                    Text([notice.author, notice.time].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(NishiTheme.inkTertiary)
+                    if !notice.content.isEmpty {
+                        Text(notice.content).font(.subheadline).foregroundStyle(NishiTheme.inkPrimary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            if more {
+                Button("加载更多") { Task { await load(reset: false) } }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(NishiTheme.canvasBackground)
+        .navigationTitle("活动公告")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load(reset: true) }
+    }
+
+    private func load(reset: Bool) async {
+        if reset { page = 0 }
+        let next = page + 1
+        do {
+            let result = try await env.pocketService.notices(id: id, page: next)
+            page = next
+            items = reset ? result.items : items + result.items
+            more = result.hasMore(loaded: items.count, lastBatch: result.items.count, limit: 20)
+            message = nil
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+}
+
+struct PocketMemberListView: View {
+    @Environment(AppEnvironment.self) private var env
+    let id: Int64
+    @State private var items: [PocketMember] = []
+    @State private var more = false
+    @State private var page = 0
+    @State private var message: String?
+
+    var body: some View {
+        List {
+            if items.isEmpty {
+                NishiEmptyState(systemName: "person.3", title: "暂无成员", message: message ?? "还没有人报名")
+            }
+            ForEach(items) { member in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(member.name).font(.headline).foregroundStyle(NishiTheme.inkPrimary)
+                        if !member.level.isEmpty {
+                            NishiStatusPill(text: member.level, tint: NishiTheme.signalIndigo)
+                        }
+                    }
+                    if !member.meta.isEmpty || !member.signName.isEmpty {
+                        Text([member.meta, member.signName].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(NishiTheme.inkTertiary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            if more {
+                Button("加载更多") { Task { await load(reset: false) } }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(NishiTheme.canvasBackground)
+        .navigationTitle("全部成员")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load(reset: true) }
+    }
+
+    private func load(reset: Bool) async {
+        if reset { page = 0 }
+        let next = page + 1
+        do {
+            let result = try await env.pocketService.members(id: id, page: next)
+            page = next
+            items = reset ? result.items : items + result.items
+            more = result.hasMore(loaded: items.count, lastBatch: result.items.count, limit: 20)
+            message = nil
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+}
+
+struct PocketSignRecordView: View {
+    @Environment(AppEnvironment.self) private var env
+    let id: Int64
+    @State private var record: PocketSignRecord?
+    @State private var message: String?
+
+    var body: some View {
+        Group {
+            if let record {
+                List {
+                    ForEach(Array(record.marks.enumerated()), id: \.offset) { _, mark in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(mark.title).font(.headline)
+                                Spacer()
+                                Text(mark.done ? "已完成" : "未完成")
+                                    .font(.caption)
+                                    .foregroundStyle(mark.done ? NishiTheme.signalIndigo : NishiTheme.inkTertiary)
+                            }
+                            if !mark.time.isEmpty { Text("时间  \(mark.time)").font(.subheadline).foregroundStyle(NishiTheme.inkSecondary) }
+                            if !mark.address.isEmpty { Text("地点  \(mark.address)").font(.subheadline).foregroundStyle(NishiTheme.inkSecondary) }
+                            if !mark.remark.isEmpty { Text("备注  \(mark.remark)").font(.subheadline).foregroundStyle(NishiTheme.inkSecondary) }
+                        }
+                    }
+                    if !record.midways.isEmpty {
+                        Section("中途签到") {
+                            ForEach(Array(record.midways.enumerated()), id: \.offset) { _, mark in
+                                Text([mark.title, mark.time].filter { !$0.isEmpty }.joined(separator: "  "))
+                            }
+                        }
+                    }
+                    if record.multi {
+                        LabeledContent("多次签到", value: "\(record.multiDone) / \(record.multiTotal)")
+                    }
+                    Text("签到数据由主办方设定。未记录时间表示该环节尚未完成。")
+                        .font(.caption)
+                        .foregroundStyle(NishiTheme.inkTertiary)
+                }
+                .scrollContentBackground(.hidden)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(NishiTheme.canvasBackground)
+        .navigationTitle("签到记录")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            do {
+                record = try await env.pocketService.signRecord(id: id)
+            } catch {
+                message = error.localizedDescription
+            }
+        }
+        .overlay {
+            if record == nil, let message {
+                NishiEmptyState(systemName: "exclamationmark.triangle", title: "签到记录没有打开", message: message)
+            }
         }
     }
 }

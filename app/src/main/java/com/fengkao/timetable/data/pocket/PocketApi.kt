@@ -107,6 +107,18 @@ class PocketApi(
     fun activity(session: PocketSession, id: Long, nowMillis: Long = System.currentTimeMillis()): PocketActivityDetail =
         parseActivityDetail(call(post(session, "apis/activity/info", JSONObject().put("id", id))), nowMillis)
 
+    fun notices(session: PocketSession, id: Long, page: Int): PocketPage<PocketNotice> = parseNotices(
+        call(post(session, "apis/activity/news/list", JSONObject().put("activityId", id).put("page", page).put("limit", 20))),
+    )
+
+    fun members(session: PocketSession, id: Long, page: Int): PocketPage<PocketMember> = parseMembers(
+        call(post(session, "apis/activity/member", JSONObject().put("activityId", id).put("page", page).put("limit", 20))),
+    )
+
+    fun signRecord(session: PocketSession, id: Long): PocketSignRecord = parseSignRecord(
+        call(post(session, "apis/activity/sign/result", JSONObject().put("activityId", id))),
+    )
+
     fun joinActivity(session: PocketSession, id: Long): String = okMessage(
         call(post(session, "apis/activity/join", JSONObject().put("activityId", id))),
         "已报名",

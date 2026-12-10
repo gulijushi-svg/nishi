@@ -123,4 +123,55 @@ class PocketProtocolTest {
         assertEquals("88", merged.single().code)
         assertEquals("2401", JSONObject().put("id", merged.single().id).getString("id"))
     }
+
+    @Test fun activityDetailKeepsOfficialFields() {
+        val detail = parseActivityDetail(
+            """{"code":0,"data":{"baseInfo":{"id":9,"name":"茶香漫纸","statusName":"未开始","joinType":2,"levelName":"校级","categoryName":"文体艺术",
+                "startTime":"2026-12-18 12:00:00","endTime":"2026-12-23 12:00:00","joinStartTime":"2026-12-16 12:30:00","joinEndTime":"2026-12-18 12:30:00",
+                "credit":"2","allowUserCount":200,"joinUserCount":1,"signInUserCount":1,"signOutUserCount":1,"creatorName":"朱鑫淼","description":"简介"}}}""",
+            0,
+        )
+        assertEquals("120小时", detail.duration)
+        assertEquals("2026-12-16 12:30:00", detail.joinStartTime)
+        assertEquals("2", detail.credit)
+        assertEquals("200", detail.allowUserCount)
+        assertEquals("1 / 1", "${detail.signInUserCount} / ${detail.signOutUserCount}")
+        assertEquals("朱鑫淼", detail.creatorName)
+        assertEquals(listOf("未开始", "校级", "文体艺术"), listOf(detail.statusName, detail.levelName, detail.categoryName))
+        assertTrue(detail.needAudit)
+        assertEquals("简介", detail.content)
+        assertEquals("12天 22:14:00", countdownText(detail.endAtMillis, detail.endAtMillis - (12L * 86_400 + 22 * 3_600 + 14 * 60) * 1000))
+        assertEquals("活动已结束", countdownText(detail.endAtMillis, detail.endAtMillis + 1))
+    }
+
+    @Test fun noticesMembersAndSignRecordUseOfficialLists() {
+        val notices = parseNotices(
+            """{"code":0,"data":{"list":[{"id":3,"title":"集合","content":"门口<br>见","createdAt":"2026-12-18 12:00:00","creater":{"realname":"主办"}}],"pageInfo":{"count":1,"page":1,"total":1}}}""",
+        )
+        assertEquals("集合", notices.items.single().title)
+        assertEquals("门口\n见", notices.items.single().content)
+        assertEquals("主办", notices.items.single().author)
+
+        val members = parseMembers(
+            """{"code":0,"data":{"list":[{"uid":8,"realname":"李四","level":"管理员","class":"软工1班","college":"计算机","signName":"已签到"}],"pageInfo":{"count":1,"page":1,"total":1}}}""",
+        )
+        assertEquals("李四", members.items.single().name)
+        assertEquals("管理员", members.items.single().level)
+        assertEquals("软工1班 · 计算机", members.items.single().meta)
+
+        val record = parseSignRecord(
+            """{"code":0,"data":{"isSignIn":1,"signInTime":"12:10","signInAddress":"图书馆","isSignOut":"0","isMidSign":1,"midSignList":[{"name":"中场","createdAt":"12:30"}],"multiSign":true,"multiSignOkCount":1,"multiSignCount":3}}""",
+        )
+        assertTrue(record.marks.first().done)
+        assertFalse(record.marks.last().done)
+        assertEquals("中场", record.midways.single().title)
+        assertTrue(record.multi)
+        assertEquals("1", record.multiDone)
+        assertEquals("3", record.multiTotal)
+    }
+
+    @Test fun placeTextPrefersTheGeocoderLine() {
+        assertEquals("郑州师范学院", pocketPlaceText(PocketPlace(line = "郑州师范学院", admin = "河南省")))
+        assertEquals("河南省郑州市金水区", pocketPlaceText(PocketPlace(admin = "河南省", locality = "郑州市", district = "金水区", name = "郑州市")))
+    }
 }

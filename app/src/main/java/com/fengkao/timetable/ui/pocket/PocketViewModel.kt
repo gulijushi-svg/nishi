@@ -8,7 +8,10 @@ import com.fengkao.timetable.data.pocket.PocketActivity
 import com.fengkao.timetable.data.pocket.PocketActivityDetail
 import com.fengkao.timetable.data.pocket.PocketException
 import com.fengkao.timetable.data.pocket.PocketIdentity
+import com.fengkao.timetable.data.pocket.PocketMember
 import com.fengkao.timetable.data.pocket.PocketMessage
+import com.fengkao.timetable.data.pocket.PocketNotice
+import com.fengkao.timetable.data.pocket.PocketSignRecord
 import com.fengkao.timetable.data.pocket.PocketStats
 import com.fengkao.timetable.data.pocket.PocketTribe
 import com.fengkao.timetable.data.pocket.PocketTribeDetail
@@ -44,6 +47,11 @@ data class PocketUiState(
     val messages: List<PocketMessage> = emptyList(),
     val messagesMore: Boolean = false,
     val detail: PocketActivityDetail? = null,
+    val notices: List<PocketNotice> = emptyList(),
+    val noticesMore: Boolean = false,
+    val members: List<PocketMember> = emptyList(),
+    val membersMore: Boolean = false,
+    val signRecord: PocketSignRecord? = null,
     val stats: PocketStats = PocketStats(),
 )
 
@@ -70,6 +78,8 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     private var tribePage = 0
     private var tribeQuery = ""
     private var messagePage = 0
+    private var noticePage = 0
+    private var memberPage = 0
 
     fun bindStudent(studentId: String) {
         val academic = studentId.trim()
@@ -100,6 +110,11 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
                     tribe = null,
                     messages = emptyList(),
                     messagesMore = false,
+                    notices = emptyList(),
+                    noticesMore = false,
+                    members = emptyList(),
+                    membersMore = false,
+                    signRecord = null,
                     stats = PocketStats(),
                     message = "教务学号已变更，请重新输入 PU 口袋密码",
                     error = false,
@@ -178,8 +193,38 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openActivity(id: Long) {
-        if (_state.value.detail?.id != id) _state.update { it.copy(detail = null) }
+        if (_state.value.detail?.id != id) {
+            noticePage = 0
+            memberPage = 0
+            _state.update {
+                it.copy(detail = null, notices = emptyList(), noticesMore = false, members = emptyList(), membersMore = false, signRecord = null)
+            }
+        }
         launch(block = { repo.activity(id) }) { state, detail -> state.copy(detail = detail) }
+    }
+
+    fun loadNotices(id: Long, reset: Boolean) {
+        if (reset) noticePage = 0
+        val page = noticePage + 1
+        launch(block = { repo.notices(id, page) }) { state, result ->
+            noticePage = page
+            val items = if (reset) result.items else state.notices + result.items
+            state.copy(notices = items, noticesMore = hasMoreItems(items.size, result, result.items.size, 20))
+        }
+    }
+
+    fun loadMembers(id: Long, reset: Boolean) {
+        if (reset) memberPage = 0
+        val page = memberPage + 1
+        launch(block = { repo.members(id, page) }) { state, result ->
+            memberPage = page
+            val items = if (reset) result.items else state.members + result.items
+            state.copy(members = items, membersMore = hasMoreItems(items.size, result, result.items.size, 20))
+        }
+    }
+
+    fun loadSignRecord(id: Long) {
+        launch(block = { repo.signRecord(id) }) { state, record -> state.copy(signRecord = record) }
     }
 
     fun perform(
@@ -195,8 +240,11 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
                 "join" -> repo.joinActivity(id)
                 "cancel" -> repo.cancelActivity(id)
                 "cancel_apply" -> repo.cancelApply(id, reason)
-                "signIn" -> repo.sign(id, address.ifBlank { PocketIdentity.SCHOOL_NAME }, false)
-                "signOut" -> repo.sign(id, address.ifBlank { PocketIdentity.SCHOOL_NAME }, true)
+                "signIn", "signOut" -> {
+                    val place = address.trim()
+                    if (place.isBlank()) throw PocketException("请先获取或填写签到地点")
+                    repo.sign(id, place, event == "signOut")
+                }
                 "evaluate" -> {
                     repo.evaluate(id, star, content)
                     "已提交评价"

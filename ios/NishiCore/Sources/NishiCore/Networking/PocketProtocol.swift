@@ -120,6 +120,52 @@ public struct PocketActivityDetail: Sendable, Equatable {
     public var actionEnabled: Bool
     public var collected: Bool
     public var ruleName: String
+    public var joinStartTime: String = ""
+    public var joinEndTime: String = ""
+    public var duration: String = ""
+    public var allowUserCount: String = ""
+    public var joinUserCount: String = ""
+    public var signInUserCount: String = ""
+    public var signOutUserCount: String = ""
+    public var creatorName: String = ""
+    public var levelName: String = ""
+    public var categoryName: String = ""
+    public var needAudit: Bool = false
+    public var signInAddress: String = ""
+    public var signOutAddress: String = ""
+    public var endAtMillis: Int64 = 0
+}
+
+public struct PocketNotice: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var title: String
+    public var content: String
+    public var time: String
+    public var author: String
+}
+
+public struct PocketMember: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var level: String
+    public var signName: String
+    public var meta: String
+}
+
+public struct PocketSignMark: Sendable, Equatable {
+    public var title: String
+    public var done: Bool
+    public var time: String
+    public var address: String
+    public var remark: String
+}
+
+public struct PocketSignRecord: Sendable, Equatable {
+    public var marks: [PocketSignMark]
+    public var midways: [PocketSignMark]
+    public var multi: Bool
+    public var multiDone: String
+    public var multiTotal: String
 }
 
 public struct PocketTribe: Sendable, Equatable, Identifiable {
@@ -451,20 +497,143 @@ func pocketParseActivityDetail(_ body: String, nowMillis: Int64 = Int64(Date().t
         action = (fallback.nilIfBlank ?? "报名未开始", "", false)
     }
     let id = PocketJSON.long(base["id"]).nonZero ?? PocketJSON.long(data["id"])
+    let startTime = PocketJSON.text(base["startTime"])
+    let endTime = PocketJSON.text(base["endTime"])
+    let raw = PocketJSON.text(base["content"]).nilIfBlank ?? PocketJSON.text(base["description"])
     return PocketActivityDetail(
         id: id,
         name: PocketJSON.text(base["name"]).nilIfBlank ?? "活动",
         address: PocketJSON.text(base["address"]),
-        startTime: PocketJSON.text(base["startTime"]),
-        endTime: PocketJSON.text(base["endTime"]),
+        startTime: startTime,
+        endTime: endTime,
         statusName: PocketJSON.text(base["statusName"]),
         credit: PocketJSON.text(base["credit"]),
-        content: pocketPlainText(PocketJSON.text(base["content"])),
+        content: pocketPlainText(raw),
         actionLabel: action.0,
         actionEvent: action.1,
         actionEnabled: action.2,
         collected: collectEvent == "cancelCollect",
-        ruleName: PocketJSON.text(joinState["ruleName"])
+        ruleName: PocketJSON.text(joinState["ruleName"]),
+        joinStartTime: PocketJSON.text(base["joinStartTime"]),
+        joinEndTime: PocketJSON.text(base["joinEndTime"]),
+        duration: pocketActivityDuration(startTime, endTime),
+        allowUserCount: PocketJSON.text(base["allowUserCount"]).nilIfBlank ?? "0",
+        joinUserCount: PocketJSON.text(base["joinUserCount"]).nilIfBlank ?? "0",
+        signInUserCount: PocketJSON.text(base["signInUserCount"]).nilIfBlank ?? "0",
+        signOutUserCount: PocketJSON.text(base["signOutUserCount"]).nilIfBlank ?? "0",
+        creatorName: PocketJSON.text(base["creatorName"]),
+        levelName: PocketJSON.text(base["levelName"]),
+        categoryName: PocketJSON.text(base["categoryName"]),
+        needAudit: PocketJSON.text(base["joinType"]) == "2",
+        signInAddress: PocketJSON.text(base["signInAddress"]),
+        signOutAddress: PocketJSON.text(base["signOutAddress"]),
+        endAtMillis: pocketParseTime(endTime) ?? 0
+    )
+}
+
+func pocketActivityDuration(_ start: String, _ end: String) -> String {
+    guard let from = pocketParseTime(start), let to = pocketParseTime(end) else { return "" }
+    let minutes = (to - from) / 60_000
+    guard minutes > 0 else { return "" }
+    let hours = minutes / 60
+    let rest = minutes % 60
+    return (hours > 0 ? "\(hours)小时" : "") + (rest > 0 ? "\(rest)分" : "")
+}
+
+public func pocketCountdownText(endAtMillis: Int64, nowMillis: Int64) -> String {
+    guard endAtMillis > 0 else { return "" }
+    let diff = endAtMillis - nowMillis
+    guard diff > 0 else { return "活动已结束" }
+    let total = diff / 1000
+    let days = total / 86_400
+    let hours = (total % 86_400) / 3_600
+    let minutes = (total % 3_600) / 60
+    let seconds = total % 60
+    func two(_ value: Int64) -> String { value < 10 ? "0\(value)" : "\(value)" }
+    return "\(days)天 \(two(hours)):\(two(minutes)):\(two(seconds))"
+}
+
+public func pocketPlaceText(line: String = "", parts: [String]) -> String {
+    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !trimmed.isEmpty { return trimmed }
+    var seen = Set<String>()
+    return parts
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty && seen.insert($0).inserted }
+        .joined()
+}
+
+func pocketParseNotices(_ body: String) throws -> PocketPage<PocketNotice> {
+    let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
+    let items = PocketJSON.list(data["list"]).enumerated().map { index, item in
+        let title = PocketJSON.text(item["title"]).nilIfBlank ?? "公告"
+        let time = PocketJSON.text(item["createdAt"])
+        let creater = item["creater"]
+        let author: String
+        if let object = creater as? [String: Any] {
+            author = PocketJSON.text(object["realname"]).nilIfBlank ?? PocketJSON.text(object["name"])
+        } else {
+            author = PocketJSON.text(creater).nilIfBlank ?? PocketJSON.text(item["realname"])
+        }
+        return PocketNotice(
+            id: PocketJSON.text(item["id"]).nilIfBlank ?? "\(title)-\(time)-\(index)",
+            title: title,
+            content: pocketPlainText(PocketJSON.text(item["content"])),
+            time: time,
+            author: author
+        )
+    }
+    let meta = pocketPageMeta(data)
+    return PocketPage(items: items, count: meta.count, page: meta.page, total: meta.total)
+}
+
+func pocketParseMembers(_ body: String) throws -> PocketPage<PocketMember> {
+    let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
+    let items = PocketJSON.list(data["list"]).enumerated().map { index, item in
+        let name = PocketJSON.text(item["realname"]).nilIfBlank ?? "同学"
+        let major = PocketJSON.text(item["major"]).nilIfBlank ?? PocketJSON.text(item["college"])
+        let meta = [PocketJSON.text(item["class"]), major].filter { !$0.isEmpty }.joined(separator: " · ")
+        return PocketMember(
+            id: PocketJSON.text(item["uid"]).nilIfBlank ?? PocketJSON.text(item["id"]).nilIfBlank ?? "\(name)-\(index)",
+            name: name,
+            level: PocketJSON.text(item["level"]),
+            signName: PocketJSON.text(item["signName"]),
+            meta: meta
+        )
+    }
+    let meta = pocketPageMeta(data)
+    return PocketPage(items: items, count: meta.count, page: meta.page, total: meta.total)
+}
+
+func pocketParseSignRecord(_ body: String) throws -> PocketSignRecord {
+    let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
+    func mark(_ title: String, _ flag: String, _ time: String, _ address: String, _ remark: String) -> PocketSignMark {
+        PocketSignMark(
+            title: title,
+            done: PocketJSON.flag(data[flag]),
+            time: PocketJSON.text(data[time]),
+            address: PocketJSON.text(data[address]),
+            remark: PocketJSON.text(data[remark])
+        )
+    }
+    let midways = PocketJSON.flag(data["isMidSign"]) ? PocketJSON.list(data["midSignList"]).map { item in
+        PocketSignMark(
+            title: PocketJSON.text(item["name"]).nilIfBlank ?? PocketJSON.text(item["title"]).nilIfBlank ?? PocketJSON.text(item["remark"]).nilIfBlank ?? "中途签到",
+            done: true,
+            time: PocketJSON.text(item["createdAt"]).nilIfBlank ?? PocketJSON.text(item["time"]),
+            address: PocketJSON.text(item["address"]),
+            remark: ""
+        )
+    } : []
+    return PocketSignRecord(
+        marks: [
+            mark("签到", "isSignIn", "signInTime", "signInAddress", "signInRemark"),
+            mark("签退", "isSignOut", "signOutTime", "signOutAddress", "signOutRemark"),
+        ],
+        midways: midways,
+        multi: PocketJSON.flag(data["multiSign"]),
+        multiDone: PocketJSON.text(data["multiSignOkCount"]).nilIfBlank ?? "0",
+        multiTotal: PocketJSON.text(data["multiSignCount"]).nilIfBlank ?? "0"
     )
 }
 

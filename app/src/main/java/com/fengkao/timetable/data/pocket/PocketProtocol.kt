@@ -140,6 +140,52 @@ data class PocketActivityDetail(
     val actionEnabled: Boolean,
     val collected: Boolean,
     val ruleName: String,
+    val joinStartTime: String = "",
+    val joinEndTime: String = "",
+    val duration: String = "",
+    val allowUserCount: String = "",
+    val joinUserCount: String = "",
+    val signInUserCount: String = "",
+    val signOutUserCount: String = "",
+    val creatorName: String = "",
+    val levelName: String = "",
+    val categoryName: String = "",
+    val needAudit: Boolean = false,
+    val signInAddress: String = "",
+    val signOutAddress: String = "",
+    val endAtMillis: Long = 0,
+)
+
+data class PocketNotice(
+    val id: String,
+    val title: String,
+    val content: String,
+    val time: String,
+    val author: String,
+)
+
+data class PocketMember(
+    val id: String,
+    val name: String,
+    val level: String,
+    val signName: String,
+    val meta: String,
+)
+
+data class PocketSignMark(
+    val title: String,
+    val done: Boolean,
+    val time: String,
+    val address: String,
+    val remark: String,
+)
+
+data class PocketSignRecord(
+    val marks: List<PocketSignMark>,
+    val midways: List<PocketSignMark>,
+    val multi: Boolean,
+    val multiDone: String,
+    val multiTotal: String,
 )
 
 data class PocketTribe(
@@ -414,21 +460,144 @@ fun parseActivityDetail(body: String, nowMillis: Long = System.currentTimeMillis
         else -> Triple(fallbackActionName(buttons), "", false)
     }
     val id = jsonLong(base.opt("id")).takeIf { it != 0L } ?: jsonLong(data.opt("id"))
+    val startTime = jsonText(base.opt("startTime"))
+    val endTime = jsonText(base.opt("endTime"))
+    val body = plainPocketText(jsonText(base.opt("content")).ifBlank { jsonText(base.opt("description")) })
     return PocketActivityDetail(
         id = id,
         name = jsonText(base.opt("name")).ifBlank { "活动" },
         address = jsonText(base.opt("address")),
-        startTime = jsonText(base.opt("startTime")),
-        endTime = jsonText(base.opt("endTime")),
+        startTime = startTime,
+        endTime = endTime,
         statusName = jsonText(base.opt("statusName")),
         credit = jsonText(base.opt("credit")),
-        content = plainPocketText(jsonText(base.opt("content"))),
+        content = body,
         actionLabel = action.first,
         actionEvent = action.second,
         actionEnabled = action.third,
         collected = collectEvent == "cancelCollect",
         ruleName = jsonText(joinState.opt("ruleName")),
+        joinStartTime = jsonText(base.opt("joinStartTime")),
+        joinEndTime = jsonText(base.opt("joinEndTime")),
+        duration = activityDuration(startTime, endTime),
+        allowUserCount = jsonText(base.opt("allowUserCount")).ifBlank { "0" },
+        joinUserCount = jsonText(base.opt("joinUserCount")).ifBlank { "0" },
+        signInUserCount = jsonText(base.opt("signInUserCount")).ifBlank { "0" },
+        signOutUserCount = jsonText(base.opt("signOutUserCount")).ifBlank { "0" },
+        creatorName = jsonText(base.opt("creatorName")),
+        levelName = jsonText(base.opt("levelName")),
+        categoryName = jsonText(base.opt("categoryName")),
+        needAudit = jsonText(base.opt("joinType")) == "2",
+        signInAddress = jsonText(base.opt("signInAddress")),
+        signOutAddress = jsonText(base.opt("signOutAddress")),
+        endAtMillis = parsePocketTime(endTime) ?: 0L,
     )
+}
+
+fun activityDuration(start: String, end: String): String {
+    val from = parsePocketTime(start) ?: return ""
+    val to = parsePocketTime(end) ?: return ""
+    val minutes = (to - from) / 60_000
+    if (minutes <= 0) return ""
+    val hours = minutes / 60
+    val rest = minutes % 60
+    return buildString {
+        if (hours > 0) append("${hours}小时")
+        if (rest > 0) append("${rest}分")
+    }
+}
+
+fun countdownText(endAtMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
+    if (endAtMillis <= 0L) return ""
+    val diff = endAtMillis - nowMillis
+    if (diff <= 0L) return "活动已结束"
+    val totalSeconds = diff / 1000
+    val days = totalSeconds / 86_400
+    val hours = (totalSeconds % 86_400) / 3_600
+    val minutes = (totalSeconds % 3_600) / 60
+    val seconds = totalSeconds % 60
+    fun two(value: Long) = value.toString().padStart(2, '0')
+    return "${days}天 ${two(hours)}:${two(minutes)}:${two(seconds)}"
+}
+
+fun parseNotices(body: String): PocketPage<PocketNotice> {
+    val data = ensureOk(body).optJSONObject("data") ?: JSONObject()
+    val list = data.optJSONArray("list") ?: JSONArray()
+    val items = buildList {
+        for (index in 0 until list.length()) {
+            val item = list.optJSONObject(index) ?: continue
+            val title = jsonText(item.opt("title")).ifBlank { "公告" }
+            val time = jsonText(item.opt("createdAt"))
+            val id = jsonText(item.opt("id")).ifBlank { "$title-$time-$index" }
+            val creater = item.opt("creater")
+            val fromCreater = when {
+                creater == null || creater == JSONObject.NULL -> ""
+                creater is JSONObject -> jsonText(creater.opt("realname")).ifBlank { jsonText(creater.opt("name")) }
+                else -> jsonText(creater)
+            }
+            val author = fromCreater.ifBlank { jsonText(item.opt("realname")) }
+            add(PocketNotice(id, title, plainPocketText(jsonText(item.opt("content"))), time, author))
+        }
+    }
+    val (count, page, total) = pageMeta(data)
+    return PocketPage(items, count, page, total)
+}
+
+fun parseMembers(body: String): PocketPage<PocketMember> {
+    val data = ensureOk(body).optJSONObject("data") ?: JSONObject()
+    val list = data.optJSONArray("list") ?: JSONArray()
+    val items = buildList {
+        for (index in 0 until list.length()) {
+            val item = list.optJSONObject(index) ?: continue
+            val name = jsonText(item.opt("realname")).ifBlank { "同学" }
+            val id = jsonText(item.opt("uid")).ifBlank { jsonText(item.opt("id")).ifBlank { "$name-$index" } }
+            val meta = listOf(jsonText(item.opt("class")), jsonText(item.opt("major")).ifBlank { jsonText(item.opt("college")) })
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            add(PocketMember(id, name, jsonText(item.opt("level")), jsonText(item.opt("signName")), meta))
+        }
+    }
+    val (count, page, total) = pageMeta(data)
+    return PocketPage(items, count, page, total)
+}
+
+fun parseSignRecord(body: String): PocketSignRecord {
+    val data = ensureOk(body).optJSONObject("data") ?: JSONObject()
+    fun mark(title: String, flag: String, time: String, address: String, remark: String) = PocketSignMark(
+        title = title,
+        done = jsonOn(data.opt(flag)),
+        time = jsonText(data.opt(time)),
+        address = jsonText(data.opt(address)),
+        remark = jsonText(data.opt(remark)),
+    )
+    val midways = buildList {
+        val list = data.optJSONArray("midSignList") ?: JSONArray()
+        for (index in 0 until list.length()) {
+            val item = list.optJSONObject(index) ?: continue
+            add(PocketSignMark(
+                title = jsonText(item.opt("name")).ifBlank { jsonText(item.opt("title")).ifBlank { jsonText(item.opt("remark")).ifBlank { "中途签到" } } },
+                done = true,
+                time = jsonText(item.opt("createdAt")).ifBlank { jsonText(item.opt("time")) },
+                address = jsonText(item.opt("address")),
+                remark = "",
+            ))
+        }
+    }
+    return PocketSignRecord(
+        marks = listOf(
+            mark("签到", "isSignIn", "signInTime", "signInAddress", "signInRemark"),
+            mark("签退", "isSignOut", "signOutTime", "signOutAddress", "signOutRemark"),
+        ),
+        midways = if (jsonOn(data.opt("isMidSign"))) midways else emptyList(),
+        multi = jsonOn(data.opt("multiSign")),
+        multiDone = jsonText(data.opt("multiSignOkCount")).ifBlank { "0" },
+        multiTotal = jsonText(data.opt("multiSignCount")).ifBlank { "0" },
+    )
+}
+
+private fun jsonOn(value: Any?): Boolean {
+    val text = jsonText(value).trim().lowercase()
+    return text == "1" || text == "true"
 }
 
 private fun fallbackActionName(buttons: JSONArray): String {

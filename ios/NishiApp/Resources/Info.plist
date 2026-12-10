@@ -4,6 +4,8 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>泥石需要使用相机扫描饮水机和洗衣机上的二维码。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>泥石用当前位置生成 PU 口袋的签到地点。服务器只记录地址文字。</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>alipay</string>

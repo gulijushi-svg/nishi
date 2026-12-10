@@ -1,6 +1,11 @@
 package com.fengkao.timetable.ui.pocket
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -24,6 +30,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.HowToReg
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -43,11 +56,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -60,11 +77,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.fengkao.timetable.data.pocket.PocketLocation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.fengkao.timetable.data.pocket.PocketActivity
 import com.fengkao.timetable.data.pocket.PocketIdentity
+import com.fengkao.timetable.data.pocket.countdownText
 import com.fengkao.timetable.data.pocket.pocketShortcuts
 import com.fengkao.timetable.ui.navigation.LocalPageActive
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
+import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.CampusCard
 import com.fengkao.timetable.ui.theme.CampusCardEdge
 import com.fengkao.timetable.ui.theme.CardWhite
@@ -149,6 +171,9 @@ fun PocketScreen(
             route == "tribes" -> model.loadTribes(reset = true)
             route.startsWith("tribe:") -> model.openTribe(route.substringAfter(":").toLongOrNull() ?: return@LaunchedEffect)
             route.startsWith("detail:") -> model.openActivity(route.substringAfter(":").toLongOrNull() ?: return@LaunchedEffect)
+            route.startsWith("news:") -> model.loadNotices(route.substringAfter(":").toLongOrNull() ?: return@LaunchedEffect, reset = true)
+            route.startsWith("members:") -> model.loadMembers(route.substringAfter(":").toLongOrNull() ?: return@LaunchedEffect, reset = true)
+            route.startsWith("signlog:") -> model.loadSignRecord(route.substringAfter(":").toLongOrNull() ?: return@LaunchedEffect)
             route == "messages" -> model.loadMessages(reset = true)
             route.startsWith("mine:") -> {
                 val type = route.substringAfter(":").toIntOrNull() ?: 5
@@ -181,6 +206,9 @@ fun PocketScreen(
                     route == "tribes" -> "二课部落"
                     route.startsWith("tribe:") -> "部落"
                     route.startsWith("detail:") -> "活动详情"
+                    route.startsWith("news:") -> "活动公告"
+                    route.startsWith("members:") -> "全部成员"
+                    route.startsWith("signlog:") -> "签到记录"
                     route == "messages" -> "消息"
                     route.startsWith("sign:") -> if (route.endsWith(":out")) "签退" else "签到"
                     route.startsWith("evaluate:") -> "评价"
@@ -200,6 +228,9 @@ fun PocketScreen(
                 route == "tribes" -> TribeList(state, model, onOpen = { stack = stack + "tribe:$it" })
                 route.startsWith("tribe:") -> TribeDetail(state, model)
                 route.startsWith("detail:") -> ActivityDetail(state, model, onOpen = { stack = stack + it })
+                route.startsWith("news:") -> NoticeList(state, model, route.substringAfter(":").toLongOrNull() ?: 0L)
+                route.startsWith("members:") -> MemberList(state, model, route.substringAfter(":").toLongOrNull() ?: 0L)
+                route.startsWith("signlog:") -> SignRecordView(state)
                 route == "messages" -> MessageList(state, model)
                 route.startsWith("sign:") -> SignForm(route, model)
                 route.startsWith("evaluate:") -> EvaluateForm(route, model, onDone = { stack = stack.dropLast(1) })
@@ -482,36 +513,92 @@ private fun ActivityDetail(state: PocketUiState, model: PocketViewModel, onOpen:
         }
         return
     }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = bottomBarClearance()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(detail.name, color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        if (detail.statusName.isNotBlank()) Text(detail.statusName, color = InkMid, fontSize = 13.sp)
-        DetailLine("时间", listOf(detail.startTime, detail.endTime).filter { it.isNotBlank() }.joinToString(" — "))
-        DetailLine("地点", detail.address)
-        DetailLine("学时", detail.credit)
-        if (detail.content.isNotBlank()) Text(detail.content, color = InkDark, fontSize = 14.sp, lineHeight = 22.sp)
-        state.message?.let { PocketNote(it, state.error, model::dismissMessage) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { model.perform(detail.id, if (detail.collected) "cancelCollect" else "collect") }, enabled = !state.busy) {
-                Text(if (detail.collected) "取消收藏" else "收藏")
-            }
-        }
-        Button(
-            onClick = {
-                when (detail.actionEvent) {
-                    "cancel" -> confirm = "cancel"
-                    "cancel_apply" -> confirm = "cancel_apply"
-                    "signIn" -> onOpen("sign:${detail.id}:in")
-                    "signOut" -> onOpen("sign:${detail.id}:out")
-                    "evaluate" -> onOpen("evaluate:${detail.id}")
-                    else -> if (detail.actionEnabled) model.perform(detail.id, detail.actionEvent)
+    val tags = listOfNotNull(
+        detail.statusName.takeIf { it.isNotBlank() },
+        "需审核".takeIf { detail.needAudit },
+        detail.levelName.takeIf { it.isNotBlank() },
+        detail.categoryName.takeIf { it.isNotBlank() },
+    )
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, CampusCardEdge), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(detail.name, color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    if (tags.isNotEmpty()) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            tags.forEach { tag ->
+                                Surface(color = BrandGreenSoft, shape = RoundedCornerShape(8.dp)) {
+                                    Text(tag, color = BrandInk, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                }
+                            }
+                        }
+                    }
                 }
-            },
-            enabled = !state.busy && (detail.actionEnabled || detail.actionEvent.isNotBlank()),
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(detail.actionLabel) }
+            }
+            EndCountdown(detail.endAtMillis)
+            Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, CampusCardEdge), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DetailLine("活动时间", listOf(detail.startTime, detail.endTime).filter { it.isNotBlank() }.joinToString(" ~ "))
+                    DetailLine("报名时间", listOf(detail.joinStartTime, detail.joinEndTime).filter { it.isNotBlank() }.joinToString(" ~ "))
+                    DetailLine("活动时长", detail.duration)
+                    DetailLine("活动地点", detail.address)
+                    DetailLine("签到地点", detail.signInAddress)
+                    DetailLine("签退地点", detail.signOutAddress)
+                    DetailLine("实践学时", detail.credit.takeIf { it.isNotBlank() }?.let { "$it 学时" }.orEmpty())
+                    DetailLine("可报名人数", detail.allowUserCount)
+                    DetailLine("已报名人数", detail.joinUserCount)
+                    DetailLine("已签到/已签退", "${detail.signInUserCount} / ${detail.signOutUserCount}")
+                    DetailLine("主办方", detail.creatorName)
+                }
+            }
+            Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, CampusCardEdge), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    DetailShortcut(Icons.Outlined.Campaign, "活动公告") { onOpen("news:${detail.id}") }
+                    DetailShortcut(Icons.Outlined.HowToReg, "签到") { onOpen("sign:${detail.id}:in") }
+                    DetailShortcut(Icons.AutoMirrored.Outlined.FactCheck, "签到记录") { onOpen("signlog:${detail.id}") }
+                    DetailShortcut(Icons.Outlined.Groups, "全部成员") { onOpen("members:${detail.id}") }
+                }
+            }
+            if (detail.content.isNotBlank()) {
+                Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, CampusCardEdge), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("活动简介", color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(detail.content, color = InkDark, fontSize = 14.sp, lineHeight = 22.sp)
+                    }
+                }
+            }
+            if (detail.ruleName.isNotBlank()) Text("取消规则：${detail.ruleName}", color = InkGray, fontSize = 12.sp)
+            state.message?.let { PocketNote(it, state.error, model::dismissMessage) }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).padding(bottom = bottomBarClearance()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(enabled = !state.busy) {
+                model.perform(detail.id, if (detail.collected) "cancelCollect" else "collect")
+            }.padding(horizontal = 8.dp)) {
+                Icon(if (detail.collected) Icons.Outlined.Star else Icons.Outlined.StarBorder, if (detail.collected) "取消收藏" else "收藏", tint = BrandInk)
+                Text("收藏", color = InkGray, fontSize = 11.sp)
+            }
+            Button(
+                onClick = {
+                    when (detail.actionEvent) {
+                        "cancel" -> confirm = "cancel"
+                        "cancel_apply" -> confirm = "cancel_apply"
+                        "signIn" -> onOpen("sign:${detail.id}:in")
+                        "signOut" -> onOpen("sign:${detail.id}:out")
+                        "evaluate" -> onOpen("evaluate:${detail.id}")
+                        else -> if (detail.actionEnabled) model.perform(detail.id, detail.actionEvent)
+                    }
+                },
+                enabled = !state.busy && detail.actionEnabled,
+                modifier = Modifier.weight(1f),
+            ) { Text(detail.actionLabel) }
+        }
     }
     if (confirm != null) {
         AlertDialog(
@@ -539,23 +626,185 @@ private fun ActivityDetail(state: PocketUiState, model: PocketViewModel, onOpen:
 }
 
 @Composable
+private fun EndCountdown(endAtMillis: Long) {
+    if (endAtMillis <= 0L) return
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(endAtMillis) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(1_000)
+        }
+    }
+    Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, CampusCardEdge), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Timer, contentDescription = null, tint = BrandInk)
+            Text("距离活动结束", color = InkDark, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp).weight(1f))
+            Text(countdownText(endAtMillis, now), color = BrandInk, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun DetailShortcut(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.clickable(onClick = onClick, role = Role.Button).padding(horizontal = 4.dp),
+    ) {
+        Icon(icon, contentDescription = label, tint = BrandInk)
+        Text(label, color = InkDark, fontSize = 12.sp)
+    }
+}
+
+@Composable
 private fun DetailLine(label: String, value: String) {
     if (value.isBlank()) return
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, color = InkGray, fontSize = 13.sp, modifier = Modifier.size(width = 40.dp, height = 18.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, color = InkGray, fontSize = 13.sp, modifier = Modifier.width(96.dp))
         Text(value, color = InkDark, fontSize = 13.sp, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun NoticeList(state: PocketUiState, model: PocketViewModel, id: Long) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = bottomBarClearance()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (state.notices.isEmpty() && !state.busy) Text(state.message ?: "暂无公告", color = InkMid, fontSize = 14.sp)
+        state.notices.forEach { notice ->
+            Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(notice.title, color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(listOf(notice.author, notice.time).filter { it.isNotBlank() }.joinToString(" · "), color = InkGray, fontSize = 12.sp)
+                    if (notice.content.isNotBlank()) Text(notice.content, color = InkDark, fontSize = 14.sp, lineHeight = 20.sp)
+                }
+            }
+        }
+        if (state.noticesMore) TextButton(onClick = { model.loadNotices(id, reset = false) }) { Text("加载更多") }
+    }
+}
+
+@Composable
+private fun MemberList(state: PocketUiState, model: PocketViewModel, id: Long) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = bottomBarClearance()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (state.members.isEmpty() && !state.busy) Text(state.message ?: "暂无成员", color = InkMid, fontSize = 14.sp)
+        state.members.forEach { member ->
+            Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(member.name, color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        if (member.level.isNotBlank()) {
+                            Surface(color = BrandGreenSoft, shape = RoundedCornerShape(6.dp)) {
+                                Text(member.level, color = BrandInk, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                            }
+                        }
+                    }
+                    val meta = listOf(member.meta, member.signName).filter { it.isNotBlank() }.joinToString(" · ")
+                    if (meta.isNotBlank()) Text(meta, color = InkGray, fontSize = 12.sp)
+                }
+            }
+        }
+        if (state.membersMore) TextButton(onClick = { model.loadMembers(id, reset = false) }) { Text("加载更多") }
+    }
+}
+
+@Composable
+private fun SignRecordView(state: PocketUiState) {
+    val record = state.signRecord
+    if (record == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (state.busy || state.message == null) CircularProgressIndicator()
+            else Text(state.message, color = InkMid)
+        }
+        return
+    }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = bottomBarClearance()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        record.marks.forEach { mark ->
+            Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(mark.title, color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text(if (mark.done) "已完成" else "未完成", color = if (mark.done) BrandInk else InkGray, fontSize = 12.sp)
+                    }
+                    if (mark.time.isNotBlank()) Text("时间  ${mark.time}", color = InkMid, fontSize = 13.sp)
+                    if (mark.address.isNotBlank()) Text("地点  ${mark.address}", color = InkMid, fontSize = 13.sp)
+                    if (mark.remark.isNotBlank()) Text("备注  ${mark.remark}", color = InkMid, fontSize = 13.sp)
+                }
+            }
+        }
+        if (record.midways.isNotEmpty()) {
+            Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("中途签到", color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    record.midways.forEach { mark ->
+                        Text(listOf(mark.title, mark.time).filter { it.isNotBlank() }.joinToString("  "), color = InkMid, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+        if (record.multi) {
+            Surface(color = CardWhite, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("多次签到", color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("${record.multiDone} / ${record.multiTotal}", color = BrandInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        Text("签到数据由主办方设定。未记录时间表示该环节尚未完成。", color = InkGray, fontSize = 12.sp, lineHeight = 18.sp)
     }
 }
 
 @Composable
 private fun SignForm(route: String, model: PocketViewModel) {
     val id = route.substringAfter(":").substringBefore(":").toLongOrNull() ?: return
-    val signOut = route.endsWith(":out")
-    var address by rememberSaveable { mutableStateOf(PocketIdentity.SCHOOL_NAME) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var signOut by rememberSaveable(route) { mutableStateOf(route.endsWith(":out")) }
+    var address by rememberSaveable { mutableStateOf("") }
+    var hint by rememberSaveable { mutableStateOf("正在读取当前位置") }
+    var locating by remember { mutableStateOf(false) }
+    fun locate() {
+        scope.launch {
+            locating = true
+            hint = "正在读取当前位置"
+            try {
+                val text = PocketLocation.address(context)
+                if (address.isBlank()) address = text
+                hint = "已根据当前位置填入地址，可以修改后再提交。服务器只保存这段文字。"
+            } catch (error: Exception) {
+                hint = error.message ?: "定位失败，请手动填写地点"
+            } finally {
+                locating = false
+            }
+        }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        val allowed = granted[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            granted[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (allowed) locate() else hint = "没有定位权限。可以手动填写地点，或在系统设置里允许泥石使用位置。"
+    }
+    LaunchedEffect(Unit) {
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (fine || coarse) locate() else permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(if (signOut) "填写签退地点" else "填写签到地点", color = InkDark, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !signOut, onClick = { signOut = false }, label = { Text("签到") })
+            FilterChip(selected = signOut, onClick = { signOut = true }, label = { Text("签退") })
+        }
+        Text("当前位置会转成地址文字", color = InkDark, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("地点") }, modifier = Modifier.fillMaxWidth())
-        Button(onClick = { model.perform(id, if (signOut) "signOut" else "signIn", address = address) }, enabled = address.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+        if (locating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        Text(hint, color = InkGray, fontSize = 12.sp, lineHeight = 18.sp)
+        Button(onClick = { model.perform(id, if (signOut) "signOut" else "signIn", address = address) }, enabled = address.isNotBlank() && !locating, modifier = Modifier.fillMaxWidth()) {
             Text(if (signOut) "签退" else "签到")
         }
     }

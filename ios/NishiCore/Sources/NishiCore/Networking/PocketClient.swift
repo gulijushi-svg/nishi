@@ -9,6 +9,9 @@ public protocol PocketServicing: Sendable {
     func logout()
     func activities(page: Int, title: String) async throws -> PocketPage<PocketActivity>
     func activity(id: Int64) async throws -> PocketActivityDetail
+    func notices(id: Int64, page: Int) async throws -> PocketPage<PocketNotice>
+    func members(id: Int64, page: Int) async throws -> PocketPage<PocketMember>
+    func signRecord(id: Int64) async throws -> PocketSignRecord
     func perform(id: Int64, event: String, reason: String, address: String, star: Int, content: String) async throws -> String
     func myActivities(type: Int, page: Int) async throws -> PocketPage<PocketActivity>
     func todo(name: String, page: Int) async throws -> PocketPage<PocketActivity>
@@ -41,6 +44,15 @@ public struct DemoPocketService: PocketServicing {
         throw PocketError.message("演示模式不连接 PU 口袋")
     }
     public func activity(id: Int64) async throws -> PocketActivityDetail {
+        throw PocketError.message("演示模式不连接 PU 口袋")
+    }
+    public func notices(id: Int64, page: Int) async throws -> PocketPage<PocketNotice> {
+        throw PocketError.message("演示模式不连接 PU 口袋")
+    }
+    public func members(id: Int64, page: Int) async throws -> PocketPage<PocketMember> {
+        throw PocketError.message("演示模式不连接 PU 口袋")
+    }
+    public func signRecord(id: Int64) async throws -> PocketSignRecord {
         throw PocketError.message("演示模式不连接 PU 口袋")
     }
     public func perform(id: Int64, event: String, reason: String, address: String, star: Int, content: String) async throws -> String {
@@ -202,6 +214,24 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
         }
     }
 
+    public func notices(id: Int64, page: Int) async throws -> PocketPage<PocketNotice> {
+        try await authed {
+            try pocketParseNotices(try await self.post(session: self.currentSession(), path: "apis/activity/news/list", body: ["activityId": NSNumber(value: id), "page": page, "limit": 20]))
+        }
+    }
+
+    public func members(id: Int64, page: Int) async throws -> PocketPage<PocketMember> {
+        try await authed {
+            try pocketParseMembers(try await self.post(session: self.currentSession(), path: "apis/activity/member", body: ["activityId": NSNumber(value: id), "page": page, "limit": 20]))
+        }
+    }
+
+    public func signRecord(id: Int64) async throws -> PocketSignRecord {
+        try await authed {
+            try pocketParseSignRecord(try await self.post(session: self.currentSession(), path: "apis/activity/sign/result", body: ["activityId": NSNumber(value: id)]))
+        }
+    }
+
     public func perform(id: Int64, event: String, reason: String, address: String, star: Int, content: String) async throws -> String {
         try await authed {
             let session = self.currentSession()
@@ -214,7 +244,8 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
                 return try self.okMessage(try await self.post(session: session, path: "apis/activity/cancel/apply", body: ["activityId": NSNumber(value: id), "reason": reason]), fallback: "已取消申请")
             case "signIn", "signOut":
                 let path = event == "signOut" ? "apis/activity/signOutGps" : "apis/activity/signInGps"
-                let place = address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? PocketIdentity.schoolName : address
+                let place = address.trimmingCharacters(in: .whitespacesAndNewlines)
+                if place.isEmpty { throw PocketError.message("请先获取或填写签到地点") }
                 return try self.okMessage(try await self.post(session: session, path: path, body: ["activityId": NSNumber(value: id), "signInAddress": place]), fallback: event == "signOut" ? "签退成功" : "签到成功")
             case "evaluate":
                 _ = try pocketEnsureOk(try await self.post(session: session, path: "apis/activity/evaluate/add", body: ["activityId": NSNumber(value: id), "star": star, "content": content]))

@@ -98,6 +98,9 @@ class PocketRepository(
     fun activities(page: Int, title: String) = authed { api.activities(session, page, 20, title) }
     fun myActivities(type: Int, page: Int) = authed { api.myActivities(session, type, page) }
     fun activity(id: Long) = authed { api.activity(session, id) }
+    fun notices(id: Long, page: Int) = authed { api.notices(session, id, page) }
+    fun members(id: Long, page: Int) = authed { api.members(session, id, page) }
+    fun signRecord(id: Long) = authed { api.signRecord(session, id) }
     fun joinActivity(id: Long) = authed { api.joinActivity(session, id) }
     fun cancelActivity(id: Long) = authed { api.cancelActivity(session, id) }
     fun cancelApply(id: Long, reason: String) = authed { api.cancelApply(session, id, reason) }
