@@ -1,0 +1,124 @@
+package com.fengkao.timetable.data.pocket
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+class PocketProtocolTest {
+    @Test fun studentIdComesFromTheAcademicSystem() {
+        assertEquals("20240101", PocketIdentity.academicStudentId("20240101", "other"))
+        assertEquals("20240101", PocketIdentity.academicStudentId("  20240101  ", ""))
+        assertEquals("20240002", PocketIdentity.academicStudentId("", "20240002"))
+        assertEquals("20240002", PocketIdentity.academicStudentId(null, " 20240002 "))
+        assertEquals("", PocketIdentity.academicStudentId("  ", " "))
+    }
+
+    @Test fun changedAcademicIdResetsPocketSession() {
+        assertTrue(PocketIdentity.shouldResetSession("20240001", "20240002", loggedIn = true))
+        assertFalse(PocketIdentity.shouldResetSession("20240001", "20240001", loggedIn = true))
+        assertFalse(PocketIdentity.shouldResetSession("20240001", "", loggedIn = true))
+        assertFalse(PocketIdentity.shouldResetSession("20240001", "20240002", loggedIn = false))
+    }
+
+    @Test fun schoolMatchIsExactlyZhengzhouNormal() {
+        val schools = listOf(
+            PocketSchool("11", "郑州师范学院附属中学"),
+            PocketSchool("2401", "郑州师范学院", "88"),
+            PocketSchool("12", "郑州大学"),
+        )
+        assertEquals("2401", matchZhengzhouNormal(schools)?.id)
+        assertNull(matchZhengzhouNormal(listOf(PocketSchool("11", "郑州师范学院附属中学"))))
+    }
+
+    @Test fun shortcutsAndServerEntriesOmitCampusLife() {
+        assertTrue(pocketShortcuts().none { PocketIdentity.isCampusLife(it.name, it.code) })
+        val visible = parseEntries(
+            """{"content":[
+                {"name":"二课部落","code":"pu_organization","url":"https://class.pocketuni.net/#/tribe"},
+                {"name":"校园生活","code":"CampusLife","url":"https://class.pocketuni.net/#/service"},
+                {"name":"活动日历","code":"eventCalendar","url":"https://class.pocketuni.net/#/activity"}
+            ]}"""
+        )
+        assertEquals(listOf("二课部落", "活动日历"), visible.map { it.name })
+        assertTrue(visible.none { it.code == "CampusLife" })
+    }
+
+    @Test fun xSignRoundTripsTheOfficialPayload() {
+        val iv = ByteArray(16) { index -> index.toByte() }
+        val token = PocketSign.xSign(1_700_000_000L, "11111111-1111-4111-8111-111111111111", iv)
+        assertEquals(
+            """{"echo":"11111111-1111-4111-8111-111111111111","client":"android","timestamp":"1700000000"}""",
+            PocketSign.open(token),
+        )
+    }
+
+    @Test fun loginBodyUsesAcademicIdAndNumericSchoolId() {
+        val body = loginBody("20240101", "secret", 2401)
+        assertEquals("20240101", body.getString("userName"))
+        assertEquals(2401L, body.getLong("sid"))
+        assertEquals("app", body.getString("device"))
+        assertFalse(body.has("schoolName"))
+        assertEquals("secret", body.getString("password"))
+    }
+
+    @Test fun activityListAndDetailFollowServerButtons() {
+        val page = parseActivities(
+            """{"code":0,"data":{"list":[{"id":7,"name":"志愿","address":"图书馆","startTime":"2026-03-01 09:00:00","statusName":"进行中","credit":"0.5","joinUserCount":1,"allowUserCount":20}],"pageInfo":{"count":1,"page":1}}}"""
+        )
+        assertEquals(7L, page.items.single().id)
+        assertEquals("志愿", page.items.single().name)
+        assertFalse(hasMoreItems(1, page, 1, 20))
+
+        val now = LocalDateTime.of(2026, 3, 1, 8, 0).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
+        val detail = parseActivityDetail(
+            """{"code":0,"data":{"baseInfo":{"id":7,"name":"志愿","content":"你好<br>世界"},
+                "buttonInfo":[{"name":"已收藏","event":"cancelCollect"},{"name":"我要报名","event":"join"}],
+                "joinStatus":{"ruleName":"开始前可取消"}}}""",
+            now,
+        )
+        assertEquals("join", detail.actionEvent)
+        assertTrue(detail.actionEnabled)
+        assertTrue(detail.collected)
+        assertEquals("你好\n世界", detail.content)
+        assertEquals("开始前可取消", detail.ruleName)
+    }
+
+    @Test fun messagesReadSchoolListFromMsgList() {
+        val feed = mergeMessages(
+            """{"code":0,"data":{"list":[{"code":"n1","title":"系统","content":"甲","createdAt":"2026-03-01 10:00:00","isRead":1}],"pageInfo":{"page":1,"total":2}}}""",
+            """{"code":0,"data":{"msgList":[{"id":9,"title":"校内","content":"乙","updatedAt":"2026-03-02 10:00:00"}],"pageInfo":{"page":1,"total":1}}}""",
+        )
+        assertEquals(listOf("校内", "系统"), feed.items.map { it.title })
+        assertEquals("sch:9", feed.items.first().key)
+        assertFalse(feed.items.last().serverRead)
+        assertTrue(feed.more)
+    }
+
+    @Test fun loginResponseKeepsSchoolWhenSidMissing() {
+        val session = PocketSession().apply { schoolGoId = "2401" }
+        assertNull(applyLogin(session, """{"code":0,"data":{"token":"t","sid":"","oldUserInfo":{"oauth_token":"ot","oauth_token_secret":"os","user_info":{"uid":"8","user_name":"20240101"}},"baseUserInfo":{}}}"""))
+        assertEquals("2401", session.goId)
+        assertEquals("8", session.uid)
+        assertEquals("20240101", session.userName)
+        assertTrue(session.ready)
+    }
+
+    @Test fun oauthPairCanBePulledFromLegacyBody() {
+        val pair = extractOauth("""{"content":{"oauth_token":"tok","oauth_token_secret":"sec"}}""")
+        assertEquals("tok" to "sec", pair)
+    }
+
+    @Test fun legacySchoolCodeJoinsByName() {
+        val merged = mergeSchoolCodes(
+            parseSchoolList("""{"code":0,"data":{"list":[{"id":2401,"name":"郑州师范学院"}]}}"""),
+            parseLegacySchoolCodes("""[{"name":"郑州师范学院","school":"88"}]"""),
+        )
+        assertEquals("88", merged.single().code)
+        assertEquals("2401", JSONObject().put("id", merged.single().id).getString("id"))
+    }
+}

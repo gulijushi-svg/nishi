@@ -23,6 +23,9 @@ import com.fengkao.timetable.data.electricity.ElectricityAlertScheduler
 import com.fengkao.timetable.data.electricity.ElectricityNotifier
 import com.fengkao.timetable.data.electricity.ElectricityRepository
 import com.fengkao.timetable.data.electricity.ElectricityStore
+import com.fengkao.timetable.data.pocket.PocketApi
+import com.fengkao.timetable.data.pocket.PocketRepository
+import com.fengkao.timetable.data.pocket.PocketStore
 import com.fengkao.timetable.data.xuexitong.XuexitongRepository
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -54,6 +57,11 @@ class AppContainer(context: Context) {
     val gradeRepository = GradeRepository(appContext, httpClient, academicSession)
     val repository = ScheduleRepository(appContext, settings, cache, changes)
     val xuexitong = XuexitongRepository(appContext)
+    val pocket = PocketRepository(
+        api = PocketApi(httpClient),
+        store = PocketStore(appContext),
+        demo = appContext.packageName.endsWith(".demo"),
+    )
     // 展示本进程内最近的后台同步结果，不改变原任务或持久化结构。
     val backgroundSyncError = MutableStateFlow<String?>(null)
 }

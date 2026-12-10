@@ -1,0 +1,310 @@
+package com.fengkao.timetable.ui.pocket
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.fengkao.timetable.TimetableApp
+import com.fengkao.timetable.data.pocket.PocketActivity
+import com.fengkao.timetable.data.pocket.PocketActivityDetail
+import com.fengkao.timetable.data.pocket.PocketException
+import com.fengkao.timetable.data.pocket.PocketIdentity
+import com.fengkao.timetable.data.pocket.PocketMessage
+import com.fengkao.timetable.data.pocket.PocketStats
+import com.fengkao.timetable.data.pocket.PocketTribe
+import com.fengkao.timetable.data.pocket.PocketTribeDetail
+import com.fengkao.timetable.data.pocket.hasMoreItems
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class PocketUiState(
+    val loggedIn: Boolean = false,
+    val busy: Boolean = false,
+    val studentId: String = "",
+    val realname: String = "",
+    val userName: String = "",
+    val schoolName: String = PocketIdentity.SCHOOL_NAME,
+    val message: String? = null,
+    val error: Boolean = false,
+    val needsSms: Boolean = false,
+    val smsPhone: String = "",
+    val activities: List<PocketActivity> = emptyList(),
+    val activitiesMore: Boolean = false,
+    val listTitle: String = "",
+    val listItems: List<PocketActivity> = emptyList(),
+    val listMore: Boolean = false,
+    val tribes: List<PocketTribe> = emptyList(),
+    val tribesMore: Boolean = false,
+    val tribe: PocketTribeDetail? = null,
+    val messages: List<PocketMessage> = emptyList(),
+    val messagesMore: Boolean = false,
+    val detail: PocketActivityDetail? = null,
+    val stats: PocketStats = PocketStats(),
+)
+
+class PocketViewModel(application: Application) : AndroidViewModel(application) {
+    private val repo = (application as TimetableApp).container.pocket
+    private val _state = MutableStateFlow(PocketUiState(
+        loggedIn = repo.loggedIn(),
+        studentId = repo.boundStudentId(),
+        realname = repo.session.realname,
+        userName = repo.session.userName,
+        schoolName = PocketIdentity.SCHOOL_NAME,
+    ))
+    val state = _state.asStateFlow()
+    private var loadJob: Job? = null
+    private var actionJob: Job? = null
+    private var pendingAccount = repo.boundStudentId()
+    private var pendingPassword = ""
+    private var smsUsername = ""
+    private var smsSid = ""
+    private var activityPage = 0
+    private var activityQuery = ""
+    private var tribePage = 0
+    private var tribeQuery = ""
+    private var messagePage = 0
+
+    fun bindStudent(studentId: String) {
+        val academic = studentId.trim()
+        if (PocketIdentity.shouldResetSession(repo.boundStudentId(), academic, repo.loggedIn())) {
+            repo.logout()
+            pendingPassword = ""
+            _state.update {
+                it.copy(
+                    loggedIn = false,
+                    studentId = academic,
+                    realname = "",
+                    userName = "",
+                    needsSms = false,
+                    activities = emptyList(),
+                    detail = null,
+                    message = "教务学号已变更，请重新输入 PU 口袋密码",
+                    error = false,
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                studentId = academic,
+                loggedIn = repo.loggedIn(),
+                realname = repo.session.realname,
+                userName = repo.session.userName,
+                schoolName = PocketIdentity.SCHOOL_NAME,
+            )
+        }
+    }
+
+    fun login(account: String, password: String) {
+        bindStudent(account)
+        pendingAccount = account.trim()
+        pendingPassword = password
+        val id = account.trim()
+        launch(action = true, block = { repo.login(id, password) }) { state, challenge ->
+            if (challenge == null) {
+                pendingPassword = ""
+                state.copy(needsSms = false, realname = repo.session.realname, userName = repo.session.userName, message = null)
+            } else {
+                smsUsername = challenge.username
+                smsSid = challenge.sid
+                state.copy(needsSms = true, smsPhone = challenge.phone, message = "该账号需要短信验证")
+            }
+        }
+    }
+
+    fun sendCode() {
+        val phone = _state.value.smsPhone
+        launch(action = true, block = {
+            repo.sendVerifyCode(phone)
+            "验证码已发送"
+        }) { state, message -> state.copy(message = message, error = false) }
+    }
+
+    fun submitSms(code: String) {
+        val phone = _state.value.smsPhone
+        launch(action = true, block = {
+            repo.loginSms(phone, code, smsUsername, smsSid, pendingAccount, pendingPassword)
+            pendingPassword = ""
+        }) { state, _ ->
+            state.copy(needsSms = false, realname = repo.session.realname, userName = repo.session.userName, message = null)
+        }
+    }
+
+    fun logout() {
+        loadJob?.cancel()
+        actionJob?.cancel()
+        repo.logout()
+        pendingPassword = ""
+        _state.value = PocketUiState(studentId = _state.value.studentId, schoolName = PocketIdentity.SCHOOL_NAME)
+    }
+
+    fun loadActivities(reset: Boolean) {
+        if (reset) activityPage = 0
+        val page = activityPage + 1
+        val query = activityQuery
+        launch(block = { repo.activities(page, query) }) { state, result ->
+            activityPage = page
+            val items = if (reset) result.items else state.activities + result.items
+            state.copy(activities = items, activitiesMore = hasMoreItems(items.size, result, result.items.size, 20))
+        }
+    }
+
+    fun searchActivities(query: String) {
+        activityQuery = query.trim()
+        loadActivities(reset = true)
+    }
+
+    fun openActivity(id: Long) {
+        launch(block = { repo.activity(id) }) { state, detail -> state.copy(detail = detail) }
+    }
+
+    fun perform(
+        id: Long,
+        event: String,
+        reason: String = "",
+        address: String = "",
+        star: Int = 5,
+        content: String = "",
+    ) {
+        launch(action = true, block = {
+            val message = when (event) {
+                "join" -> repo.joinActivity(id)
+                "cancel" -> repo.cancelActivity(id)
+                "cancel_apply" -> repo.cancelApply(id, reason)
+                "signIn" -> repo.sign(id, address.ifBlank { PocketIdentity.SCHOOL_NAME }, false)
+                "signOut" -> repo.sign(id, address.ifBlank { PocketIdentity.SCHOOL_NAME }, true)
+                "evaluate" -> {
+                    repo.evaluate(id, star, content)
+                    "已提交评价"
+                }
+                "collect" -> {
+                    repo.collect(id, true)
+                    "已收藏"
+                }
+                "cancelCollect" -> {
+                    repo.collect(id, false)
+                    "已取消收藏"
+                }
+                else -> throw PocketException("暂不支持该操作")
+            }
+            message to repo.activity(id)
+        }) { state, (message, detail) -> state.copy(detail = detail, message = message, error = false) }
+    }
+
+    fun loadTribes(reset: Boolean) {
+        if (reset) tribePage = 0
+        val page = tribePage + 1
+        val query = tribeQuery
+        launch(block = { repo.tribes(page, query) }) { state, result ->
+            tribePage = page
+            val items = if (reset) result.items else state.tribes + result.items
+            state.copy(tribes = items, tribesMore = hasMoreItems(items.size, result, result.items.size, 20))
+        }
+    }
+
+    fun searchTribes(query: String) {
+        tribeQuery = query.trim()
+        loadTribes(reset = true)
+    }
+
+    fun openTribe(id: Long) {
+        launch(block = { repo.tribe(id) }) { state, detail -> state.copy(tribe = detail) }
+    }
+
+    fun joinTribe(id: Long) {
+        launch(action = true, block = {
+            repo.joinTribe(id)
+            "已提交加入申请" to repo.tribe(id)
+        }) { state, (message, detail) -> state.copy(tribe = detail, message = message, error = false) }
+    }
+
+    fun cancelTribe(id: Long) {
+        launch(action = true, block = {
+            repo.cancelTribe(id)
+            "已取消申请" to repo.tribe(id)
+        }) { state, (message, detail) -> state.copy(tribe = detail, message = message, error = false) }
+    }
+
+    fun exitTribe(id: Long) {
+        launch(action = true, block = {
+            repo.exitTribe(id)
+            "已退出部落" to repo.tribe(id)
+        }) { state, (message, detail) -> state.copy(tribe = detail, message = message, error = false) }
+    }
+
+    fun loadMessages(reset: Boolean) {
+        if (reset) messagePage = 0
+        val page = messagePage + 1
+        launch(block = { repo.messages(page) }) { state, feed ->
+            messagePage = page
+            val items = if (reset) feed.items else state.messages + feed.items
+            state.copy(messages = items, messagesMore = feed.more)
+        }
+    }
+
+    fun loadStats() {
+        launch(block = { repo.stats() }) { state, stats -> state.copy(stats = stats) }
+    }
+
+    fun loadMyActivities(type: Int, title: String) {
+        launch(block = { repo.myActivities(type, 1) }) { state, result ->
+            state.copy(
+                listTitle = title,
+                listItems = result.items,
+                listMore = hasMoreItems(result.items.size, result, result.items.size, 20),
+            )
+        }
+    }
+
+    fun loadTodo(name: String, title: String) {
+        launch(block = { repo.todo(name, 1) }) { state, result ->
+            state.copy(
+                listTitle = title,
+                listItems = result.items,
+                listMore = hasMoreItems(result.items.size, result, result.items.size, 20),
+            )
+        }
+    }
+
+    fun loadCollects() {
+        launch(block = { repo.collects(1) }) { state, result ->
+            state.copy(
+                listTitle = "我的收藏",
+                listItems = result.items,
+                listMore = hasMoreItems(result.items.size, result, result.items.size, 20),
+            )
+        }
+    }
+
+    fun dismissMessage() {
+        _state.update { it.copy(message = null, error = false) }
+    }
+
+    private fun <T> launch(action: Boolean = false, block: () -> T, apply: (PocketUiState, T) -> PocketUiState) {
+        if (action) actionJob?.cancel() else loadJob?.cancel()
+        val job = viewModelScope.launch {
+            _state.update { it.copy(busy = true, error = false, message = null) }
+            try {
+                val value = withContext(Dispatchers.IO) { block() }
+                _state.update { apply(it, value).copy(busy = false, loggedIn = repo.loggedIn()) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: PocketException) {
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        loggedIn = repo.loggedIn(),
+                        error = true,
+                        message = error.message ?: "PU 口袋暂时不可用",
+                    )
+                }
+            }
+        }
+        if (action) actionJob = job else loadJob = job
+    }
+}
