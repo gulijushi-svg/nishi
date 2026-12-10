@@ -200,7 +200,18 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(detail = null, notices = emptyList(), noticesMore = false, members = emptyList(), membersMore = false, signRecord = null)
             }
         }
-        launch(block = { repo.activity(id) }) { state, detail -> state.copy(detail = detail) }
+        launch(block = {
+            val detail = repo.activity(id)
+            val members = runCatching { repo.members(id, 1) }.getOrNull()
+            detail to members
+        }) { state, (detail, members) ->
+            val loaded = members?.items.orEmpty()
+            state.copy(
+                detail = detail,
+                members = loaded,
+                membersMore = members?.let { hasMoreItems(loaded.size, it, loaded.size, 20) } ?: false,
+            )
+        }
     }
 
     fun loadNotices(id: Long, reset: Boolean) {

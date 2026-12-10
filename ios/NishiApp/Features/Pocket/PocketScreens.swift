@@ -496,6 +496,7 @@ struct PocketDetailView: View {
     @State private var comment = ""
     @State private var showReason = false
     @State private var reason = ""
+    @State private var members: [PocketMember] = []
 
     var body: some View {
         Group {
@@ -503,11 +504,24 @@ struct PocketDetailView: View {
                 VStack(spacing: 0) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(detail.name)
-                                    .font(.title3.weight(.bold))
-                                    .foregroundStyle(NishiTheme.inkPrimary)
-                                tagRow(detail)
+                            HStack(alignment: .top, spacing: 12) {
+                                if detail.logoUrl.hasPrefix("https://"), let url = URL(string: detail.logoUrl) {
+                                    AsyncImage(url: url) { phase in
+                                        if let image = phase.image {
+                                            image.resizable().scaledToFill()
+                                        } else {
+                                            NishiTheme.signalIndigo.opacity(0.12)
+                                        }
+                                    }
+                                    .frame(width: 76, height: 76)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(detail.name)
+                                        .font(.title3.weight(.bold))
+                                        .foregroundStyle(NishiTheme.inkPrimary)
+                                    tagRow(detail)
+                                }
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -530,22 +544,7 @@ struct PocketDetailView: View {
                                     .nishiCard()
                                 }
                             }
-                            VStack(alignment: .leading, spacing: 8) {
-                                detailLine("活动时间", [detail.startTime, detail.endTime].filter { !$0.isEmpty }.joined(separator: " ~ "))
-                                detailLine("报名时间", [detail.joinStartTime, detail.joinEndTime].filter { !$0.isEmpty }.joined(separator: " ~ "))
-                                detailLine("活动时长", detail.duration)
-                                detailLine("活动地点", detail.address)
-                                detailLine("签到地点", detail.signInAddress)
-                                detailLine("签退地点", detail.signOutAddress)
-                                detailLine("实践学时", detail.credit.isEmpty ? "" : "\(detail.credit) 学时")
-                                detailLine("可报名人数", detail.allowUserCount)
-                                detailLine("已报名人数", detail.joinUserCount)
-                                detailLine("已签到/已签退", "\(detail.signInUserCount) / \(detail.signOutUserCount)")
-                                detailLine("主办方", detail.creatorName)
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .nishiCard()
+                            detailFacts(detail)
                             HStack {
                                 NavigationLink(value: PocketRoute.notices(detail.id)) { shortcut("megaphone", "活动公告") }
                                 Button { signOut = false; showSign = true } label: { shortcut("checkmark.circle", "签到") }
@@ -556,15 +555,8 @@ struct PocketDetailView: View {
                             .padding(.vertical, 8)
                             .frame(maxWidth: .infinity)
                             .nishiCard()
-                            if !detail.content.isEmpty {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("活动简介").font(.headline).foregroundStyle(NishiTheme.inkPrimary)
-                                    Text(detail.content).font(.body).foregroundStyle(NishiTheme.inkPrimary)
-                                }
-                                .padding(14)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .nishiCard()
-                            }
+                            detailStory(detail)
+                            detailPeople(detail)
                             if !detail.ruleName.isEmpty {
                                 Text("取消规则：\(detail.ruleName)")
                                     .font(.caption)
@@ -638,6 +630,106 @@ struct PocketDetailView: View {
         }
     }
 
+    private func detailFacts(_ detail: PocketActivityDetail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            detailLine("活动时间", [detail.startTime, detail.endTime].filter { !$0.isEmpty }.joined(separator: " ~ "))
+            detailLine("报名时间", [detail.joinStartTime, detail.joinEndTime].filter { !$0.isEmpty }.joined(separator: " ~ "))
+            detailLine("活动时长", detail.duration)
+            detailLine("活动地点", detail.address)
+            detailLine("签到方式", detail.signTypeName)
+            detailLine("签到地点", detail.signInAddress)
+            detailLine("签到开始", detail.signStartTime)
+            detailLine("签退地点", detail.signOutAddress)
+            detailLine("签退开始", detail.signOutStartTime)
+            detailLine("签退要求", detail.signOutRule)
+            detailLine("实践学时", detail.credit.isEmpty ? "" : "\(detail.credit) 学时")
+            detailLine("PU银豆", detail.puAmount)
+            detailLine("可报名人数", detail.allowUserCount)
+            detailLine("已报名人数", detail.joinUserCount)
+            detailLine("已签到/已签退", "\(detail.signInUserCount) / \(detail.signOutUserCount)")
+            detailLine("报名范围", detail.joinScope)
+            detailLine("主办方", detail.creatorName)
+            detailLine("联系人", detail.contact)
+            detailLine("活动评分", detail.averageStar.isEmpty ? "" : "\(detail.averageStar) 星")
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nishiCard()
+    }
+
+    @ViewBuilder
+    private func detailStory(_ detail: PocketActivityDetail) -> some View {
+        if !detail.content.isEmpty || !detail.pictures.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("详情").font(.headline).foregroundStyle(NishiTheme.inkPrimary)
+                if !detail.content.isEmpty {
+                    Text(detail.content).font(.body).foregroundStyle(NishiTheme.inkPrimary)
+                }
+                ForEach(detail.pictures, id: \.self) { picture in
+                    if picture.hasPrefix("https://"), let url = URL(string: picture) {
+                        AsyncImage(url: url) { phase in
+                            if let image = phase.image {
+                                image.resizable().scaledToFit()
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .nishiCard()
+        }
+        if !detail.newsTitle.isEmpty || !detail.newsContent.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("最新公告").font(.headline).foregroundStyle(NishiTheme.inkPrimary)
+                if !detail.newsTitle.isEmpty {
+                    Text(detail.newsTitle).font(.subheadline.weight(.semibold)).foregroundStyle(NishiTheme.inkPrimary)
+                }
+                if !detail.newsContent.isEmpty {
+                    Text(detail.newsContent).font(.body).foregroundStyle(NishiTheme.inkPrimary)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .nishiCard()
+        }
+    }
+
+    private func detailPeople(_ detail: PocketActivityDetail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            NavigationLink(value: PocketRoute.members(detail.id)) {
+                HStack {
+                    Text("活动成员").font(.headline).foregroundStyle(NishiTheme.inkPrimary)
+                    Spacer()
+                    Text("\(members.count)").font(.caption).foregroundStyle(NishiTheme.inkTertiary)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(NishiTheme.inkTertiary)
+                }
+            }
+            .buttonStyle(.plain)
+            if members.isEmpty {
+                Text("暂无成员").font(.subheadline).foregroundStyle(NishiTheme.inkTertiary)
+            } else {
+                ForEach(Array(members.prefix(8))) { member in
+                    HStack(spacing: 8) {
+                        Text(member.name).font(.subheadline).foregroundStyle(NishiTheme.inkPrimary)
+                        if !member.level.isEmpty {
+                            Text(member.level).font(.caption).foregroundStyle(NishiTheme.signalIndigo)
+                        }
+                        Spacer()
+                        if !member.signName.isEmpty {
+                            Text(member.signName).font(.caption).foregroundStyle(NishiTheme.inkTertiary)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nishiCard()
+    }
+
     private func tagRow(_ detail: PocketActivityDetail) -> some View {
         let tags = [detail.statusName, detail.needAudit ? "需审核" : "", detail.levelName, detail.categoryName].filter { !$0.isEmpty }
         return ScrollView(.horizontal, showsIndicators: false) {
@@ -679,7 +771,10 @@ struct PocketDetailView: View {
         busy = true
         defer { busy = false }
         do {
-            detail = try await env.pocketService.activity(id: id)
+            let loaded = try await env.pocketService.activity(id: id)
+            let people = (try? await env.pocketService.members(id: id, page: 1))?.items ?? []
+            detail = loaded
+            members = people
             message = nil
         } catch {
             message = error.localizedDescription

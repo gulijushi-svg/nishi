@@ -154,6 +154,18 @@ data class PocketActivityDetail(
     val signInAddress: String = "",
     val signOutAddress: String = "",
     val endAtMillis: Long = 0,
+    val logoUrl: String = "",
+    val pictures: List<String> = emptyList(),
+    val puAmount: String = "",
+    val contact: String = "",
+    val signStartTime: String = "",
+    val signOutStartTime: String = "",
+    val signTypeName: String = "",
+    val signOutRule: String = "",
+    val newsTitle: String = "",
+    val newsContent: String = "",
+    val averageStar: String = "",
+    val joinScope: String = "",
 )
 
 data class PocketNotice(
@@ -462,7 +474,7 @@ fun parseActivityDetail(body: String, nowMillis: Long = System.currentTimeMillis
     val id = jsonLong(base.opt("id")).takeIf { it != 0L } ?: jsonLong(data.opt("id"))
     val startTime = jsonText(base.opt("startTime"))
     val endTime = jsonText(base.opt("endTime"))
-    val body = plainPocketText(jsonText(base.opt("content")).ifBlank { jsonText(base.opt("description")) })
+    val facts = activityFacts(base, data)
     return PocketActivityDetail(
         id = id,
         name = jsonText(base.opt("name")).ifBlank { "活动" },
@@ -471,7 +483,7 @@ fun parseActivityDetail(body: String, nowMillis: Long = System.currentTimeMillis
         endTime = endTime,
         statusName = jsonText(base.opt("statusName")),
         credit = jsonText(base.opt("credit")),
-        content = body,
+        content = facts.content,
         actionLabel = action.first,
         actionEvent = action.second,
         actionEnabled = action.third,
@@ -484,13 +496,87 @@ fun parseActivityDetail(body: String, nowMillis: Long = System.currentTimeMillis
         joinUserCount = jsonText(base.opt("joinUserCount")).ifBlank { "0" },
         signInUserCount = jsonText(base.opt("signInUserCount")).ifBlank { "0" },
         signOutUserCount = jsonText(base.opt("signOutUserCount")).ifBlank { "0" },
-        creatorName = jsonText(base.opt("creatorName")),
+        creatorName = facts.creatorName,
         levelName = jsonText(base.opt("levelName")),
         categoryName = jsonText(base.opt("categoryName")),
         needAudit = jsonText(base.opt("joinType")) == "2",
-        signInAddress = jsonText(base.opt("signInAddress")),
+        signInAddress = facts.signInAddress,
         signOutAddress = jsonText(base.opt("signOutAddress")),
         endAtMillis = parsePocketTime(endTime) ?: 0L,
+        logoUrl = facts.logoUrl,
+        pictures = facts.pictures,
+        puAmount = facts.puAmount,
+        contact = facts.contact,
+        signStartTime = facts.signStartTime,
+        signOutStartTime = facts.signOutStartTime,
+        signTypeName = facts.signTypeName,
+        signOutRule = facts.signOutRule,
+        newsTitle = facts.newsTitle,
+        newsContent = facts.newsContent,
+        averageStar = facts.averageStar,
+        joinScope = facts.joinScope,
+    )
+}
+
+private data class ActivityFacts(
+    val content: String,
+    val logoUrl: String,
+    val pictures: List<String>,
+    val creatorName: String,
+    val signInAddress: String,
+    val puAmount: String,
+    val contact: String,
+    val signStartTime: String,
+    val signOutStartTime: String,
+    val signTypeName: String,
+    val signOutRule: String,
+    val newsTitle: String,
+    val newsContent: String,
+    val averageStar: String,
+    val joinScope: String,
+)
+
+private fun activityFacts(base: JSONObject, data: JSONObject): ActivityFacts {
+    val rawDescription = jsonText(base.opt("description"))
+    val rawContent = jsonText(base.opt("content"))
+    val plainDescription = plainPocketText(rawDescription)
+    val plainContent = plainPocketText(rawContent)
+    val logoUrl = pocketMediaUrl(jsonText(base.opt("logo")).ifBlank { jsonText(base.opt("cover")) })
+    val place = jsonText(base.opt("signInAddress")).ifBlank { jsonText(base.opt("signPlace")) }
+    val radius = jsonLong(base.opt("signRadius"))
+    val news = data.optJSONObject("newsInfo")
+    val phone = pocketPhone(jsonText(base.opt("contactPhone")))
+    val needSignOut = jsonText(base.opt("needSignOut"))
+    return ActivityFacts(
+        content = if (plainDescription.length >= plainContent.length) plainDescription else plainContent,
+        logoUrl = logoUrl,
+        pictures = (pocketImageUrls(rawDescription) + pocketImageUrls(rawContent)).filter { it != logoUrl }.distinct(),
+        creatorName = jsonText(base.opt("creatorName")).ifBlank {
+            jsonText(base.opt("sponsor")).ifBlank { jsonText(base.optJSONObject("szDetail")?.opt("sponsor")) }
+        },
+        signInAddress = when {
+            place.isBlank() -> ""
+            radius > 0 -> "$place（${radius}米内）"
+            else -> place
+        },
+        puAmount = pocketAmount(base.opt("puAmount")),
+        contact = listOf(jsonText(base.opt("contact")), phone).filter { it.isNotBlank() }.joinToString(" · "),
+        signStartTime = jsonText(base.opt("signStartTime")),
+        signOutStartTime = jsonText(base.opt("signOutStartTime")),
+        signTypeName = pocketSignTypeName(base.opt("signType")),
+        signOutRule = when (needSignOut) {
+            "1", "true" -> "需要签退"
+            "0", "false" -> "无需签退"
+            else -> ""
+        },
+        newsTitle = jsonText(news?.opt("title")),
+        newsContent = plainPocketText(jsonText(news?.opt("content"))),
+        averageStar = pocketAmount(data.optJSONObject("evaluateInfo")?.opt("averageStar")),
+        joinScope = listOf(
+            pocketNamedList(base.opt("allowCollege")),
+            pocketNamedList(base.opt("allowYear")),
+            pocketNamedList(base.opt("allowTribe")),
+        ).filter { it.isNotBlank() }.joinToString(" · "),
     )
 }
 
@@ -639,6 +725,49 @@ fun plainPocketText(raw: String): String = raw
     .replace("&lt;", "<")
     .replace("&gt;", ">")
     .trim()
+
+private val POCKET_IMAGE = Regex("""<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
+fun pocketMediaUrl(raw: String): String {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) return ""
+    return trimmed.replace("://img.pocketuni.net//", "://img.pocketuni.net/")
+}
+
+fun pocketImageUrls(raw: String): List<String> =
+    POCKET_IMAGE.findAll(raw).map { pocketMediaUrl(it.groupValues[1]) }.filter { it.isNotBlank() }.distinct().toList()
+
+fun pocketAmount(value: Any?): String {
+    val text = jsonText(value).trim()
+    return if (text.isBlank() || text == "0" || text == "0.0" || text == "0.00") "" else text
+}
+
+fun pocketPhone(raw: String): String {
+    val text = raw.trim()
+    return if (text.any { it.isDigit() }) text else ""
+}
+
+fun pocketSignTypeName(value: Any?): String = when (jsonLong(value).toInt()) {
+    1 -> "扫码签到"
+    2 -> "定位签到"
+    else -> ""
+}
+
+fun pocketNamedList(value: Any?): String {
+    val array = value as? JSONArray ?: return ""
+    val names = buildList {
+        for (index in 0 until array.length()) {
+            val item = array.opt(index)
+            val name = when (item) {
+                is JSONObject -> jsonText(item.opt("name")).ifBlank { jsonText(item.opt("title")) }
+                is String -> item
+                else -> ""
+            }.trim()
+            if (name.isNotBlank() && name != "全部" && name.any { !it.isDigit() }) add(name)
+        }
+    }
+    return names.distinct().joinToString("、")
+}
 
 fun parseTribes(body: String): PocketPage<PocketTribe> {
     val data = ensureOk(body).optJSONObject("data") ?: JSONObject()

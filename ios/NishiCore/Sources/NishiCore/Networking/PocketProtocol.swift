@@ -134,6 +134,18 @@ public struct PocketActivityDetail: Sendable, Equatable {
     public var signInAddress: String = ""
     public var signOutAddress: String = ""
     public var endAtMillis: Int64 = 0
+    public var logoUrl: String = ""
+    public var pictures: [String] = []
+    public var puAmount: String = ""
+    public var contact: String = ""
+    public var signStartTime: String = ""
+    public var signOutStartTime: String = ""
+    public var signTypeName: String = ""
+    public var signOutRule: String = ""
+    public var newsTitle: String = ""
+    public var newsContent: String = ""
+    public var averageStar: String = ""
+    public var joinScope: String = ""
 }
 
 public struct PocketNotice: Sendable, Equatable, Identifiable {
@@ -499,7 +511,7 @@ func pocketParseActivityDetail(_ body: String, nowMillis: Int64 = Int64(Date().t
     let id = PocketJSON.long(base["id"]).nonZero ?? PocketJSON.long(data["id"])
     let startTime = PocketJSON.text(base["startTime"])
     let endTime = PocketJSON.text(base["endTime"])
-    let raw = PocketJSON.text(base["content"]).nilIfBlank ?? PocketJSON.text(base["description"])
+    let facts = pocketDetailFacts(base: base, data: data)
     return PocketActivityDetail(
         id: id,
         name: PocketJSON.text(base["name"]).nilIfBlank ?? "活动",
@@ -508,7 +520,7 @@ func pocketParseActivityDetail(_ body: String, nowMillis: Int64 = Int64(Date().t
         endTime: endTime,
         statusName: PocketJSON.text(base["statusName"]),
         credit: PocketJSON.text(base["credit"]),
-        content: pocketPlainText(raw),
+        content: facts.content,
         actionLabel: action.0,
         actionEvent: action.1,
         actionEnabled: action.2,
@@ -521,14 +533,137 @@ func pocketParseActivityDetail(_ body: String, nowMillis: Int64 = Int64(Date().t
         joinUserCount: PocketJSON.text(base["joinUserCount"]).nilIfBlank ?? "0",
         signInUserCount: PocketJSON.text(base["signInUserCount"]).nilIfBlank ?? "0",
         signOutUserCount: PocketJSON.text(base["signOutUserCount"]).nilIfBlank ?? "0",
-        creatorName: PocketJSON.text(base["creatorName"]),
+        creatorName: facts.creatorName,
         levelName: PocketJSON.text(base["levelName"]),
         categoryName: PocketJSON.text(base["categoryName"]),
         needAudit: PocketJSON.text(base["joinType"]) == "2",
-        signInAddress: PocketJSON.text(base["signInAddress"]),
+        signInAddress: facts.signInAddress,
         signOutAddress: PocketJSON.text(base["signOutAddress"]),
-        endAtMillis: pocketParseTime(endTime) ?? 0
+        endAtMillis: pocketParseTime(endTime) ?? 0,
+        logoUrl: facts.logoUrl,
+        pictures: facts.pictures,
+        puAmount: facts.puAmount,
+        contact: facts.contact,
+        signStartTime: facts.signStartTime,
+        signOutStartTime: facts.signOutStartTime,
+        signTypeName: facts.signTypeName,
+        signOutRule: facts.signOutRule,
+        newsTitle: facts.newsTitle,
+        newsContent: facts.newsContent,
+        averageStar: facts.averageStar,
+        joinScope: facts.joinScope
     )
+}
+
+struct PocketDetailFacts {
+    var content = ""
+    var logoUrl = ""
+    var pictures: [String] = []
+    var creatorName = ""
+    var signInAddress = ""
+    var puAmount = ""
+    var contact = ""
+    var signStartTime = ""
+    var signOutStartTime = ""
+    var signTypeName = ""
+    var signOutRule = ""
+    var newsTitle = ""
+    var newsContent = ""
+    var averageStar = ""
+    var joinScope = ""
+}
+
+func pocketDetailFacts(base: [String: Any], data: [String: Any]) -> PocketDetailFacts {
+    let rawDescription = PocketJSON.text(base["description"])
+    let rawContent = PocketJSON.text(base["content"])
+    let plainDescription = pocketPlainText(rawDescription)
+    let plainContent = pocketPlainText(rawContent)
+    let logoUrl = pocketMediaUrl(PocketJSON.text(base["logo"]).nilIfBlank ?? PocketJSON.text(base["cover"]))
+    let place = PocketJSON.text(base["signInAddress"]).nilIfBlank ?? PocketJSON.text(base["signPlace"])
+    let radius = PocketJSON.long(base["signRadius"])
+    let news = PocketJSON.dict(data["newsInfo"]) ?? [:]
+    let phone = pocketPhone(PocketJSON.text(base["contactPhone"]))
+    let needSignOut = PocketJSON.text(base["needSignOut"])
+    var facts = PocketDetailFacts()
+    facts.content = plainDescription.count >= plainContent.count ? plainDescription : plainContent
+    facts.logoUrl = logoUrl
+    var seen = Set<String>()
+    facts.pictures = (pocketImageUrls(rawDescription) + pocketImageUrls(rawContent)).filter { $0 != logoUrl && seen.insert($0).inserted }
+    facts.creatorName = PocketJSON.text(base["creatorName"]).nilIfBlank
+        ?? PocketJSON.text(base["sponsor"]).nilIfBlank
+        ?? PocketJSON.text(PocketJSON.dict(base["szDetail"])?["sponsor"])
+    if place.isEmpty {
+        facts.signInAddress = ""
+    } else if radius > 0 {
+        facts.signInAddress = "\(place)（\(radius)米内）"
+    } else {
+        facts.signInAddress = place
+    }
+    facts.puAmount = pocketAmount(base["puAmount"])
+    facts.contact = [PocketJSON.text(base["contact"]), phone].filter { !$0.isEmpty }.joined(separator: " · ")
+    facts.signStartTime = PocketJSON.text(base["signStartTime"])
+    facts.signOutStartTime = PocketJSON.text(base["signOutStartTime"])
+    facts.signTypeName = pocketSignTypeName(base["signType"])
+    if needSignOut.isEmpty {
+        facts.signOutRule = ""
+    } else if PocketJSON.flag(base["needSignOut"]) {
+        facts.signOutRule = "需要签退"
+    } else {
+        facts.signOutRule = "无需签退"
+    }
+    facts.newsTitle = PocketJSON.text(news["title"])
+    facts.newsContent = pocketPlainText(PocketJSON.text(news["content"]))
+    facts.averageStar = pocketAmount(PocketJSON.dict(data["evaluateInfo"])?["averageStar"])
+    facts.joinScope = [pocketNamedList(base["allowCollege"]), pocketNamedList(base["allowYear"]), pocketNamedList(base["allowTribe"])]
+        .filter { !$0.isEmpty }
+        .joined(separator: " · ")
+    return facts
+}
+
+func pocketMediaUrl(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.hasPrefix("https://") || trimmed.hasPrefix("http://") else { return "" }
+    return trimmed.replacingOccurrences(of: "://img.pocketuni.net//", with: "://img.pocketuni.net/")
+}
+
+func pocketImageUrls(_ raw: String) -> [String] {
+    guard let regex = try? NSRegularExpression(pattern: "<img\\b[^>]*?\\bsrc\\s*=\\s*[\"']([^\"']+)[\"']", options: .caseInsensitive) else { return [] }
+    let range = NSRange(raw.startIndex..., in: raw)
+    return regex.matches(in: raw, range: range).compactMap { match in
+        guard let span = Range(match.range(at: 1), in: raw) else { return nil }
+        let url = pocketMediaUrl(String(raw[span]))
+        return url.isEmpty ? nil : url
+    }
+}
+
+func pocketAmount(_ value: Any?) -> String {
+    let text = PocketJSON.text(value).trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.isEmpty || text == "0" || text == "0.0" || text == "0.00" { return "" }
+    return text
+}
+
+func pocketPhone(_ raw: String) -> String {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    return text.contains(where: \.isNumber) ? text : ""
+}
+
+func pocketSignTypeName(_ value: Any?) -> String {
+    switch PocketJSON.long(value) {
+    case 1: return "扫码签到"
+    case 2: return "定位签到"
+    default: return ""
+    }
+}
+
+func pocketNamedList(_ value: Any?) -> String {
+    var names: [String] = []
+    for item in PocketJSON.list(value) {
+        let name = (PocketJSON.text(item["name"]).nilIfBlank ?? PocketJSON.text(item["title"]))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != "全部", name.contains(where: { !$0.isNumber }), !names.contains(name) else { continue }
+        names.append(name)
+    }
+    return names.joined(separator: "、")
 }
 
 func pocketActivityDuration(_ start: String, _ end: String) -> String {

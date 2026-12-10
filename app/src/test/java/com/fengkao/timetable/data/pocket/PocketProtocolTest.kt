@@ -144,6 +144,31 @@ class PocketProtocolTest {
         assertEquals("活动已结束", countdownText(detail.endAtMillis, detail.endAtMillis + 1))
     }
 
+    @Test fun activityDetailReadsTheLiveInfoShape() {
+        val detail = parseActivityDetail(
+            """{"code":0,"data":{"baseInfo":{"name":"读书角","logo":"https://img.pocketuni.net//lzlg/cover.png","statusName":"未开始","categoryName":"学术科技","credit":2,"puAmount":3,"joinStartTime":"2024-04-01 00:00:00","joinEndTime":"2024-04-07 21:00:00","startTime":"2024-04-01 19:30:00","endTime":"2024-04-07 21:00:00","address":"图书馆211","allowUserCount":100,"joinUserCount":1,"signInUserCount":1,"signOutUserCount":1,"description":"现场签到<img src='https://img.pocketuni.net/a.png'>","joinType":2,"signType":2,"signPlace":"图书馆门口","signRadius":100,"needSignOut":1,"contact":"时慧","contactPhone":"13800001111","signStartTime":"2024-04-01 18:30:00","signOutStartTime":"2024-04-07 20:30:00","allowCollege":[{"name":"文学院"}]},"newsInfo":{"title":"集合","content":"门口见"},"evaluateInfo":{"averageStar":4.5}}}""",
+            0,
+        )
+        assertEquals("https://img.pocketuni.net/lzlg/cover.png", detail.logoUrl)
+        assertEquals("图书馆211", detail.address)
+        assertEquals("2", detail.credit)
+        assertEquals("3", detail.puAmount)
+        assertEquals("图书馆门口（100米内）", detail.signInAddress)
+        assertEquals("定位签到", detail.signTypeName)
+        assertEquals("需要签退", detail.signOutRule)
+        assertEquals("时慧 · 13800001111", detail.contact)
+        assertEquals("现场签到", detail.content)
+        assertEquals(listOf("https://img.pocketuni.net/a.png"), detail.pictures)
+        assertEquals("集合", detail.newsTitle)
+        assertEquals("门口见", detail.newsContent)
+        assertEquals("文学院", detail.joinScope)
+        assertEquals("4.5", detail.averageStar)
+        assertEquals("2024-04-01 18:30:00", detail.signStartTime)
+        assertTrue(detail.needAudit)
+        assertEquals("", pocketPhone("***********"))
+        assertEquals("扫码签到", pocketSignTypeName(1))
+    }
+
     @Test fun noticesMembersAndSignRecordUseOfficialLists() {
         val notices = parseNotices(
             """{"code":0,"data":{"list":[{"id":3,"title":"集合","content":"门口<br>见","createdAt":"2026-12-18 12:00:00","creater":{"realname":"主办"}}],"pageInfo":{"count":1,"page":1,"total":1}}}""",

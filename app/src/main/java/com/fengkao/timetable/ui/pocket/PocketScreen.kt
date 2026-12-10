@@ -2,11 +2,17 @@ package com.fengkao.timetable.ui.pocket
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -16,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -64,6 +71,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -78,8 +89,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.pocket.PocketLocation
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.fengkao.timetable.data.pocket.PocketActivity
 import com.fengkao.timetable.data.pocket.PocketIdentity
 import com.fengkao.timetable.data.pocket.countdownText
@@ -525,13 +538,18 @@ private fun ActivityDetail(state: PocketUiState, model: PocketViewModel, onOpen:
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, CampusCardEdge), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(detail.name, color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    if (tags.isNotEmpty()) {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            tags.forEach { tag ->
-                                Surface(color = BrandGreenSoft, shape = RoundedCornerShape(8.dp)) {
-                                    Text(tag, color = BrandInk, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (detail.logoUrl.isNotBlank()) {
+                        PocketRemoteImage(detail.logoUrl, Modifier.size(76.dp).clip(RoundedCornerShape(8.dp)), detail.name)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(detail.name, color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        if (tags.isNotEmpty()) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                tags.forEach { tag ->
+                                    Surface(color = BrandGreenSoft, shape = RoundedCornerShape(8.dp)) {
+                                        Text(tag, color = BrandInk, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                    }
                                 }
                             }
                         }
@@ -545,13 +563,21 @@ private fun ActivityDetail(state: PocketUiState, model: PocketViewModel, onOpen:
                     DetailLine("报名时间", listOf(detail.joinStartTime, detail.joinEndTime).filter { it.isNotBlank() }.joinToString(" ~ "))
                     DetailLine("活动时长", detail.duration)
                     DetailLine("活动地点", detail.address)
+                    DetailLine("签到方式", detail.signTypeName)
                     DetailLine("签到地点", detail.signInAddress)
+                    DetailLine("签到开始", detail.signStartTime)
                     DetailLine("签退地点", detail.signOutAddress)
+                    DetailLine("签退开始", detail.signOutStartTime)
+                    DetailLine("签退要求", detail.signOutRule)
                     DetailLine("实践学时", detail.credit.takeIf { it.isNotBlank() }?.let { "$it 学时" }.orEmpty())
+                    DetailLine("PU银豆", detail.puAmount)
                     DetailLine("可报名人数", detail.allowUserCount)
                     DetailLine("已报名人数", detail.joinUserCount)
                     DetailLine("已签到/已签退", "${detail.signInUserCount} / ${detail.signOutUserCount}")
+                    DetailLine("报名范围", detail.joinScope)
                     DetailLine("主办方", detail.creatorName)
+                    DetailLine("联系人", detail.contact)
+                    DetailLine("活动评分", detail.averageStar.takeIf { it.isNotBlank() }?.let { "$it 星" }.orEmpty())
                 }
             }
             Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, CampusCardEdge), modifier = Modifier.fillMaxWidth()) {
@@ -562,11 +588,43 @@ private fun ActivityDetail(state: PocketUiState, model: PocketViewModel, onOpen:
                     DetailShortcut(Icons.Outlined.Groups, "全部成员") { onOpen("members:${detail.id}") }
                 }
             }
-            if (detail.content.isNotBlank()) {
+            if (detail.content.isNotBlank() || detail.pictures.isNotEmpty()) {
+                Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, CampusCardEdge), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("详情", color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        if (detail.content.isNotBlank()) Text(detail.content, color = InkDark, fontSize = 14.sp, lineHeight = 22.sp)
+                        detail.pictures.forEach { picture ->
+                            PocketRemoteImage(picture, Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(8.dp)), detail.name)
+                        }
+                    }
+                }
+            }
+            if (detail.newsTitle.isNotBlank() || detail.newsContent.isNotBlank()) {
                 Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, CampusCardEdge), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("活动简介", color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(detail.content, color = InkDark, fontSize = 14.sp, lineHeight = 22.sp)
+                        Text("最新公告", color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        if (detail.newsTitle.isNotBlank()) Text(detail.newsTitle, color = InkDark, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        if (detail.newsContent.isNotBlank()) Text(detail.newsContent, color = InkDark, fontSize = 14.sp, lineHeight = 22.sp)
+                    }
+                }
+            }
+            Surface(color = CardWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, CampusCardEdge), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { onOpen("members:${detail.id}") }) {
+                        Text("活动成员", color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text(state.members.size.toString(), color = InkGray, fontSize = 12.sp)
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = InkMid)
+                    }
+                    if (state.members.isEmpty()) {
+                        Text("暂无成员", color = InkGray, fontSize = 13.sp)
+                    } else {
+                        state.members.take(8).forEach { member ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(member.name, color = InkDark, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
+                                if (member.level.isNotBlank()) Text(member.level, color = BrandInk, fontSize = 12.sp)
+                                if (member.signName.isNotBlank()) Text(member.signName, color = InkGray, fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
             }
@@ -654,6 +712,53 @@ private fun DetailShortcut(icon: androidx.compose.ui.graphics.vector.ImageVector
         Icon(icon, contentDescription = label, tint = BrandInk)
         Text(label, color = InkDark, fontSize = 12.sp)
     }
+}
+
+@Composable
+private fun PocketRemoteImage(url: String, modifier: Modifier, description: String) {
+    var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(url) {
+        bitmap = withContext(Dispatchers.IO) { pocketBitmap(url) }
+    }
+    Box(modifier.background(BrandGreenSoft), contentAlignment = Alignment.Center) {
+        val image = bitmap
+        if (image != null) {
+            Image(image, contentDescription = description, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        }
+    }
+}
+
+private fun pocketBitmap(url: String): ImageBitmap? {
+    if (!url.startsWith("https://")) return null
+    val connection = URL(url).openConnection() as? HttpURLConnection ?: return null
+    connection.connectTimeout = 8_000
+    connection.readTimeout = 8_000
+    connection.instanceFollowRedirects = true
+    return try {
+        connection.connect()
+        if (connection.responseCode !in 200..299) return null
+        if (!connection.url.toString().startsWith("https://")) return null
+        val bytes = readCapped(connection.inputStream, 2_000_000) ?: return null
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    } catch (_: Exception) {
+        null
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun readCapped(input: InputStream, limit: Int): ByteArray? {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(8 * 1024)
+    var total = 0
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        total += count
+        if (total > limit) return null
+        output.write(buffer, 0, count)
+    }
+    return output.toByteArray()
 }
 
 @Composable

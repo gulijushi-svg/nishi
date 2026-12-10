@@ -80,6 +80,31 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertGreaterThan(detail.endAtMillis, 0)
     }
 
+    func testLiveActivityInfoShape() throws {
+        let detail = try pocketParseActivityDetail(
+            #"{"code":0,"data":{"baseInfo":{"name":"读书角","logo":"https://img.pocketuni.net//lzlg/cover.png","credit":2,"puAmount":3,"address":"图书馆211","description":"现场签到<img src='https://img.pocketuni.net/a.png'>","joinType":2,"signType":2,"signPlace":"图书馆门口","signRadius":100,"needSignOut":1,"contact":"时慧","contactPhone":"13800001111","signStartTime":"2024-04-01 18:30:00","allowCollege":[{"name":"文学院"}]},"newsInfo":{"title":"集合","content":"门口见"},"evaluateInfo":{"averageStar":4.5}}}"#,
+            nowMillis: 0
+        )
+        XCTAssertEqual(detail.logoUrl, "https://img.pocketuni.net/lzlg/cover.png")
+        XCTAssertEqual(detail.address, "图书馆211")
+        XCTAssertEqual(detail.credit, "2")
+        XCTAssertEqual(detail.puAmount, "3")
+        XCTAssertEqual(detail.signInAddress, "图书馆门口（100米内）")
+        XCTAssertEqual(detail.signTypeName, "定位签到")
+        XCTAssertEqual(detail.signOutRule, "需要签退")
+        XCTAssertEqual(detail.contact, "时慧 · 13800001111")
+        XCTAssertEqual(detail.content, "现场签到")
+        XCTAssertEqual(detail.pictures, ["https://img.pocketuni.net/a.png"])
+        XCTAssertEqual(detail.newsTitle, "集合")
+        XCTAssertEqual(detail.newsContent, "门口见")
+        XCTAssertEqual(detail.joinScope, "文学院")
+        XCTAssertEqual(detail.averageStar, "4.5")
+        XCTAssertEqual(detail.signStartTime, "2024-04-01 18:30:00")
+        XCTAssertTrue(detail.needAudit)
+        XCTAssertEqual(pocketPhone("***********"), "")
+        XCTAssertEqual(pocketSignTypeName(1), "扫码签到")
+    }
+
     func testCountdownFormatsRemainingTime() {
         let end: Int64 = 2_000_000_000_000
         let now = end - 1_116_840_000
