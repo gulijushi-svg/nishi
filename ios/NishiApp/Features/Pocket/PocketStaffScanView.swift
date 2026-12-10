@@ -39,7 +39,7 @@ struct PocketStaffScanView: View {
                         } else {
                             Picker("活动", selection: $chosen) {
                                 ForEach(events) { event in
-                                    Text(event.name).tag(Optional(event.id))
+                                    Text(event.name).tag(event.id as Int64?)
                                 }
                             }
                             Picker("环节", selection: $signOut) {

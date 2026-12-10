@@ -126,7 +126,7 @@ final class PocketProtocolTests: XCTestCase {
                 )
             }
         }
-        XCTAssertEqual(status, kCCSuccess)
+        XCTAssertTrue(status == kCCSuccess)
         let encoded = Data(output.prefix(written)).base64EncodedString()
         XCTAssertEqual(pocketDesDecrypt(encoded), "xyhui://user/8/1700000000/Li")
         XCTAssertNil(pocketDesDecrypt("not-base64"))
