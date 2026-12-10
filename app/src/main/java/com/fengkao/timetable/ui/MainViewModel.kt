@@ -74,6 +74,8 @@ data class MainUiState(
     val openNoticesRequested: Boolean = false,
     /** 点击笔记提醒 → 打开对应课程详情（值为课程名） */
     val noteCourseRequested: String? = null,
+    /** PU 口袋分享链接里的活动编号。活动页打开后清空。 */
+    val pendingPocketActivityId: Long? = null,
     val welcomeSaving: Boolean = false,
     val welcomeError: String? = null,
     /** 正在检查更新 */
@@ -93,6 +95,13 @@ data class MainUiState(
 
     internal fun resetTab(tab: Int): MainUiState =
         copy(tabResetVersions = tabResetVersions + (tab to ((tabResetVersions[tab] ?: 0) + 1)))
+
+    /** 分享链接把首页切到 PU 口袋，并记下要打开的活动。 */
+    internal fun openPocketActivity(id: Long): MainUiState = copy(
+        selectedTab = 0,
+        visitedTabs = visitedTabs + 0,
+        pendingPocketActivityId = id,
+    )
 }
 
 /**
@@ -587,6 +596,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun consumeNoteCourseRequest() =
         _state.update { it.copy(noteCourseRequested = null) }
+
+    fun openPocketActivity(id: Long) = _state.update { it.openPocketActivity(id) }
+
+    fun consumePocketActivity() = _state.update { it.copy(pendingPocketActivityId = null) }
 
     fun selectWeek(week: Int) =
         _state.update { it.copy(week = TermCalculator.clampWeek(week, it.settings.termWeeks), syncMessage = null) }

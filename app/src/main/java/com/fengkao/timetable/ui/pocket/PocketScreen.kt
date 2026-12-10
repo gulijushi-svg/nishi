@@ -123,7 +123,12 @@ fun PocketHomeCard(studentId: String, onClick: () -> Unit) {
 }
 
 @Composable
-fun PocketScreen(studentId: String, onBack: () -> Unit) {
+fun PocketScreen(
+    studentId: String,
+    onBack: () -> Unit,
+    requestedActivityId: Long? = null,
+    onActivityOpened: () -> Unit = {},
+) {
     val model: PocketViewModel = viewModel()
     val state by model.state.collectAsStateWithLifecycle()
     var stack by rememberSaveable { mutableStateOf(listOf("root")) }
@@ -131,6 +136,11 @@ fun PocketScreen(studentId: String, onBack: () -> Unit) {
     val route = stack.last()
     val active = LocalPageActive.current
     LaunchedEffect(studentId) { model.bindStudent(studentId) }
+    LaunchedEffect(requestedActivityId) {
+        val id = requestedActivityId ?: return@LaunchedEffect
+        stack = listOf("root", "detail:$id")
+        onActivityOpened()
+    }
     LaunchedEffect(active, state.loggedIn, route, tab) {
         if (!active || !state.loggedIn) return@LaunchedEffect
         when {
@@ -185,7 +195,7 @@ fun PocketScreen(studentId: String, onBack: () -> Unit) {
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
             when {
-                !state.loggedIn -> PocketLogin(model, state, studentId)
+                !state.loggedIn -> PocketLogin(model, state, studentId, openingShared = route.startsWith("detail:"))
                 route == "root" -> PocketRoot(model, state, tab, onTab = { tab = it }, onOpen = { stack = stack + it })
                 route == "tribes" -> TribeList(state, model, onOpen = { stack = stack + "tribe:$it" })
                 route.startsWith("tribe:") -> TribeDetail(state, model)
@@ -321,7 +331,7 @@ private fun StatLine(label: String, value: String) {
 }
 
 @Composable
-private fun PocketLogin(model: PocketViewModel, state: PocketUiState, studentId: String) {
+private fun PocketLogin(model: PocketViewModel, state: PocketUiState, studentId: String, openingShared: Boolean = false) {
     var password by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
@@ -329,7 +339,13 @@ private fun PocketLogin(model: PocketViewModel, state: PocketUiState, studentId:
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = bottomBarClearance()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("学校和学号已填好，输入 PU 口袋密码即可。", color = InkMid, fontSize = 14.sp, lineHeight = 20.sp)
+        Text(
+            if (openingShared) "学校和学号已填好。输入密码后会打开分享的这场活动。"
+            else "学校和学号已填好，输入 PU 口袋密码即可。",
+            color = InkMid,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
         OutlinedTextField(
             value = PocketIdentity.SCHOOL_NAME,
             onValueChange = {},
@@ -445,7 +461,8 @@ private fun ActivityDetail(state: PocketUiState, model: PocketViewModel, onOpen:
     var reason by rememberSaveable { mutableStateOf("") }
     if (detail == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (!state.busy) Text(state.message ?: "活动加载失败", color = InkMid)
+            if (state.busy || state.message == null) CircularProgressIndicator()
+            else Text(state.message, color = InkMid)
         }
         return
     }

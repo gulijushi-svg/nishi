@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fengkao.timetable.data.pocket.PocketLinks
 import com.fengkao.timetable.ui.MainScaffold
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.login.FetchProgressScreen
@@ -56,8 +57,9 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    /** 桌面 Widget / 学习通通知深链 */
+    /** 桌面 Widget、学习通通知，以及 PU 口袋活动分享链接。 */
     private fun handleWidgetIntent(intent: Intent?) {
+        PocketLinks.activityId(intent?.dataString)?.let(viewModel::openPocketActivity)
         when (intent?.action) {
             WidgetClicks.ACTION_OPEN_COURSE -> {
                 val key = intent.getStringExtra(WidgetClicks.EXTRA_COURSE_KEY)

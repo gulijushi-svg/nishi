@@ -128,6 +128,10 @@ fun HomeScreen(
     var serviceIndex by rememberSaveable { mutableIntStateOf(0) }
     val section = HomeSection.valueOf(sectionName)
     val scrollState = rememberScrollState()
+    val page = viewModel.collectMainPageState(observeWeek = false)
+    LaunchedEffect(page.pendingPocketActivityId) {
+        if (page.pendingPocketActivityId != null) sectionName = HomeSection.POCKET.name
+    }
     BackHandler(enabled = LocalPageActive.current && section != HomeSection.HOME) {
         sectionName = HomeSection.HOME.name
     }
@@ -142,13 +146,12 @@ fun HomeScreen(
             viewModel = viewModel,
             onBack = { sectionName = HomeSection.HOME.name },
         )
-        HomeSection.POCKET -> {
-            val main = viewModel.collectMainPageState(observeWeek = false)
-            PocketScreen(
-                studentId = PocketIdentity.academicStudentId(main.schedule?.student?.studentId, main.settings.account),
-                onBack = { sectionName = HomeSection.HOME.name },
-            )
-        }
+        HomeSection.POCKET -> PocketScreen(
+            studentId = PocketIdentity.academicStudentId(page.schedule?.student?.studentId, page.settings.account),
+            requestedActivityId = page.pendingPocketActivityId,
+            onActivityOpened = viewModel::consumePocketActivity,
+            onBack = { sectionName = HomeSection.HOME.name },
+        )
         HomeSection.HOME -> HomeDashboard(
             viewModel = viewModel,
             waterModel = waterModel,

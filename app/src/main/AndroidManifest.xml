@@ -36,6 +36,26 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- PU 口袋活动分享。域名校验文件不在我们这边，系统仍可能先打开浏览器。 -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="h5.pocketuni.net"
+                    android:pathPrefix="/share/activityDetail" />
+            </intent-filter>
+            <!-- 分享页「立即打开」使用的自定义协议，不需要域名校验。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="puapp"
+                    android:host="pocketuni.net"
+                    android:pathPrefix="/share" />
+            </intent-filter>
         </activity>
 
         <activity

@@ -160,6 +160,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openActivity(id: Long) {
+        if (_state.value.detail?.id != id) _state.update { it.copy(detail = null) }
         launch(block = { repo.activity(id) }) { state, detail -> state.copy(detail = detail) }
     }
 
