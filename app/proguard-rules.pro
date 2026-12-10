@@ -25,3 +25,6 @@
 -dontwarn retrofit2.**
 -dontwarn okhttp3.**
 -dontwarn javax.annotation.**
+-keepclassmembers class com.fengkao.timetable.ui.pocket.WebActivity$Bridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

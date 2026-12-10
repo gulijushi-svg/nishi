@@ -90,6 +90,14 @@ class PocketProtocolTest {
         assertEquals("开始前可取消", detail.ruleName)
     }
 
+    @Test fun activityButtonsAcceptTheObjectForm() {
+        val detail = parseActivityDetail(
+            """{"code":0,"data":{"baseInfo":{"id":8,"name":"茶话"},"buttonInfo":{"0":{"name":"收藏","event":"collect"},"1":{"name":"我要报名","event":"join"}}}}""",
+        )
+        assertEquals("join", detail.actionEvent)
+        assertFalse(detail.collected)
+    }
+
     @Test fun messagesReadSchoolListFromMsgList() {
         val feed = mergeMessages(
             """{"code":0,"data":{"list":[{"code":"n1","title":"系统","content":"甲","createdAt":"2026-03-01 10:00:00","isRead":1}],"pageInfo":{"page":1,"total":2}}}""",

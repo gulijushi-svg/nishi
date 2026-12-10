@@ -52,7 +52,7 @@ fun mergeSchoolCodes(schools: List<PocketSchool>, codesByName: Map<String, Strin
 fun withoutCampusLife(entries: List<PocketEntry>): List<PocketEntry> =
     entries.filterNot { PocketIdentity.isCampusLife(it.name, it.code) }
 
-/** 第二课堂里保留的原生入口。校园生活被去掉，其余网页壳也不打开。 */
+/** 第二课堂里保留的原生入口。校园生活被去掉。学分认定等页面单独用网页打开。 */
 fun pocketShortcuts(): List<PocketEntry> = listOf(
     PocketEntry("二课部落", "pu_organization"),
     PocketEntry("我的活动", "my_activity"),
@@ -426,13 +426,23 @@ fun parseActivities(body: String): PocketPage<PocketActivity> {
 fun hasMoreItems(loaded: Int, page: PocketPage<*>, lastBatch: Int, limit: Int): Boolean =
     if (page.count > 0) loaded < page.count else lastBatch >= limit && lastBatch > 0
 
+private fun buttonInfo(data: JSONObject): JSONArray {
+    val raw = data.opt("buttonInfo") ?: return JSONArray()
+    if (raw is JSONArray) return raw
+    if (raw !is JSONObject) return JSONArray()
+    val keys = raw.keys().asSequence().toList().sortedBy { it.toIntOrNull() ?: Int.MAX_VALUE }
+    val array = JSONArray()
+    for (key in keys) raw.optJSONObject(key)?.let { array.put(it) }
+    return array
+}
+
 fun parseActivityDetail(body: String, nowMillis: Long = System.currentTimeMillis()): PocketActivityDetail {
     val data = ensureOk(body).optJSONObject("data") ?: JSONObject()
     val base = data.optJSONObject("baseInfo") ?: data
     val userStatus = data.optJSONObject("userStatus") ?: JSONObject()
     val joinInfo = data.optJSONObject("joinInfo") ?: JSONObject()
     val joinState = data.optJSONObject("joinStatus") ?: JSONObject()
-    val buttons = data.optJSONArray("buttonInfo") ?: JSONArray()
+    val buttons = buttonInfo(data)
     var collectEvent = ""
     var actionName = ""
     var actionEvent: String? = null

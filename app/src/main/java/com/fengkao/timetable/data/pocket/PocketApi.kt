@@ -92,10 +92,33 @@ class PocketApi(
         null
     }
 
-    fun activities(session: PocketSession, page: Int, limit: Int, title: String): PocketPage<PocketActivity> {
-        val body = JSONObject().put("page", page).put("limit", limit)
-        if (title.isNotBlank()) body.put("title", title)
-        return parseActivities(call(post(session, "apis/activity/list", body)))
+    fun activities(
+        session: PocketSession,
+        page: Int,
+        limit: Int,
+        title: String,
+        startEpoch: Long? = null,
+        endEpoch: Long? = null,
+        mine: Int? = null,
+    ): PocketPage<PocketActivity> = parseActivities(
+        call(post(session, "apis/activity/list", activityListBody(page, limit, title, startEpoch, endEpoch, mine))),
+    )
+
+    fun canSign(session: PocketSession): List<PocketActivity> = try {
+        val request = Request.Builder().url(lut("apis/activity/canSignList")).headers(lutHeaders(session)).get().build()
+        parseActivities(call(request)).items
+    } catch (expired: PocketAuthException) {
+        throw expired
+    } catch (_: PocketException) {
+        emptyList()
+    }
+
+    fun scanSign(session: PocketSession, activityId: Long, mid: String, signOut: Boolean): String {
+        val path = if (signOut) "apis/activity/signOut" else "apis/activity/signIn"
+        return okMessage(
+            call(post(session, path, JSONObject().put("activityId", activityId).put("mid", mid))),
+            if (signOut) "签退成功" else "签到成功",
+        )
     }
 
     fun myActivities(session: PocketSession, type: Int, page: Int, limit: Int = 20): PocketPage<PocketActivity> =

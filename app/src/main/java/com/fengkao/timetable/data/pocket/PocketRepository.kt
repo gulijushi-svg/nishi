@@ -29,7 +29,7 @@ class PocketRepository(
     fun login(account: String, password: String): SmsChallenge? {
         if (demo) throw PocketException("演示模式不连接 PU 口袋")
         val id = account.trim()
-        if (id.isBlank()) throw PocketException("请先登录教务系统，学号会自动填入")
+        if (id.isBlank()) throw PocketException("请填写 PU 口袋账号")
         if (password.isBlank()) throw PocketException("请输入 PU 口袋密码")
         val school = resolveSchool()
         applySchool(school)
@@ -96,6 +96,22 @@ class PocketRepository(
     }
 
     fun activities(page: Int, title: String) = authed { api.activities(session, page, 20, title) }
+
+    fun monthActivities(year: Int, month: Int, mine: Boolean): List<PocketActivity> {
+        if (demo) throw PocketException("演示模式不连接 PU 口袋")
+        val (start, end) = monthEpochRange(year, month)
+        return authed { api.activities(session, 1, 100, "", start, end, if (mine) 1 else 0).items }
+    }
+
+    fun canSign(): List<PocketActivity> {
+        if (demo) return emptyList()
+        return authed { api.canSign(session) }
+    }
+
+    fun scanSign(activityId: Long, mid: String, signOut: Boolean): String {
+        if (demo) throw PocketException("演示模式不连接 PU 口袋")
+        return authed { api.scanSign(session, activityId, mid, signOut) }
+    }
     fun myActivities(type: Int, page: Int) = authed { api.myActivities(session, type, page) }
     fun activity(id: Long) = authed { api.activity(session, id) }
     fun notices(id: Long, page: Int) = authed { api.notices(session, id, page) }
