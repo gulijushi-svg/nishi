@@ -842,6 +842,7 @@ struct PocketMessageListView: View {
     }
 }
 
+@MainActor
 func academicStudentId(_ env: AppEnvironment) -> String {
     PocketIdentity.academicStudentId(
         scheduleStudentId: env.schedule?.student.studentId,
