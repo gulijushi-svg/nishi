@@ -77,11 +77,15 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertEqual(detail.signOutUserCount, "1")
         XCTAssertTrue(detail.needAudit)
         XCTAssertEqual(detail.content, "简介")
-        let remaining = Int64(12 * 86_400 + 22 * 3_600 + 14 * 60) * 1000
-        let during = pocketCountdownText(endAtMillis: detail.endAtMillis, nowMillis: detail.endAtMillis - remaining)
-        XCTAssertEqual(during, "12天 22:14:00")
-        let ended = pocketCountdownText(endAtMillis: detail.endAtMillis, nowMillis: detail.endAtMillis + 1)
-        XCTAssertEqual(ended, "活动已结束")
+        XCTAssertGreaterThan(detail.endAtMillis, 0)
+    }
+
+    func testCountdownFormatsRemainingTime() {
+        let end: Int64 = 2_000_000_000_000
+        let now = end - 1_116_840_000
+        XCTAssertEqual(pocketCountdownText(endAtMillis: end, nowMillis: now), "12天 22:14:00")
+        XCTAssertEqual(pocketCountdownText(endAtMillis: end, nowMillis: end + Int64(1)), "活动已结束")
+        XCTAssertEqual(pocketCountdownText(endAtMillis: 0, nowMillis: 1), "")
     }
 
     func testNoticesMembersAndSignRecordUseOfficialLists() throws {
