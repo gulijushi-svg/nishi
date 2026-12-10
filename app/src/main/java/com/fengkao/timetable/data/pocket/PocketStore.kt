@@ -61,9 +61,11 @@ class PocketStore(context: Context) : PocketSessionStore {
             .put("studentId", record.studentId)
             .put("password", record.password)
         val encrypted = runCatching { Crypto.encrypt(json.toString()) }.getOrElse {
-            throw PocketException("PU 口袋登录状态无法安全保存，请重试")
+            throw PocketException("PU 口袋登录状态无法安全保存，请重试", transient = true)
         }
-        check(prefs.edit().putString(KEY_RECORD, encrypted).commit()) { "PU 口袋登录状态保存失败，请重试" }
+        if (!prefs.edit().putString(KEY_RECORD, encrypted).commit()) {
+            throw PocketException("PU 口袋登录状态保存失败，请重试", transient = true)
+        }
     }
 
     override fun clear() {

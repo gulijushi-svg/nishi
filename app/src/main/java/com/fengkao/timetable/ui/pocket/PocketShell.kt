@@ -1,28 +1,41 @@
 package com.fengkao.timetable.ui.pocket
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -34,6 +47,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,7 +58,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.pocket.PocketIdentity
 import com.fengkao.timetable.data.pocket.pocketH5Pages
+import com.fengkao.timetable.ui.navigation.LocalPageActive
 
 private val MY_TABS = listOf(
     1 to "未开始",
@@ -76,6 +90,7 @@ fun PocketApp(pendingActivityId: Long?, onActivityOpened: () -> Unit, onExit: ()
         var tab by rememberSaveable { mutableIntStateOf(0) }
         val route = stack.last()
         val context = LocalContext.current
+
         LaunchedEffect(pendingActivityId) {
             val id = pendingActivityId ?: return@LaunchedEffect
             stack = listOf("root", "detail:$id")
@@ -105,39 +120,76 @@ fun PocketApp(pendingActivityId: Long?, onActivityOpened: () -> Unit, onExit: ()
                 route == "collects" -> model.ensureCollects()
             }
         }
-        BackHandler(enabled = true) {
-            if (stack.size > 1) stack = stack.dropLast(1) else onExit()
+        // 仅在首页 Tab 处于激活态时拦截返回键，避免切换到其他 Tab 后劫持系统返回。
+        BackHandler(enabled = LocalPageActive.current) {
+            if (state.loggedIn && stack.size > 1) stack = stack.dropLast(1) else onExit()
         }
-        Column(Modifier.fillMaxSize().background(PageBg).statusBarsPadding()) {
-            if (state.loggedIn) {
-                TopBar(
-                    title = titleFor(route, state.listTitle),
-                    canBack = true,
-                    onBack = { if (stack.size > 1) stack = stack.dropLast(1) else onExit() },
-                )
+
+        val showBottomNav = state.loggedIn && route == "root"
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(PageBg)
+                .statusBarsPadding(),
+        ) {
+            TopBar(
+                title = if (state.loggedIn) titleFor(route, state.listTitle) else "PU口袋",
+                onBack = {
+                    if (state.loggedIn && stack.size > 1) stack = stack.dropLast(1) else onExit()
+                },
+                onRefresh = if (state.loggedIn) refreshHandler(route, tab, model) else null,
+            )
+            if (state.busy && screenNeedsSpinner(route, tab, state)) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            if (state.busy && screenNeedsSpinner(route, tab, state)) LinearProgressIndicator(Modifier.fillMaxWidth())
             Box(Modifier.weight(1f)) {
                 when {
                     !state.loggedIn -> LoginPage(model, state)
                     route == "root" && tab == 0 -> FeedPage(state, model, onOpen = { stack = stack + it })
                     route == "root" && tab == 1 -> MinePage(state, model, onOpen = { stack = stack + it })
                     route == "calendar" -> CalendarPage(state, model, onOpen = { stack = stack + "detail:$it" })
-                    route == "scan" -> StaffScanPage(onOpenActivity = { stack = stack + "detail:$it" }, onOpenWeb = { url, title -> WebActivity.open(context, url, title) })
+                    route == "scan" -> StaffScanPage(
+                        state = state,
+                        model = model,
+                        onOpenActivity = { stack = stack + "detail:$it" },
+                        onOpenWeb = { url, title -> WebActivity.open(context, url, title) },
+                    )
                     route == "tribes" -> TribeListPage(state, model, onOpen = { stack = stack + "tribe:$it" })
-                    route.startsWith("tribe:") -> TribeDetailPage(state, model)
-                    route.startsWith("detail:") -> ActivityDetailPage(state, model, onOpen = { stack = stack + it })
+                    route.startsWith("tribe:") -> TribeDetailPage(
+                        state = state,
+                        model = model,
+                        tribeId = route.substringAfter(":").toLongOrNull() ?: 0L,
+                    )
+                    route.startsWith("detail:") -> ActivityDetailPage(
+                        state = state,
+                        model = model,
+                        activityId = route.substringAfter(":").toLongOrNull() ?: 0L,
+                        onOpen = { stack = stack + it },
+                    )
                     route.startsWith("news:") -> NoticePage(state, model, route.substringAfter(":").toLongOrNull() ?: 0L)
                     route.startsWith("members:") -> MemberPage(state, model, route.substringAfter(":").toLongOrNull() ?: 0L)
-                    route.startsWith("signlog:") -> SignRecordPage(state)
+                    route.startsWith("signlog:") -> SignRecordPage(state, model, route.substringAfter(":").toLongOrNull() ?: 0L)
                     route == "messages" -> MessagePage(state, model)
-                    route.startsWith("sign:") -> SignPage(route, model)
-                    route.startsWith("evaluate:") -> EvaluatePage(route, model, onDone = { stack = stack.dropLast(1) })
+                    route.startsWith("sign:") -> SignPage(
+                        route = route,
+                        state = state,
+                        model = model,
+                        onDone = { stack = stack.dropLast(1) },
+                    )
+                    route.startsWith("evaluate:") -> EvaluatePage(
+                        route = route,
+                        state = state,
+                        model = model,
+                        onDone = { stack = stack.dropLast(1) },
+                    )
                     else -> ActivityListPage(
                         title = state.listTitle,
                         items = state.listItems,
                         more = state.listMore,
                         busy = state.busy,
+                        message = state.message,
+                        error = state.error,
+                        onDismissMessage = model::dismissMessage,
                         tabs = if (route.startsWith("mine:")) MY_TABS else emptyList(),
                         selected = route.substringAfter(":").toIntOrNull(),
                         onSelect = { type -> stack = stack.dropLast(1) + "mine:$type" },
@@ -156,14 +208,39 @@ fun PocketApp(pendingActivityId: Long?, onActivityOpened: () -> Unit, onExit: ()
                     )
                 }
             }
-            if (state.loggedIn && route == "root") {
-                NavigationBar(containerColor = Color.White) {
-                    NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Text("课") }, label = { Text("第二课堂") })
-                    NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Text("我") }, label = { Text("我的") })
+            if (showBottomNav) {
+                HorizontalDivider(thickness = 0.5.dp, color = CardBorder)
+                NavigationBar(containerColor = CardBg) {
+                    NavigationBarItem(
+                        selected = tab == 0,
+                        onClick = { tab = 0 },
+                        icon = { Icon(Icons.Outlined.School, contentDescription = null) },
+                        label = { Text("第二课堂") },
+                    )
+                    NavigationBarItem(
+                        selected = tab == 1,
+                        onClick = { tab = 1 },
+                        icon = { Icon(Icons.Outlined.Person, contentDescription = null) },
+                        label = { Text("我的") },
+                    )
                 }
             }
         }
     }
+}
+
+private fun refreshHandler(route: String, tab: Int, model: PocketViewModel): (() -> Unit)? = when {
+    route == "root" && tab == 0 -> ({ model.loadActivities(reset = true) })
+    route == "root" && tab == 1 -> ({ model.loadStats() })
+    route == "tribes" -> ({ model.loadTribes(reset = true) })
+    route == "messages" -> ({ model.loadMessages(reset = true) })
+    route.startsWith("detail:") -> route.substringAfter(":").toLongOrNull()?.let { id -> { model.openActivity(id, forceRefresh = true) } }
+    route.startsWith("tribe:") -> route.substringAfter(":").toLongOrNull()?.let { id -> { model.openTribe(id) } }
+    route.startsWith("news:") -> route.substringAfter(":").toLongOrNull()?.let { id -> { model.loadNotices(id, reset = true) } }
+    route.startsWith("members:") -> route.substringAfter(":").toLongOrNull()?.let { id -> { model.loadMembers(id, reset = true) } }
+    route.startsWith("signlog:") -> route.substringAfter(":").toLongOrNull()?.let { id -> { model.loadSignRecord(id) } }
+    route == "scan" -> ({ model.loadCanSign() })
+    else -> null
 }
 
 private fun titleFor(route: String, listTitle: String): String = when {
@@ -193,6 +270,7 @@ private fun screenNeedsSpinner(route: String, tab: Int, state: PocketUiState): B
     route.startsWith("news:") -> state.notices.isEmpty()
     route.startsWith("members:") -> state.members.isEmpty()
     route.startsWith("signlog:") -> state.signRecord == null
+    route.startsWith("sign:") || route.startsWith("evaluate:") -> true
     else -> state.listItems.isEmpty()
 }
 
@@ -204,30 +282,59 @@ private fun todoTitle(name: String) = when (name) {
 }
 
 @Composable
-private fun TopBar(title: String, canBack: Boolean, onBack: () -> Unit) {
+private fun TopBar(title: String, onBack: () -> Unit, onRefresh: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp),
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (canBack) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = Ink) }
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = Ink) }
+        Text(
+            title,
+            color = Ink,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        if (onRefresh != null) {
+            IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Refresh, "刷新", tint = InkMid) }
         }
-        Text(title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
     }
 }
 
 @Composable
 private fun LoginPage(model: PocketViewModel, state: PocketUiState) {
-    var account by rememberSaveable(state.account) { mutableStateOf(state.account) }
+    var account by rememberSaveable { mutableStateOf(state.account) }
     var password by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
+
+    // 仅在输入框为空时同步预填学号，绝不在登录失败或短信挑战时覆盖用户输入。
+    LaunchedEffect(state.account) {
+        if (account.isBlank() && state.account.isNotBlank()) account = state.account
+    }
+
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 28.dp),
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("PU口袋", color = Ink, fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-        Text("学校已固定为${PocketIdentity.SCHOOL_NAME}。学号会先填教务学号，不对的话改成 PU 口袋账号，再输入密码。", color = InkMid, fontSize = 14.sp, lineHeight = 20.sp)
+        Text(
+            "连接 PU 口袋",
+            color = Ink,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            "学校已固定为${PocketIdentity.SCHOOL_NAME}。学号默认预填教务学号，不对时可直接改成实际的 PU 口袋账号，再输入密码。",
+            color = InkMid,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
         OutlinedTextField(
             value = PocketIdentity.SCHOOL_NAME,
             onValueChange = {},
@@ -238,6 +345,7 @@ private fun LoginPage(model: PocketViewModel, state: PocketUiState) {
         OutlinedTextField(
             value = account,
             onValueChange = { account = it.trim() },
+            enabled = !state.needsSms && !state.busy,
             label = { Text("账号") },
             placeholder = { Text("学号或手机号") },
             singleLine = true,
@@ -245,19 +353,39 @@ private fun LoginPage(model: PocketViewModel, state: PocketUiState) {
             modifier = Modifier.fillMaxWidth(),
         )
         if (state.needsSms) {
-            Text("验证码将发到 ${maskPhone(state.smsPhone)}", color = InkMid, fontSize = 13.sp)
+            Text("验证码将发到 ${maskPocketPhone(state.smsPhone)}", color = InkMid, fontSize = 13.sp)
             OutlinedTextField(
                 value = code,
                 onValueChange = { code = it.filter(Char::isDigit).take(6) },
                 label = { Text("短信验证码") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (!state.busy && code.length >= 4) model.submitSms(code)
+                }),
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = model::sendCode, enabled = !state.busy) { Text("发送验证码") }
-                Button(onClick = { model.submitSms(code) }, enabled = !state.busy && code.length >= 4) { Text("验证并登录") }
+                Button(
+                    onClick = { model.submitSms(code) },
+                    enabled = !state.busy && code.length >= 4,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (state.busy) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    } else {
+                        Text("验证并登录")
+                    }
+                }
             }
+            TextButton(
+                onClick = {
+                    code = ""
+                    model.cancelSms()
+                },
+                enabled = !state.busy,
+            ) { Text("返回账号密码登录") }
         } else {
             OutlinedTextField(
                 value = password,
@@ -267,7 +395,7 @@ private fun LoginPage(model: PocketViewModel, state: PocketUiState) {
                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = {
-                    if (account.isNotBlank() && password.isNotBlank()) model.login(account, password)
+                    if (!state.busy && account.isNotBlank() && password.isNotBlank()) model.login(account, password)
                 }),
                 trailingIcon = {
                     TextButton(onClick = { showPassword = !showPassword }) { Text(if (showPassword) "隐藏" else "显示") }
@@ -279,15 +407,19 @@ private fun LoginPage(model: PocketViewModel, state: PocketUiState) {
                 enabled = !state.busy && account.isNotBlank() && password.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                if (state.busy) CircularProgressIndicator(Modifier.padding(2.dp), strokeWidth = 2.dp, color = Color.White)
-                else Text("登录")
+                if (state.busy) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                } else {
+                    Text("登录")
+                }
             }
         }
         state.message?.let { PocketNote(it, state.error, model::dismissMessage) }
-        Text("密码只用本机密钥库加密保存。", color = InkGray, fontSize = 12.sp)
+        Text("密码与会话仅使用本机密钥库加密保存，不上传到任何第三方服务器。", color = InkGray, fontSize = 12.sp)
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FeedPage(state: PocketUiState, model: PocketViewModel, onOpen: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -301,6 +433,19 @@ private fun FeedPage(state: PocketUiState, model: PocketViewModel, onOpen: (Stri
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { model.searchActivities(query) }),
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = {
+                                query = ""
+                                model.searchActivities("")
+                            }) { Icon(Icons.Outlined.Clear, "清空", tint = InkMid) }
+                        }
+                        IconButton(onClick = { model.searchActivities(query) }) {
+                            Icon(Icons.Outlined.Search, "搜索", tint = Brand)
+                        }
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -312,80 +457,136 @@ private fun FeedPage(state: PocketUiState, model: PocketViewModel, onOpen: (Stri
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pocketH5Pages().forEach { page ->
-                    FilterChip(selected = false, onClick = { WebActivity.open(context, page.url, page.name) }, label = { Text(page.name) })
+                    FilterChip(
+                        selected = false,
+                        onClick = { WebActivity.open(context, page.url, page.name) },
+                        label = { Text(page.name) },
+                    )
                 }
             }
         }
-        LazyColumn(
-            Modifier.fillMaxSize().padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 10.dp, bottom = 24.dp),
+        PullToRefreshBox(
+            isRefreshing = state.busy && state.activities.isNotEmpty(),
+            onRefresh = { model.loadActivities(reset = true) },
+            modifier = Modifier.weight(1f),
         ) {
-            state.message?.let { message ->
-                item(key = "note") { PocketNote(message, state.error, model::dismissMessage) }
-            }
-            if (state.activities.isEmpty() && !state.busy) {
-                item(key = "empty") { Text("暂无活动", color = InkMid, fontSize = 14.sp, modifier = Modifier.padding(vertical = 24.dp)) }
-            }
-            items(state.activities, key = { it.id }, contentType = { "activity" }) { activity ->
-                ActivityRow(activity) { onOpen("detail:${activity.id}") }
-            }
-            if (state.activitiesMore) {
-                item(key = "more") { TextButton(onClick = { model.loadActivities(reset = false) }) { Text("加载更多") } }
+            LazyColumn(
+                Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp),
+            ) {
+                state.message?.let { message ->
+                    item(key = "note") {
+                        PocketNote(
+                            message = message,
+                            error = state.error,
+                            onDismiss = model::dismissMessage,
+                            actionLabel = if (state.error) "重试" else null,
+                            onAction = if (state.error) ({ model.loadActivities(reset = true) }) else null,
+                        )
+                    }
+                }
+                if (state.activities.isEmpty() && !state.busy) {
+                    item(key = "empty") {
+                        PocketEmptyBlock(
+                            title = "暂无活动",
+                            hint = if (query.isNotBlank()) "换个关键词试试" else "下拉或点下方重试",
+                            retryLabel = "重新加载",
+                            onRetry = { model.loadActivities(reset = true) },
+                        )
+                    }
+                }
+                items(state.activities, key = { it.id }, contentType = { "activity" }) { activity ->
+                    ActivityRow(activity) { onOpen("detail:${activity.id}") }
+                }
+                if (state.activitiesMore) {
+                    item(key = "more") {
+                        TextButton(
+                            onClick = { model.loadActivities(reset = false) },
+                            enabled = !state.busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("加载更多") }
+                    }
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MinePage(state: PocketUiState, model: PocketViewModel, onOpen: (String) -> Unit) {
-    val context = LocalContext.current
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 24.dp),
+    PullToRefreshBox(
+        isRefreshing = state.busy,
+        onRefresh = model::loadStats,
+        modifier = Modifier.fillMaxSize(),
     ) {
-        item(key = "who") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(state.realname.ifBlank { state.userName }.ifBlank { "同学" }, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("${state.schoolName} · ${state.account.ifBlank { state.userName }}", color = InkMid, fontSize = 13.sp)
-            }
-        }
-        item(key = "stats") {
-            Surface(color = Color.White, shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatLine("实践学时", state.stats.credit.ifBlank { "—" })
-                    StatLine("诚信度", state.stats.cx.ifBlank { "—" })
-                    StatLine("PU 银豆", state.stats.puAmount.ifBlank { "—" })
+        LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+        ) {
+            item(key = "who") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        state.realname.ifBlank { state.userName }.ifBlank { "同学" },
+                        color = Ink,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text("${state.schoolName} · ${state.account.ifBlank { state.userName }}", color = InkMid, fontSize = 13.sp)
                 }
             }
-        }
-        item(key = "todos") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = false, onClick = { onOpen("todo:signInTodo") }, label = { Text("待签到 ${state.stats.signIn}") })
-                FilterChip(selected = false, onClick = { onOpen("todo:signOutTodo") }, label = { Text("待签退 ${state.stats.signOut}") })
-                FilterChip(selected = false, onClick = { onOpen("todo:evaluate") }, label = { Text("待评价 ${state.stats.evaluate}") })
+            state.message?.let { message ->
+                item(key = "note") { PocketNote(message, state.error, model::dismissMessage) }
             }
-        }
-        item(key = "tools") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onOpen("calendar") }) { Text("活动日历") }
-                OutlinedButton(onClick = { onOpen("scan") }) { Text("扫码签到") }
-            }
-        }
-        items(
-            listOf("我的活动" to "mine:1", "我的收藏" to "collects", "消息" to "messages", "二课部落" to "tribes"),
-            key = { it.second },
-        ) { (label, route) ->
-            Surface(onClick = { onOpen(route) }, color = Color.White, shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, Modifier.weight(1f), color = Ink, fontSize = 16.sp)
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkMid)
+            item(key = "stats") {
+                Surface(
+                    color = CardBg,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(0.5.dp, CardBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatLine("实践学时", state.stats.credit.ifBlank { "—" })
+                        StatLine("诚信度", state.stats.cx.ifBlank { "—" })
+                        StatLine("PU 银豆", state.stats.puAmount.ifBlank { "—" })
+                    }
                 }
             }
-        }
-        item(key = "logout") {
-            OutlinedButton(onClick = model::logout, modifier = Modifier.fillMaxWidth()) { Text("退出登录") }
+            item(key = "todos") {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = false, onClick = { onOpen("todo:signInTodo") }, label = { Text("待签到 ${state.stats.signIn}") })
+                    FilterChip(selected = false, onClick = { onOpen("todo:signOutTodo") }, label = { Text("待签退 ${state.stats.signOut}") })
+                    FilterChip(selected = false, onClick = { onOpen("todo:evaluate") }, label = { Text("待评价 ${state.stats.evaluate}") })
+                }
+            }
+            item(key = "tools") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onOpen("calendar") }) { Text("活动日历") }
+                    OutlinedButton(onClick = { onOpen("scan") }) { Text("扫码签到") }
+                }
+            }
+            items(
+                listOf("我的活动" to "mine:1", "我的收藏" to "collects", "消息" to "messages", "二课部落" to "tribes"),
+                key = { it.second },
+            ) { (label, route) ->
+                Surface(
+                    onClick = { onOpen(route) },
+                    color = CardBg,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(0.5.dp, CardBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, Modifier.weight(1f), color = Ink, fontSize = 16.sp)
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkMid)
+                    }
+                }
+            }
+            item(key = "logout") {
+                OutlinedButton(onClick = model::logout, modifier = Modifier.fillMaxWidth()) { Text("退出登录") }
+            }
         }
     }
 }
@@ -397,6 +598,3 @@ private fun StatLine(label: String, value: String) {
         Text(value, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
 }
-
-private fun maskPhone(phone: String): String =
-    if (phone.length >= 7) phone.take(3) + "****" + phone.takeLast(4) else phone

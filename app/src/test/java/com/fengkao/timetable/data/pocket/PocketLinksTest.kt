@@ -1,7 +1,9 @@
 package com.fengkao.timetable.data.pocket
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.URLEncoder
 import java.util.Base64
@@ -39,7 +41,7 @@ class PocketLinksTest {
     @Test fun openInAppLinkUsesTheEventId() {
         val ext = URLEncoder.encode(
             """{"redirect_url":"","relation_id":"392549955928069","redirect_type":"event"}""",
-            Charsets.UTF_8,
+            "UTF-8",
         )
         assertEquals(
             392549955928069L,
@@ -49,7 +51,7 @@ class PocketLinksTest {
             PocketLinks.activityId(
                 "puapp://pocketuni.net/share?ExtPar=" + URLEncoder.encode(
                     """{"relation_id":"99","redirect_type":"tribe"}""",
-                    Charsets.UTF_8,
+                    "UTF-8",
                 ),
             ),
         )
@@ -57,9 +59,20 @@ class PocketLinksTest {
 
     @Test fun encodedParamFallsBackToTheShareUrl() {
         val payload = URLEncoder.encode(
-            Base64.getEncoder().encodeToString("""{"url":"$share"}""".toByteArray()),
-            Charsets.UTF_8,
+            Base64.getUrlEncoder().withoutPadding().encodeToString("""{"url":"$share"}""".toByteArray()),
+            "UTF-8",
         )
         assertEquals(392549955928069L, PocketLinks.activityId("puapp://pocketuni.net/share?param=$payload"))
+    }
+
+    @Test fun trustedWebUrlOnlyAllowsHttpsPocketUniHosts() {
+        assertTrue(PocketLinks.isTrustedWebUrl("https://mobile.pocketuni.net/applyNew/#/"))
+        assertTrue(PocketLinks.isTrustedWebUrl("https://class.pocketuni.net/#/tribe"))
+        assertTrue(PocketLinks.isTrustedWebUrl("https://pocketuni.net/"))
+        assertFalse(PocketLinks.isTrustedWebUrl("http://mobile.pocketuni.net/applyNew/#/"))
+        assertFalse(PocketLinks.isTrustedWebUrl("https://evilpocketuni.net/steal"))
+        assertFalse(PocketLinks.isTrustedWebUrl("https://evil.com/?next=https://class.pocketuni.net"))
+        assertFalse(PocketLinks.isTrustedWebUrl("javascript:alert(1)"))
+        assertFalse(PocketLinks.isTrustedWebUrl(""))
     }
 }

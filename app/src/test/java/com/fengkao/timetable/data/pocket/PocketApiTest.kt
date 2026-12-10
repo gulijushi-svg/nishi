@@ -13,6 +13,7 @@ import org.junit.Test
 
 class PocketApiTest {
     private lateinit var server: MockWebServer
+    private lateinit var store: MemoryPocketStore
     private lateinit var repo: PocketRepository
 
     @Before fun setup() {
@@ -27,7 +28,8 @@ class PocketApiTest {
             echo = { "11111111-1111-4111-8111-111111111111" },
             iv = { ByteArray(16) { 7 } },
         )
-        repo = PocketRepository(api, MemoryPocketStore())
+        store = MemoryPocketStore()
+        repo = PocketRepository(api, store)
     }
 
     @After fun tearDown() {
@@ -102,6 +104,47 @@ class PocketApiTest {
         assertEquals("/apis/activity/list", request.path)
         assertEquals("Bearer lut-token:2401", request.getHeader("Authorization"))
         assertTrue(request.getHeader("X-Sign").orEmpty().isNotBlank())
+    }
+
+    @Test fun gateway502DuringSilentReloginPreservesSavedCredentials() {
+        enqueueSchools()
+        server.enqueue(MockResponse().setBody(
+            """{"code":0,"data":{"token":"old-token","sid":"2401","baseUserInfo":{"id":"100","username":"20240101"},"oldUserInfo":{"oauth_token":"ot","oauth_token_secret":"os"}}}"""
+        ))
+        repo.login("20240101", "pw")
+        repeat(3) { server.takeRequest() }
+
+        // Protected call returns 401 -> silent relogin hits 502 HTML gateway page
+        server.enqueue(MockResponse().setBody("""{"code":401,"message":"Please Login"}"""))
+        server.enqueue(MockResponse().setResponseCode(502).setBody("<html>502 Bad Gateway</html>"))
+
+        val error = runCatching { repo.activities(1, "") }.exceptionOrNull()
+        assertTrue(error is PocketException)
+        assertTrue((error as PocketException).transient)
+        assertTrue(repo.loggedIn())
+        assertEquals("20240101", repo.boundStudentId())
+        assertEquals("pw", store.load()?.password)
+    }
+
+    @Test fun smsLoginFallsBackToLegacyOauthWhenMissing() {
+        enqueueSchools()
+        server.enqueue(MockResponse().setBody(
+            """{"code":0,"data":{"mobileLogin":{"needCheck":1,"phone":"13800138000","username":"u1","sid":"2401"}}}"""
+        ))
+        val challenge = repo.login("20240101", "pw")
+        assertEquals("13800138000", challenge?.phone)
+        assertFalse(repo.loggedIn())
+
+        server.enqueue(MockResponse().setBody(
+            """{"code":0,"data":{"token":"sms-token","sid":"2401","baseUserInfo":{"id":"100","username":"20240101"}}}"""
+        ))
+        server.enqueue(MockResponse().setBody(
+            """{"content":{"oauth_token":"legacy-tok","oauth_token_secret":"legacy-sec"}}"""
+        ))
+        repo.loginSms("13800138000", "123456", "u1", "2401", "20240101", "pw")
+        assertTrue(repo.loggedIn())
+        assertEquals("legacy-tok", repo.webSession().oauthToken)
+        assertEquals("legacy-sec", repo.webSession().oauthSecret)
     }
 
     @Test fun serverEntriesDropCampusLife() {

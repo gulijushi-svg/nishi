@@ -47,16 +47,21 @@ class PocketApi(
             loginBody(account, password, sid)
         }
         val challenge = applyLogin(session, call(post(session, "uc/user/login", body)))
-        if (challenge == null && (session.oauthToken.isBlank() || session.oauthSecret.isBlank())) {
-            legacyLogin(account, password)?.let { (token, secret) ->
-                session.oauthToken = token
-                session.oauthSecret = secret
-            }
+        if (challenge == null) {
+            fillLegacyOauth(session, account, password)
         }
         return challenge
     }
 
-    fun loginSms(session: PocketSession, phone: String, code: String, username: String, sid: String) {
+    fun loginSms(
+        session: PocketSession,
+        phone: String,
+        code: String,
+        username: String,
+        sid: String,
+        account: String = "",
+        password: String = "",
+    ) {
         val schoolId = (sid.ifBlank { session.schoolGoId }).toLongOrNull() ?: 0L
         val body = JSONObject()
             .put("device", PocketIdentity.DEVICE)
@@ -67,6 +72,9 @@ class PocketApi(
             .put("code", code)
         val challenge = applyLogin(session, call(post(session, "uc/user/login", body)))
         if (challenge != null) throw PocketException("需要再次短信验证")
+        if (account.isNotBlank() && password.isNotBlank()) {
+            fillLegacyOauth(session, account, password)
+        }
     }
 
     fun sendVerifyCode(session: PocketSession, phone: String) {
@@ -109,7 +117,9 @@ class PocketApi(
         parseActivities(call(request)).items
     } catch (expired: PocketAuthException) {
         throw expired
-    } catch (_: PocketException) {
+    } catch (error: PocketException) {
+        // 网络/服务端暂时故障应上抛给页面显示重试，业务无权限等非暂时性错误返回空列表
+        if (error.transient) throw error
         emptyList()
     }
 
@@ -252,6 +262,15 @@ class PocketApi(
         }
     }
 
+    private fun fillLegacyOauth(session: PocketSession, account: String, password: String) {
+        if (session.oauthToken.isBlank() || session.oauthSecret.isBlank()) {
+            legacyLogin(account, password)?.let { (token, secret) ->
+                session.oauthToken = token
+                session.oauthSecret = secret
+            }
+        }
+    }
+
     private fun todoCount(session: PocketSession, name: String): Int =
         parseTodoCount(call(post(session, "apis/todo/$name", JSONObject().put("page", 1).put("limit", 1))))
 
@@ -304,11 +323,14 @@ class PocketApi(
                 if (response.code == 401) throw PocketAuthException()
                 throw PocketException("PU 口袋没有返回数据（${response.code}）", transient = true)
             }
+            if (response.code >= 500 && !text.trimStart().startsWith("{")) {
+                throw PocketException("PU 口袋服务暂时不可用（${response.code}）", transient = true)
+            }
             text
         }
     } catch (error: PocketException) {
         throw error
-    } catch (error: IOException) {
+    } catch (_: IOException) {
         throw PocketException("网络不可用，请稍后再试", transient = true)
     }
 }

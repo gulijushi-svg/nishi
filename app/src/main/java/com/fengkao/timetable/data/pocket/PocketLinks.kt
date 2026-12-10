@@ -6,11 +6,25 @@ import java.net.URLDecoder
 import java.util.Base64
 
 /**
- * PU 口袋活动分享链接。
+ * PU 口袋活动分享链接与可信网页域校验。
  * 网页形如 `https://h5.pocketuni.net/share/activityDetail?activityId=…&sid=…`。
  * 页面上的「立即打开」使用 `puapp://pocketuni.net/share?ExtPar=…`，其中 relation_id 就是活动编号。
  */
 object PocketLinks {
+    /**
+     * 仅允许 `https://pocketuni.net` 及其子域进入携带会话桥接的内置网页。
+     * 避免扫描二维码或外链跳转到第三方网站时泄露 PU 口袋 Token。
+     */
+    fun isTrustedWebUrl(raw: String?): Boolean {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return false
+        val uri = runCatching { URI(text) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+        if (scheme != "https" || host.isEmpty()) return false
+        return host == "pocketuni.net" || host.endsWith(".pocketuni.net")
+    }
+
     fun activityId(raw: String?): Long? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
@@ -92,6 +106,7 @@ object PocketLinks {
         }
     }
 
+    /** Android API 26-32 不支持 URLDecoder.decode(String, Charset)，必须传 "UTF-8" 名称。 */
     private fun decodeComponent(raw: String): String =
-        runCatching { URLDecoder.decode(raw, Charsets.UTF_8) }.getOrDefault(raw)
+        runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
 }

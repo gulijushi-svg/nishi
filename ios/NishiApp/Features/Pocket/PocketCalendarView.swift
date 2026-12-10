@@ -14,8 +14,15 @@ struct PocketCalendarView: View {
     private let weekdayHeaders = ["一", "二", "三", "四", "五", "六", "日"]
 
     var body: some View {
-        let days = monthCells(for: month)
+        let calendar = shanghaiCalendar()
+        let monthParts = calendar.dateComponents([.year, .month], from: month)
+        let year = monthParts.year ?? 0
+        let monthNumber = monthParts.month ?? 0
+        let days = monthCells(for: month, calendar: calendar)
+        let markedDays = pocketMarkedDays(in: items, year: year, month: monthNumber)
         let selectedItems = pocketActivitiesOnDay(items, day: selected)
+        let today = Date()
+
         ScrollView {
             VStack(spacing: 14) {
                 Picker("范围", selection: $mine) {
@@ -26,18 +33,24 @@ struct PocketCalendarView: View {
 
                 HStack {
                     Button {
-                        month = shift(month, by: -1)
+                        shiftMonth(by: -1, calendar: calendar)
                     } label: {
                         Image(systemName: "chevron.left").padding(8)
                     }
                     .accessibilityLabel("上个月")
                     Spacer()
-                    Text(monthTitle(month))
+                    Text("\(year)年\(monthNumber)月")
                         .font(.headline)
                         .foregroundStyle(NishiTheme.inkPrimary)
                     Spacer()
+                    Button("今天") {
+                        let now = Date()
+                        month = now
+                        selected = now
+                    }
+                    .font(.subheadline)
                     Button {
-                        month = shift(month, by: 1)
+                        shiftMonth(by: 1, calendar: calendar)
                     } label: {
                         Image(systemName: "chevron.right").padding(8)
                     }
@@ -56,7 +69,7 @@ struct PocketCalendarView: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
                         ForEach(Array(days.enumerated()), id: \.offset) { _, date in
                             if let date {
-                                dayCell(date)
+                                dayCell(date, calendar: calendar, today: today, markedDays: markedDays)
                             } else {
                                 Color.clear.frame(height: 38)
                             }
@@ -98,15 +111,29 @@ struct PocketCalendarView: View {
         return "\(parts.year ?? 0)-\(parts.month ?? 0)-\(mine)"
     }
 
-    private func dayCell(_ date: Date) -> some View {
-        let hasActivity = !pocketActivitiesOnDay(items, day: date).isEmpty
-        let isSelected = sameDay(date, selected)
-        let isToday = sameDay(date, Date())
+    private func shiftMonth(by delta: Int, calendar: Calendar) {
+        guard let next = calendar.date(byAdding: .month, value: delta, to: month) else { return }
+        month = next
+        let now = Date()
+        let nextParts = calendar.dateComponents([.year, .month], from: next)
+        let nowParts = calendar.dateComponents([.year, .month], from: now)
+        if nextParts.year == nowParts.year && nextParts.month == nowParts.month {
+            selected = now
+        } else if let firstDay = calendar.date(from: DateComponents(year: nextParts.year, month: nextParts.month, day: 1)) {
+            selected = firstDay
+        }
+    }
+
+    private func dayCell(_ date: Date, calendar: Calendar, today: Date, markedDays: Set<Int>) -> some View {
+        let number = calendar.component(.day, from: date)
+        let hasActivity = markedDays.contains(number)
+        let isSelected = calendar.isDate(date, inSameDayAs: selected)
+        let isToday = calendar.isDate(date, inSameDayAs: today)
         return Button {
             selected = date
         } label: {
             VStack(spacing: 3) {
-                Text("\(dayNumber(date))")
+                Text("\(number)")
                     .font(.subheadline.weight(isSelected || isToday ? .bold : .regular))
                     .monospacedDigit()
                     .foregroundStyle(isSelected ? Color.white : (isToday ? NishiTheme.accentBlue : NishiTheme.inkPrimary))
@@ -119,20 +146,28 @@ struct PocketCalendarView: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(dayTitle(date))
+        .accessibilityLabel(dayTitle(date, calendar: calendar))
     }
 
     private func load(force: Bool) async {
-        if !force && loadedKey == loadKey { return }
+        let targetKey = loadKey
+        if !force && loadedKey == targetKey { return }
         let parts = shanghaiCalendar().dateComponents([.year, .month], from: month)
         guard let year = parts.year, let monthNumber = parts.month else { return }
         busy = true
+        items = []
+        message = nil
         defer { busy = false }
         do {
-            items = try await env.pocketService.monthActivities(year: year, month: monthNumber, mine: mine)
-            loadedKey = loadKey
+            let fetched = try await env.pocketService.monthActivities(year: year, month: monthNumber, mine: mine)
+            guard loadKey == targetKey else { return }
+            items = pocketMergeUnique([], with: fetched, by: \.id)
+            loadedKey = targetKey
             message = nil
+        } catch is CancellationError {
+            return
         } catch {
+            guard loadKey == targetKey else { return }
             message = error.localizedDescription
         }
     }
@@ -143,8 +178,7 @@ struct PocketCalendarView: View {
         return calendar
     }
 
-    private func monthCells(for month: Date) -> [Date?] {
-        let calendar = shanghaiCalendar()
+    private func monthCells(for month: Date, calendar: Calendar) -> [Date?] {
         let parts = calendar.dateComponents([.year, .month], from: month)
         guard let start = calendar.date(from: parts),
               let range = calendar.range(of: .day, in: .month, for: start) else { return [] }
@@ -157,26 +191,8 @@ struct PocketCalendarView: View {
         return cells
     }
 
-    private func shift(_ date: Date, by months: Int) -> Date {
-        shanghaiCalendar().date(byAdding: .month, value: months, to: date) ?? date
-    }
-
-    private func monthTitle(_ date: Date) -> String {
-        let parts = shanghaiCalendar().dateComponents([.year, .month], from: date)
-        return "\(parts.year ?? 0)年\(parts.month ?? 0)月"
-    }
-
-    private func dayNumber(_ date: Date) -> Int {
-        shanghaiCalendar().component(.day, from: date)
-    }
-
-    private func sameDay(_ lhs: Date, _ rhs: Date) -> Bool {
-        let calendar = shanghaiCalendar()
-        return calendar.isDate(lhs, inSameDayAs: rhs)
-    }
-
-    private func dayTitle(_ date: Date) -> String {
-        let parts = shanghaiCalendar().dateComponents([.month, .day], from: date)
+    private func dayTitle(_ date: Date, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.month, .day], from: date)
         return "\(parts.month ?? 0)月\(parts.day ?? 0)日"
     }
 }

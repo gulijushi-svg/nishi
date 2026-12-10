@@ -22,7 +22,7 @@ object PocketIdentity {
     const val LUT_BASE = "https://apis.pocketuni.net/"
     const val LEGACY_BASE = "https://pocketuni.net"
 
-    fun isPhone(account: String): Boolean = account.length == 11 && account.startsWith("1")
+    fun isPhone(account: String): Boolean = account.length == 11 && account.startsWith("1") && account.all(Char::isDigit)
 
     /** 教务课表里的学号优先。学习通课表会把手机号写进学号，那种情况改用教务登录账号。 */
     fun academicStudentId(scheduleStudentId: String?, teachingAccount: String?): String {
@@ -34,14 +34,19 @@ object PocketIdentity {
 
     fun isCampusLife(name: String, code: String = ""): Boolean =
         name.trim() == "校园生活" || code.trim() == "CampusLife"
-
-    fun shouldResetSession(boundStudentId: String, academicStudentId: String, loggedIn: Boolean): Boolean =
-        loggedIn && boundStudentId.isNotBlank() && academicStudentId.isNotBlank() && boundStudentId != academicStudentId
 }
 
 data class PocketSchool(val id: String, val name: String, val code: String = "")
 
 data class PocketEntry(val name: String, val code: String, val url: String = "")
+
+data class PocketWebSession(
+    val token: String = "",
+    val sid: String = "",
+    val uid: String = "",
+    val oauthToken: String = "",
+    val oauthSecret: String = "",
+)
 
 fun matchZhengzhouNormal(schools: List<PocketSchool>): PocketSchool? =
     schools.firstOrNull { it.name.trim() == PocketIdentity.SCHOOL_NAME }
@@ -51,6 +56,16 @@ fun mergeSchoolCodes(schools: List<PocketSchool>, codesByName: Map<String, Strin
 
 fun withoutCampusLife(entries: List<PocketEntry>): List<PocketEntry> =
     entries.filterNot { PocketIdentity.isCampusLife(it.name, it.code) }
+
+/** 按键保序合并分页结果，避免偏移翻页出现重复 ID 导致 LazyColumn 崩溃。 */
+fun <T, K> mergeUnique(existing: List<T>, incoming: List<T>, key: (T) -> K): List<T> {
+    if (existing.isEmpty()) return incoming.distinctBy(key)
+    val seen = HashSet<K>(existing.size + incoming.size)
+    return buildList(existing.size + incoming.size) {
+        for (item in existing) if (seen.add(key(item))) add(item)
+        for (item in incoming) if (seen.add(key(item))) add(item)
+    }
+}
 
 /** 第二课堂里保留的原生入口。校园生活被去掉。学分认定等页面单独用网页打开。 */
 fun pocketShortcuts(): List<PocketEntry> = listOf(
@@ -109,6 +124,8 @@ class PocketSession {
         schoolCode = other.schoolCode
         schoolName = other.schoolName
     }
+
+    fun snapshot(): PocketSession = PocketSession().also { it.copyFrom(this) }
 }
 
 data class PocketActivity(
@@ -284,14 +301,20 @@ fun errorText(json: JSONObject): String {
     }
 }
 
+private fun isAuthFailure(json: JSONObject, message: String): Boolean {
+    val code = jsonText(json.opt("code"))
+    return code == "401" || message.contains("登录已过期") || (code == "00001" && message.contains("认证"))
+}
+
 fun ensureOk(body: String): JSONObject {
     val json = runCatching { JSONObject(body) }.getOrElse {
-        throw PocketException("PU 口袋返回了无法识别的数据")
+        // 502/网关 HTML 页属于暂时性服务端故障，标为 transient 避免静默重登误删密码
+        throw PocketException("PU 口袋返回了无法识别的数据", transient = true)
     }
     val code = jsonText(json.opt("code"))
     if (code == "0") return json
     val message = errorText(json)
-    if (code == "401" || message.contains("登录已过期") || (code == "00001" && message.contains("认证"))) {
+    if (isAuthFailure(json, message)) {
         throw PocketAuthException(message)
     }
     throw PocketException(message)
@@ -584,7 +607,7 @@ private fun activityFacts(base: JSONObject, data: JSONObject): ActivityFacts {
         averageStar = pocketAmount(data.optJSONObject("evaluateInfo")?.opt("averageStar")),
         joinScope = listOf(
             pocketNamedList(base.opt("allowCollege")),
-            pocketNamedList(base.opt("allowYear")),
+            pocketNamedList(base.opt("allowYear"), allowPureYear = true),
             pocketNamedList(base.opt("allowTribe")),
         ).filter { it.isNotBlank() }.joinToString(" · "),
     )
@@ -763,17 +786,26 @@ fun pocketSignTypeName(value: Any?): String = when (jsonLong(value).toInt()) {
     else -> ""
 }
 
-fun pocketNamedList(value: Any?): String {
+fun pocketNamedList(value: Any?, allowPureYear: Boolean = false): String {
     val array = value as? JSONArray ?: return ""
     val names = buildList {
         for (index in 0 until array.length()) {
             val item = array.opt(index)
-            val name = when (item) {
+            val rawName = when (item) {
                 is JSONObject -> jsonText(item.opt("name")).ifBlank { jsonText(item.opt("title")) }
                 is String -> item
+                is Number -> if (allowPureYear) item.toString() else ""
                 else -> ""
             }.trim()
-            if (name.isNotBlank() && name != "全部" && name.any { !it.isDigit() }) add(name)
+            if (rawName.isBlank() || rawName == "全部") continue
+            if (rawName.all(Char::isDigit)) {
+                val year = rawName.toIntOrNull()
+                if (allowPureYear && year != null && year in 2000..2099) {
+                    add("${year}级")
+                }
+            } else {
+                add(rawName)
+            }
         }
     }
     return names.distinct().joinToString("、")
@@ -836,12 +868,18 @@ fun parseTodoCount(body: String): Int {
 }
 
 fun mergeMessages(sysBody: String, schoolBody: String): PocketFeed {
-    val sys = runCatching { JSONObject(sysBody) }.getOrNull()?.takeIf { jsonText(it.opt("code")) == "0" }
-    val school = runCatching { JSONObject(schoolBody) }.getOrNull()?.takeIf { jsonText(it.opt("code")) == "0" }
+    val sysRaw = runCatching { JSONObject(sysBody) }.getOrNull()
+    val schoolRaw = runCatching { JSONObject(schoolBody) }.getOrNull()
+    val sys = sysRaw?.takeIf { jsonText(it.opt("code")) == "0" }
+    val school = schoolRaw?.takeIf { jsonText(it.opt("code")) == "0" }
     if (sys == null && school == null) {
-        val raw = runCatching { JSONObject(sysBody) }.getOrNull()
-            ?: runCatching { JSONObject(schoolBody) }.getOrNull()
-        throw PocketException(raw?.let(::errorText) ?: "消息暂时不可用")
+        for (raw in listOfNotNull(sysRaw, schoolRaw)) {
+            val message = errorText(raw)
+            if (isAuthFailure(raw, message)) throw PocketAuthException(message)
+        }
+        val raw = sysRaw ?: schoolRaw
+            ?: throw PocketException("消息暂时不可用", transient = true)
+        throw PocketException(errorText(raw))
     }
     val items = mutableListOf<PocketMessage>()
     var more = false
@@ -873,18 +911,18 @@ fun mergeMessages(sysBody: String, schoolBody: String): PocketFeed {
             val time = jsonText(item.opt("updatedAt")).ifBlank { jsonText(item.opt("createdAt")) }
             val title = jsonText(item.opt("title"))
             items += PocketMessage(
-                key = "sch:" + id.ifBlank { title + time },
+                key = "sch:" + id.ifBlank { "$title:$time:$index" },
                 kind = "school",
                 title = title.ifBlank { "校内通知" },
                 content = plainPocketText(jsonText(item.opt("content")).ifBlank { jsonText(item.opt("shortX")) }),
                 time = time,
-                serverRead = false,
+                serverRead = if (item.has("isRead")) jsonText(item.opt("isRead")) != "1" else true,
             )
         }
         more = more || pageHasMore(data)
     }
     items.sortByDescending { it.time }
-    return PocketFeed(items, more)
+    return PocketFeed(items.distinctBy { it.key }, more)
 }
 
 private fun pageHasMore(data: JSONObject): Boolean {

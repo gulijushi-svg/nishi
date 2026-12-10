@@ -19,8 +19,44 @@ enum PocketRoute: Hashable {
     case web(String, String)
 }
 
+extension View {
+    /// 挂在外层 `HomeView` / `ProfileEntryView` 的 `NavigationStack` 上，避免嵌套 `NavigationStack`。
+    func pocketNavigationDestinations() -> some View {
+        navigationDestination(for: PocketRoute.self) { route in
+            switch route {
+            case .detail(let id):
+                PocketDetailView(id: id)
+            case .tribes:
+                PocketTribeListView()
+            case .tribe(let id):
+                PocketTribeDetailView(id: id)
+            case .messages:
+                PocketMessageListView()
+            case .mine(let type):
+                PocketActivityPage(title: PocketMine(rawValue: type)?.title ?? "我的活动", kind: .mine(type))
+            case .todo(let name):
+                PocketActivityPage(title: pocketTodoTitle(name), kind: .todo(name))
+            case .collects:
+                PocketActivityPage(title: "我的收藏", kind: .collects)
+            case .notices(let id):
+                PocketNoticeListView(id: id)
+            case .members(let id):
+                PocketMemberListView(id: id)
+            case .signLog(let id):
+                PocketSignRecordView(id: id)
+            case .calendar:
+                PocketCalendarView()
+            case .scan:
+                PocketStaffScanView()
+            case .web(let name, let url):
+                PocketWebPageView(title: name, url: url)
+            }
+        }
+    }
+}
+
 private enum PocketMine: Int, CaseIterable, Identifiable {
-    case review = 5, upcoming = 1, running = 2, finished = 3, done = 4
+    case upcoming = 1, running = 2, review = 5, finished = 3, done = 4
     var id: Int { rawValue }
     var title: String {
         switch self {
@@ -61,8 +97,13 @@ final class PocketModel {
 
     func bind(_ studentId: String) {
         service.bindStudent(studentId)
-        account = service.snapshot()
-        if !account.loggedIn {
+        syncAccount()
+    }
+
+    func syncAccount() {
+        let next = service.snapshot()
+        account = next
+        if !next.loggedIn {
             activities = []
             activitiesMore = false
         }
@@ -84,9 +125,20 @@ final class PocketModel {
                 needsSms = false
                 pendingPassword = ""
                 message = nil
+                isError = false
             }
         }
         if account.loggedIn { await loadActivities(reset: true) }
+    }
+
+    func cancelSms() {
+        needsSms = false
+        smsPhone = ""
+        smsUsername = ""
+        smsSid = ""
+        pendingPassword = ""
+        message = nil
+        isError = false
     }
 
     func sendCode() async {
@@ -102,8 +154,10 @@ final class PocketModel {
             try await service.loginSms(phone: smsPhone, code: code, username: smsUsername, sid: smsSid, account: studentId, password: pendingPassword)
             account = service.snapshot()
             needsSms = false
+            smsPhone = ""
             pendingPassword = ""
             message = nil
+            isError = false
         }
         if account.loggedIn { await loadActivities(reset: true) }
     }
@@ -114,7 +168,12 @@ final class PocketModel {
         activities = []
         activitiesMore = false
         needsSms = false
+        smsPhone = ""
+        smsUsername = ""
+        smsSid = ""
+        pendingPassword = ""
         message = nil
+        isError = false
     }
 
     func ensureActivities() async {
@@ -130,8 +189,12 @@ final class PocketModel {
         await run {
             let result = try await service.activities(page: page, title: title)
             activityPage = page
-            activities = reset ? result.items : activities + result.items
+            activities = reset
+                ? pocketMergeUnique([], with: result.items, by: \.id)
+                : pocketMergeUnique(activities, with: result.items, by: \.id)
             activitiesMore = result.hasMore(loaded: activities.count, lastBatch: result.items.count, limit: 20)
+            message = nil
+            isError = false
         }
     }
 
@@ -140,10 +203,12 @@ final class PocketModel {
         defer { busy = false }
         do {
             try await work()
+        } catch is CancellationError {
+            return
         } catch {
             message = error.localizedDescription
             isError = true
-            account = service.snapshot()
+            syncAccount()
         }
     }
 }
@@ -151,80 +216,37 @@ final class PocketModel {
 struct PocketHomeView: View {
     var handlesLinks = false
     @Environment(AppEnvironment.self) private var env
-    @Environment(\.dismiss) private var dismiss
     @State private var model: PocketModel?
     @State private var tab = 0
     @State private var requestedId: Int64?
     @State private var linkedActivity: Int64?
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let model {
-                    pocketBody(model)
-                } else {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(NishiTheme.canvasBackground)
-                }
-            }
-            .navigationTitle("PU 口袋")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.visible, for: .navigationBar)
-            .navigationDestination(item: $linkedActivity) { activityId in
-                PocketDetailView(id: activityId)
-            }
-            .navigationDestination(for: PocketRoute.self) { route in
-                switch route {
-                case .detail(let id):
-                    PocketDetailView(id: id)
-                case .tribes:
-                    PocketTribeListView()
-                case .tribe(let id):
-                    PocketTribeDetailView(id: id)
-                case .messages:
-                    PocketMessageListView()
-                case .mine(let type):
-                    PocketActivityPage(title: PocketMine(rawValue: type)?.title ?? "我的活动", kind: .mine(type))
-                case .todo(let name):
-                    PocketActivityPage(title: pocketTodoTitle(name), kind: .todo(name))
-                case .collects:
-                    PocketActivityPage(title: "我的收藏", kind: .collects)
-                case .notices(let id):
-                    PocketNoticeListView(id: id)
-                case .members(let id):
-                    PocketMemberListView(id: id)
-                case .signLog(let id):
-                    PocketSignRecordView(id: id)
-                case .calendar:
-                    PocketCalendarView()
-                case .scan:
-                    PocketStaffScanView()
-                case .web(let name, let url):
-                    PocketWebPageView(title: name, url: url)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "chevron.backward")
-                    }
-                    .accessibilityLabel("返回")
-                }
-            }
-            .task {
-                prepareModel()
-                if handlesLinks, let id = env.pendingPocketActivityId { openLink(id) }
-            }
-            .onChange(of: env.sessionEpoch) { _, _ in prepareModel() }
-            .onChange(of: env.pendingPocketActivityId) { _, id in
-                if handlesLinks, let id { openLink(id) }
+        Group {
+            if let model {
+                pocketBody(model)
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(NishiTheme.canvasBackground)
             }
         }
-        .navigationBarBackButtonHidden(true)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationTitle("PU 口袋")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $linkedActivity) { activityId in
+            PocketDetailView(id: activityId)
+        }
+        .task {
+            if model == nil { prepareModel() }
+            if handlesLinks, let id = env.pendingPocketActivityId { openLink(id) }
+        }
+        .onAppear {
+            model?.syncAccount()
+        }
+        .onChange(of: env.sessionEpoch) { _, _ in prepareModel() }
+        .onChange(of: env.pendingPocketActivityId) { _, id in
+            if handlesLinks, let id { openLink(id) }
+        }
     }
 
     private func prepareModel() {
@@ -301,6 +323,7 @@ private struct PocketLoginView: View {
                 TextField("学号或手机号", text: $account)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .disabled(model.needsSms || model.busy)
             } footer: {
                 Text(openingShared ? "输入密码后会打开分享的这场活动。" : "学校固定为郑州师范学院。学号默认是教务学号，可以改成 PU 口袋账号，再填密码。")
             }
@@ -324,6 +347,11 @@ private struct PocketLoginView: View {
                         }
                     }
                     .disabled(model.busy || code.count < 4)
+                    Button("返回账号密码登录", role: .cancel) {
+                        code = ""
+                        model.cancelSms()
+                    }
+                    .disabled(model.busy)
                 }
             } else {
                 Section {
@@ -386,12 +414,17 @@ private struct PocketActivityHome: View {
                         shortcut("二课部落", "person.3.fill", .tribes)
                         shortcut("活动日历", "calendar", .calendar)
                         shortcut("扫码签到", "qrcode.viewfinder", .scan)
-                        shortcut("我的活动", "list.bullet", .mine(PocketMine.review.rawValue))
+                        shortcut("我的活动", "list.bullet", .mine(PocketMine.upcoming.rawValue))
                         shortcut("消息", "bell.fill", .messages)
                         ForEach(pocketH5Pages()) { page in
                             shortcut(page.name, "safari", .web(page.name, page.url))
                         }
                     }
+                }
+            }
+            if let message = model.message {
+                Section {
+                    NishiBanner(text: message, tint: model.isError ? NishiTheme.signalRed : NishiTheme.signalGreen)
                 }
             }
             Section {
@@ -405,6 +438,7 @@ private struct PocketActivityHome: View {
                 }
                 if model.activitiesMore {
                     Button("加载更多") { Task { await model.loadActivities(reset: false) } }
+                        .disabled(model.busy)
                 }
             }
         }
@@ -414,12 +448,6 @@ private struct PocketActivityHome: View {
         .onSubmit(of: .search) { Task { await model.loadActivities(reset: true) } }
         .refreshable { await model.loadActivities(reset: true) }
         .task { await model.ensureActivities() }
-        .overlay(alignment: .top) {
-            if let message = model.message {
-                NishiBanner(text: message, tint: model.isError ? NishiTheme.signalRed : NishiTheme.signalGreen)
-                    .padding(.horizontal, 16)
-            }
-        }
     }
 
     private func shortcut(_ title: String, _ icon: String, _ route: PocketRoute) -> some View {
@@ -440,9 +468,13 @@ private struct PocketActivityHome: View {
 private struct PocketMineHome: View {
     @Environment(AppEnvironment.self) private var env
     @State private var stats = PocketStats()
+    @State private var message: String?
 
     var body: some View {
         List {
+            if let message {
+                Section { NishiBanner(text: message, tint: NishiTheme.signalRed) }
+            }
             Section {
                 HStack(alignment: .top, spacing: 10) {
                     NishiStatTile(title: "实践学时", value: stats.credit.isEmpty ? "--" : stats.credit, subtitle: "第二课堂", icon: "graduationcap.fill", tint: NishiTheme.signalIndigo)
@@ -473,8 +505,18 @@ private struct PocketMineHome: View {
         }
         .scrollContentBackground(.hidden)
         .background(NishiTheme.canvasBackground)
-        .task {
-            stats = (try? await env.pocketService.stats()) ?? PocketStats()
+        .refreshable { await loadStats() }
+        .task { await loadStats() }
+    }
+
+    private func loadStats() async {
+        do {
+            stats = try await env.pocketService.stats()
+            message = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            message = error.localizedDescription
         }
     }
 }
@@ -528,6 +570,7 @@ struct PocketDetailView: View {
     @State private var comment = ""
     @State private var showReason = false
     @State private var reason = ""
+    @State private var showCancelConfirm = false
 
     var body: some View {
         Group {
@@ -621,12 +664,28 @@ struct PocketDetailView: View {
             } else if busy {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                NishiEmptyState(systemName: "exclamationmark.triangle", title: "活动没有打开", message: message ?? "请稍后重试")
+                VStack(spacing: 12) {
+                    NishiEmptyState(systemName: "exclamationmark.triangle", title: "活动没有打开", message: message ?? "请稍后重试")
+                    Button("重试") { Task { await reload() } }
+                        .buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(NishiTheme.canvasBackground)
         .navigationTitle("活动详情")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await reload() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .disabled(busy)
+                .accessibilityLabel("刷新活动详情")
+            }
+        }
         .task { await reload() }
         .sheet(isPresented: $showSign) {
             PocketSignSheet(startsAsSignOut: signOut) { event, place in
@@ -653,6 +712,12 @@ struct PocketDetailView: View {
                 }
             }
             .presentationDetents([.medium])
+        }
+        .alert("确定取消报名？", isPresented: $showCancelConfirm) {
+            Button("确定取消", role: .destructive) { Task { await perform("cancel") } }
+            Button("再想想", role: .cancel) {}
+        } message: {
+            Text(detail?.name ?? "")
         }
         .alert("取消申请", isPresented: $showReason) {
             TextField("原因", text: $reason)
@@ -765,6 +830,8 @@ struct PocketDetailView: View {
     private func handle(_ detail: PocketActivityDetail) {
         NishiHaptics.selection()
         switch detail.actionEvent {
+        case "cancel":
+            showCancelConfirm = true
         case "signIn":
             signOut = false
             showSign = true
@@ -786,6 +853,9 @@ struct PocketDetailView: View {
         do {
             detail = try await env.pocketService.activity(id: id)
             message = nil
+            isError = false
+        } catch is CancellationError {
+            return
         } catch {
             message = error.localizedDescription
             isError = true
@@ -800,6 +870,8 @@ struct PocketDetailView: View {
             isError = false
             NishiHaptics.notify(.success)
             detail = try await env.pocketService.activity(id: id)
+        } catch is CancellationError {
+            return
         } catch {
             message = error.localizedDescription
             isError = true
@@ -843,33 +915,55 @@ struct PocketSignSheet: View {
                     Text("签退").tag(true)
                 }
                 .pickerStyle(.segmented)
-                TextField("地点", text: $address)
-                if locating { ProgressView() }
+                HStack {
+                    TextField("地点", text: $address)
+                    if locating {
+                        ProgressView()
+                    } else {
+                        Button {
+                            Task { await locate(overwrite: true) }
+                        } label: {
+                            Image(systemName: "location")
+                        }
+                        .accessibilityLabel("重新定位")
+                    }
+                }
                 Text(hint).font(.footnote).foregroundStyle(NishiTheme.inkSecondary)
-                Button(signOut ? "签退" : "签到") {
+                // 允许用户手动输入地点后直接提交，不被室内慢定位卡死。
+                Button(signOut ? "确认签退" : "确认签到") {
                     submit(signOut ? "signOut" : "signIn", address)
                 }
-                .disabled(locating || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .navigationTitle(signOut ? "签退" : "签到")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button("关闭") {
+                        locator.cancel()
+                        dismiss()
+                    }
                 }
             }
-            .task {
-                do {
-                    let text = try await locator.address()
-                    if address.isEmpty { address = text }
-                    hint = "已根据当前位置填入地址，可以修改后再提交。服务器只保存这段文字。"
-                } catch {
-                    hint = error.localizedDescription
-                }
-                locating = false
-            }
+            .task { await locate(overwrite: false) }
+            .onDisappear { locator.cancel() }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func locate(overwrite: Bool) async {
+        locating = true
+        hint = "正在读取当前位置"
+        defer { locating = false }
+        do {
+            let text = try await locator.address()
+            if overwrite || address.isEmpty { address = text }
+            hint = "已根据当前位置填入地址，可以修改后再提交。服务器只保存这段文字。"
+        } catch is CancellationError {
+            return
+        } catch {
+            hint = error.localizedDescription
+        }
     }
 }
 
@@ -877,29 +971,61 @@ struct PocketSignSheet: View {
 final class PocketLocator: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private var continuation: CheckedContinuation<String, Error>?
+    private var timeoutTask: Task<Void, Never>?
+    private var isRequesting = false
 
     func address() async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-            manager.delegate = self
-            manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
-            switch manager.authorizationStatus {
-            case .authorizedAlways, .authorizedWhenInUse:
-                manager.requestLocation()
-            case .notDetermined:
-                manager.requestWhenInUseAuthorization()
-            default:
-                fail("没有定位权限。可以手动填写地点，或在系统设置里允许泥石使用位置。")
+        cancel()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                self.continuation = continuation
+                self.isRequesting = false
+                self.manager.delegate = self
+                self.manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+                self.timeoutTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 15_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    self?.fail("定位超时，请到开阔处重试，或手动填写地点。")
+                }
+                switch self.manager.authorizationStatus {
+                case .authorizedAlways, .authorizedWhenInUse:
+                    self.requestLocationOnce()
+                case .notDetermined:
+                    self.manager.requestWhenInUseAuthorization()
+                default:
+                    self.fail("没有定位权限。可以手动填写地点，或在系统设置里允许泥石使用位置。")
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.cancel()
             }
         }
+    }
+
+    func cancel() {
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        isRequesting = false
+        if let pending = continuation {
+            continuation = nil
+            pending.resume(throwing: CancellationError())
+        }
+    }
+
+    private func requestLocationOnce() {
+        guard continuation != nil, !isRequesting else { return }
+        isRequesting = true
+        manager.requestLocation()
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
         Task { @MainActor in
+            guard self.continuation != nil else { return }
             switch status {
             case .authorizedAlways, .authorizedWhenInUse:
-                manager.requestLocation()
+                self.requestLocationOnce()
             case .denied, .restricted:
                 self.fail("没有定位权限。可以手动填写地点，或在系统设置里允许泥石使用位置。")
             default:
@@ -909,7 +1035,12 @@ final class PocketLocator: NSObject, CLLocationManagerDelegate {
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let location = locations.last else { return }
+        guard let location = locations.last else {
+            Task { @MainActor in
+                self.fail("暂时没有定位结果，请到开阔处重试，或手动填写地点。")
+            }
+            return
+        }
         CLGeocoder().reverseGeocodeLocation(location) { marks, _ in
             let text = pocketPlaceText(parts: [
                 marks?.first?.administrativeArea,
@@ -936,11 +1067,17 @@ final class PocketLocator: NSObject, CLLocationManagerDelegate {
     }
 
     private func finish(_ text: String) {
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        isRequesting = false
         continuation?.resume(returning: text)
         continuation = nil
     }
 
     private func fail(_ message: String) {
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        isRequesting = false
         continuation?.resume(throwing: PocketError.message(message))
         continuation = nil
     }
@@ -956,6 +1093,9 @@ struct PocketNoticeListView: View {
 
     var body: some View {
         List {
+            if let message, !items.isEmpty {
+                Section { NishiBanner(text: message, tint: NishiTheme.signalRed) }
+            }
             if items.isEmpty {
                 NishiEmptyState(systemName: "megaphone", title: "暂无公告", message: message ?? "主办方还没有发布公告")
             }
@@ -978,6 +1118,7 @@ struct PocketNoticeListView: View {
         .background(NishiTheme.canvasBackground)
         .navigationTitle("活动公告")
         .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load(reset: true) }
         .task { await load(reset: true) }
     }
 
@@ -987,9 +1128,13 @@ struct PocketNoticeListView: View {
         do {
             let result = try await env.pocketService.notices(id: id, page: next)
             page = next
-            items = reset ? result.items : items + result.items
+            items = reset
+                ? pocketMergeUnique([], with: result.items, by: \.id)
+                : pocketMergeUnique(items, with: result.items, by: \.id)
             more = result.hasMore(loaded: items.count, lastBatch: result.items.count, limit: 20)
             message = nil
+        } catch is CancellationError {
+            return
         } catch {
             message = error.localizedDescription
         }
@@ -1006,6 +1151,9 @@ struct PocketMemberListView: View {
 
     var body: some View {
         List {
+            if let message, !items.isEmpty {
+                Section { NishiBanner(text: message, tint: NishiTheme.signalRed) }
+            }
             if items.isEmpty {
                 NishiEmptyState(systemName: "person.3", title: "暂无成员", message: message ?? "还没有人报名")
             }
@@ -1033,6 +1181,7 @@ struct PocketMemberListView: View {
         .background(NishiTheme.canvasBackground)
         .navigationTitle("全部成员")
         .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load(reset: true) }
         .task { await load(reset: true) }
     }
 
@@ -1042,9 +1191,13 @@ struct PocketMemberListView: View {
         do {
             let result = try await env.pocketService.members(id: id, page: next)
             page = next
-            items = reset ? result.items : items + result.items
+            items = reset
+                ? pocketMergeUnique([], with: result.items, by: \.id)
+                : pocketMergeUnique(items, with: result.items, by: \.id)
             more = result.hasMore(loaded: items.count, lastBatch: result.items.count, limit: 20)
             message = nil
+        } catch is CancellationError {
+            return
         } catch {
             message = error.localizedDescription
         }
@@ -1090,8 +1243,10 @@ struct PocketSignRecordView: View {
                         .foregroundStyle(NishiTheme.inkTertiary)
                 }
                 .scrollContentBackground(.hidden)
-            } else {
+            } else if message == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                NishiEmptyState(systemName: "exclamationmark.triangle", title: "签到记录没有打开", message: message ?? "")
             }
         }
         .background(NishiTheme.canvasBackground)
@@ -1100,19 +1255,17 @@ struct PocketSignRecordView: View {
         .task {
             do {
                 record = try await env.pocketService.signRecord(id: id)
+                message = nil
+            } catch is CancellationError {
+                return
             } catch {
                 message = error.localizedDescription
-            }
-        }
-        .overlay {
-            if record == nil, let message {
-                NishiEmptyState(systemName: "exclamationmark.triangle", title: "签到记录没有打开", message: message)
             }
         }
     }
 }
 
-enum PocketListKind {
+enum PocketListKind: Equatable {
     case mine(Int)
     case todo(String)
     case collects
@@ -1122,15 +1275,64 @@ struct PocketActivityPage: View {
     @Environment(AppEnvironment.self) private var env
     let title: String
     let kind: PocketListKind
+    @State private var activeMineType: Int
     @State private var items: [PocketActivity] = []
     @State private var more = false
     @State private var page = 0
+    @State private var busy = false
     @State private var message: String?
+
+    init(title: String, kind: PocketListKind) {
+        self.title = title
+        self.kind = kind
+        if case .mine(let type) = kind {
+            _activeMineType = State(initialValue: type)
+        } else {
+            _activeMineType = State(initialValue: PocketMine.upcoming.rawValue)
+        }
+    }
+
+    private var isMineList: Bool {
+        if case .mine = kind { return true }
+        return false
+    }
+
+    private var currentTitle: String {
+        if isMineList { return PocketMine(rawValue: activeMineType)?.title ?? "我的活动" }
+        return title
+    }
 
     var body: some View {
         List {
-            if items.isEmpty {
+            if isMineList {
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(PocketMine.allCases) { tab in
+                                let selected = activeMineType == tab.rawValue
+                                Button(tab.title) {
+                                    guard !selected else { return }
+                                    activeMineType = tab.rawValue
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .foregroundStyle(selected ? Color.white : NishiTheme.inkPrimary)
+                                .background(selected ? NishiTheme.accentBlue : NishiTheme.secondarySurface, in: Capsule())
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            if let message, !items.isEmpty {
+                Section { NishiBanner(text: message, tint: NishiTheme.signalRed) }
+            }
+            if items.isEmpty && !busy {
                 NishiEmptyState(systemName: "tray", title: "这里是空的", message: message ?? "暂时没有内容")
+            }
+            if busy && items.isEmpty {
+                ProgressView().frame(maxWidth: .infinity)
             }
             ForEach(items) { activity in
                 NavigationLink(value: PocketRoute.detail(activity.id)) {
@@ -1139,32 +1341,44 @@ struct PocketActivityPage: View {
             }
             if more {
                 Button("加载更多") { Task { await load(reset: false) } }
+                    .disabled(busy)
             }
         }
         .scrollContentBackground(.hidden)
         .background(NishiTheme.canvasBackground)
-        .navigationTitle(title)
+        .navigationTitle(currentTitle)
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load(reset: true) }
+        .refreshable { await load(reset: true) }
+        .task(id: activeMineType) { await load(reset: true) }
     }
 
     private func load(reset: Bool) async {
-        if reset { page = 0 }
+        if reset {
+            page = 0
+            items = []
+            more = false
+        }
         let next = page + 1
+        busy = true
+        defer { busy = false }
         do {
             let result: PocketPage<PocketActivity>
             switch kind {
-            case .mine(let type):
-                result = try await env.pocketService.myActivities(type: type, page: next)
+            case .mine:
+                result = try await env.pocketService.myActivities(type: activeMineType, page: next)
             case .todo(let name):
                 result = try await env.pocketService.todo(name: name, page: next)
             case .collects:
                 result = try await env.pocketService.collects(page: next)
             }
             page = next
-            items = reset ? result.items : items + result.items
+            items = reset
+                ? pocketMergeUnique([], with: result.items, by: \.id)
+                : pocketMergeUnique(items, with: result.items, by: \.id)
             more = result.hasMore(loaded: items.count, lastBatch: result.items.count, limit: 20)
             message = nil
+        } catch is CancellationError {
+            return
         } catch {
             message = error.localizedDescription
         }
@@ -1174,35 +1388,64 @@ struct PocketActivityPage: View {
 struct PocketTribeListView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var items: [PocketTribe] = []
+    @State private var query = ""
+    @State private var page = 0
+    @State private var more = false
+    @State private var busy = false
     @State private var message: String?
 
     var body: some View {
         List {
-            if items.isEmpty {
-                NishiEmptyState(systemName: "person.3", title: "没有部落", message: message ?? "下拉可以重试")
+            if let message, !items.isEmpty {
+                Section { NishiBanner(text: message, tint: NishiTheme.signalRed) }
+            }
+            if items.isEmpty && !busy {
+                NishiEmptyState(systemName: "person.3", title: "没有部落", message: message ?? "换个关键词，或下拉重试")
             }
             ForEach(items) { tribe in
                 NavigationLink(value: PocketRoute.tribe(tribe.id)) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(tribe.name).font(.body.weight(.semibold)).foregroundStyle(NishiTheme.inkPrimary)
-                        Text([tribe.typeName, tribe.college].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(NishiTheme.inkSecondary)
+                        let meta = [tribe.typeName, tribe.college, tribe.activeNum.isEmpty ? "" : "活跃 \(tribe.activeNum)"]
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " · ")
+                        if !meta.isEmpty {
+                            Text(meta).font(.caption).foregroundStyle(NishiTheme.inkSecondary)
+                        }
                     }
                 }
+            }
+            if more {
+                Button("加载更多") { Task { await load(reset: false) } }
+                    .disabled(busy)
             }
         }
         .scrollContentBackground(.hidden)
         .background(NishiTheme.canvasBackground)
         .navigationTitle("二课部落")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
-        .task { await load() }
+        .searchable(text: $query, prompt: "搜索部落")
+        .onSubmit(of: .search) { Task { await load(reset: true) } }
+        .refreshable { await load(reset: true) }
+        .task { await load(reset: true) }
     }
 
-    private func load() async {
+    private func load(reset: Bool) async {
+        if reset { page = 0 }
+        let next = page + 1
+        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        busy = true
+        defer { busy = false }
         do {
-            items = try await env.pocketService.tribes(page: 1, title: "").items
+            let result = try await env.pocketService.tribes(page: next, title: keyword)
+            page = next
+            items = reset
+                ? pocketMergeUnique([], with: result.items, by: \.id)
+                : pocketMergeUnique(items, with: result.items, by: \.id)
+            more = result.hasMore(loaded: items.count, lastBatch: result.items.count, limit: 20)
             message = nil
+        } catch is CancellationError {
+            return
         } catch {
             message = error.localizedDescription
         }
@@ -1239,7 +1482,10 @@ struct PocketTribeDetailView: View {
             } else if busy {
                 ProgressView()
             } else {
-                NishiEmptyState(systemName: "person.3", title: "部落没有打开", message: message ?? "请稍后重试")
+                VStack(spacing: 12) {
+                    NishiEmptyState(systemName: "person.3", title: "部落没有打开", message: message ?? "请稍后重试")
+                    Button("重试") { Task { await reload() } }.buttonStyle(.bordered)
+                }
             }
         }
         .background(NishiTheme.canvasBackground)
@@ -1263,6 +1509,8 @@ struct PocketTribeDetailView: View {
             else { try await env.pocketService.joinTribe(id: id); message = "已提交申请" }
             isError = false
             await reload()
+        } catch is CancellationError {
+            return
         } catch {
             message = error.localizedDescription
             isError = true
@@ -1272,49 +1520,91 @@ struct PocketTribeDetailView: View {
     private func reload() async {
         busy = true
         defer { busy = false }
-        do { detail = try await env.pocketService.tribe(id: id) } catch { message = error.localizedDescription; isError = true }
+        do {
+            detail = try await env.pocketService.tribe(id: id)
+        } catch is CancellationError {
+            return
+        } catch {
+            message = error.localizedDescription
+            isError = true
+        }
     }
 }
 
 struct PocketMessageListView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var items: [PocketMessage] = []
+    @State private var page = 0
+    @State private var more = false
+    @State private var busy = false
+    @State private var expandedId: String?
     @State private var message: String?
 
     var body: some View {
         List {
-            if items.isEmpty {
+            if let message, !items.isEmpty {
+                Section { NishiBanner(text: message, tint: NishiTheme.signalRed) }
+            }
+            if items.isEmpty && !busy {
                 NishiEmptyState(systemName: "bell", title: "没有消息", message: message ?? "系统通知和校内通知会显示在这里")
             }
             ForEach(items) { item in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(item.title).font(.body.weight(.semibold)).foregroundStyle(NishiTheme.inkPrimary)
-                        Spacer()
-                        if item.isUnread { NishiStatusPill(text: "未读", tint: NishiTheme.signalOrange) }
+                let expanded = expandedId == item.id
+                Button {
+                    expandedId = expanded ? nil : item.id
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(item.title).font(.body.weight(.semibold)).foregroundStyle(NishiTheme.inkPrimary)
+                            Spacer()
+                            if item.isUnread { NishiStatusPill(text: "未读", tint: NishiTheme.signalOrange) }
+                        }
+                        if !item.content.isEmpty {
+                            Text(item.content)
+                                .font(.caption)
+                                .foregroundStyle(NishiTheme.inkSecondary)
+                                .lineLimit(expanded ? nil : 3)
+                        }
+                        if !item.time.isEmpty {
+                            Text([item.kind == "sys" ? "系统通知" : "校内通知", item.time].joined(separator: " · "))
+                                .font(.caption2)
+                                .foregroundStyle(NishiTheme.inkTertiary)
+                        }
                     }
-                    if !item.content.isEmpty {
-                        Text(item.content).font(.caption).foregroundStyle(NishiTheme.inkSecondary).lineLimit(3)
-                    }
-                    if !item.time.isEmpty {
-                        Text(item.time).font(.caption2).foregroundStyle(NishiTheme.inkTertiary)
-                    }
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .padding(.vertical, 4)
+                .buttonStyle(.plain)
+            }
+            if more {
+                Button("加载更多") { Task { await load(reset: false) } }
+                    .disabled(busy)
             }
         }
         .scrollContentBackground(.hidden)
         .background(NishiTheme.canvasBackground)
         .navigationTitle("消息")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
-        .task { await load() }
+        .refreshable { await load(reset: true) }
+        .task { await load(reset: true) }
     }
 
-    private func load() async {
+    private func load(reset: Bool) async {
+        if reset { page = 0 }
+        let next = page + 1
+        busy = true
+        defer { busy = false }
         do {
-            items = try await env.pocketService.messages(page: 1).items
+            let feed = try await env.pocketService.messages(page: next)
+            page = next
+            items = reset
+                ? pocketMergeUnique([], with: feed.items, by: \.id)
+                : pocketMergeUnique(items, with: feed.items, by: \.id)
+            more = feed.more
             message = nil
+        } catch is CancellationError {
+            return
         } catch {
             message = error.localizedDescription
         }

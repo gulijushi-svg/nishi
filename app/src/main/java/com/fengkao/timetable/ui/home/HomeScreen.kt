@@ -44,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.pocket.PocketIdentity
+import com.fengkao.timetable.ui.LocalHomeFullscreen
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.collectMainPageState
 import com.fengkao.timetable.ui.electricity.ElectricityScreen
@@ -129,6 +131,14 @@ fun HomeScreen(
     val section = HomeSection.valueOf(sectionName)
     val scrollState = rememberScrollState()
     val page = viewModel.collectMainPageState(observeWeek = false)
+    val setHomeFullscreen = LocalHomeFullscreen.current
+    DisposableEffect(section) {
+        val fullscreen = section == HomeSection.POCKET
+        setHomeFullscreen(fullscreen)
+        onDispose {
+            if (fullscreen) setHomeFullscreen(false)
+        }
+    }
     LaunchedEffect(page.pendingPocketActivityId) {
         if (page.pendingPocketActivityId != null) sectionName = HomeSection.POCKET.name
     }

@@ -45,6 +45,7 @@ public struct HomeView: View {
             .navigationDestination(isPresented: $showPocket) {
                 PocketHomeView(handlesLinks: true)
             }
+            .pocketNavigationDestinations()
             .onAppear {
                 pocketAccount = env.pocketService.snapshot()
                 if env.pendingPocketActivityId != nil { showPocket = true }

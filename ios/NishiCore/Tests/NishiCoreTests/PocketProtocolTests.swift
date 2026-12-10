@@ -11,6 +11,7 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertEqual(PocketIdentity.academicStudentId(scheduleStudentId: "  ", teachingAccount: " "), "")
         XCTAssertEqual(PocketIdentity.academicStudentId(scheduleStudentId: "13800138000", teachingAccount: "20240002"), "20240002")
         XCTAssertEqual(PocketIdentity.academicStudentId(scheduleStudentId: "13800138000", teachingAccount: ""), "")
+        XCTAssertFalse(PocketIdentity.isPhone("1380013800a"))
     }
 
     func testSchoolMatchIsExactlyZhengzhouNormal() throws {
@@ -45,6 +46,20 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertEqual(json?["password"] as? String, "secret")
     }
 
+    func testEnsureOkMarksNonJsonAsTransientAndTribeDetailThrows() {
+        XCTAssertThrowsError(try pocketEnsureOk("<html>502 Bad Gateway</html>")) { error in
+            XCTAssertEqual((error as? PocketError)?.isTransient, true)
+        }
+        XCTAssertThrowsError(try pocketParseTribeDetail(infoBody: #"{"code":401,"message":"Please Login"}"#, joinBody: nil)) { error in
+            XCTAssertEqual((error as? PocketError)?.isAuth, true)
+        }
+    }
+
+    func testMergeUniqueDeduplicatesPreservingOrder() {
+        let merged = pocketMergeUnique(["a", "b"], with: ["b", "c", "a"], by: { $0 })
+        XCTAssertEqual(merged, ["a", "b", "c"])
+    }
+
     func testActivityListAndDetailFollowServerButtons() throws {
         let page = try pocketParseActivities(#"{"code":0,"data":{"list":[{"id":7,"name":"志愿","address":"图书馆","startTime":"2026-03-01 09:00:00","statusName":"进行中","credit":"0.5","joinUserCount":1,"allowUserCount":20}],"pageInfo":{"count":1,"page":1}}}"#)
         XCTAssertEqual(page.items.map(\.id), [7])
@@ -73,22 +88,31 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertFalse(detail.collected)
     }
 
-    func testH5PagesLeaveOutCampusLife() {
+    func testH5PagesAndTrustedWebUrlHostCheck() {
         let pages = pocketH5Pages()
         XCTAssertEqual(pages.map(\.name), ["学分认定", "活动案例", "青年资讯", "问卷调查"])
-        XCTAssertTrue(pages.allSatisfy { !PocketIdentity.isCampusLife(name: $0.name, code: $0.code) && $0.url.hasPrefix("https://") })
+        XCTAssertTrue(pages.allSatisfy { !PocketIdentity.isCampusLife(name: $0.name, code: $0.code) && PocketLinks.isTrustedWebUrl($0.url) })
+        XCTAssertTrue(PocketLinks.isTrustedWebUrl("https://pocketuni.net/"))
+        XCTAssertFalse(PocketLinks.isTrustedWebUrl("http://mobile.pocketuni.net/applyNew/#/"))
+        XCTAssertFalse(PocketLinks.isTrustedWebUrl("https://evilpocketuni.net/steal"))
+        XCTAssertFalse(PocketLinks.isTrustedWebUrl("https://evil.com/?next=https://class.pocketuni.net"))
+        XCTAssertFalse(PocketLinks.isTrustedWebUrl("javascript:alert(1)"))
     }
 
-    func testClassWebKeepsTheHash() {
+    func testClassWebKeepsTheHashAndRejectsSpoofedHosts() {
         let url = pocketClassWebUrl("https://class.pocketuni.net/#/tribe", token: "tok en", sid: "2040")
         XCTAssertTrue(url.hasPrefix("https://class.pocketuni.net/?token="))
         XCTAssertTrue(url.hasSuffix("#/tribe"))
         XCTAssertTrue(url.contains("sid=2040"))
         XCTAssertTrue(url.contains("tok%20en"))
         XCTAssertEqual(pocketClassWebUrl("https://mobile.pocketuni.net/applyNew/#/", token: "", sid: "1"), "https://mobile.pocketuni.net/applyNew/#/")
+        let spoofed = "https://evil.com/?q=class.pocketuni.net"
+        XCTAssertEqual(pocketClassWebUrl(spoofed, token: "secret", sid: "2040"), spoofed)
+        let cleartext = "http://class.pocketuni.net/#/tribe"
+        XCTAssertEqual(pocketClassWebUrl(cleartext, token: "secret", sid: "2040"), cleartext)
     }
 
-    func testMonthRangeAndDayFilterUseShanghai() {
+    func testMonthRangeMarkedDaysAndDayFilterUseShanghai() {
         let range = pocketMonthEpochRange(year: 2026, month: 3)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
@@ -103,8 +127,10 @@ final class PocketProtocolTests: XCTestCase {
         let items = [
             PocketActivity(id: 1, name: "甲", address: "", startTime: "2026-03-02 09:00:00", endTime: "", statusName: "", credit: "", puAmount: "", joinUserCount: "", allowUserCount: ""),
             PocketActivity(id: 2, name: "乙", address: "", startTime: "2026-03-03 09:00:00", endTime: "", statusName: "", credit: "", puAmount: "", joinUserCount: "", allowUserCount: ""),
+            PocketActivity(id: 3, name: "跨月", address: "", startTime: "2026-02-28 23:00:00", endTime: "", statusName: "", credit: "", puAmount: "", joinUserCount: "", allowUserCount: ""),
         ]
         XCTAssertEqual(pocketActivitiesOnDay(items, day: day).map(\.id), [1])
+        XCTAssertEqual(pocketMarkedDays(in: items, year: 2026, month: 3), Set([2, 3]))
     }
 
     func testQrDecryptsTheStaffCode() throws {
@@ -135,8 +161,14 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertEqual(user.uid, "8")
         XCTAssertEqual(user.timestamp, 1_700_000_000)
         XCTAssertEqual(user.name, "Li")
+        XCTAssertFalse(user.opensActivity)
         XCTAssertEqual(pocketParseQr("xyhui://user/9/1/%E6%9D%8E%E5%9B%9B").name, "李四")
-        XCTAssertEqual(pocketParseQr("xyhui://activity/42/99").activityId, 42)
+        let activity = pocketParseQr("xyhui://activity/42/99")
+        XCTAssertEqual(activity.activityId, 42)
+        XCTAssertTrue(activity.opensActivity)
+        let event = pocketParseQr("xyhui://event/88/99")
+        XCTAssertEqual(event.activityId, 88)
+        XCTAssertTrue(event.opensActivity)
         XCTAssertEqual(pocketParseQr("https://mobile.pocketuni.net/a").kind, "url")
         XCTAssertFalse(pocketQrFresh(timestamp: 1_700_000_000, nowSeconds: 1_700_000_040, limitSeconds: 30))
         XCTAssertTrue(pocketQrFresh(timestamp: 1_700_000_000, nowSeconds: 1_700_000_010, limitSeconds: 30))
@@ -158,9 +190,9 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertGreaterThan(detail.endAtMillis, 0)
     }
 
-    func testLiveActivityInfoShape() throws {
+    func testLiveActivityInfoShapeAndNumericYears() throws {
         let detail = try pocketParseActivityDetail(
-            #"{"code":0,"data":{"baseInfo":{"name":"读书角","logo":"https://img.pocketuni.net//lzlg/cover.png","credit":2,"puAmount":3,"address":"图书馆211","description":"现场签到<img src='https://img.pocketuni.net/a.png'>","joinType":2,"signType":2,"signPlace":"图书馆门口","signRadius":100,"needSignOut":1,"contact":"时慧","contactPhone":"13800001111","signStartTime":"2024-04-01 18:30:00","allowCollege":[{"name":"文学院"}]},"newsInfo":{"title":"集合","content":"门口见"},"evaluateInfo":{"averageStar":4.5}}}"#,
+            #"{"code":0,"data":{"baseInfo":{"name":"读书角","logo":"https://img.pocketuni.net//lzlg/cover.png","credit":2,"puAmount":3,"address":"图书馆211","description":"现场签到<img src='https://img.pocketuni.net/a.png'>","joinType":2,"signType":2,"signPlace":"图书馆门口","signRadius":100,"needSignOut":1,"contact":"时慧","contactPhone":"13800001111","signStartTime":"2024-04-01 18:30:00","allowCollege":[{"name":"文学院"}],"allowYear":["2023","2024"]},"newsInfo":{"title":"集合","content":"门口见"},"evaluateInfo":{"averageStar":4.5}}}"#,
             nowMillis: 0
         )
         XCTAssertEqual(detail.logoUrl, "https://img.pocketuni.net/lzlg/cover.png")
@@ -175,7 +207,7 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertEqual(detail.pictures, ["https://img.pocketuni.net/a.png"])
         XCTAssertEqual(detail.newsTitle, "集合")
         XCTAssertEqual(detail.newsContent, "门口见")
-        XCTAssertEqual(detail.joinScope, "文学院")
+        XCTAssertEqual(detail.joinScope, "文学院 · 2023级、2024级")
         XCTAssertEqual(detail.averageStar, "4.5")
         XCTAssertEqual(detail.signStartTime, "2024-04-01 18:30:00")
         XCTAssertTrue(detail.needAudit)
@@ -210,15 +242,23 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertEqual(record.multiDone, "1")
     }
 
-    func testMessagesReadSchoolListFromMsgList() throws {
+    func testMessagesReadSchoolListAndRaiseAuthExpiry() throws {
         let feed = try pocketMergeMessages(
             system: #"{"code":0,"data":{"list":[{"code":"n1","title":"系统","content":"甲","createdAt":"2026-03-01 10:00:00","isRead":1}],"pageInfo":{"page":1,"total":2}}}"#,
             school: #"{"code":0,"data":{"msgList":[{"id":9,"title":"校内","content":"乙","updatedAt":"2026-03-02 10:00:00"}],"pageInfo":{"page":1,"total":1}}}"#
         )
         XCTAssertEqual(feed.items.map(\.title), ["校内", "系统"])
         XCTAssertEqual(feed.items.first?.id, "sch:9")
-        XCTAssertTrue(feed.items.last?.isUnread == true)
+        XCTAssertEqual(feed.items.first?.isUnread, false)
+        XCTAssertEqual(feed.items.last?.isUnread, true)
         XCTAssertTrue(feed.more)
+
+        XCTAssertThrowsError(try pocketMergeMessages(
+            system: #"{"code":401,"message":"Please Login"}"#,
+            school: #"{"code":401,"message":"Please Login"}"#
+        )) { error in
+            XCTAssertEqual((error as? PocketError)?.isAuth, true)
+        }
     }
 
     func testLoginResponseKeepsSchoolWhenSidMissing() throws {
@@ -232,7 +272,7 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertTrue(session.ready)
     }
 
-    func testShareLinkOpensThatActivity() {
+    func testShareLinkOpensThatActivityIncludingUrlSafeBase64Param() {
         let share = "https://h5.pocketuni.net/share/activityDetail?activityId=392549955928069&sid=204033791164416"
         XCTAssertEqual(PocketLinks.activityId(share), 392549955928069)
         XCTAssertEqual(PocketLinks.activityId("https://h5.pocketuni.net/share/activityDetail/?activityId=392549955928069"), 392549955928069)
@@ -243,5 +283,13 @@ final class PocketProtocolTests: XCTestCase {
         XCTAssertEqual(PocketLinks.activityId("puapp://pocketuni.net/share?ExtPar=\(ext)"), 392549955928069)
         let tribe = #"{"relation_id":"99","redirect_type":"tribe"}"#.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)!
         XCTAssertNil(PocketLinks.activityId("puapp://pocketuni.net/share?ExtPar=\(tribe)"))
+
+        let paramJson = #"{"url":"\#(share)"}"#
+        let urlSafe = Data(paramJson.utf8)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        XCTAssertEqual(PocketLinks.activityId("puapp://pocketuni.net/share?param=\(urlSafe)"), 392549955928069)
     }
 }

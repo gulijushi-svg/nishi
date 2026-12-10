@@ -8,12 +8,15 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
@@ -41,19 +44,47 @@ object PocketLocation {
     @SuppressLint("MissingPermission")
     suspend fun address(context: Context): String = withContext(Dispatchers.IO) {
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
-            .filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
-        if (providers.isEmpty()) throw PocketException("请先打开系统定位")
-        val fresh = providers
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.GPS_PROVIDER)
+        }.filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
+
+        if (candidates.isEmpty()) throw PocketException("请先打开系统定位")
+
+        val fresh = candidates
             .mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
             .filter { System.currentTimeMillis() - it.time < 120_000 }
             .maxByOrNull { it.time }
-        val location = fresh ?: withTimeout(15_000) { request(manager, providers.first()) }
+
+        // 依次尝试可用定位源：无 GMS 的国内机型上网络定位可能无结果，自动回退到 GPS。
+        val location = fresh ?: requestWithFallback(manager, candidates)
             ?: throw PocketException("暂时没有定位结果，请到开阔处重试，或手动填写地点")
-        val place = withTimeout(8_000) { geocode(context, location) }
+
+        val place = withTimeoutOrNull(8_000) { geocode(context, location) }
+            ?: throw PocketException("地址解析超时，请手动填写地点")
+
         pocketPlaceText(place).ifBlank {
             throw PocketException("已定位，但系统没有解析出地址，请手动填写地点")
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun requestWithFallback(manager: LocationManager, providers: List<String>): Location? {
+        for (provider in providers) {
+            val timeoutMs = if (provider == LocationManager.GPS_PROVIDER) 10_000L else 6_000L
+            val result = try {
+                withTimeoutOrNull(timeoutMs) { request(manager, provider) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (result != null) return result
+        }
+        return null
     }
 
     @SuppressLint("MissingPermission")
@@ -73,6 +104,17 @@ object PocketLocation {
                     manager.removeUpdates(this)
                     if (continuation.isActive) continuation.resume(location)
                 }
+
+                // API 26-28 上这三个回调是抽象方法，显式空实现避免 Android 8.x 抛出 AbstractMethodError。
+                @Deprecated("Deprecated in Android API 29")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+
+                override fun onProviderEnabled(provider: String) {}
+
+                override fun onProviderDisabled(provider: String) {
+                    manager.removeUpdates(this)
+                    if (continuation.isActive) continuation.resume(null)
+                }
             }
             continuation.invokeOnCancellation { manager.removeUpdates(listener) }
             @Suppress("DEPRECATION")
@@ -81,6 +123,7 @@ object PocketLocation {
     }
 
     private suspend fun geocode(context: Context, location: Location): PocketPlace {
+        if (!Geocoder.isPresent()) return PocketPlace()
         val geocoder = Geocoder(context, Locale.CHINA)
         val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             suspendCancellableCoroutine { continuation ->
@@ -95,8 +138,12 @@ object PocketLocation {
                 })
             }
         } else {
-            @Suppress("DEPRECATION")
-            geocoder.getFromLocation(location.latitude, location.longitude, 1).orEmpty()
+            try {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocation(location.latitude, location.longitude, 1).orEmpty()
+            } catch (_: IOException) {
+                emptyList()
+            }
         }
         return addresses.firstOrNull()?.toPlace() ?: PocketPlace()
     }

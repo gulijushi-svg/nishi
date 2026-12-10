@@ -106,6 +106,7 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
     private let session: URLSession
     private let lock = NSLock()
     private var record = Record()
+    private var pendingSchool: PocketSchool?
 
     public init(
         keychain: KeychainStoring?,
@@ -148,39 +149,43 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
         if id.isEmpty { throw PocketError.message("请填写 PU 口袋账号") }
         if password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw PocketError.message("请输入 PU 口袋密码") }
         let school = try await resolveSchool()
-        var session = currentSession()
-        session.schoolName = PocketIdentity.schoolName
-        session.schoolGoId = school.id
-        session.schoolCode = school.code
+        var candidate = PocketSession()
+        candidate.schoolName = PocketIdentity.schoolName
+        candidate.schoolGoId = school.id
+        candidate.schoolCode = school.code
         guard let sid = Int64(school.id) else { throw PocketError.message("郑州师范学院的学校编号无效") }
         let body: [String: Any]
         if PocketIdentity.isPhone(id) {
-            let resolved = (try? await post(session: session, path: "uc/active/phone", body: ["phone": id, "sid": NSNumber(value: sid)]))
+            let resolved = (try? await post(session: candidate, path: "uc/active/phone", body: ["phone": id, "sid": NSNumber(value: sid)]))
                 .map(pocketDigUsername) ?? ""
             body = pocketLoginBody(account: id, password: password, sid: sid, resolvedUserName: resolved)
         } else {
             body = pocketLoginBody(account: id, password: password, sid: sid)
         }
-        let challenge = try pocketApplyLogin(&session, body: try await post(session: session, path: "uc/user/login", body: body))
-        if challenge == nil && (session.oauthToken.isEmpty || session.oauthSecret.isEmpty) {
-            if let pair = try? await legacyLogin(account: id, password: password) {
-                session.oauthToken = pair.0
-                session.oauthSecret = pair.1
-            }
-        }
-        if challenge != nil {
-            store(session: session, studentId: currentStudentId(), password: currentPassword())
+        let challenge = try pocketApplyLogin(&candidate, body: try await post(session: candidate, path: "uc/user/login", body: body))
+        if let challenge {
+            setPendingSchool(school)
             return challenge
         }
-        guard session.ready else { throw PocketError.message("登录未完成，请重试") }
-        store(session: session, studentId: id, password: password)
+        await fillLegacyOauth(&candidate, account: id, password: password)
+        guard candidate.ready else { throw PocketError.message("登录未完成，请重试") }
+        store(session: candidate, studentId: id, password: password)
         return nil
     }
 
     public func loginSms(phone: String, code: String, username: String, sid: String, account: String, password: String) async throws {
         if code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw PocketError.message("请输入短信验证码") }
-        var session = currentSession()
-        let schoolId = Int64(sid.isEmpty ? session.schoolGoId : sid) ?? 0
+        let school: PocketSchool
+        if let saved = currentPendingSchool() {
+            school = saved
+        } else {
+            school = try await resolveSchool()
+        }
+        var candidate = PocketSession()
+        candidate.schoolName = PocketIdentity.schoolName
+        candidate.schoolGoId = school.id
+        candidate.schoolCode = school.code
+        let schoolId = Int64(sid.isEmpty ? candidate.schoolGoId : sid) ?? 0
         let body: [String: Any] = [
             "device": PocketIdentity.device,
             "type": 8,
@@ -189,10 +194,14 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
             "phone": phone,
             "code": code,
         ]
-        let challenge = try pocketApplyLogin(&session, body: try await post(session: session, path: "uc/user/login", body: body))
+        let challenge = try pocketApplyLogin(&candidate, body: try await post(session: candidate, path: "uc/user/login", body: body))
         if challenge != nil { throw PocketError.message("需要再次短信验证") }
-        guard session.ready else { throw PocketError.message("登录未完成，请重试") }
-        store(session: session, studentId: account.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
+        let trimmedAccount = account.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedAccount.isEmpty && !password.isEmpty {
+            await fillLegacyOauth(&candidate, account: trimmedAccount, password: password)
+        }
+        guard candidate.ready else { throw PocketError.message("登录未完成，请重试") }
+        store(session: candidate, studentId: trimmedAccount, password: password)
     }
 
     public func sendVerifyCode(phone: String) async throws {
@@ -203,45 +212,45 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
     public func logout() {
         lock.lock()
         record = Record()
+        pendingSchool = nil
         lock.unlock()
         keychain?.delete(forKey: storageKey)
     }
 
     public func activities(page: Int, title: String) async throws -> PocketPage<PocketActivity> {
-        try await authed {
+        try await authed { session in
             var body: [String: Any] = ["page": page, "limit": 20]
             if !title.isEmpty { body["title"] = title }
-            return try pocketParseActivities(try await self.post(session: self.currentSession(), path: "apis/activity/list", body: body))
+            return try pocketParseActivities(try await self.post(session: session, path: "apis/activity/list", body: body))
         }
     }
 
     public func activity(id: Int64) async throws -> PocketActivityDetail {
-        try await authed {
-            try pocketParseActivityDetail(try await self.post(session: self.currentSession(), path: "apis/activity/info", body: ["id": NSNumber(value: id)]))
+        try await authed { session in
+            try pocketParseActivityDetail(try await self.post(session: session, path: "apis/activity/info", body: ["id": NSNumber(value: id)]))
         }
     }
 
     public func notices(id: Int64, page: Int) async throws -> PocketPage<PocketNotice> {
-        try await authed {
-            try pocketParseNotices(try await self.post(session: self.currentSession(), path: "apis/activity/news/list", body: ["activityId": NSNumber(value: id), "page": page, "limit": 20]))
+        try await authed { session in
+            try pocketParseNotices(try await self.post(session: session, path: "apis/activity/news/list", body: ["activityId": NSNumber(value: id), "page": page, "limit": 20]))
         }
     }
 
     public func members(id: Int64, page: Int) async throws -> PocketPage<PocketMember> {
-        try await authed {
-            try pocketParseMembers(try await self.post(session: self.currentSession(), path: "apis/activity/member", body: ["activityId": NSNumber(value: id), "page": page, "limit": 20]))
+        try await authed { session in
+            try pocketParseMembers(try await self.post(session: session, path: "apis/activity/member", body: ["activityId": NSNumber(value: id), "page": page, "limit": 20]))
         }
     }
 
     public func signRecord(id: Int64) async throws -> PocketSignRecord {
-        try await authed {
-            try pocketParseSignRecord(try await self.post(session: self.currentSession(), path: "apis/activity/sign/result", body: ["activityId": NSNumber(value: id)]))
+        try await authed { session in
+            try pocketParseSignRecord(try await self.post(session: session, path: "apis/activity/sign/result", body: ["activityId": NSNumber(value: id)]))
         }
     }
 
     public func perform(id: Int64, event: String, reason: String, address: String, star: Int, content: String) async throws -> String {
-        try await authed {
-            let session = self.currentSession()
+        try await authed { session in
             switch event {
             case "join":
                 return try self.okMessage(try await self.post(session: session, path: "apis/activity/join", body: ["activityId": NSNumber(value: id)]), fallback: "已报名")
@@ -270,44 +279,43 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
     }
 
     public func myActivities(type: Int, page: Int) async throws -> PocketPage<PocketActivity> {
-        try await authed {
-            try pocketParseActivities(try await self.post(session: self.currentSession(), path: "apis/activity/myList/new", body: ["type": type, "page": page, "limit": 20]))
+        try await authed { session in
+            try pocketParseActivities(try await self.post(session: session, path: "apis/activity/myList/new", body: ["type": type, "page": page, "limit": 20]))
         }
     }
 
     public func todo(name: String, page: Int) async throws -> PocketPage<PocketActivity> {
-        try await authed {
-            try pocketParseActivities(try await self.post(session: self.currentSession(), path: "apis/todo/\(name)", body: ["page": page, "limit": 20]))
+        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        return try await authed { session in
+            try pocketParseActivities(try await self.post(session: session, path: "apis/todo/\(encoded)", body: ["page": page, "limit": 20]))
         }
     }
 
     public func collects(page: Int) async throws -> PocketPage<PocketActivity> {
-        try await authed {
-            let session = self.currentSession()
-            return try pocketParseActivities(try await self.call(self.lutRequest(session: session, path: "apis/activity/collect/list?page=\(page)&limit=20", method: "GET", body: nil)))
+        try await authed { session in
+            try pocketParseActivities(try await self.call(try self.lutRequest(session: session, path: "apis/activity/collect/list?page=\(page)&limit=20", method: "GET", body: nil)))
         }
     }
 
     public func tribes(page: Int, title: String) async throws -> PocketPage<PocketTribe> {
-        try await authed {
+        try await authed { session in
             var body: [String: Any] = ["page": page, "limit": 20]
             if !title.isEmpty { body["title"] = title }
-            return try pocketParseTribes(try await self.post(session: self.currentSession(), path: "apis/tribe/list", body: body))
+            return try pocketParseTribes(try await self.post(session: session, path: "apis/tribe/list", body: body))
         }
     }
 
     public func tribe(id: Int64) async throws -> PocketTribeDetail {
-        try await authed {
-            let session = self.currentSession()
+        try await authed { session in
             let info = try await self.post(session: session, path: "apis/tribe/info", body: ["tribeID": NSNumber(value: id)])
             let join = try? await self.post(session: session, path: "apis/tribe/joinInfo", body: ["tribeId": NSNumber(value: id)])
-            return pocketParseTribeDetail(infoBody: info, joinBody: join)
+            return try pocketParseTribeDetail(infoBody: info, joinBody: join)
         }
     }
 
     public func joinTribe(id: Int64) async throws {
-        try await authed {
-            _ = try pocketEnsureOk(try await self.post(session: self.currentSession(), path: "apis/tribe/join", body: [
+        try await authed { session in
+            _ = try pocketEnsureOk(try await self.post(session: session, path: "apis/tribe/join", body: [
                 "tribeID": NSNumber(value: id),
                 "reason": "通过泥石申请加入",
                 "hobby": "",
@@ -318,21 +326,19 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
     }
 
     public func cancelTribe(id: Int64) async throws {
-        try await authed {
-            _ = try pocketEnsureOk(try await self.post(session: self.currentSession(), path: "apis/tribe/cancel", body: ["tribeId": NSNumber(value: id)]))
+        try await authed { session in
+            _ = try pocketEnsureOk(try await self.post(session: session, path: "apis/tribe/cancel", body: ["tribeId": NSNumber(value: id)]))
         }
     }
 
     public func exitTribe(id: Int64) async throws {
-        try await authed {
-            let session = self.currentSession()
-            _ = try pocketEnsureOk(try await self.call(self.lutRequest(session: session, path: "apis/tribe/exit/\(id)", method: "GET", body: nil)))
+        try await authed { session in
+            _ = try pocketEnsureOk(try await self.call(try self.lutRequest(session: session, path: "apis/tribe/exit/\(id)", method: "GET", body: nil)))
         }
     }
 
     public func messages(page: Int) async throws -> PocketFeed {
-        try await authed {
-            let session = self.currentSession()
+        try await authed { session in
             let system = try await self.post(session: session, path: "apis/msg/notify/list", body: ["page": page, "limit": 20])
             let school = try await self.post(session: session, path: "apis/msg/list", body: ["page": page, "limit": 20])
             return try pocketMergeMessages(system: system, school: school)
@@ -341,7 +347,7 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
 
     public func monthActivities(year: Int, month: Int, mine: Bool) async throws -> [PocketActivity] {
         let range = pocketMonthEpochRange(year: year, month: month)
-        return try await authed {
+        return try await authed { session in
             let body: [String: Any] = [
                 "page": 1,
                 "limit": 100,
@@ -349,17 +355,18 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
                 "endTime": NSNumber(value: range.1),
                 "my": mine ? 1 : 0,
             ]
-            return try pocketParseActivities(try await self.post(session: self.currentSession(), path: "apis/activity/list", body: body)).items
+            return try pocketParseActivities(try await self.post(session: session, path: "apis/activity/list", body: body)).items
         }
     }
 
     public func canSign() async throws -> [PocketActivity] {
-        try await authed {
-            let session = self.currentSession()
+        try await authed { session in
             do {
-                return try pocketParseActivities(try await self.call(self.lutRequest(session: session, path: "apis/activity/canSignList", method: "GET", body: nil))).items
-            } catch let error as PocketError where error.isAuth {
+                return try pocketParseActivities(try await self.call(try self.lutRequest(session: session, path: "apis/activity/canSignList", method: "GET", body: nil))).items
+            } catch let error as PocketError where error.isAuth || error.isTransient {
                 throw error
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 return []
             }
@@ -368,9 +375,9 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
 
     public func scanSign(activityId: Int64, mid: String, signOut: Bool) async throws -> String {
         let path = signOut ? "apis/activity/signOut" : "apis/activity/signIn"
-        return try await authed {
+        return try await authed { session in
             try self.okMessage(
-                try await self.post(session: self.currentSession(), path: path, body: ["activityId": NSNumber(value: activityId), "mid": mid]),
+                try await self.post(session: session, path: path, body: ["activityId": NSNumber(value: activityId), "mid": mid]),
                 fallback: signOut ? "签退成功" : "签到成功"
             )
         }
@@ -389,8 +396,7 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
     }
 
     public func stats() async throws -> PocketStats {
-        try await authed {
-            let session = self.currentSession()
+        try await authed { session in
             var info = try pocketParseStats(try await self.post(session: session, path: "apis/user/pc-info", body: [:]))
             info.signIn = (try? pocketParseTodoCount(try await self.post(session: session, path: "apis/todo/signInTodo", body: ["page": 1, "limit": 1]))) ?? 0
             info.signOut = (try? pocketParseTodoCount(try await self.post(session: session, path: "apis/todo/signOutTodo", body: ["page": 1, "limit": 1]))) ?? 0
@@ -399,11 +405,16 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
         }
     }
 
-    private func authed<T>(_ block: () async throws -> T) async throws -> T {
-        guard snapshot().loggedIn else { throw PocketError.auth("登录已过期，请重新输入密码") }
+    private func authed<T>(_ block: (PocketSession) async throws -> T) async throws -> T {
+        let initial = currentSession()
+        guard initial.ready else { throw PocketError.auth("登录已过期，请重新输入密码") }
         do {
-            return try await block()
+            return try await block(initial)
         } catch let error as PocketError where error.isAuth {
+            let latest = currentSession()
+            if latest.ready && latest.lutToken != initial.lutToken {
+                return try await block(latest)
+            }
             let account = currentStudentId()
             let password = currentPassword()
             guard !account.isEmpty, !password.isEmpty else {
@@ -415,6 +426,8 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
                     logout()
                     throw PocketError.auth("登录已过期，请重新输入密码")
                 }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch let error as PocketError where error.isTransient {
                 throw error
             } catch {
@@ -422,7 +435,7 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
                 throw PocketError.auth("登录已过期，请重新输入密码")
             }
             do {
-                return try await block()
+                return try await block(currentSession())
             } catch let error as PocketError where error.isAuth {
                 logout()
                 throw PocketError.auth("登录已过期，请重新输入密码")
@@ -430,9 +443,18 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
         }
     }
 
+    private func fillLegacyOauth(_ candidate: inout PocketSession, account: String, password: String) async {
+        if candidate.oauthToken.isEmpty || candidate.oauthSecret.isEmpty {
+            if let pair = try? await legacyLogin(account: account, password: password) {
+                candidate.oauthToken = pair.0
+                candidate.oauthSecret = pair.1
+            }
+        }
+    }
+
     private func resolveSchool() async throws -> PocketSchool {
-        let schools = try pocketParseSchoolList(try await call(plain(lut("uc/school/list"))))
-        let codes = pocketParseLegacySchoolCodes((try? await call(plain(legacy("index.php?app=api&mod=Sitelist&act=getSchools")))) ?? "")
+        let schools = try pocketParseSchoolList(try await call(plain(try lut("uc/school/list"))))
+        let codes = pocketParseLegacySchoolCodes((try? await call(plain(try legacy("index.php?app=api&mod=Sitelist&act=getSchools")))) ?? "")
         guard let school = pocketMatchSchool(pocketMergeSchoolCodes(schools, codes: codes)) else {
             throw PocketError.message("学校列表里没有郑州师范学院，暂时无法登录")
         }
@@ -440,7 +462,7 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
     }
 
     private func legacyLogin(account: String, password: String) async throws -> (String, String)? {
-        var request = URLRequest(url: legacy("index.php?app=api&mod=Sitelist&act=login"))
+        var request = URLRequest(url: try legacy("index.php?app=api&mod=Sitelist&act=login"))
         request.httpMethod = "POST"
         request.setValue(PocketIdentity.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(PocketSign.fresh(), forHTTPHeaderField: "X-Sign")
@@ -450,11 +472,11 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
     }
 
     private func post(session: PocketSession, path: String, body: [String: Any]) async throws -> String {
-        try await call(lutRequest(session: session, path: path, method: "POST", body: try JSONSerialization.data(withJSONObject: body)))
+        try await call(try lutRequest(session: session, path: path, method: "POST", body: try JSONSerialization.data(withJSONObject: body)))
     }
 
-    private func lutRequest(session: PocketSession, path: String, method: String, body: Data?) -> URLRequest {
-        var request = URLRequest(url: lut(path))
+    private func lutRequest(session: PocketSession, path: String, method: String, body: Data?) throws -> URLRequest {
+        var request = URLRequest(url: try lut(path))
         request.httpMethod = method
         request.setValue(PocketIdentity.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -470,12 +492,20 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
         do {
             let (data, response) = try await session.data(for: request)
             let http = response as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
             let text = String(data: data, encoding: .utf8) ?? ""
             if text.isEmpty {
-                if http?.statusCode == 401 { throw PocketError.auth("登录已过期，请重新输入密码") }
-                throw PocketError.transient("PU 口袋没有返回数据（\(http?.statusCode ?? 0)）")
+                if status == 401 { throw PocketError.auth("登录已过期，请重新输入密码") }
+                throw PocketError.transient("PU 口袋没有返回数据（\(status)）")
+            }
+            if status >= 500 && !text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+                throw PocketError.transient("PU 口袋服务暂时不可用（\(status)）")
             }
             return text
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
         } catch let error as PocketError {
             throw error
         } catch {
@@ -507,24 +537,41 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
         return record.password
     }
 
+    private func currentPendingSchool() -> PocketSchool? {
+        lock.lock()
+        defer { lock.unlock() }
+        return pendingSchool
+    }
+
+    private func setPendingSchool(_ school: PocketSchool) {
+        lock.lock()
+        pendingSchool = school
+        lock.unlock()
+    }
+
     private func store(session: PocketSession, studentId: String, password: String) {
         let next = Record(session: session, studentId: studentId, password: password)
         lock.lock()
         record = next
+        pendingSchool = nil
         lock.unlock()
         if let data = try? JSONEncoder().encode(next), let text = String(data: data, encoding: .utf8) {
             try? keychain?.saveString(text, forKey: storageKey)
         }
     }
 
-    private func lut(_ path: String) -> URL {
+    private func lut(_ path: String) throws -> URL {
         let base = lutBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return URL(string: base + "/" + path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))!
+        let full = base + "/" + path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: full) else { throw PocketError.message("请求地址无效") }
+        return url
     }
 
-    private func legacy(_ path: String) -> URL {
+    private func legacy(_ path: String) throws -> URL {
         let base = legacyBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return URL(string: base + "/" + path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))!
+        let full = base + "/" + path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: full) else { throw PocketError.message("请求地址无效") }
+        return url
     }
 
     private func plain(_ url: URL) -> URLRequest {

@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel as composeViewModel
 import com.fengkao.timetable.SyncScheduler
 import com.fengkao.timetable.data.TermCalculator
+import com.fengkao.timetable.data.pocket.PocketIdentity
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.collectMainPageState
 import com.fengkao.timetable.ui.discover.DiscoverScreen
@@ -72,7 +73,8 @@ fun ProfileScreen(
     val student = state.schedule?.student
     val name = student?.name?.takeIf { it.isNotBlank() } ?: s.account.ifBlank { "当前用户" }
     val studentId = student?.studentId?.takeIf { it.isNotBlank() } ?: s.account
-    LaunchedEffect(studentId) { pocketModel.bindStudent(studentId) }
+    val pocketStudentId = PocketIdentity.academicStudentId(student?.studentId, s.account)
+    LaunchedEffect(pocketStudentId) { pocketModel.bindStudent(pocketStudentId) }
     val pocketLoggedIn = pocket.loggedIn
     val pocketBusy = pocket.busy
     val term = state.term ?: TermCalculator.autoTerm()
@@ -195,14 +197,14 @@ fun ProfileScreen(
                         AccountItem("喝水账户", Icons.Outlined.WaterDrop, maskAccount(water.phone), water.loggedIn, water.busy, { go(ProfilePage.WATER) }, divider = true)
                         AccountItem("洗衣账户", Icons.Outlined.LocalLaundryService, maskAccount(wash.phone), wash.loggedIn, wash.busy, { go(ProfilePage.LAUNDRY) }, divider = true)
                         AccountItem("学习通账户", Icons.Outlined.Notifications, maskAccount(xuexitong.phone), xuexitong.loggedIn && !xuexitong.sessionExpired, xuexitong.busy, { go(ProfilePage.XUEXITONG) }, divider = true)
-                        AccountItem("PU 口袋", Icons.AutoMirrored.Outlined.MenuBook, maskAccount(studentId), pocketLoggedIn, pocketBusy, { go(ProfilePage.POCKET) })
+                        AccountItem("PU 口袋", Icons.AutoMirrored.Outlined.MenuBook, maskAccount(pocket.account.ifBlank { pocketStudentId }), pocketLoggedIn, pocketBusy, { go(ProfilePage.POCKET) })
                     }
-                    SettingsHint("分别管理教务、校园喝水、洗衣、学习通与 PU 口袋账户。PU 口袋学校固定为郑州师范学院，学号使用教务学号。")
+                    SettingsHint("分别管理教务、校园喝水、洗衣、学习通与 PU 口袋账户。PU 口袋学校固定为郑州师范学院，默认预填教务学号，登录时也可修改为实际 PU 账号。")
                 }
                 ProfilePage.WATER -> WaterAccountPage(water, waterModel) { confirm = it }
                 ProfilePage.LAUNDRY -> WashAccountPage(wash, washModel) { confirm = it }
                 ProfilePage.XUEXITONG -> XuexitongAccountPage(xuexitong, xuexitongModel)
-                ProfilePage.POCKET -> PocketAccountPage(studentId)
+                ProfilePage.POCKET -> PocketAccountPage(pocketStudentId)
                 ProfilePage.APP -> {
                     SettingsSection {
                         SettingsItem("外观", Icons.Outlined.DarkMode, value = ThemeMode.of(s.themeMode).label,

@@ -11,6 +11,7 @@ public struct ProfileEntryView: View {
     @State private var isCheckingUpdate = false
     @State private var release: AppReleaseInfo?
     @State private var updateSummary: String?
+    @State private var pocketAccount = PocketAccountSnapshot()
 
     public init() {}
 
@@ -288,6 +289,9 @@ public struct ProfileEntryView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("我的")
+        .pocketNavigationDestinations()
+        .onAppear { pocketAccount = env.pocketService.snapshot() }
+        .onChange(of: env.sessionEpoch) { _, _ in pocketAccount = env.pocketService.snapshot() }
             .sheet(isPresented: $showSync) {
                 XuexitongSyncSheet()
                     .environment(env)
@@ -370,14 +374,13 @@ public struct ProfileEntryView: View {
         return hasAcademicState ? "已保留会话" : "未登录正方教务"
     }
 
-    private var pocketLoggedIn: Bool { env.pocketService.snapshot().loggedIn }
+    private var pocketLoggedIn: Bool { pocketAccount.loggedIn }
 
     private var pocketRowSubtitle: String {
         if env.isDemoMode { return "演示模式不连接 PU 口袋" }
-        let account = env.pocketService.snapshot()
-        if account.loggedIn {
-            let who = account.realname.isEmpty ? account.userName : account.realname
-            return who.isEmpty ? "已登录" : who
+        if pocketAccount.loggedIn {
+            let who = pocketAccount.realname.isEmpty ? pocketAccount.userName : pocketAccount.realname
+            return who.isEmpty ? (pocketAccount.studentId.isEmpty ? "已登录" : pocketAccount.studentId) : who
         }
         return "郑州师范学院 · 账号可改，再填密码"
     }

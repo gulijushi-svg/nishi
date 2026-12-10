@@ -1,12 +1,14 @@
 package com.fengkao.timetable.data.pocket
 
 import org.json.JSONObject
+import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Base64
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
@@ -20,13 +22,22 @@ fun pocketH5Pages(): List<PocketEntry> = listOf(
     PocketEntry("问卷调查", "survey", "https://mobile.pocketuni.net/applyNew/#/questionnaire"),
 )
 
+/** 严格校验 `https://class.pocketuni.net` 主机后才附加 token，防止子串伪造域名泄露凭据。 */
 fun classWebUrl(url: String, token: String, sid: String): String {
-    if (!url.contains("class.pocketuni.net") || token.isBlank()) return url
+    if (token.isBlank()) return url
+    val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return url
+    if (!uri.scheme.equals("https", ignoreCase = true) ||
+        !uri.host.equals("class.pocketuni.net", ignoreCase = true)
+    ) {
+        return url
+    }
     val hash = url.indexOf('#')
     val base = if (hash >= 0) url.substring(0, hash) else url
     val frag = if (hash >= 0) url.substring(hash) else ""
     val sep = if (base.contains('?')) "&" else "?"
-    return base + sep + "token=" + URLEncoder.encode(token, "UTF-8") + "&sid=" + sid + frag
+    val encodedToken = URLEncoder.encode(token, "UTF-8")
+    val encodedSid = URLEncoder.encode(sid, "UTF-8")
+    return "$base${sep}token=$encodedToken&sid=$encodedSid$frag"
 }
 
 fun monthEpochRange(year: Int, month: Int): Pair<Long, Long> {
@@ -53,7 +64,7 @@ fun activityListBody(
 
 private val DES_KEY = byteArrayOf(0x54, 0x46, 0x31, 0x32, 0x32, 0x20, 0x40, 0x23)
 
-/** 官方 DesUtil：DES/ECB/PKCS5，密钥是 "TG123!@#" 的前 8 字节。 */
+/** 官方 DesUtil：DES/ECB/PKCS5，密钥与 "TG123!@#" 共享相同 56-bit 有效密钥（DES 忽略每字节奇偶位 LSB）。 */
 fun pocketDesDecrypt(encoded: String): String? {
     val compact = encoded.trim()
     if (compact.isEmpty()) return null
@@ -76,7 +87,11 @@ data class PocketQr(
     val timestamp: Long? = null,
     val activityId: Long? = null,
     val url: String = "",
-)
+) {
+    /** 兼容 `xyhui://activity/<id>` 与 `xyhui://event/<id>` 两种活动码。 */
+    val opensActivity: Boolean
+        get() = (kind == "activity" || kind == "event") && (activityId ?: 0L) > 0L
+}
 
 fun parsePocketQr(scanned: String): PocketQr {
     val text = scanned.trim()
@@ -89,7 +104,8 @@ fun parsePocketQr(scanned: String): PocketQr {
     if (raw.startsWith("xyhui://user/")) {
         val parts = raw.removePrefix("xyhui://user/").split('/')
         val name = parts.drop(2).joinToString("/").let { value ->
-            runCatching { URLDecoder.decode(value, Charsets.UTF_8) }.getOrDefault(value)
+            // API 26-32 兼容：使用 "UTF-8" 字符集名称而非 Charset 重载
+            runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
         }
         return PocketQr(
             kind = "user",
@@ -120,32 +136,18 @@ fun qrFresh(timestamp: Long?, nowSeconds: Long, limitSeconds: Long): Boolean {
     return kotlin.math.abs(nowSeconds - timestamp) <= limitSeconds
 }
 
-fun rotateLuma(source: ByteArray, width: Int, height: Int, degrees: Int): Triple<ByteArray, Int, Int> {
-    if (degrees % 360 == 0 || source.size < width * height) return Triple(source, width, height)
-    val out = ByteArray(width * height)
-    when (degrees % 360) {
-        90 -> {
-            var index = 0
-            for (x in 0 until width) {
-                for (y in height - 1 downTo 0) out[index++] = source[y * width + x]
-            }
-            return Triple(out, height, width)
-        }
-        270 -> {
-            var index = 0
-            for (x in width - 1 downTo 0) {
-                for (y in 0 until height) out[index++] = source[y * width + x]
-            }
-            return Triple(out, height, width)
-        }
-        else -> {
-            for (index in out.indices) out[index] = source[out.lastIndex - index]
-            return Triple(out, width, height)
-        }
-    }
-}
-
 fun monthLabel(year: Int, month: Int): String = "${year}年${month}月"
+
+fun markedDaysInMonth(items: List<PocketActivity>, year: Int, month: Int): Set<Int> {
+    val prefix = String.format(Locale.US, "%04d-%02d-", year, month)
+    return items.mapNotNull { item ->
+        if (item.startTime.length >= 10 && item.startTime.startsWith(prefix)) {
+            item.startTime.substring(8, 10).toIntOrNull()
+        } else {
+            null
+        }
+    }.toSet()
+}
 
 fun activitiesOnDay(items: List<PocketActivity>, day: LocalDate): List<PocketActivity> {
     val key = day.toString()

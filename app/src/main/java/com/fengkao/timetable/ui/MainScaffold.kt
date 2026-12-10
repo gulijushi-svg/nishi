@@ -94,6 +94,9 @@ private data class ScaffoldState(
 /** 画布排课时收起底栏，给表单留出底部空间。 */
 val LocalArrangeMode = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 
+/** 首页进入独立全屏子模块（如 PU 口袋）时收起主悬浮底栏，避免两层底栏或操作栏重叠。 */
+val LocalHomeFullscreen = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
+
 @SuppressLint("StateFlowValueCalledInComposition")
 @Composable
 fun MainScaffold(
@@ -126,6 +129,9 @@ fun MainScaffold(
     // 画布排课模式：底栏让位，否则会压住底部的排课表单（demo 也是这么处理的）
     var arrangeActive by remember { mutableStateOf(false) }
     val updateArrangeMode = remember { { on: Boolean -> arrangeActive = on } }
+    // 首页全屏子模块（PU 口袋）：收起悬浮底栏，避免遮挡其自身底栏与详情操作按钮
+    var homeFullscreen by remember { mutableStateOf(false) }
+    val updateHomeFullscreen = remember { { on: Boolean -> homeFullscreen = on } }
 
     Box(
         Modifier
@@ -145,6 +151,7 @@ fun MainScaffold(
                                 LocalPredictiveBack provides scaffoldState.predictiveBack,
                                 LocalPageActive provides (tab == selected),
                                 LocalArrangeMode provides updateArrangeMode,
+                                LocalHomeFullscreen provides updateHomeFullscreen,
                             ) {
                                 when (tab) {
                                     0 -> HomeScreen(viewModel, waterModel, washModel, xuexitongModel) {
@@ -164,9 +171,9 @@ fun MainScaffold(
             layout(page.width, page.height) { page.placeRelative(0, 0) }
         }
 
-        // 排课模式收起底栏：底部整块让给排课表单，避免两张卡叠在一起
+        // 排课模式或首页全屏子模块收起底栏，避免悬浮底栏遮挡内部操作栏
         AnimatedVisibility(
-            visible = selected != 1 || !arrangeActive,
+            visible = (selected != 1 || !arrangeActive) && (selected != 0 || !homeFullscreen),
             enter = fadeIn(tween(120)),
             exit = fadeOut(tween(120)),
             modifier = Modifier.align(Alignment.BottomCenter),

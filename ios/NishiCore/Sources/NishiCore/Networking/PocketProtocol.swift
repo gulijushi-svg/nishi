@@ -12,7 +12,7 @@ public enum PocketIdentity {
     public static let legacyBase = "https://pocketuni.net"
 
     public static func isPhone(_ account: String) -> Bool {
-        account.count == 11 && account.hasPrefix("1")
+        account.count == 11 && account.hasPrefix("1") && account.allSatisfy(\.isNumber)
     }
 
     /// 课表学号优先。学习通课表会把手机号写进学号，那种情况改用教务登录账号。
@@ -253,6 +253,21 @@ public enum PocketError: LocalizedError, Equatable {
     }
 }
 
+/// 按键保序合并分页结果，避免偏移翻页出现重复 ID。
+public func pocketMergeUnique<T, K: Hashable>(_ existing: [T], with incoming: [T], by key: (T) -> K) -> [T] {
+    var seen = Set<K>()
+    seen.reserveCapacity(existing.count + incoming.count)
+    var out: [T] = []
+    out.reserveCapacity(existing.count + incoming.count)
+    for item in existing where seen.insert(key(item)).inserted {
+        out.append(item)
+    }
+    for item in incoming where seen.insert(key(item)).inserted {
+        out.append(item)
+    }
+    return out
+}
+
 enum PocketSign {
     private static let key: [UInt8] = [
         0x79, 0x79, 0x00, 0x13, 0x05, 0x31, 0x02, 0x2b,
@@ -370,14 +385,20 @@ func pocketMergeSchoolCodes(_ schools: [PocketSchool], codes: [String: String]) 
     }
 }
 
+private func pocketIsAuthFailure(_ json: [String: Any], message: String) -> Bool {
+    let code = PocketJSON.text(json["code"])
+    return code == "401" || message.contains("登录已过期") || (code == "00001" && message.contains("认证"))
+}
+
 func pocketEnsureOk(_ body: String) throws -> [String: Any] {
     guard let json = PocketJSON.object(from: body) else {
-        throw PocketError.message("PU 口袋返回了无法识别的数据")
+        // 502/网关 HTML 页属于暂时性服务端故障，标为 transient 避免静默重登误删钥匙串密码
+        throw PocketError.transient("PU 口袋返回了无法识别的数据")
     }
     let code = PocketJSON.text(json["code"])
     if code == "0" { return json }
     let message = pocketErrorText(json)
-    if code == "401" || message.contains("登录已过期") || (code == "00001" && message.contains("认证")) {
+    if pocketIsAuthFailure(json, message: message) {
         throw PocketError.auth(message)
     }
     throw PocketError.message(message)
@@ -623,7 +644,11 @@ func pocketDetailFacts(base: [String: Any], data: [String: Any]) -> PocketDetail
     facts.newsTitle = PocketJSON.text(news["title"])
     facts.newsContent = pocketPlainText(PocketJSON.text(news["content"]))
     facts.averageStar = pocketAmount(PocketJSON.dict(data["evaluateInfo"])?["averageStar"])
-    facts.joinScope = [pocketNamedList(base["allowCollege"]), pocketNamedList(base["allowYear"]), pocketNamedList(base["allowTribe"])]
+    facts.joinScope = [
+        pocketNamedList(base["allowCollege"]),
+        pocketNamedList(base["allowYear"], allowPureYear: true),
+        pocketNamedList(base["allowTribe"]),
+    ]
         .filter { !$0.isEmpty }
         .joined(separator: " · ")
     return facts
@@ -664,13 +689,30 @@ func pocketSignTypeName(_ value: Any?) -> String {
     }
 }
 
-func pocketNamedList(_ value: Any?) -> String {
+func pocketNamedList(_ value: Any?, allowPureYear: Bool = false) -> String {
+    guard let items = value as? [Any] else { return "" }
     var names: [String] = []
-    for item in PocketJSON.list(value) {
-        let name = (PocketJSON.text(item["name"]).nilIfBlank ?? PocketJSON.text(item["title"]))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name != "全部", name.contains(where: { !$0.isNumber }), !names.contains(name) else { continue }
-        names.append(name)
+    for item in items {
+        let rawName: String
+        if let object = item as? [String: Any] {
+            rawName = (PocketJSON.text(object["name"]).nilIfBlank ?? PocketJSON.text(object["title"]))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if let text = item as? String {
+            rawName = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if allowPureYear, let number = item as? NSNumber {
+            rawName = PocketJSON.text(number).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            continue
+        }
+        guard !rawName.isEmpty, rawName != "全部" else { continue }
+        let formatted: String
+        if rawName.allSatisfy(\.isNumber) {
+            guard allowPureYear, let year = Int(rawName), (2000...2099).contains(year) else { continue }
+            formatted = "\(year)级"
+        } else {
+            formatted = rawName
+        }
+        if !names.contains(formatted) { names.append(formatted) }
     }
     return names.joined(separator: "、")
 }
@@ -798,8 +840,8 @@ func pocketParseTribes(_ body: String) throws -> PocketPage<PocketTribe> {
     return PocketPage(items: items, count: meta.count, page: meta.page, total: meta.total)
 }
 
-func pocketParseTribeDetail(infoBody: String, joinBody: String?) -> PocketTribeDetail {
-    let info = (try? pocketEnsureOk(infoBody)).flatMap { PocketJSON.dict($0["data"]) } ?? [:]
+func pocketParseTribeDetail(infoBody: String, joinBody: String?) throws -> PocketTribeDetail {
+    let info = PocketJSON.dict(try pocketEnsureOk(infoBody)["data"]) ?? [:]
     let join = joinBody.flatMap(PocketJSON.object)
     let pending = join != nil && PocketJSON.text(join?["code"]) == "0" && PocketJSON.dict(join?["data"]) != nil
     let member = PocketJSON.text(info["joinStatus"]) == "3"
@@ -831,11 +873,21 @@ func pocketParseTodoCount(_ body: String) throws -> Int {
 }
 
 func pocketMergeMessages(system body: String, school schoolBody: String) throws -> PocketFeed {
-    let system = PocketJSON.object(from: body).flatMap { PocketJSON.text($0["code"]) == "0" ? $0 : nil }
-    let school = PocketJSON.object(from: schoolBody).flatMap { PocketJSON.text($0["code"]) == "0" ? $0 : nil }
+    let systemRaw = PocketJSON.object(from: body)
+    let schoolRaw = PocketJSON.object(from: schoolBody)
+    let system = systemRaw.flatMap { PocketJSON.text($0["code"]) == "0" ? $0 : nil }
+    let school = schoolRaw.flatMap { PocketJSON.text($0["code"]) == "0" ? $0 : nil }
     if system == nil && school == nil {
-        let raw = PocketJSON.object(from: body) ?? PocketJSON.object(from: schoolBody)
-        throw PocketError.message(raw.map(pocketErrorText) ?? "消息暂时不可用")
+        for raw in [systemRaw, schoolRaw].compactMap({ $0 }) {
+            let message = pocketErrorText(raw)
+            if pocketIsAuthFailure(raw, message: message) {
+                throw PocketError.auth(message)
+            }
+        }
+        guard let raw = systemRaw ?? schoolRaw else {
+            throw PocketError.transient("消息暂时不可用")
+        }
+        throw PocketError.message(pocketErrorText(raw))
     }
     var items: [PocketMessage] = []
     var more = false
@@ -859,23 +911,24 @@ func pocketMergeMessages(system body: String, school schoolBody: String) throws 
     if let school {
         let data = PocketJSON.dict(school["data"]) ?? [:]
         let list = PocketJSON.list(data["msgList"]).nilIfEmpty ?? PocketJSON.list(data["list"])
-        for item in list {
+        for (index, item) in list.enumerated() {
             let id = PocketJSON.text(item["id"])
             let time = PocketJSON.text(item["updatedAt"]).nilIfBlank ?? PocketJSON.text(item["createdAt"])
             let title = PocketJSON.text(item["title"])
+            let unread = item["isRead"] != nil ? PocketJSON.text(item["isRead"]) == "1" : false
             items.append(PocketMessage(
-                id: "sch:" + (id.nilIfBlank ?? title + time),
+                id: "sch:" + (id.nilIfBlank ?? "\(title):\(time):\(index)"),
                 kind: "school",
                 title: title.nilIfBlank ?? "校内通知",
                 content: pocketPlainText(PocketJSON.text(item["content"]).nilIfBlank ?? PocketJSON.text(item["shortX"])),
                 time: time,
-                isUnread: true
+                isUnread: unread
             ))
         }
         more = more || pocketPageHasMore(data)
     }
     items.sort { $0.time > $1.time }
-    return PocketFeed(items: items, more: more)
+    return PocketFeed(items: pocketMergeUnique([], with: items, by: \.id), more: more)
 }
 
 func pocketParseEntries(_ body: String) -> [(name: String, code: String)] {
@@ -890,6 +943,17 @@ func pocketParseEntries(_ body: String) -> [(name: String, code: String)] {
 }
 
 public enum PocketLinks {
+    /// 仅允许 `https://pocketuni.net` 及其子域进入携带会话桥接的内置网页。
+    public static func isTrustedWebUrl(_ raw: String?) -> Bool {
+        let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !text.isEmpty, let components = URLComponents(string: text) else { return false }
+        let scheme = components.scheme?.lowercased() ?? ""
+        var host = components.host?.lowercased() ?? ""
+        while host.hasSuffix(".") { host.removeLast() }
+        guard scheme == "https", !host.isEmpty else { return false }
+        return host == "pocketuni.net" || host.hasSuffix(".pocketuni.net")
+    }
+
     public static func activityId(_ raw: String?) -> Int64? {
         let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty, let components = URLComponents(string: text) else { return nil }
@@ -948,10 +1012,14 @@ private func pocketActivityIdFromExtPar(_ raw: String) -> Int64? {
 }
 
 private func pocketActivityIdFromParam(_ raw: String) -> Int64? {
-    let compact = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\s", with: "", options: .regularExpression)
+    let compact = raw
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .replacingOccurrences(of: "\\s", with: "", options: .regularExpression)
+        .replacingOccurrences(of: "-", with: "+")
+        .replacingOccurrences(of: "_", with: "/")
     guard !compact.isEmpty else { return nil }
     let padded = compact + String(repeating: "=", count: (4 - compact.count % 4) % 4)
-    guard let data = Data(base64Encoded: padded) ?? Data(base64Encoded: padded, options: .ignoreUnknownCharacters),
+    guard let data = Data(base64Encoded: padded),
           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
     return PocketLinks.activityId(PocketJSON.text(json["url"]))
 }
@@ -1082,6 +1150,11 @@ public struct PocketQrCode: Sendable, Equatable {
     public var timestamp: Int64?
     public var activityId: Int64?
     public var url: String
+
+    /// 兼容 `xyhui://activity/<id>` 与 `xyhui://event/<id>` 两种活动二维码。
+    public var opensActivity: Bool {
+        (kind == "activity" || kind == "event") && (activityId ?? 0) > 0
+    }
 }
 
 /// 第二课堂里用网页打开的入口。校园生活不在其中。
@@ -1094,16 +1167,21 @@ public func pocketH5Pages() -> [PocketWebPage] {
     ]
 }
 
+/// 严格校验 `https://class.pocketuni.net` 主机后才附加 token，防止子串伪造域名泄露凭据。
 public func pocketClassWebUrl(_ url: String, token: String, sid: String) -> String {
-    guard url.contains("class.pocketuni.net"), !token.isEmpty else { return url }
+    guard !token.isEmpty,
+          let components = URLComponents(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
+          components.scheme?.lowercased() == "https",
+          components.host?.lowercased() == "class.pocketuni.net" else { return url }
     let hash = url.firstIndex(of: "#")
     let base = hash.map { String(url[..<$0]) } ?? url
     let fragment = hash.map { String(url[$0...]) } ?? ""
     let separator = base.contains("?") ? "&" : "?"
     var allowed = CharacterSet.urlQueryAllowed
-    allowed.remove(charactersIn: " &=+")
-    let encoded = token.addingPercentEncoding(withAllowedCharacters: allowed) ?? token
-    return base + separator + "token=" + encoded + "&sid=" + sid + fragment
+    allowed.remove(charactersIn: " &=+#")
+    let encodedToken = token.addingPercentEncoding(withAllowedCharacters: allowed) ?? token
+    let encodedSid = sid.addingPercentEncoding(withAllowedCharacters: allowed) ?? sid
+    return base + separator + "token=" + encodedToken + "&sid=" + encodedSid + fragment
 }
 
 public func pocketMonthEpochRange(year: Int, month: Int) -> (Int64, Int64) {
@@ -1112,6 +1190,19 @@ public func pocketMonthEpochRange(year: Int, month: Int) -> (Int64, Int64) {
     let start = calendar.date(from: DateComponents(year: year, month: month, day: 1)) ?? Date()
     let next = calendar.date(byAdding: .month, value: 1, to: start) ?? start
     return (Int64(start.timeIntervalSince1970), Int64(next.timeIntervalSince1970) - 1)
+}
+
+public func pocketMarkedDays(in items: [PocketActivity], year: Int, month: Int) -> Set<Int> {
+    let prefix = String(format: "%04d-%02d-", year, month)
+    var days = Set<Int>()
+    for item in items where item.startTime.hasPrefix(prefix) && item.startTime.count >= 10 {
+        let start = item.startTime.index(item.startTime.startIndex, offsetBy: 8)
+        let end = item.startTime.index(item.startTime.startIndex, offsetBy: 10)
+        if let day = Int(item.startTime[start..<end]) {
+            days.insert(day)
+        }
+    }
+    return days
 }
 
 public func pocketActivitiesOnDay(_ items: [PocketActivity], day: Date) -> [PocketActivity] {
