@@ -78,7 +78,7 @@ final class PocketProtocolTests: XCTestCase {
     func testLoginResponseKeepsSchoolWhenSidMissing() throws {
         var session = PocketSession()
         session.schoolGoId = "2401"
-        let challenge = try pocketApplyLogin(&session, #"{"code":0,"data":{"token":"t","sid":"","oldUserInfo":{"oauth_token":"ot","oauth_token_secret":"os","user_info":{"uid":"8","user_name":"20240101"}},"baseUserInfo":{}}}"#)
+        let challenge = try pocketApplyLogin(&session, body: #"{"code":0,"data":{"token":"t","sid":"","oldUserInfo":{"oauth_token":"ot","oauth_token_secret":"os","user_info":{"uid":"8","user_name":"20240101"}},"baseUserInfo":{}}}"#)
         XCTAssertNil(challenge)
         XCTAssertEqual(session.goId, "2401")
         XCTAssertEqual(session.uid, "8")
