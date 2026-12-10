@@ -117,7 +117,7 @@ jobs:
             exit 1
           fi
           cd build/ipa-sideload
-          zip -qry ../nishi-ios-1.2.2-sideload.ipa Payload
+          zip -qry ../nishi-ios-1.3.0-sideload.ipa Payload
 
       - name: Build Release Unsigned App (With Widget & App Group, arm64)
         run: |
@@ -141,16 +141,16 @@ jobs:
           mkdir -p build/ipa/Payload
           cp -R build/Release-iphoneos/NishiApp.app build/ipa/Payload/
           cd build/ipa
-          zip -qry ../nishi-ios-1.2.2-unsigned.ipa Payload
+          zip -qry ../nishi-ios-1.3.0-unsigned.ipa Payload
 
       - name: Upload Sideload IPA
         uses: actions/upload-artifact@v4
         with:
           name: nishi-ios-sideload-ipa
-          path: ios/build/nishi-ios-1.2.2-sideload.ipa
+          path: ios/build/nishi-ios-1.3.0-sideload.ipa
 
       - name: Upload Full Unsigned IPA
         uses: actions/upload-artifact@v4
         with:
           name: nishi-ios-unsigned-ipa
-          path: ios/build/nishi-ios-1.2.2-unsigned.ipa
+          path: ios/build/nishi-ios-1.3.0-unsigned.ipa

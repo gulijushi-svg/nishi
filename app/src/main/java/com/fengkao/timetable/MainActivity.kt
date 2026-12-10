@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fengkao.timetable.data.pocket.PocketLinks
 import com.fengkao.timetable.ui.MainScaffold
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.login.FetchProgressScreen
@@ -32,7 +33,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleWidgetIntent(intent)
+        if (savedInstanceState == null) {
+            handleWidgetIntent(intent)
+        }
         setContent {
             TimetableTheme {
                 AppRoot(viewModel)
@@ -56,8 +59,16 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    /** 桌面 Widget / 学习通通知深链 */
+    /** 桌面 Widget、学习通通知，以及 PU 口袋活动分享链接/文本分享。 */
     private fun handleWidgetIntent(intent: Intent?) {
+        val sharedText = if (intent?.action == Intent.ACTION_SEND) {
+            intent.getStringExtra(Intent.EXTRA_TEXT)
+        } else {
+            null
+        }
+        val pocketId = PocketLinks.extractActivityId(intent?.dataString)
+            ?: PocketLinks.extractActivityId(sharedText)
+        pocketId?.let(viewModel::openPocketActivity)
         when (intent?.action) {
             WidgetClicks.ACTION_OPEN_COURSE -> {
                 val key = intent.getStringExtra(WidgetClicks.EXTRA_COURSE_KEY)

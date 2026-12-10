@@ -44,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,6 +71,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.TermCalculator
+import com.fengkao.timetable.data.pocket.PocketIdentity
+import com.fengkao.timetable.ui.LocalHomeFullscreen
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.collectMainPageState
 import com.fengkao.timetable.ui.electricity.ElectricityScreen
@@ -79,6 +82,8 @@ import com.fengkao.timetable.ui.grades.AcademicToolsViewModel
 import com.fengkao.timetable.ui.grades.GradeViewModel
 import com.fengkao.timetable.ui.grades.GradesActivity
 import com.fengkao.timetable.ui.navigation.LocalPageActive
+import com.fengkao.timetable.ui.pocket.PocketHomeCard
+import com.fengkao.timetable.ui.pocket.PocketScreen
 import com.fengkao.timetable.ui.profile.SettingsPage
 import com.fengkao.timetable.ui.profile.SettingsTheme
 import com.fengkao.timetable.ui.schedule.AgendaNavigation
@@ -111,7 +116,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.delay
 
-private enum class HomeSection { HOME, SERVICE, EXAMS }
+private enum class HomeSection { HOME, SERVICE, EXAMS, POCKET }
 
 @Composable
 fun HomeScreen(
@@ -125,6 +130,18 @@ fun HomeScreen(
     var serviceIndex by rememberSaveable { mutableIntStateOf(0) }
     val section = HomeSection.valueOf(sectionName)
     val scrollState = rememberScrollState()
+    val page = viewModel.collectMainPageState(observeWeek = false)
+    val setHomeFullscreen = LocalHomeFullscreen.current
+    DisposableEffect(section) {
+        val fullscreen = section == HomeSection.POCKET
+        setHomeFullscreen(fullscreen)
+        onDispose {
+            if (fullscreen) setHomeFullscreen(false)
+        }
+    }
+    LaunchedEffect(page.pendingPocketActivityId) {
+        if (page.pendingPocketActivityId != null) sectionName = HomeSection.POCKET.name
+    }
     BackHandler(enabled = LocalPageActive.current && section != HomeSection.HOME) {
         sectionName = HomeSection.HOME.name
     }
@@ -137,6 +154,12 @@ fun HomeScreen(
         )
         HomeSection.EXAMS -> HomeExamsPage(
             viewModel = viewModel,
+            onBack = { sectionName = HomeSection.HOME.name },
+        )
+        HomeSection.POCKET -> PocketScreen(
+            studentId = PocketIdentity.academicStudentId(page.schedule?.student?.studentId, page.settings.account),
+            requestedActivityId = page.pendingPocketActivityId,
+            onActivityOpened = viewModel::consumePocketActivity,
             onBack = { sectionName = HomeSection.HOME.name },
         )
         HomeSection.HOME -> HomeDashboard(
@@ -154,6 +177,7 @@ fun HomeScreen(
                 sectionName = HomeSection.SERVICE.name
             },
             onOpenExams = { sectionName = HomeSection.EXAMS.name },
+            onOpenPocket = { sectionName = HomeSection.POCKET.name },
         )
     }
 }
@@ -169,6 +193,7 @@ private fun HomeDashboard(
     onOpenAgenda: (LocalDate) -> Unit,
     onOpenService: (Int) -> Unit,
     onOpenExams: () -> Unit,
+    onOpenPocket: () -> Unit,
 ) {
     val state = viewModel.collectMainPageState(observeWeek = false)
     val water by waterModel.state.collectAsStateWithLifecycle()
@@ -242,6 +267,7 @@ private fun HomeDashboard(
         ).joinToString(" · ")
     }
     val date = "${today.monthValue}月${today.dayOfMonth}日 · ${shortWeekday(today)}"
+    val studentId = PocketIdentity.academicStudentId(state.schedule?.student?.studentId, settings.account)
 
     Box(
         Modifier.fillMaxSize().background(campusBackground()).statusBarsPadding(),
@@ -333,6 +359,7 @@ private fun HomeDashboard(
                     }
                 }
             }
+            PocketHomeCard(studentId, onOpenPocket)
         }
     }
     if (showNoticeCenter) {

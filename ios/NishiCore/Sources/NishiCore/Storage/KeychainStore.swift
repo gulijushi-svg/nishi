@@ -18,6 +18,7 @@ public enum KeychainKey {
     public static let washToken = "wash.token"
     public static let washPhone = "wash.phone"
     public static let electricityAccount = "electricity.account"
+    public static let pocketRecord = "pocket.record"
 }
 
 public final class KeychainStore: KeychainStoring, @unchecked Sendable {

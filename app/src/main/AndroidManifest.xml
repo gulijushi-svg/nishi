@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 笔记提醒是「今晚 20:00」这类分钟级时刻，需要精确闹钟；未授权时自动退化为非精确 -->
@@ -36,8 +39,50 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- PU 口袋活动分享：在系统「默认打开」勾选 h5.pocketuni.net 后点击链接可直接进泥石。 -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="h5.pocketuni.net"
+                    android:pathPrefix="/share/activityDetail" />
+                <data
+                    android:scheme="http"
+                    android:host="h5.pocketuni.net"
+                    android:pathPrefix="/share/activityDetail" />
+            </intent-filter>
+            <!-- 分享页「立即打开」使用的自定义协议（不限 /share 路径，兼容根路径参数）。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="puapp"
+                    android:host="pocketuni.net" />
+            </intent-filter>
+            <!-- 泥石专属活动深链，便于快捷方式或外部工具无歧义直达。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="nishi"
+                    android:host="pocket" />
+            </intent-filter>
+            <!-- 从微信/QQ/浏览器通过系统分享将活动链接或分享文案直接交给泥石打开。 -->
+            <intent-filter android:label="用泥石打开 PU 活动">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.pocket.WebActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
         <activity
             android:name=".ui.login.ScheduleWebImportActivity"
             android:exported="false"

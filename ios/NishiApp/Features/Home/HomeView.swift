@@ -1,15 +1,21 @@
 import NishiCore
 import SwiftUI
 
+private enum HomeRoute: Hashable {
+    case notices
+}
+
 public struct HomeView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedCourse: CourseBlock?
+    @State private var path = NavigationPath()
+    @State private var pocketAccount = PocketAccountSnapshot()
 
     public init() {}
 
     public var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     let todayList = todayCourses(at: context.date)
@@ -27,6 +33,8 @@ public struct HomeView: View {
                         if !env.pendingTasks.isEmpty || !env.changes.isEmpty {
                             noticesPreviewSection
                         }
+
+                        pocketEntry
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -38,7 +46,80 @@ public struct HomeView: View {
             .sheet(item: $selectedCourse) { course in
                 CourseDetailSheet(course: course)
             }
+            .navigationDestination(for: HomeRoute.self) { route in
+                switch route {
+                case .notices:
+                    NoticesEntryView()
+                }
+            }
+            .pocketNavigationDestinations(path: $path)
+            .onAppear {
+                pocketAccount = env.pocketService.snapshot()
+                if let id = env.pendingPocketActivityId { openPendingPocketActivity(id) }
+            }
+            .onChange(of: env.pendingPocketActivityId) { _, id in
+                if let id { openPendingPocketActivity(id) }
+            }
+            .onChange(of: env.sessionEpoch) { _, _ in
+                pocketAccount = env.pocketService.snapshot()
+            }
+            .onChange(of: path.count) { _, count in
+                if count == 0 { pocketAccount = env.pocketService.snapshot() }
+            }
         }
+    }
+
+    private func openPendingPocketActivity(_ id: Int64) {
+        guard env.pendingPocketActivityId == id else { return }
+        if env.pocketService.snapshot().loggedIn {
+            env.consumePocketActivity()
+            var next = NavigationPath()
+            next.append(PocketRoute.home(handlesLinks: true))
+            next.append(PocketRoute.detail(id))
+            path = next
+        } else {
+            var next = NavigationPath()
+            next.append(PocketRoute.home(handlesLinks: true))
+            path = next
+        }
+    }
+
+    private var pocketEntry: some View {
+        Button {
+            NishiHaptics.selection()
+            path.append(PocketRoute.home(handlesLinks: true))
+        } label: {
+            HStack(spacing: 12) {
+                NishiIconBadge(systemName: "text.book.closed.fill", tint: NishiTheme.signalGreen)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("PU 口袋")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(NishiTheme.inkPrimary)
+                    Text(pocketSubtitle)
+                        .font(.caption)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkTertiary)
+            }
+            .padding(14)
+            .nishiCard(cornerRadius: 16)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("PU 口袋")
+        .accessibilityHint(pocketSubtitle)
+    }
+
+    private var pocketSubtitle: String {
+        if pocketAccount.loggedIn {
+            let who = pocketAccount.realname.isEmpty ? pocketAccount.userName : pocketAccount.realname
+            return "\(who.isEmpty ? "已登录" : who) · 活动、部落和消息"
+        }
+        if academicStudentId(env).isEmpty { return "郑州师范学院 · 进入后填写账号和密码" }
+        return "郑州师范学院 · 学号已准备好，可以改成 PU 账号"
     }
 
     private func todayCourses(at date: Date) -> [CourseBlock] {
@@ -284,9 +365,7 @@ public struct HomeView: View {
     private var noticesPreviewSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             NishiSectionHeader(title: "动态与待办", trailing: "查看全部 ›")
-            NavigationLink {
-                NoticesEntryView()
-            } label: {
+            NavigationLink(value: HomeRoute.notices) {
                 VStack(spacing: 0) {
                     ForEach(Array(env.pendingTasks.prefix(2).enumerated()), id: \.element.id) { idx, task in
                         HStack(spacing: 12) {

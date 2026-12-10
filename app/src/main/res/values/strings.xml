@@ -8,4 +8,5 @@
     <string name="water_control_widget_label">喝水 · 2×2</string>
     <string name="water_control_widget_description">绑定指定饮水机，在桌面一键启动</string>
     <string name="quickie_device_scan_prompt">对准设备屏幕上的二维码，保持 8–15 厘米距离，避免反光</string>
+    <string name="pocket_scan_prompt">对准同学的 PU 口袋二维码</string>
 </resources>

@@ -24,7 +24,11 @@ struct NishiApp: App {
             .environment(env)
             .preferredColorScheme(env.preferredColorScheme)
             .onOpenURL { url in
-                AlipayPay.handleReturn(url)
+                if let id = PocketLinks.activityId(url.absoluteString) {
+                    env.openPocketActivity(id)
+                } else {
+                    AlipayPay.handleReturn(url)
+                }
             }
         }
     }

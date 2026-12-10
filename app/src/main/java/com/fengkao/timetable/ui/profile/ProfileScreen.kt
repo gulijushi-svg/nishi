@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.*
@@ -28,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel as composeViewModel
 import com.fengkao.timetable.SyncScheduler
 import com.fengkao.timetable.data.TermCalculator
+import com.fengkao.timetable.data.pocket.PocketIdentity
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.collectMainPageState
 import com.fengkao.timetable.ui.discover.DiscoverScreen
@@ -35,6 +37,8 @@ import com.fengkao.timetable.ui.wash.WashViewModel
 import com.fengkao.timetable.ui.water.WaterViewModel
 import com.fengkao.timetable.ui.xuexitong.XuexitongAccountPage
 import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
+import com.fengkao.timetable.ui.pocket.PocketAccountPage
+import com.fengkao.timetable.ui.pocket.PocketViewModel
 import com.fengkao.timetable.ui.theme.*
 import com.fengkao.timetable.ui.navigation.PageStack
 
@@ -49,6 +53,8 @@ fun ProfileScreen(
     val water by waterModel.state.collectAsStateWithLifecycle()
     val wash by washModel.state.collectAsStateWithLifecycle()
     val xuexitong by xuexitongModel.state.collectAsStateWithLifecycle()
+    val pocketModel: PocketViewModel = composeViewModel()
+    val pocket by pocketModel.state.collectAsStateWithLifecycle()
     val infoModel: ProfileInfoViewModel = composeViewModel()
     val context = LocalContext.current
     val webImportLauncher = rememberLauncherForActivityResult(
@@ -67,6 +73,10 @@ fun ProfileScreen(
     val student = state.schedule?.student
     val name = student?.name?.takeIf { it.isNotBlank() } ?: s.account.ifBlank { "当前用户" }
     val studentId = student?.studentId?.takeIf { it.isNotBlank() } ?: s.account
+    val pocketStudentId = PocketIdentity.academicStudentId(student?.studentId, s.account)
+    LaunchedEffect(pocketStudentId) { pocketModel.bindStudent(pocketStudentId) }
+    val pocketLoggedIn = pocket.loggedIn
+    val pocketBusy = pocket.busy
     val term = state.term ?: TermCalculator.autoTerm()
     val start = viewModel.termStartOf(s, term)
     val today = TermCalculator.today()
@@ -98,7 +108,7 @@ fun ProfileScreen(
                         SettingsItem("课程表设置", Icons.Outlined.CalendarMonth, "学期、上课时间、显示设置", divider = true) { go(ProfilePage.SCHEDULE) }
                         SettingsItem("同步与数据", Icons.Outlined.Sync, "教务同步、自动更新") { go(ProfilePage.SYNC) }
                     }
-                    SettingsSection("校园服务") { SettingsItem("校园服务账户", Icons.Outlined.WaterDrop, "教务 · 喝水 · 洗衣 · 学习通") { go(ProfilePage.SERVICES) } }
+                    SettingsSection("校园服务") { SettingsItem("校园服务账户", Icons.Outlined.WaterDrop, "教务 · 喝水 · 洗衣 · 学习通 · PU口袋") { go(ProfilePage.SERVICES) } }
 
                     SettingsSection("其他") {
                         SettingsItem("应用设置", Icons.Outlined.Settings, divider = true) { go(ProfilePage.APP) }
@@ -186,13 +196,15 @@ fun ProfileScreen(
                             state.loginBusy || state.syncing || state.backgroundSyncing, { go(ProfilePage.TEACHING_ACCOUNT) }, divider = true)
                         AccountItem("喝水账户", Icons.Outlined.WaterDrop, maskAccount(water.phone), water.loggedIn, water.busy, { go(ProfilePage.WATER) }, divider = true)
                         AccountItem("洗衣账户", Icons.Outlined.LocalLaundryService, maskAccount(wash.phone), wash.loggedIn, wash.busy, { go(ProfilePage.LAUNDRY) }, divider = true)
-                        AccountItem("学习通账户", Icons.Outlined.Notifications, maskAccount(xuexitong.phone), xuexitong.loggedIn && !xuexitong.sessionExpired, xuexitong.busy, { go(ProfilePage.XUEXITONG) })
+                        AccountItem("学习通账户", Icons.Outlined.Notifications, maskAccount(xuexitong.phone), xuexitong.loggedIn && !xuexitong.sessionExpired, xuexitong.busy, { go(ProfilePage.XUEXITONG) }, divider = true)
+                        AccountItem("PU 口袋", Icons.AutoMirrored.Outlined.MenuBook, maskAccount(pocket.account.ifBlank { pocketStudentId }), pocketLoggedIn, pocketBusy, { go(ProfilePage.POCKET) })
                     }
-                    SettingsHint("分别管理教务、校园喝水、洗衣与学习通通知账户")
+                    SettingsHint("分别管理教务、校园喝水、洗衣、学习通与 PU 口袋账户。PU 口袋学校固定为郑州师范学院，默认预填教务学号，登录时也可修改为实际 PU 账号。")
                 }
                 ProfilePage.WATER -> WaterAccountPage(water, waterModel) { confirm = it }
                 ProfilePage.LAUNDRY -> WashAccountPage(wash, washModel) { confirm = it }
                 ProfilePage.XUEXITONG -> XuexitongAccountPage(xuexitong, xuexitongModel)
+                ProfilePage.POCKET -> PocketAccountPage(pocketStudentId)
                 ProfilePage.APP -> {
                     SettingsSection {
                         SettingsItem("外观", Icons.Outlined.DarkMode, value = ThemeMode.of(s.themeMode).label,
@@ -242,7 +254,7 @@ fun ProfileScreen(
             val busy = if (user) state.syncing || state.backgroundSyncing
                 else if (waterAction) water.busy else wash.busy
             AlertDialog(onDismissRequest = { confirm = null }, title = { Text(if (user) "确认退出当前用户？" else if (relogin) "重新登录${service}账户？" else "退出${service}账户？") },
-                text = { Text(if (user) "将清除本机保存的教务账号密码与课表缓存，之后需要重新登录。喝水与洗衣账户不受影响。"
+                text = { Text(if (user) "将清除本机保存的教务账号密码与课表缓存，之后需要重新登录。喝水、洗衣与 PU 口袋账户不受影响。"
                     else "仅移除${service}服务的登录凭据，保留同一账户的常用设备，其他账户不受影响。") },
                 confirmButton = { TextButton(enabled = !busy, onClick = {
                     confirm = null

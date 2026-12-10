@@ -11,11 +11,13 @@ public struct ProfileEntryView: View {
     @State private var isCheckingUpdate = false
     @State private var release: AppReleaseInfo?
     @State private var updateSummary: String?
+    @State private var pocketAccount = PocketAccountSnapshot()
+    @State private var path = NavigationPath()
 
     public init() {}
 
     public var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if let banner {
                     Section {
@@ -158,6 +160,20 @@ public struct ProfileEntryView: View {
                         }
                     }
 
+                    NavigationLink(value: PocketRoute.home(handlesLinks: false)) {
+                        NishiSettingRow(
+                            icon: "text.book.closed.fill",
+                            tint: NishiTheme.signalGreen,
+                            title: "PU 口袋",
+                            subtitle: pocketRowSubtitle
+                        ) {
+                            NishiStatusPill(
+                                text: env.isDemoMode ? "演示" : (pocketLoggedIn ? "已登录" : "未登录"),
+                                tint: (env.isDemoMode || pocketLoggedIn) ? NishiTheme.signalGreen : NishiTheme.inkTertiary
+                            )
+                        }
+                    }
+
                     NavigationLink {
                         CampusAccountsManageView()
                     } label: {
@@ -272,6 +288,12 @@ public struct ProfileEntryView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("我的")
+            .pocketNavigationDestinations(path: $path)
+            .onAppear { pocketAccount = env.pocketService.snapshot() }
+            .onChange(of: env.sessionEpoch) { _, _ in pocketAccount = env.pocketService.snapshot() }
+            .onChange(of: path.count) { _, count in
+                if count == 0 { pocketAccount = env.pocketService.snapshot() }
+            }
             .sheet(isPresented: $showSync) {
                 XuexitongSyncSheet()
                     .environment(env)
@@ -352,6 +374,17 @@ public struct ProfileEntryView: View {
             return "学号 \(acct)"
         }
         return hasAcademicState ? "已保留会话" : "未登录正方教务"
+    }
+
+    private var pocketLoggedIn: Bool { pocketAccount.loggedIn }
+
+    private var pocketRowSubtitle: String {
+        if env.isDemoMode { return "演示模式不连接 PU 口袋" }
+        if pocketAccount.loggedIn {
+            let who = pocketAccount.realname.isEmpty ? pocketAccount.userName : pocketAccount.realname
+            return who.isEmpty ? (pocketAccount.studentId.isEmpty ? "已登录" : pocketAccount.studentId) : who
+        }
+        return "郑州师范学院 · 账号可改，再填密码"
     }
 
     private var xuexitongRowSubtitle: String {
@@ -766,11 +799,11 @@ private struct CourseManageView: View {
 
 enum NishiAppVersion {
     static var short: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.2"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
     }
 
     static var build: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "52"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "53"
     }
 }
 

@@ -21,4 +21,13 @@ class MainTabNavigationTest {
         assertEquals(mapOf(2 to 1, 1 to 1), state.tabResetVersions)
         assertEquals(state.tabResetVersions, state.selectTab(2).tabResetVersions)
     }
+
+    @Test
+    fun shareLinkSelectsHomeAndKeepsTheActivityId() {
+        val state = MainUiState(selectedTab = 2, visitedTabs = setOf(2)).openPocketActivity(392549955928069L)
+
+        assertEquals(0, state.selectedTab)
+        assertEquals(setOf(0, 2), state.visitedTabs)
+        assertEquals(392549955928069L, state.pendingPocketActivityId)
+    }
 }
