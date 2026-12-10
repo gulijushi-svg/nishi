@@ -74,8 +74,15 @@ class PocketRepository(
                 throw expired
             }
             try {
-                login(studentId, password)
+                if (login(studentId, password) != null) {
+                    logout()
+                    throw PocketAuthException()
+                }
+            } catch (error: PocketAuthException) {
+                logout()
+                throw PocketAuthException()
             } catch (error: PocketException) {
+                if (error.transient) throw error
                 logout()
                 throw PocketAuthException()
             }

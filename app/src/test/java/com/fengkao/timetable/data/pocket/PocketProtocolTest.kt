@@ -16,6 +16,8 @@ class PocketProtocolTest {
         assertEquals("20240002", PocketIdentity.academicStudentId("", "20240002"))
         assertEquals("20240002", PocketIdentity.academicStudentId(null, " 20240002 "))
         assertEquals("", PocketIdentity.academicStudentId("  ", " "))
+        assertEquals("20240002", PocketIdentity.academicStudentId("13800138000", "20240002"))
+        assertEquals("", PocketIdentity.academicStudentId("13800138000", ""))
     }
 
     @Test fun changedAcademicIdResetsPocketSession() {

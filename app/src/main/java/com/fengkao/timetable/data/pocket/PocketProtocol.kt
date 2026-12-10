@@ -24,11 +24,12 @@ object PocketIdentity {
 
     fun isPhone(account: String): Boolean = account.length == 11 && account.startsWith("1")
 
-    /** 教务课表里的学号优先；还没有课表时用教务登录账号（本身就是学号）。 */
+    /** 教务课表里的学号优先。学习通课表会把手机号写进学号，那种情况改用教务登录账号。 */
     fun academicStudentId(scheduleStudentId: String?, teachingAccount: String?): String {
         val fromSchedule = scheduleStudentId?.trim().orEmpty()
-        if (fromSchedule.isNotEmpty()) return fromSchedule
-        return teachingAccount?.trim().orEmpty()
+        val teaching = teachingAccount?.trim().orEmpty()
+        if (fromSchedule.isNotEmpty() && !isPhone(fromSchedule)) return fromSchedule
+        return teaching
     }
 
     fun isCampusLife(name: String, code: String = ""): Boolean =
@@ -58,7 +59,7 @@ fun pocketShortcuts(): List<PocketEntry> = listOf(
     PocketEntry("消息", "messages"),
 )
 
-open class PocketException(message: String) : Exception(message)
+open class PocketException(message: String, val transient: Boolean = false) : Exception(message)
 
 class PocketAuthException(message: String = "登录已过期，请重新输入密码") : PocketException(message)
 

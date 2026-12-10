@@ -203,7 +203,23 @@ fun PocketScreen(
                 route == "messages" -> MessageList(state, model)
                 route.startsWith("sign:") -> SignForm(route, model)
                 route.startsWith("evaluate:") -> EvaluateForm(route, model, onDone = { stack = stack.dropLast(1) })
-                else -> ActivityList(state.listTitle, state.listItems, more = false, onOpen = { stack = stack + "detail:$it" }, onMore = {})
+                else -> ActivityList(
+                    state.listTitle,
+                    state.listItems,
+                    more = state.listMore,
+                    onOpen = { stack = stack + "detail:$it" },
+                    onMore = {
+                        when {
+                            route.startsWith("mine:") -> model.loadMyActivities(
+                                route.substringAfter(":").toIntOrNull() ?: 5,
+                                state.listTitle,
+                                reset = false,
+                            )
+                            route.startsWith("todo:") -> model.loadTodo(route.substringAfter(":"), state.listTitle, reset = false)
+                            route == "collects" -> model.loadCollects(reset = false)
+                        }
+                    },
+                )
             }
         }
     }

@@ -65,6 +65,8 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     private var smsSid = ""
     private var activityPage = 0
     private var activityQuery = ""
+    private var listPage = 0
+    private var listKind = ""
     private var tribePage = 0
     private var tribeQuery = ""
     private var messagePage = 0
@@ -72,8 +74,14 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     fun bindStudent(studentId: String) {
         val academic = studentId.trim()
         if (PocketIdentity.shouldResetSession(repo.boundStudentId(), academic, repo.loggedIn())) {
+            loadJob?.cancel()
+            actionJob?.cancel()
             repo.logout()
             pendingPassword = ""
+            activityPage = 0
+            listPage = 0
+            tribePage = 0
+            messagePage = 0
             _state.update {
                 it.copy(
                     loggedIn = false,
@@ -82,7 +90,17 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
                     userName = "",
                     needsSms = false,
                     activities = emptyList(),
+                    activitiesMore = false,
                     detail = null,
+                    listTitle = "",
+                    listItems = emptyList(),
+                    listMore = false,
+                    tribes = emptyList(),
+                    tribesMore = false,
+                    tribe = null,
+                    messages = emptyList(),
+                    messagesMore = false,
+                    stats = PocketStats(),
                     message = "教务学号已变更，请重新输入 PU 口袋密码",
                     error = false,
                 )
@@ -252,32 +270,55 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
         launch(block = { repo.stats() }) { state, stats -> state.copy(stats = stats) }
     }
 
-    fun loadMyActivities(type: Int, title: String) {
-        launch(block = { repo.myActivities(type, 1) }) { state, result ->
+    fun loadMyActivities(type: Int, title: String, reset: Boolean = true) {
+        val kind = "mine:$type"
+        if (reset || listKind != kind) {
+            listPage = 0
+            listKind = kind
+        }
+        val page = listPage + 1
+        launch(block = { repo.myActivities(type, page) }) { state, result ->
+            listPage = page
+            val items = if (page == 1) result.items else state.listItems + result.items
             state.copy(
                 listTitle = title,
-                listItems = result.items,
-                listMore = hasMoreItems(result.items.size, result, result.items.size, 20),
+                listItems = items,
+                listMore = hasMoreItems(items.size, result, result.items.size, 20),
             )
         }
     }
 
-    fun loadTodo(name: String, title: String) {
-        launch(block = { repo.todo(name, 1) }) { state, result ->
+    fun loadTodo(name: String, title: String, reset: Boolean = true) {
+        val kind = "todo:$name"
+        if (reset || listKind != kind) {
+            listPage = 0
+            listKind = kind
+        }
+        val page = listPage + 1
+        launch(block = { repo.todo(name, page) }) { state, result ->
+            listPage = page
+            val items = if (page == 1) result.items else state.listItems + result.items
             state.copy(
                 listTitle = title,
-                listItems = result.items,
-                listMore = hasMoreItems(result.items.size, result, result.items.size, 20),
+                listItems = items,
+                listMore = hasMoreItems(items.size, result, result.items.size, 20),
             )
         }
     }
 
-    fun loadCollects() {
-        launch(block = { repo.collects(1) }) { state, result ->
+    fun loadCollects(reset: Boolean = true) {
+        if (reset || listKind != "collects") {
+            listPage = 0
+            listKind = "collects"
+        }
+        val page = listPage + 1
+        launch(block = { repo.collects(page) }) { state, result ->
+            listPage = page
+            val items = if (page == 1) result.items else state.listItems + result.items
             state.copy(
                 listTitle = "我的收藏",
-                listItems = result.items,
-                listMore = hasMoreItems(result.items.size, result, result.items.size, 20),
+                listItems = items,
+                listMore = hasMoreItems(items.size, result, result.items.size, 20),
             )
         }
     }

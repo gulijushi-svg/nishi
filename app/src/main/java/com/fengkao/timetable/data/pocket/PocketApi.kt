@@ -267,13 +267,13 @@ class PocketApi(
             val text = response.body?.string().orEmpty()
             if (text.isEmpty()) {
                 if (response.code == 401) throw PocketAuthException()
-                throw PocketException("PU 口袋没有返回数据（${response.code}）")
+                throw PocketException("PU 口袋没有返回数据（${response.code}）", transient = true)
             }
             text
         }
     } catch (error: PocketException) {
         throw error
     } catch (error: IOException) {
-        throw PocketException("网络不可用，请稍后再试")
+        throw PocketException("网络不可用，请稍后再试", transient = true)
     }
 }
