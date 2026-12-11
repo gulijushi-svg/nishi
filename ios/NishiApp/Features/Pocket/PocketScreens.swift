@@ -26,38 +26,44 @@ extension View {
     /// 全部走值路由，避免混用 `isPresented:`/`item:` 与 `NavigationLink(value:)` 导致导航栈错位。
     func pocketNavigationDestinations(path: Binding<NavigationPath>) -> some View {
         navigationDestination(for: PocketRoute.self) { route in
-            switch route {
-            case .home(let handlesLinks):
-                PocketHomeView(handlesLinks: handlesLinks) { next in
-                    path.wrappedValue.append(next)
-                }
-            case .detail(let id):
-                PocketDetailView(id: id)
-            case .tribes:
-                PocketTribeListView()
-            case .tribe(let id):
-                PocketTribeDetailView(id: id)
-            case .messages:
-                PocketMessageListView()
-            case .mine(let type):
-                PocketActivityPage(title: PocketMine(rawValue: type)?.title ?? "我的活动", kind: .mine(type))
-            case .todo(let name):
-                PocketActivityPage(title: pocketTodoTitle(name), kind: .todo(name))
-            case .collects:
-                PocketActivityPage(title: "我的收藏", kind: .collects)
-            case .notices(let id):
-                PocketNoticeListView(id: id)
-            case .members(let id):
-                PocketMemberListView(id: id)
-            case .signLog(let id):
-                PocketSignRecordView(id: id)
-            case .calendar:
-                PocketCalendarView()
-            case .scan:
-                PocketStaffScanView()
-            case .web(let name, let url):
-                PocketWebPageView(title: name, url: url)
+            pocketDestination(route, path: path)
+                .toolbar(.hidden, for: .tabBar)
+        }
+    }
+
+    @ViewBuilder
+    private func pocketDestination(_ route: PocketRoute, path: Binding<NavigationPath>) -> some View {
+        switch route {
+        case .home(let handlesLinks):
+            PocketHomeView(handlesLinks: handlesLinks) { next in
+                path.wrappedValue.append(next)
             }
+        case .detail(let id):
+            PocketDetailView(id: id)
+        case .tribes:
+            PocketTribeListView()
+        case .tribe(let id):
+            PocketTribeDetailView(id: id)
+        case .messages:
+            PocketMessageListView()
+        case .mine(let type):
+            PocketActivityPage(title: PocketMine(rawValue: type)?.title ?? "我的活动", kind: .mine(type))
+        case .todo(let name):
+            PocketActivityPage(title: pocketTodoTitle(name), kind: .todo(name))
+        case .collects:
+            PocketActivityPage(title: "我的收藏", kind: .collects)
+        case .notices(let id):
+            PocketNoticeListView(id: id)
+        case .members(let id):
+            PocketMemberListView(id: id)
+        case .signLog(let id):
+            PocketSignRecordView(id: id)
+        case .calendar:
+            PocketCalendarView()
+        case .scan:
+            PocketStaffScanView()
+        case .web(let name, let url):
+            PocketWebPageView(title: name, url: url)
         }
     }
 }

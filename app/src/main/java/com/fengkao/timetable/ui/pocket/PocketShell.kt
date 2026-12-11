@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.pocket.PocketIdentity
@@ -122,6 +123,10 @@ fun PocketApp(pendingActivityId: Long?, onActivityOpened: () -> Unit, onExit: ()
         val route = stack.last()
         val context = LocalContext.current
 
+        LifecycleResumeEffect(model) {
+            model.syncSession()
+            onPauseOrDispose {}
+        }
         LaunchedEffect(pendingActivityId) {
             val id = pendingActivityId ?: return@LaunchedEffect
             stack = listOf("root", "detail:$id")

@@ -82,7 +82,8 @@
         <activity
             android:name=".ui.pocket.WebActivity"
             android:exported="false"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".ui.login.ScheduleWebImportActivity"
             android:exported="false"

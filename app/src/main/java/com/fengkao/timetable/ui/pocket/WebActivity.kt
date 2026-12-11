@@ -1,26 +1,31 @@
 package com.fengkao.timetable.ui.pocket
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.webkit.JavascriptInterface
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -46,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.data.pocket.PocketLinks
 import com.fengkao.timetable.data.pocket.PocketWebSession
@@ -56,16 +63,43 @@ import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkMid as ThemeInkMid
 import com.fengkao.timetable.ui.theme.SageBg
 import com.fengkao.timetable.ui.theme.TimetableTheme
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
 
 /**
  * 仅承载 pocketuni.net（HTTPS）及其子域可信 H5 页面的内置浏览器。
  * 任何非 PocketUni 域名都会转交系统浏览器，绝不将 PU 口袋会话 Bridge 暴露给第三方页面。
  */
 class WebActivity : ComponentActivity() {
+    private val repository get() = (application as TimetableApp).container.pocket
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var downloads: PocketWebDownloads? = null
+    private val chooseFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val callback = fileCallback
+        fileCallback = null
+        val files = if (result.resultCode == RESULT_OK) {
+            result.data?.let { data ->
+                val multiple = data.clipData
+                if (multiple != null) {
+                    (0 until multiple.itemCount).mapNotNull { multiple.getItemAt(it).uri }
+                } else {
+                    listOfNotNull(data.data)
+                }
+            }.orEmpty().filter { it.scheme == "content" }.toTypedArray()
+        } else {
+            emptyArray()
+        }
+        callback?.onReceiveValue(files.takeIf { it.isNotEmpty() })
+    }
+    private val saveFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        downloads?.onDestination(result.data?.data.takeIf { result.resultCode == RESULT_OK })
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val session = (application as TimetableApp).container.pocket.webSession()
+        downloads = PocketWebDownloads(this, saveFile, savedInstanceState)
+        val session = repository.webSession()
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "PU口袋" }
         val raw = intent.getStringExtra(EXTRA_URL).orEmpty().trim()
         val trusted = PocketLinks.isTrustedWebUrl(raw)
@@ -84,24 +118,66 @@ class WebActivity : ComponentActivity() {
         }
     }
 
-    private class Bridge(
-        private val token: String,
-        private val sid: String,
-        private val uid: String,
-        private val oauth: String,
-        private val secret: String,
-        private val finish: () -> Unit,
-    ) {
-        @JavascriptInterface fun getNewToken(): String = token
-        @JavascriptInterface fun getSid(): String = sid
-        @JavascriptInterface fun getNewUid(): String = uid
-        @JavascriptInterface fun getUid(): String = uid
-        @JavascriptInterface fun getToken(): String = oauth
-        @JavascriptInterface fun getSecretToken(): String = secret
-        @JavascriptInterface fun getPuVersion(): String = "7.1.39"
-        @JavascriptInterface fun getPuVersionCode(): String = "7139"
-        @JavascriptInterface fun getOSVersion(): String = "Android"
-        @JavascriptInterface fun closeWeb() = finish()
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        downloads?.saveState(outState)
+    }
+
+    private fun installBridge(web: WebView, session: PocketWebSession, onClose: () -> Unit) {
+        val origins = setOf("https://pocketuni.net", "https://*.pocketuni.net")
+        WebViewCompat.addWebMessageListener(web, "pocketNative", origins) { view, message, origin, isMainFrame, _ ->
+            if (!isMainFrame || !PocketLinks.isTrustedWebUrl(origin.toString())) return@addWebMessageListener
+            val body = message.data?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?: return@addWebMessageListener
+            when (body.optString("action")) {
+                "closeWeb" -> onClose()
+                "jsLogout" -> {
+                    if (session.token.isNotEmpty() && repository.webSession().token == session.token) {
+                        repository.logout()
+                    }
+                    onClose()
+                }
+                "downloadFile" -> {
+                    val raw = body.optString("url").trim()
+                    val target = raw.takeIf { it.isNotEmpty() }?.let { view.url?.toHttpUrlOrNull()?.resolve(it) }
+                    if (target == null) {
+                        Toast.makeText(this, "文件下载失败", Toast.LENGTH_SHORT).show()
+                    } else {
+                        downloads?.save(
+                            url = target.toString(),
+                            userAgent = view.settings.userAgentString,
+                            filename = body.optString("filename"),
+                        )
+                    }
+                }
+            }
+        }
+        WebViewCompat.addDocumentStartJavaScript(
+            web,
+            """
+            (function() {
+                if (window.top !== window || !window.pocketNative) return;
+                function send(action, url, filename) {
+                    window.pocketNative.postMessage(JSON.stringify({action: action, url: url, filename: filename}));
+                }
+                window.Android = {
+                    getNewToken: function() { return ${JSONObject.quote(session.token)}; },
+                    getSid: function() { return ${JSONObject.quote(session.sid)}; },
+                    getNewUid: function() { return ${JSONObject.quote(session.uid)}; },
+                    getUid: function() { return ${JSONObject.quote(session.uid)}; },
+                    getToken: function() { return ${JSONObject.quote(session.oauthToken)}; },
+                    getSecretToken: function() { return ${JSONObject.quote(session.oauthSecret)}; },
+                    getPuVersion: function() { return "7.1.39"; },
+                    getPuVersionCode: function() { return "7139"; },
+                    getOSVersion: function() { return "Android"; },
+                    closeWeb: function() { send("closeWeb"); },
+                    jsLogout: function() { send("jsLogout"); },
+                    downloadFile: function(url, filename) { send("downloadFile", String(url || ""), String(filename || "")); }
+                };
+            })();
+            """.trimIndent(),
+            origins,
+        )
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -114,6 +190,10 @@ class WebActivity : ComponentActivity() {
         onClose: () -> Unit,
     ) {
         var progress by remember { mutableIntStateOf(0) }
+        val bridgeSupported = remember {
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        }
         val webView = remember {
             WebView(this).apply {
                 settings.apply {
@@ -127,22 +207,26 @@ class WebActivity : ComponentActivity() {
                     cacheMode = WebSettings.LOAD_DEFAULT
                     userAgentString = "$userAgentString puapp/7.1.39"
                 }
-                if (url.isNotBlank() && PocketLinks.isTrustedWebUrl(url)) {
-                    addJavascriptInterface(
-                        Bridge(
-                            token = session.token,
-                            sid = session.sid,
-                            uid = session.uid,
-                            oauth = session.oauthToken,
-                            secret = session.oauthSecret,
-                            finish = { runOnUiThread { onClose() } },
-                        ),
-                        "Android",
-                    )
-                }
                 webChromeClient = object : WebChromeClient() {
                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                         progress = newProgress
+                    }
+
+                    override fun onShowFileChooser(
+                        webView: WebView,
+                        callback: ValueCallback<Array<Uri>>,
+                        params: FileChooserParams,
+                    ): Boolean {
+                        fileCallback?.onReceiveValue(null)
+                        fileCallback = callback
+                        try {
+                            chooseFiles.launch(params.createIntent())
+                        } catch (_: ActivityNotFoundException) {
+                            fileCallback = null
+                            callback.onReceiveValue(null)
+                            Toast.makeText(this@WebActivity, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
+                        }
+                        return true
                     }
                 }
                 webViewClient = object : WebViewClient() {
@@ -151,19 +235,26 @@ class WebActivity : ComponentActivity() {
                         val targetText = target.toString()
                         if (PocketLinks.isTrustedWebUrl(targetText)) return false
                         val scheme = target.scheme?.lowercase().orEmpty()
-                        if (scheme == "http" || scheme == "https") {
+                        if (request.isForMainFrame && (scheme == "http" || scheme == "https")) {
                             onOpenExternal(target)
                         }
                         return true
                     }
                 }
-                if (url.isNotBlank()) loadUrl(url)
+                setDownloadListener { target, agent, disposition, mimeType, _ ->
+                    downloads?.save(target, agent, URLUtil.guessFileName(target, disposition, mimeType), mimeType)
+                }
+                if (url.isNotBlank() && bridgeSupported) {
+                    installBridge(this, session, onClose)
+                    loadUrl(url)
+                }
             }
         }
 
         DisposableEffect(webView) {
             onDispose {
-                webView.removeJavascriptInterface("Android")
+                fileCallback?.onReceiveValue(null)
+                fileCallback = null
                 webView.stopLoading()
                 webView.destroy()
             }
@@ -178,7 +269,8 @@ class WebActivity : ComponentActivity() {
                 .fillMaxSize()
                 .background(SageBg)
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
             Row(
                 Modifier
@@ -199,7 +291,7 @@ class WebActivity : ComponentActivity() {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (url.isNotBlank()) {
+                if (url.isNotBlank() && bridgeSupported) {
                     IconButton(onClick = { webView.reload() }) {
                         Icon(Icons.Outlined.Refresh, "刷新", tint = ThemeInkMid)
                     }
@@ -216,9 +308,11 @@ class WebActivity : ComponentActivity() {
             } else {
                 HorizontalDivider(thickness = 0.5.dp, color = Hairline)
             }
-            if (url.isBlank()) {
+            if (url.isBlank() || !bridgeSupported) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("仅支持在内置页面打开 PU 口袋官方链接", color = ThemeInkMid, fontSize = 14.sp)
+                    val message = if (url.isBlank()) "仅支持在内置页面打开 PU 口袋官方链接"
+                        else "请更新 Android System WebView 后重试"
+                    Text(message, color = ThemeInkMid, fontSize = 14.sp)
                 }
             } else {
                 AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
