@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.PeriodTime
+import com.fengkao.timetable.data.schedule.CourseResolver
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -37,8 +38,7 @@ internal fun expandCourseDates(
     termWeeks: Int,
 ): Map<LocalDate, List<CourseBlock>> {
     val result = mutableMapOf<LocalDate, MutableList<CourseBlock>>()
-    courses.asSequence()
-        .filter { it.stableKey !in hiddenCourses }
+    CourseResolver.visible(courses, hiddenCourses)
         .forEach { course ->
             course.weeks.asSequence()
                 .filter { it in 1..termWeeks }
@@ -155,8 +155,7 @@ internal fun indexCoursesByWeek(
 ): WeekCourseIndex {
     val weeks = termWeeks.coerceAtLeast(1)
     val buckets = Array(weeks + 1) { mutableListOf<CourseBlock>() }
-    for (course in courses) {
-        if (course.stableKey in hidden) continue
+    for (course in CourseResolver.visible(courses, hidden)) {
         for (week in course.weeks) {
             if (week in 1..weeks) buckets[week].add(course)
         }

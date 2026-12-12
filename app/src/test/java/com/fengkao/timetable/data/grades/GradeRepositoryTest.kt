@@ -187,6 +187,28 @@ class GradeRepositoryTest {
     }
 
     @Test
+    fun manualScheduleRequestUsesTheSelectedTerm() = runBlocking {
+        val requested = TermSpec(2020, 2)
+        val course = """{"kcmc":"数学","xqj":"1","jc":"1-2","zcd":"1-16周"}"""
+        sessionStore.saveCookieHeader("JSESSIONID=TEST")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path.orEmpty().contains("/kbcx/")) {
+                    MockResponse().setBody("""{"xsxx":{"XH_ID":"20240001"},"kbList":[$course]}""")
+                } else MockResponse().setBody("""{"items":[]}""")
+        }
+
+        val result = repository.loginAndFetch(
+            "20240001", "test", includeSchedule = true, reuseSession = true, term = requested,
+        )
+        val schedule = requireNotNull((result as GradeRepository.Outcome.Success).schedule)
+        assertEquals(requested, TermSpec(schedule.xnm, schedule.term))
+        val request = (0 until server.requestCount).map { server.takeRequest() }
+            .single { it.path.orEmpty().contains("/kbcx/") }
+        assertEquals(setOf("xnm=2020", "xqm=12"), request.body.readUtf8().split("&").toSet())
+    }
+
+    @Test
     fun `background sync falls back to full login when saved session is expired`() = runBlocking {
         sessionStore.saveCookieHeader("JSESSIONID=STALE")
         server.dispatcher = object : Dispatcher() {

@@ -72,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.pocket.PocketIdentity
+import com.fengkao.timetable.data.schedule.CourseResolver
 import com.fengkao.timetable.ui.LocalHomeFullscreen
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.collectMainPageState
@@ -242,7 +243,7 @@ private fun HomeDashboard(
     }
     val periodTimes = remember(settings.periodTimesJson) { settings.periodTimes() }
     val courses = remember(state.schedule?.courses, settings.customCourses) {
-        state.schedule?.courses.orEmpty() + settings.customCourses.map { it.toCourseBlock() }
+        CourseResolver.merged(state.schedule, settings)
     }
     val occurrences = remember(courses, settings.hiddenCourses, termStart, settings.termWeeks) {
         expandCourseDates(courses, settings.hiddenCourses, termStart, settings.termWeeks)

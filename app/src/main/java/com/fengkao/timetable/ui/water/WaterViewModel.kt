@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.data.water.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -38,8 +39,9 @@ data class WaterUiState(
 }
 
 class WaterViewModel(application: Application) : AndroidViewModel(application) {
-    private val api = WaterApi()
-    private val store = WaterStore(application)
+    private val container = (application as TimetableApp).container
+    private val api = container.waterApi
+    private val store = container.waterStore
     private var token = store.token()
     private var captchaKey = ""
     private var smsPhone = ""

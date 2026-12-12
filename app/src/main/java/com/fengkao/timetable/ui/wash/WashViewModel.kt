@@ -5,14 +5,13 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.alipay.sdk.app.PayTask
+import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.data.wash.WashApiException
 import com.fengkao.timetable.data.wash.WashDevice
 import com.fengkao.timetable.data.wash.WashGoodsDetail
 import com.fengkao.timetable.data.wash.WashOrderItem
-import com.fengkao.timetable.data.wash.WashRepository
 import com.fengkao.timetable.data.wash.WashSessionExpired
 import com.fengkao.timetable.data.wash.WashSku
-import com.fengkao.timetable.data.wash.WashStore
 import com.fengkao.timetable.data.wash.enabledWashTier
 import com.fengkao.timetable.data.wash.isTimedWashCategory
 import com.fengkao.timetable.data.wash.washDeviceIsTimed
@@ -76,11 +75,10 @@ data class WashUiState(
  * 历史订单都在这里完成。网络调用放在 IO 线程，UI 只读 StateFlow。
  */
 class WashViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = WashRepository(application)
-    private val store = WashStore(application)
+    private val repository = (application as TimetableApp).container.washRepository
     private val demoMode = application.packageName.endsWith(".demo")
     private val _state = MutableStateFlow(
-        WashUiState(loggedIn = repository.isLoggedIn(), phone = store.phone())
+        WashUiState(loggedIn = repository.isLoggedIn(), phone = repository.phone())
     )
     val state = _state.asStateFlow()
 

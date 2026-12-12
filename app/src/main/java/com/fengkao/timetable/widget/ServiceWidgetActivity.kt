@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.fengkao.timetable.data.water.WaterStore
+import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.ui.theme.*
 import com.fengkao.timetable.ui.water.*
 import com.fengkao.timetable.widget.service.*
@@ -53,7 +53,7 @@ class ServiceWidgetActivity : ComponentActivity() {
 @Composable
 private fun WidgetBindingPage(id: Int, waterModel: WaterViewModel, close: () -> Unit) {
     val context = LocalContext.current
-    val water = remember { WaterStore(context) }
+    val water = (context.applicationContext as TimetableApp).container.waterStore
     val widget = remember { ServiceWidgetStore(context) }
     var revision by remember { mutableIntStateOf(0) }
     var showService by rememberSaveable { mutableStateOf(false) }
