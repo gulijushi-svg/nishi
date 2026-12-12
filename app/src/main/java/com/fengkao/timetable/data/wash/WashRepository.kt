@@ -1,9 +1,7 @@
 package com.fengkao.timetable.data.wash
 
 import com.fengkao.timetable.data.net.SharedHttp
-import android.content.Context
 import com.google.gson.Gson
-import okhttp3.OkHttpClient
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -13,12 +11,7 @@ import java.util.concurrent.TimeUnit
 class WashSessionExpired : IOException("洗衣账户登录已失效，请重新登录")
 class WashApiException(message: String) : IOException(message)
 
-/**
- * 洗衣服务仓库。把原项目的 Retrofit + 签名拦截器收拢成一个普通类，
- * 由 ViewModel 持有；项目其余部分仍然使用手工依赖容器。
- */
-class WashRepository(context: Context) {
-    private val store = WashStore(context)
+class WashRepository(private val store: WashStore) {
     private val api: WashApiService
 
     init {
