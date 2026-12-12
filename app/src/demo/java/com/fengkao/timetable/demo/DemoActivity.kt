@@ -73,8 +73,8 @@ class DemoActivity : ComponentActivity() {
                 container.settings.setCourseMeta("大学体育（三）", CourseMeta(CourseType.PUB, 1.0))
                 container.settings.setTuitionFee(5000)
                 container.settings.setBusyBlocks(listOf(
-                    BusyBlock(1, "班级例会", 9, 1280, 1350),
-                    BusyBlock(3, "程序设计竞赛集训", 10, 1140, 1290),
+                    BusyBlock(1, "班级例会", dayOfWeek = 2, startMin = 1280, endMin = 1350),
+                    BusyBlock(3, "程序设计竞赛集训", dayOfWeek = 3, startMin = 1140, endMin = 1290),
                 ))
                 // 学习通通知样例：待办 / 课表异动 / 原文三层都有内容可看。
                 // 直接写 store 而不改仓库：release 变体里不存在任何 demo 注入入口。
