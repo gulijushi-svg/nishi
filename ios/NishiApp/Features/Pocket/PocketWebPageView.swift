@@ -17,12 +17,11 @@ struct PocketWebPageView: View {
             if trusted {
                 let session = env.pocketService.webSession()
                 PocketWebRepresentable(
-                    url: pocketClassWebUrl(url, token: session.token, sid: session.sid),
+                    url: env.isDemoMode ? nil : pocketClassWebUrl(url, token: session.token, sid: session.sid),
                     session: session,
                     onClose: { dismiss() },
                     onOpenExternal: { target in openURL(target) }
                 )
-                .ignoresSafeArea(edges: .bottom)
             } else {
                 VStack(spacing: 16) {
                     NishiEmptyState(
@@ -42,12 +41,13 @@ struct PocketWebPageView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .background(NishiTheme.canvasBackground)
     }
 }
 
 private struct PocketWebRepresentable: UIViewRepresentable {
-    var url: String
+    var url: String?
     var session: PocketWebSession
     var onClose: () -> Void
     var onOpenExternal: (URL) -> Void
@@ -71,7 +71,7 @@ private struct PocketWebRepresentable: UIViewRepresentable {
         web.navigationDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = true
         context.coordinator.web = web
-        if PocketLinks.isTrustedWebUrl(url), let target = URL(string: url) {
+        if let url, PocketLinks.isTrustedWebUrl(url), let target = URL(string: url) {
             web.load(URLRequest(url: target))
         }
         return web
