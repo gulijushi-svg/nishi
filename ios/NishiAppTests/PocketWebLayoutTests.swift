@@ -33,19 +33,45 @@ final class PocketWebLayoutTests: XCTestCase {
 
         let page = try XCTUnwrap(pocketH5Pages().first { $0.code == "apply" })
         navigation.path.append(PocketRoute.web(page.name, page.url))
-        try await waitForLayout(in: window, message: "The fixed submit area must receive taps inside the safe area") {
-            guard let web = window.firstSubview(of: WKWebView.self), !window.hasVisibleTabBar else { return false }
-            let safe = window.safeAreaLayoutGuide.layoutFrame
-            let frame = web.convert(web.bounds, to: window)
-            let submit = CGPoint(x: safe.midX, y: safe.maxY - 20)
-            guard frame.maxY <= safe.maxY + 1, let target = window.hitTest(submit, with: nil) else { return false }
-            return target.isDescendant(of: web)
+        try await waitForLayout(in: window, message: "Expected PU to replace the tabs") {
+            window.firstSubview(of: WKWebView.self) != nil && !window.hasVisibleTabBar
         }
+        let web = try XCTUnwrap(window.firstSubview(of: WKWebView.self))
+        web.loadHTMLString("""
+            <!doctype html>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <body style="margin: 0; height: 250vh">
+            <button type="button" id="submit" style="position: fixed; bottom: 0; width: 100%; height: 48px">
+            提交申请
+            </button>
+            """, baseURL: nil)
+        try await waitForLayout(in: window, message: "Expected a scrollable offline form") {
+            !web.isLoading && web.bounds.height > 0 && web.scrollView.contentSize.height > 1.5 * web.bounds.height
+        }
+        try await assertFooterIsTappable(in: window, web: web)
+
+        _ = try await web.evaluateJavaScript("window.scrollTo(0, document.body.scrollHeight); window.scrollY")
+        try await waitForLayout(in: window, message: "Expected the form to scroll") {
+            web.scrollView.contentOffset.y > web.bounds.height
+        }
+        try await assertFooterIsTappable(in: window, web: web)
 
         navigation.path.removeLast()
         try await waitForLayout(in: window, message: "Expected tabs after closing PU") {
             window.hasVisibleTabBar && window.firstSubview(of: WKWebView.self) == nil
         }
+    }
+
+    private func assertFooterIsTappable(in window: UIWindow, web: WKWebView) async throws {
+        let safe = window.safeAreaLayoutGuide.layoutFrame
+        let point = CGPoint(x: safe.midX, y: safe.maxY - 20)
+        XCTAssertFalse(window.hasVisibleTabBar)
+        XCTAssertLessThanOrEqual(web.convert(web.bounds, to: window).maxY, safe.maxY + 1)
+        let target = try XCTUnwrap(window.hitTest(point, with: nil))
+        XCTAssertTrue(target.isDescendant(of: web))
+        let local = web.convert(point, from: window)
+        let element = try await web.evaluateJavaScript("document.elementFromPoint(\(local.x), \(local.y))?.id ?? ''")
+        XCTAssertEqual(element as? String, "submit")
     }
 
     private func waitForLayout(in window: UIWindow, message: String, until ready: () -> Bool) async throws {
