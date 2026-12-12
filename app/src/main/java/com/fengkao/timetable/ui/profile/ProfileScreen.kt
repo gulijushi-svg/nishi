@@ -60,7 +60,9 @@ fun ProfileScreen(
     val webImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) viewModel.reloadAfterWebImport()
+        if (result.resultCode == Activity.RESULT_OK) {
+            com.fengkao.timetable.ui.login.ScheduleWebImportActivity.importedTerm(result.data)?.let(viewModel::reloadAfterWebImport)
+        }
     }
     val pageStateHolder = rememberSaveableStateHolder()
     var stack by rememberSaveable { mutableStateOf(listOf(ProfilePage.HOME.name)) }
@@ -171,7 +173,7 @@ fun ProfileScreen(
                     SettingsSection {
                         SettingsSwitchItem("自动更新课程表", Icons.Outlined.Sync,
                             "每 ${SyncScheduler.PERIOD_LABEL}后台自动同步；关闭后只手动同步", s.autoSync, viewModel::setAutoSync, divider = true)
-                        SettingsItem("从学习通导入课表", Icons.Outlined.MenuBook,
+                        SettingsItem("从学习通导入课表", Icons.AutoMirrored.Outlined.MenuBook,
                             "使用学习通课程表覆盖本地课表", divider = true) { confirmXuexitongImport = true }
                         SettingsItem("从教务网页导入课表", Icons.Outlined.Language,
                             "郑州师范学院网页登录 · 不保存密码", divider = true) {
@@ -223,9 +225,6 @@ fun ProfileScreen(
                 }
                 ProfilePage.ABOUT -> AboutPage(
                     openLicenses = { go(ProfilePage.LICENSES) },
-                    state = state,
-                    onCheckUpdate = { viewModel.checkUpdate(manual = true) },
-                    onOpenUpdate = { com.fengkao.timetable.ui.update.openUpdatePage(context, it) },
                 )
                 ProfilePage.LICENSES -> LicensesPage(infoModel)
                 ProfilePage.INSIGHTS -> Unit

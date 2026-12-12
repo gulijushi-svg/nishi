@@ -17,6 +17,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +26,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.BuildConfig
 import com.fengkao.timetable.data.update.UpdateInfo
 import com.fengkao.timetable.ui.theme.BrandGreen
@@ -34,6 +37,38 @@ import com.fengkao.timetable.ui.theme.CardWhite
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
+
+@Composable
+internal fun UpdatePrompt(model: UpdateViewModel = viewModel()) {
+    val state by model.state.collectAsStateWithLifecycle()
+    val info = state.available ?: return
+    val context = LocalContext.current
+    UpdateDialog(
+        info = info,
+        onDownload = {
+            openUpdatePage(context, info)
+            model.dismiss()
+        },
+        onLater = model::dismiss,
+        onSkipVersion = { model.skip(info.version) },
+    )
+}
+
+@Composable
+internal fun CheckForUpdatesRow(model: UpdateViewModel = viewModel()) {
+    val state by model.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    UpdateRow(
+        checking = state.checking,
+        latest = state.available,
+        hint = state.hint,
+        hintError = state.hintError,
+        onCheck = {
+            val found = state.available
+            if (found != null) openUpdatePage(context, found) else model.check()
+        },
+    )
+}
 
 /**
  * 发现新版本时的弹窗。
@@ -104,7 +139,6 @@ fun UpdateRow(
     hintError: Boolean,
     onCheck: () -> Unit,
 ) {
-    val context = LocalContext.current
     Row(
         Modifier
             .fillMaxWidth()

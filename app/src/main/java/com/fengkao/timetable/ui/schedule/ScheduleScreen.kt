@@ -36,8 +36,8 @@ import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.LocationCity
 import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material.icons.outlined.Notes
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.School
@@ -52,6 +52,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import com.fengkao.timetable.ui.theme.bottomBarClearance
 import com.fengkao.timetable.ui.theme.CampusCard
 import com.fengkao.timetable.ui.theme.CampusCardEdge
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -86,6 +87,7 @@ import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.CourseNote
 import com.fengkao.timetable.data.model.PeriodTime
+import com.fengkao.timetable.data.schedule.CourseResolver
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.LocalArrangeMode
 import com.fengkao.timetable.ui.collectMainPageState
@@ -173,6 +175,7 @@ fun ScheduleScreen(
     }
     var showNoticeCenter by remember { mutableStateOf(false) }
     var showXuexitongLogin by remember { mutableStateOf(false) }
+    val notesModel = androidx.lifecycle.viewmodel.compose.viewModel<CourseNotesViewModel>()
     var detailCourse by remember { mutableStateOf<CourseBlock?>(null) }
     // 「改课表」预填：从课表异动卡把新时间/地点带进添加课程表单，用户确认后才落库
 
@@ -193,7 +196,7 @@ fun ScheduleScreen(
     val periodTimes = remember(settings.periodTimesJson) { settings.periodTimes() }
     // 教务课表 + 用户手动添加课程（本地）合并展示
     val courses = remember(state.schedule?.courses, settings.customCourses) {
-        (state.schedule?.courses.orEmpty()) + settings.customCourses.map { it.toCourseBlock() }
+        CourseResolver.merged(state.schedule, settings)
     }
     LaunchedEffect(embedded, AgendaNavigation.pendingChange) {
         if (embedded) AgendaNavigation.pendingChange?.let { change ->
@@ -233,11 +236,6 @@ fun ScheduleScreen(
         courses.firstOrNull { it.name == name }?.let { detailCourse = it }
     }
 
-    // 课程笔记一次载入常驻：几十条的小文件，进详情页再读会有可见的空白闪一下
-    LaunchedEffect(Unit) {
-        if (!state.courseNotesLoaded) viewModel.loadCourseNotes()
-    }
-
     // 卡片内容的折射源（与底栏完全同机制）
     val scheduleBackdrop = rememberLayerBackdrop()
 
@@ -259,10 +257,9 @@ fun ScheduleScreen(
             value = System.currentTimeMillis()
         }
     }
-    val courseStatus = remember(nowClock, courses, settings.hiddenCourses, today, termStart, settings.termWeeks, periodTimes) {
-        computeCourseStatus(
-            courses = courses,
-            hidden = settings.hiddenCourses,
+    val courseStatus = remember(nowClock, weekIndex, today, termStart, settings.termWeeks, periodTimes) {
+        if (courses.isEmpty()) null else computeCourseStatus(
+            weekIndex = weekIndex,
             today = today,
             now = nowClock,
             termStart = termStart,
@@ -346,6 +343,12 @@ fun ScheduleScreen(
         }
         }
 
+        if (arrange == null) {
+            state.syncError?.let { error ->
+                Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+        }
         val browsing = embedded && arrange == null
         Box(Modifier.weight(1f).then(if (embedded && !browsing) Modifier.padding(horizontal = 10.dp) else Modifier)) {
             if (browsing) {
@@ -376,10 +379,9 @@ fun ScheduleScreen(
             ) {
                 WeekGrid(
                     week = state.week,
-                    hiddenCourses = settings.hiddenCourses,
                     periodTimes = periodTimes,
                     showWeekend = settings.showWeekend,
-                    courses = courses,
+                    weekCourses = weekIndex.courses(state.week),
                     paletteMap = paletteMap,
                     termStart = termStart,
                     today = today,
@@ -596,66 +598,14 @@ fun ScheduleScreen(
 
     // ---- 课程详情 ----
     detailCourse?.let { course ->
-        var noteEditor by remember(course.stableKey) { mutableStateOf<CourseNote?>(null) }
-        var noteEditorOpen by remember(course.stableKey) { mutableStateOf(false) }
-        // 查看与编辑分两层：点笔记先看（大图/全文），要改再点笔进编辑器
-        var noteView by remember(course.stableKey) { mutableStateOf<CourseNote?>(null) }
-        val courseNotes = state.courseNotes.filter { it.course == course.name }
-        // 详情页在「查看/编辑」开着时收起：两层 BottomSheet 叠在一起，下层卡片会透上来，
-        // 看起来像渲染错位；关掉上层（保存/返回）详情页会原样回来
-        if (!noteEditorOpen && noteView == null) {
-            CourseDetailSheet(
-                course = course,
-                periodTimes = periodTimes,
-                notes = courseNotes,
-                onDismiss = { detailCourse = null },
-                onAddNote = {
-                    noteEditor = null
-                    noteEditorOpen = true
-                },
-                onOpenNote = { noteView = it },
-                onToggleNoteDone = { viewModel.setCourseNoteDone(it.id, !it.done) },
-                onHide = {
-                    viewModel.toggleCourseHidden(course.stableKey)
-                    detailCourse = null
-                },
-            )
-        }
-        noteView?.let { viewed ->
-            // 笔记可能刚被删除或改了勾选状态，永远按 id 取最新一份
-            val live = state.courseNotes.firstOrNull { it.id == viewed.id } ?: viewed
-            NoteViewSheet(
-                courseName = course.name,
-                note = live,
-                onDismiss = { noteView = null },
-                onEdit = {
-                    noteEditor = live
-                    noteView = null
-                    noteEditorOpen = true
-                },
-                onDelete = {
-                    viewModel.deleteCourseNote(live.id)
-                    noteView = null
-                },
-            )
-        }
-        if (noteEditorOpen) {
-            NoteEditorSheet(
-                courseName = course.name,
-                existing = noteEditor,
-                onDismiss = { noteEditorOpen = false },
-                onSave = {
-                    viewModel.saveCourseNote(it)
-                    noteEditorOpen = false
-                    Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
-                },
-                onDelete = {
-                    viewModel.deleteCourseNote(it)
-                    noteEditorOpen = false
-                },
-                onImportImage = { bytes -> viewModel.importNoteImage(bytes) },
-            )
-        }
+        CourseDetails(
+            course = course,
+            periodTimes = periodTimes,
+            model = notesModel,
+            onDismiss = { detailCourse = null },
+            onHide = { viewModel.toggleCourseHidden(course.stableKey) },
+            previewFirst = true,
+        )
     }
 }
 
@@ -664,10 +614,9 @@ fun ScheduleScreen(
 @Composable
 private fun WeekGrid(
     week: Int,
-    hiddenCourses: Set<String>,
     periodTimes: List<PeriodTime>,
     showWeekend: Boolean,
-    courses: List<CourseBlock>,
+    weekCourses: List<CourseBlock>,
     paletteMap: Map<String, CoursePalette>,
     termStart: LocalDate,
     today: LocalDate,
@@ -676,9 +625,6 @@ private fun WeekGrid(
 ) {
     // 排课编辑仍用原来的网格，但不再套一周的滑动动画，避免切周时旧内容盖住新选择。
     val ws = remember(termStart, week) { TermCalculator.weekStart(termStart, week) }
-    val wc = remember(courses, week, hiddenCourses) {
-        courses.filter { it.coversWeek(week) && it.stableKey !in hiddenCourses }
-    }
     val we = remember(ws) { ws.plusDays(6) }
     val dow = remember(today, ws, we) { today.takeIf { !it.isBefore(ws) && !it.isAfter(we) } }
     val listScroll = rememberScrollState()
@@ -696,7 +642,7 @@ private fun WeekGrid(
             .verticalScroll(listScroll)
     ) {
         ScheduleGrid(
-            weekCourses = wc,
+            weekCourses = weekCourses,
             weekStart = ws,
             today = dow,
             periodTimes = periodTimes,
@@ -832,7 +778,7 @@ internal fun CourseDetailSheet(
                 Icons.Outlined.Schedule, "时间",
                 "${DAY_NAMES[course.dayOfWeek - 1]} ${periodRangeText(periodTimes, course.startPeriod, course.endPeriod)}（${periodSpanText(course.startPeriod, course.endPeriod)}）",
             )
-            DetailInfoRow(Icons.Outlined.Notes, "周次", course.weeksText.ifBlank { course.weeks.joinToString("、") })
+            DetailInfoRow(Icons.AutoMirrored.Outlined.Notes, "周次", course.weeksText.ifBlank { course.weeks.joinToString("、") })
             DetailInfoRow(Icons.Outlined.LocationOn, "地点", course.place.ifBlank { "—" })
             DetailInfoRow(Icons.Outlined.Person, "教师", course.teacher.ifBlank { "—" })
             DetailInfoRow(Icons.Outlined.LocationCity, "校区", course.campus.ifBlank { "—" })
@@ -986,24 +932,21 @@ private fun durationText(minutes: Long): String =
     else "${minutes / 60}小时" + (if (minutes % 60 > 0) "${minutes % 60}分钟" else "")
 
 private fun computeCourseStatus(
-    courses: List<CourseBlock>,
-    hidden: Set<String>,
+    weekIndex: WeekCourseIndex,
     today: LocalDate,
     now: LocalTime,
     termStart: LocalDate,
     termWeeks: Int,
     pts: List<PeriodTime>,
 ): CourseStatus? {
-    if (courses.isEmpty() || pts.isEmpty()) return null
+    if (pts.isEmpty()) return null
     val realWeek = TermCalculator.weekOf(termStart, today)
     val inTerm = !today.isBefore(termStart) && realWeek <= termWeeks
 
     fun startOf(p: Int) = pts.getOrNull(p - 1)?.let { LocalTime.of(it.startHour, it.startMinute) }
     fun endOf(p: Int) = pts.getOrNull(p - 1)?.let { LocalTime.of(it.endHour, it.endMinute) }
     fun dayCourses(day: LocalDate, week: Int): List<CourseBlock> =
-        courses.filter {
-            it.dayOfWeek == day.dayOfWeek.value && week in it.weeks && it.stableKey !in hidden
-        }.sortedBy { it.startPeriod }
+        weekIndex.courses(week).filter { it.dayOfWeek == day.dayOfWeek.value }
 
     // 卡片上「周一 第2-3节」这两个信息来自课表格子本身，用户对着课表能立刻定位
     fun dayPeriodOf(day: LocalDate, c: CourseBlock): String {
@@ -1045,7 +988,7 @@ private fun computeCourseStatus(
     for (d in 1..7L) {
         val day = today.plusDays(d)
         val week = TermCalculator.weekOf(termStart, day)
-        if (week < 1 || week > termWeeks) continue
+        if (day.isBefore(termStart) || week > termWeeks) continue
         val first = dayCourses(day, week).firstOrNull() ?: continue
         val st = startOf(first.startPeriod) ?: continue
         val dayLabel = if (d == 1L) "明天" else "周${"一二三四五六日"[day.dayOfWeek.value - 1]}"
@@ -1072,9 +1015,9 @@ private fun buildArrangeState(
     termStart: LocalDate,
 ): ArrangeState {
     val known = change != null && change.applicable
-    val day = if (known) change?.toDate?.dayOfWeek?.value else null
-    val start = if (known) change?.toStartPeriod else null
-    val end = if (known) change?.toEndPeriod else null
+    val day = if (known) change.toDate?.dayOfWeek?.value else null
+    val start = if (known) change.toStartPeriod else null
+    val end = if (known) change.toEndPeriod else null
     val slot = if (day != null && start != null) {
         ArrangeSlot(day, start, (end ?: start).coerceAtLeast(start))
     } else {
@@ -1083,14 +1026,14 @@ private fun buildArrangeState(
         firstFreeSlot(courses, todayDay)
     }
     val week = if (known) {
-        TermCalculator.weekOf(termStart, change?.toDate ?: TermCalculator.today())
+        TermCalculator.weekOf(termStart, change.toDate ?: TermCalculator.today())
             .coerceIn(1, termWeeks)
     } else null
     return ArrangeState(
         courses = courses,
         termWeeks = termWeeks,
         prefillName = change?.courseName.orEmpty(),
-        prefillPlace = if (known) change?.place.orEmpty() else "",
+        prefillPlace = if (known) change.place.orEmpty() else "",
         prefillSlots = listOf(slot),
         prefillWeek = week,
     )

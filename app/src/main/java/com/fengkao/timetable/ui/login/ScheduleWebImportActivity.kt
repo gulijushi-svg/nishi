@@ -26,15 +26,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.fengkao.timetable.TimetableApp
-import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.TermSpec
-import com.fengkao.timetable.data.local.DEFAULT_BASE_URL
 import com.fengkao.timetable.data.model.CachedSchedule
 import com.fengkao.timetable.data.schedule.WebScheduleParser
 import com.fengkao.timetable.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
@@ -47,14 +44,26 @@ import org.json.JSONObject
  * 本项目只保留郑州师范学院一个默认地址，不维护学校列表。
  */
 class ScheduleWebImportActivity : ComponentActivity() {
+    companion object {
+        fun importedTerm(data: Intent?): TermSpec? {
+            val year = data?.getIntExtra("xnm", 0) ?: return null
+            val term = data.getIntExtra("term", 0)
+            return if (year > 0 && term in 1..3) TermSpec(year, term) else null
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as TimetableApp).container
         setContent {
             TimetableTheme {
-                WebImportScreen(container) {
-                    setResult(Activity.RESULT_OK, Intent())
+                WebImportScreen(container) { schedule ->
+                    if (schedule != null) {
+                        setResult(Activity.RESULT_OK, Intent()
+                            .putExtra("xnm", schedule.xnm)
+                            .putExtra("term", schedule.term))
+                    }
                     finish()
                 }
             }
@@ -74,7 +83,7 @@ internal class NishiBridge(private val callback: (String) -> Unit) {
 @Composable
 private fun WebImportScreen(
     container: com.fengkao.timetable.AppContainer,
-    onDone: () -> Unit,
+    onDone: (CachedSchedule?) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -109,23 +118,12 @@ private fun WebImportScreen(
         }
         scope.launch {
             try {
-                val account = withContext(Dispatchers.IO) {
-                    val existingAccount = container.settings.first().account.trim()
-                    val id = schedule.student.studentId.trim()
-                    val savedAccount = id.ifBlank { existingAccount }
-                    container.settings.saveCredentials(savedAccount, null, DEFAULT_BASE_URL, false)
-                    container.settings.setAutoSync(false)
-                    container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())
-                    container.settings.setTermStartEpochDay(
-                        TermCalculator.defaultTermStart(schedule.xnm, schedule.term).toEpochDay(),
-                        TermSpec(schedule.xnm, schedule.term),
-                    )
-                    container.cache.save(schedule)
-                    savedAccount
-                }
+                val account = container.schedules.importWeb(schedule)
                 error = null
                 status = "已读取 ${account.ifBlank { "教务网页" }} 的 ${schedule.courses.size} 个课程格子"
                 imported = schedule
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 error = e.message ?: "课表保存失败，请重试"
             }
@@ -193,14 +191,14 @@ private fun WebImportScreen(
         onDispose { webView.destroy() }
     }
     BackHandler {
-        if (webView.canGoBack()) webView.goBack() else onDone()
+        if (webView.canGoBack()) webView.goBack() else onDone(imported)
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onDone) {
+                    IconButton(onClick = { onDone(imported) }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回")
                     }
                 },
@@ -263,7 +261,7 @@ private fun WebImportScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = onDone) { Text("完成") }
+                TextButton(onClick = { onDone(schedule) }) { Text("完成") }
             },
             containerColor = CardWhite,
         )
