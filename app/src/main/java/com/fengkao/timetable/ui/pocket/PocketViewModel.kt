@@ -185,11 +185,19 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun logout() {
+        repo.logout()
+        clearSessionState()
+    }
+
+    fun syncSession() {
+        if (_state.value.loggedIn && !repo.loggedIn()) clearSessionState()
+    }
+
+    private fun clearSessionState() {
         loadJob?.cancel()
         actionJob?.cancel()
         calendarJob?.cancel()
         scanJob?.cancel()
-        repo.logout()
         pendingPassword = ""
         smsUsername = ""
         smsSid = ""

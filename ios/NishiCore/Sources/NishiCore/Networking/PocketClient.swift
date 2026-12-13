@@ -27,6 +27,15 @@ public protocol PocketServicing: Sendable {
     func canSign() async throws -> [PocketActivity]
     func scanSign(activityId: Int64, mid: String, signOut: Bool) async throws -> String
     func webSession() -> PocketWebSession
+    func creditOverview() async throws -> PocketCreditOverview
+    func creditCategories(puType: Int) async throws -> [PocketCreditCategory]
+    func creditRecords(status: PocketCreditStatusTab, page: Int) async throws -> PocketPage<PocketCreditRecord>
+    func creditRecordDetail(id: Int64, formId: Int64) async throws -> PocketCreditRecordDetail
+    func creditForm(formId: Int64, applicationId: Int64?) async throws -> PocketCreditFormSchema
+    func uploadCreditAttachment(filename: String, mimeType: String, data: Data) async throws -> PocketCreditAttachment
+    func submitCreditApplication(_ submission: PocketCreditSubmission) async throws
+    func deleteCreditRecord(id: Int64) async throws
+    func searchCreditUsers(keyword: String) async throws -> [String]
 }
 
 public struct DemoPocketService: PocketServicing {
@@ -90,6 +99,206 @@ public struct DemoPocketService: PocketServicing {
         throw PocketError.message("演示模式不连接 PU 口袋")
     }
     public func webSession() -> PocketWebSession { PocketWebSession() }
+
+    public func creditOverview() async throws -> PocketCreditOverview {
+        PocketCreditOverview(
+            creditName: "素拓学分",
+            laborCreditName: "劳动学分",
+            laborName: "劳动教育",
+            laborNameShort: "劳动",
+            hasLabor: false,
+            hasYoungMarx: false,
+            realname: "演示同学",
+            username: "20240001"
+        )
+    }
+
+    public func creditCategories(puType: Int) async throws -> [PocketCreditCategory] {
+        [
+            PocketCreditCategory(
+                id: 1,
+                name: "社会实践类",
+                forms: [
+                    PocketCreditFormEntry(id: 103, name: "寒、暑期个人团队自主实践"),
+                    PocketCreditFormEntry(id: 104, name: "大学生创新创业训练"),
+                ]
+            ),
+            PocketCreditCategory(
+                id: 2,
+                name: "技能培训类",
+                forms: [
+                    PocketCreditFormEntry(id: 101, name: "团学履历"),
+                    PocketCreditFormEntry(id: 102, name: "个人荣誉表彰"),
+                    PocketCreditFormEntry(id: 105, name: "技能/资格证书"),
+                ]
+            ),
+            PocketCreditCategory(
+                id: 3,
+                name: "竞赛成果类",
+                forms: [
+                    PocketCreditFormEntry(id: 106, name: "学科竞赛获奖"),
+                ]
+            ),
+        ]
+    }
+
+    public func creditRecords(status: PocketCreditStatusTab, page: Int) async throws -> PocketPage<PocketCreditRecord> {
+        guard page == 1 else {
+            return PocketPage(items: [], count: 1, page: page, total: 1)
+        }
+        switch status {
+        case .pending:
+            return PocketPage(
+                items: [
+                    PocketCreditRecord(
+                        id: 5001,
+                        formId: 102,
+                        name: "文明交通，共启新程",
+                        categoryName: "技能培训类",
+                        formName: "个人荣誉表彰",
+                        puType: 0,
+                        createdAt: "2026-12-11 12:11:54",
+                        auditor: "信息科学与技术学院团总支书记张倩",
+                        credit: "5",
+                        semesterName: "2026-2027学年第一学期"
+                    ),
+                ],
+                count: 1,
+                page: 1,
+                total: 1
+            )
+        case .approved, .rejected:
+            return PocketPage(items: [], count: 0, page: 1, total: 1)
+        }
+    }
+
+    public func creditRecordDetail(id: Int64, formId: Int64) async throws -> PocketCreditRecordDetail {
+        PocketCreditRecordDetail(
+            id: id,
+            formId: formId == 0 ? 102 : formId,
+            status: .pending,
+            name: "文明交通，共启新程",
+            categoryName: "技能培训类",
+            formName: "个人荣誉表彰",
+            createdAt: "2026-12-11 12:11:54",
+            semesterLabel: "实践或获奖时间",
+            semesterValue: "2026-2027学年第一学期",
+            fields: [
+                PocketCreditDetailField(id: "0", title: "获奖等级", valueText: "院级个人荣誉表彰（5）"),
+                PocketCreditDetailField(id: "1", title: "情况说明", valueText: "参与文明交通志愿宣讲并获院级表彰。"),
+            ],
+            auditSteps: [
+                PocketCreditAuditStep(
+                    id: "0",
+                    auditorName: "信息科学与技术学院团总支书记张倩",
+                    statusName: "待审核",
+                    stepName: "初审"
+                ),
+            ]
+        )
+    }
+
+    public func creditForm(formId: Int64, applicationId: Int64?) async throws -> PocketCreditFormSchema {
+        let isHonor = formId == 102
+        let inputs: [PocketCreditInputSpec] = [
+            PocketCreditInputSpec(
+                id: 9001,
+                name: isHonor ? "表彰级别" : "在校期间担任____并经相关单位考核合格",
+                desc: "请按实际任职或表彰情况单选对应分档",
+                kind: .singleChoice,
+                required: true,
+                options: [
+                    PocketCreditChoiceOption(index: 0, name: "除团支书、班长外的团支部委员、班委会委员、校院两级学生组织干事", creditText: "4", creditNumber: 4),
+                    PocketCreditChoiceOption(index: 1, name: "党支部委员、团支书、班长、学生社团负责人、年级团总支委员、院级学生组织各部负责人", creditText: "8", creditNumber: 8),
+                    PocketCreditChoiceOption(index: 2, name: "校级学生组织各部负责人、院级学生组织主席团成员", creditText: "14", creditNumber: 14),
+                    PocketCreditChoiceOption(index: 3, name: "校级学生组织主要负责人", creditText: "20", creditNumber: 20),
+                ]
+            ),
+            PocketCreditInputSpec(
+                id: 9002,
+                name: "履历与工作说明",
+                desc: "简述任职时间、主要职责与考核情况",
+                kind: .textarea,
+                required: false,
+                minLength: 0,
+                maxLength: 200
+            ),
+            PocketCreditInputSpec(
+                id: 9003,
+                name: "相关证明文件",
+                desc: "支持上传聘书、获奖证书照片或 PDF 证明材料",
+                kind: .attachments,
+                required: false,
+                maxAttachments: 5
+            ),
+        ]
+        let prefill: PocketCreditEditPrefill? = applicationId.map { appId in
+            PocketCreditEditPrefill(
+                applicationId: appId,
+                title: "文明交通，共启新程",
+                semesterId: 20261,
+                semesterName: "2026-2027学年第一学期",
+                auditorId: 7001,
+                fieldValues: [
+                    9001: PocketCreditFieldValue(selectedOptionIndex: 0),
+                    9002: PocketCreditFieldValue(text: "演示模式下预填的编辑内容。"),
+                ]
+            )
+        }
+        return PocketCreditFormSchema(
+            formId: formId,
+            name: isHonor ? "个人荣誉表彰" : "团学履历",
+            requirementDesc: "同一学期兼多职的，最多可叠加计算一项最高任职学分；请上传盖章聘书或院系考核证明，便于审核老师核验。",
+            baseCredit: "0",
+            uniqueRangeLabel: "学期",
+            puType: 0,
+            titleLabel: "名称",
+            titleHint: "20字以内",
+            titleMaxLength: 20,
+            semesterLabel: "实践或获奖时间",
+            semesterHint: "实践或获奖时间",
+            semesters: [
+                PocketCreditSelectOption(id: 20261, name: "2026-2027学年第一学期"),
+                PocketCreditSelectOption(id: 20252, name: "2025-2026学年第二学期"),
+                PocketCreditSelectOption(id: 20251, name: "2025-2026学年第一学期"),
+            ],
+            inputs: inputs,
+            auditorOrgs: [
+                PocketCreditAuditorOrg(
+                    id: 601,
+                    name: "信息科学与技术学院",
+                    auditors: [
+                        PocketCreditAuditor(id: 7001, name: "信息科学与技术学院团总支书记张倩"),
+                        PocketCreditAuditor(id: 7002, name: "信息科学与技术学院辅导员李明"),
+                    ]
+                ),
+                PocketCreditAuditorOrg(
+                    id: 602,
+                    name: "校团委",
+                    auditors: [
+                        PocketCreditAuditor(id: 7003, name: "校团委审核老师王琳"),
+                    ]
+                ),
+            ],
+            prefill: prefill
+        )
+    }
+
+    public func uploadCreditAttachment(filename: String, mimeType: String, data: Data) async throws -> PocketCreditAttachment {
+        PocketCreditAttachment(id: Int64.random(in: 80000...89999), name: filename, url: "")
+    }
+
+    public func submitCreditApplication(_ submission: PocketCreditSubmission) async throws {
+        _ = try pocketBuildCreditSubmitBody(submission)
+    }
+
+    public func deleteCreditRecord(id: Int64) async throws {}
+
+    public func searchCreditUsers(keyword: String) async throws -> [String] {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return ["演示同学（20240001）"]
+    }
 }
 
 public final class PocketClient: PocketServicing, @unchecked Sendable {
@@ -402,6 +611,167 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
             info.signOut = (try? pocketParseTodoCount(try await self.post(session: session, path: "apis/todo/signOutTodo", body: ["page": 1, "limit": 1]))) ?? 0
             info.evaluate = (try? pocketParseTodoCount(try await self.post(session: session, path: "apis/todo/evaluate", body: ["page": 1, "limit": 1]))) ?? 0
             return info
+        }
+    }
+
+    public func creditOverview() async throws -> PocketCreditOverview {
+        try await authed { session in
+            let infoBody = try await self.call(try self.lutRequest(session: session, path: "uc/user/infocurr", method: "GET", body: nil))
+            _ = try pocketEnsureOk(infoBody)
+            let moduleBody = try? await self.post(session: session, path: "apis/mapping/module", body: [:])
+            return pocketParseCreditOverview(infoBody: infoBody, moduleBody: moduleBody)
+        }
+    }
+
+    public func creditCategories(puType: Int) async throws -> [PocketCreditCategory] {
+        try await authed { session in
+            let body = try await self.call(try self.lutRequest(session: session, path: "apis/apply/list?puType=\(puType)", method: "GET", body: nil))
+            return try pocketParseCreditCategories(body)
+        }
+    }
+
+    public func creditRecords(status: PocketCreditStatusTab, page: Int) async throws -> PocketPage<PocketCreditRecord> {
+        try await authed { session in
+            let body = try await self.post(
+                session: session,
+                path: "apis/apply/myList",
+                body: ["type": status.rawValue, "page": page, "limit": 10]
+            )
+            return try pocketParseCreditRecords(body)
+        }
+    }
+
+    public func creditRecordDetail(id: Int64, formId: Int64) async throws -> PocketCreditRecordDetail {
+        try await authed { session in
+            let body = try await self.post(session: session, path: "apis/apply/detail", body: ["id": NSNumber(value: id)])
+            return try pocketParseCreditRecordDetail(body, fallbackFormId: formId)
+        }
+    }
+
+    public func creditForm(formId: Int64, applicationId: Int64?) async throws -> PocketCreditFormSchema {
+        try await authed { session in
+            let formBody = try await self.post(session: session, path: "apis/apply/form", body: ["id": NSNumber(value: formId)])
+            let preview = try pocketParseCreditFormSchema(formBody: formBody, requestedFormId: formId)
+            let titlesBody = try? await self.call(try self.lutRequest(session: session, path: "apis/apply/title/\(formId)", method: "GET", body: nil))
+            let moduleCode = pocketCreditAuditorModuleCode(for: preview.puType)
+            let auditorsBody = try await self.call(
+                try self.lutRequest(session: session, path: "apis/mapping/auditor-list/\(moduleCode)?applyFormId=\(formId)", method: "GET", body: nil)
+            )
+            _ = try pocketEnsureOk(auditorsBody)
+            let schoolBody: String?
+            if preview.isVolunteerMinutes {
+                schoolBody = try? await self.post(session: session, path: "uc/school/basic", body: [:])
+            } else {
+                schoolBody = nil
+            }
+            let qmBody: String?
+            if preview.puType == 3 {
+                qmBody = try? await self.call(try self.lutRequest(session: session, path: "apis/activity/qm/form-training-classes?formId=\(preview.formId)", method: "GET", body: nil))
+            } else {
+                qmBody = nil
+            }
+            let editInfoBody: String?
+            if let appId = applicationId, appId > 0 {
+                editInfoBody = try await self.post(session: session, path: "apis/apply/info", body: ["id": NSNumber(value: appId)])
+            } else {
+                editInfoBody = nil
+            }
+            return try pocketParseCreditFormSchema(
+                formBody: formBody,
+                titlesBody: titlesBody,
+                auditorsBody: auditorsBody,
+                schoolBody: schoolBody,
+                qmBody: qmBody,
+                editInfoBody: editInfoBody,
+                requestedFormId: formId
+            )
+        }
+    }
+
+    public func uploadCreditAttachment(filename: String, mimeType: String, data: Data) async throws -> PocketCreditAttachment {
+        try await authed { session in
+            let tokenBody = try await self.call(try self.lutRequest(session: session, path: "uc/oss/token", method: "GET", body: nil))
+            let (uploadToken, objectPrefix) = try pocketParseOssToken(tokenBody)
+            let trimmedName = filename.trimmingCharacters(in: .whitespacesAndNewlines)
+            let safeName = trimmedName.isEmpty ? "attachment.bin" : trimmedName
+            let rawExt = URL(fileURLWithPath: safeName).pathExtension.lowercased().filter { $0.isLetter || $0.isNumber }
+            let ext = rawExt.isEmpty ? "bin" : rawExt
+            let objectKey = objectPrefix + UUID().uuidString.lowercased() + "." + ext
+            let boundary = "NishiBoundary-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+            let multipartBody = pocketBuildMultipartUpload(
+                token: uploadToken,
+                key: objectKey,
+                filename: safeName,
+                mimeType: mimeType,
+                fileData: data,
+                boundary: boundary
+            )
+            guard let uploadUrl = URL(string: "https://upload.qiniup.com") else {
+                throw PocketError.message("附件上传地址无效")
+            }
+            var uploadRequest = URLRequest(url: uploadUrl)
+            uploadRequest.httpMethod = "POST"
+            uploadRequest.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            uploadRequest.httpBody = multipartBody
+            let uploadResponseText: String
+            do {
+                let (respData, resp) = try await self.session.data(for: uploadRequest)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200 else {
+                    throw PocketError.message("文件上传失败（\(status)）")
+                }
+                uploadResponseText = String(data: respData, encoding: .utf8) ?? ""
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw CancellationError()
+            } catch let error as PocketError {
+                throw error
+            } catch {
+                throw PocketError.transient("文件上传失败，请检查网络后重试")
+            }
+            let uploadedKey: String
+            if let obj = PocketJSON.object(from: uploadResponseText) {
+                let returnedKey = PocketJSON.text(obj["key"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                uploadedKey = returnedKey.isEmpty ? objectKey : returnedKey
+            } else {
+                uploadedKey = objectKey
+            }
+            let registerBody = pocketBuildAttachRegisterBody(filename: safeName, uploadedKey: uploadedKey)
+            let attachId = try pocketParseUploadedAttachmentId(
+                try await self.post(session: session, path: "uc/attach/upload", body: registerBody)
+            )
+            return PocketCreditAttachment(id: attachId, name: safeName, url: pocketNormalizeCreditUrl(uploadedKey))
+        }
+    }
+
+    public func submitCreditApplication(_ submission: PocketCreditSubmission) async throws {
+        let body = try pocketBuildCreditSubmitBody(submission)
+        let path = (submission.applicationId ?? 0) > 0 ? "apis/apply/edit" : "apis/apply/add"
+        try await authed { session in
+            _ = try pocketEnsureOk(try await self.post(session: session, path: path, body: body))
+        }
+    }
+
+    public func deleteCreditRecord(id: Int64) async throws {
+        try await authed { session in
+            _ = try pocketEnsureOk(try await self.post(session: session, path: "apis/apply/del", body: ["id": NSNumber(value: id)]))
+        }
+    }
+
+    public func searchCreditUsers(keyword: String) async throws -> [String] {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return try await authed { session in
+            let body = try await self.post(
+                session: session,
+                path: "tribe/basic/findUser",
+                body: [
+                    "key": trimmed,
+                    "roleAliasID": [NSNumber(value: Int64(183_618_341_568_513))],
+                ]
+            )
+            return try pocketParseCreditUserNames(body)
         }
     }
 

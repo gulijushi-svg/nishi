@@ -289,6 +289,7 @@ public struct ProfileEntryView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("我的")
             .pocketNavigationDestinations(path: $path)
+            .toolbar(path.isEmpty ? .visible : .hidden, for: .tabBar)
             .onAppear { pocketAccount = env.pocketService.snapshot() }
             .onChange(of: env.sessionEpoch) { _, _ in pocketAccount = env.pocketService.snapshot() }
             .onChange(of: path.count) { _, count in
@@ -799,11 +800,11 @@ private struct CourseManageView: View {
 
 enum NishiAppVersion {
     static var short: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.1"
     }
 
     static var build: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "53"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "54"
     }
 }
 

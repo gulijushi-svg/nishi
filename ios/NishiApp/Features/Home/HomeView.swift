@@ -53,6 +53,7 @@ public struct HomeView: View {
                 }
             }
             .pocketNavigationDestinations(path: $path)
+            .toolbar(path.isEmpty ? .visible : .hidden, for: .tabBar)
             .onAppear {
                 pocketAccount = env.pocketService.snapshot()
                 if let id = env.pendingPocketActivityId { openPendingPocketActivity(id) }
