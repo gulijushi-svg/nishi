@@ -120,6 +120,6 @@ public struct DemoWashService: WashServicing {
 public struct DemoUpdateChecker: UpdateChecking {
     public init() {}
     public func fetchLatestRelease() async throws -> AppReleaseInfo? {
-        AppReleaseInfo(tagName: "v1.2.2", title: "泥石 v1.2.2", body: "演示环境已是最新版本", pageUrl: "https://github.com/gulijushi-svg/nishi/releases", publishedAt: "2026-12-09")
+        AppReleaseInfo(tagName: "v1.3.0", title: "泥石 v1.3.0", body: "演示环境已是最新版本", pageUrl: "https://github.com/gulijushi-svg/nishi/releases", publishedAt: "2026-12-10")
     }
 }
