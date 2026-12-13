@@ -84,7 +84,9 @@ fun LoginScreen(viewModel: MainViewModel) {
     val webImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) viewModel.reloadAfterWebImport()
+        if (result.resultCode == Activity.RESULT_OK) {
+            ScheduleWebImportActivity.importedTerm(result.data)?.let(viewModel::reloadAfterWebImport)
+        }
     }
     LaunchedEffect(xuexitong.loggedIn) {
         if (xuexitong.loggedIn && state.schedule?.courses.isNullOrEmpty() != false) {
@@ -146,9 +148,10 @@ fun LoginScreen(viewModel: MainViewModel) {
                 )
             }
 
-            state.syncMessage?.let {
+            (state.syncError ?: state.syncMessage)?.let {
                 Spacer(Modifier.height(6.dp))
-                Text(it, color = InkGray, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                Text(it, color = if (state.syncError != null) MaterialTheme.colorScheme.error else InkGray,
+                    fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
             TextButton(onClick = { viewModel.reopenWelcome() }, enabled = !state.loginBusy,
                 modifier = Modifier.align(Alignment.CenterHorizontally)) {

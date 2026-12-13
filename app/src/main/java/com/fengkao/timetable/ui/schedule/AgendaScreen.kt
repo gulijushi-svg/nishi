@@ -62,9 +62,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.model.CourseBlock
-import com.fengkao.timetable.data.model.CourseNote
 import com.fengkao.timetable.data.model.CustomCourse
 import com.fengkao.timetable.data.model.PeriodTime
+import com.fengkao.timetable.data.schedule.CourseResolver
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.collectMainPageState
 import com.fengkao.timetable.ui.theme.BrandGreen
@@ -105,10 +105,9 @@ fun AgendaScreen(
     var listResetKey by rememberSaveable { mutableIntStateOf(0) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showAdd by rememberSaveable { mutableStateOf(false) }
+    val notesModel = androidx.lifecycle.viewmodel.compose.viewModel<CourseNotesViewModel>()
     var detailCourse by remember { mutableStateOf<CourseBlock?>(null) }
     var daySheetDate by remember { mutableStateOf<LocalDate?>(null) }
-    var noteEditorOpen by remember { mutableStateOf(false) }
-    var editingNote by remember { mutableStateOf<CourseNote?>(null) }
     var noticeTick by remember { mutableIntStateOf(0) }
     var addTick by remember { mutableIntStateOf(0) }
     var weekSheetTick by remember { mutableIntStateOf(0) }
@@ -118,7 +117,7 @@ fun AgendaScreen(
     val termStart = viewModel.termStartOf(settings, term)
     val periodTimes = remember(settings.periodTimesJson) { settings.periodTimes() }
     val courses = remember(state.schedule?.courses, settings.customCourses) {
-        state.schedule?.courses.orEmpty() + settings.customCourses.map { it.toCourseBlock() }
+        CourseResolver.merged(state.schedule, settings)
     }
     val occurrences = remember(courses, settings.hiddenCourses, termStart, settings.termWeeks) {
         expandCourseDates(courses, settings.hiddenCourses, termStart, settings.termWeeks)
@@ -317,45 +316,15 @@ fun AgendaScreen(
         )
     }
     detailCourse?.let { course ->
-        CourseDetailSheet(
+        CourseDetails(
             course = course,
             periodTimes = periodTimes,
-            notes = state.courseNotes.filter { it.course == course.name },
+            model = notesModel,
             onDismiss = { detailCourse = null },
-            onAddNote = {
-                editingNote = null
-                noteEditorOpen = true
-            },
-            onOpenNote = {
-                editingNote = it
-                noteEditorOpen = true
-            },
-            onToggleNoteDone = { viewModel.setCourseNoteDone(it.id, !it.done) },
-            onHide = {
-                viewModel.toggleCourseHidden(course.stableKey)
-                detailCourse = null
-            },
+            onHide = { viewModel.toggleCourseHidden(course.stableKey) },
+            previewFirst = false,
         )
     }
-    if (noteEditorOpen && detailCourse != null) {
-        NoteEditorSheet(
-            courseName = detailCourse!!.name,
-            existing = editingNote,
-            onDismiss = { noteEditorOpen = false },
-            onSave = {
-                viewModel.saveCourseNote(it)
-                noteEditorOpen = false
-                editingNote = null
-            },
-            onDelete = {
-                viewModel.deleteCourseNote(it)
-                noteEditorOpen = false
-                editingNote = null
-            },
-            onImportImage = { bytes -> viewModel.importNoteImage(bytes) },
-        )
-    }
-
 }
 
 @Composable

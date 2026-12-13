@@ -6,6 +6,7 @@ import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.TermSpec
 import com.fengkao.timetable.data.model.CachedSchedule
 import com.fengkao.timetable.data.schedule.WebScheduleParser
+import com.fengkao.timetable.data.xqm
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
@@ -197,27 +198,28 @@ class GradeRepository(
         password: String,
         includeSchedule: Boolean = false,
         reuseSession: Boolean = false,
+        term: TermSpec = TermCalculator.autoTerm(),
     ): Outcome = withContext(Dispatchers.IO) {
         if (reuseSession && includeSchedule && ensureCookieInJar()) {
-            val reused = fetchWithCurrentSession(includeSchedule = true, expectedStudentId = account.trim())
+            val reused = fetchWithCurrentSession(includeSchedule = true, term = term, expectedStudentId = account.trim())
             // 会话失效、空课表或无法核对学号时，按保存的账号密码重新登录。
             if (reused is Outcome.Success) return@withContext reused
         }
         val loginErr = loginSessionOnly(account, password)
         if (loginErr != null) return@withContext Outcome.Failure(loginErr)
-        fetchWithCurrentSession(includeSchedule)
+        fetchWithCurrentSession(includeSchedule, term)
     }
 
     private suspend fun fetchWithCurrentSession(
         includeSchedule: Boolean,
+        term: TermSpec,
         expectedStudentId: String? = null,
     ): Outcome {
         // 验证学号和读取成绩要使用同一份会话，避免期间 WebView 登录替换共享 Cookie。
         val reusedCookies = expectedStudentId?.let { cookieJar.copyForHost(targetHost) }
         val scheduleClient = reusedCookies?.let { client.newBuilder().cookieJar(it).build() } ?: client
         return try {
-            val term = TermCalculator.autoTerm()
-            val xqm = xqmOf(term.term)
+            val xqm = term.xqm
             var schedule: CachedSchedule? = null
             if (includeSchedule) {
                 val scheduleForm = FormBody.Builder()
@@ -333,7 +335,7 @@ class GradeRepository(
     suspend fun fetchExams(): ApiResult<List<ExamRecord>> = withContext(Dispatchers.IO) {
         if (!ensureCookieInJar()) return@withContext sessionError()
         val term = TermCalculator.autoTerm()
-        val xqm = xqmOf(term.term)
+        val xqm = term.xqm
         val body = try {
             post(
                 baseUrl + "kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105",
@@ -424,7 +426,7 @@ class GradeRepository(
     suspend fun fetchSelectedCourses(): ApiResult<List<SelectedCourse>> = withContext(Dispatchers.IO) {
         if (!ensureCookieInJar()) return@withContext sessionError()
         val term = TermCalculator.autoTerm()
-        val xqm = xqmOf(term.term)
+        val xqm = term.xqm
         val body = try {
             post(
                 baseUrl + "xsxk/zzxkyzb_cxZzxkYzbChoosedDisplay.html?gnmkdm=N253512",
@@ -488,7 +490,7 @@ class GradeRepository(
             )
             hidden.putAll(parseHidden(display))
             val term = TermCalculator.autoTerm()
-            val xqm = xqmOf(term.term)
+            val xqm = term.xqm
             fun field(key: String) = hidden[key].orEmpty()
             val kchBody = post(
                 baseUrl + "xsxk/zzxkyzb_cxZzxkYzbPartDisplay.html?gnmkdm=N253512",
@@ -542,7 +544,7 @@ class GradeRepository(
     suspend fun selectCourse(course: BlockCourse, studentId: String): ApiResult<String> = withContext(Dispatchers.IO) {
         if (!ensureCookieInJar()) return@withContext sessionError()
         val term = TermCalculator.autoTerm()
-        val xqm = xqmOf(term.term)
+        val xqm = term.xqm
         val body = try {
             post(
                 baseUrl + "xsxk/zzxkyzb_xkBcZyZzxkYzb.html?gnmkdm=N253512",
@@ -625,13 +627,12 @@ class GradeRepository(
 
     private suspend fun fetchGrades(term: TermSpec, cookie: String): Outcome {
         if (cookie.isBlank()) return Outcome.Failure("请先登录教务系统")
-        val xqm = xqmOf(term.term)
         return try {
             val endpoints = discoverGradeEndpoints(cookie)
             var lastHttpFailure: IOException? = null
             for (endpoint in endpoints) {
                 try {
-                    val snapshot = queryGradeEndpoint(endpoint, term, xqm, cookie)
+                    val snapshot = queryGradeEndpoint(endpoint, term, cookie)
                     if (snapshot != null) {
                         lastGradeEndpoint = endpoint.queryUrl
                         sessionReady = true
@@ -669,12 +670,11 @@ class GradeRepository(
     private fun queryGradeEndpoint(
         endpoint: GradeEndpoint,
         term: TermSpec,
-        xqm: String,
         cookie: String,
     ): GradeSnapshot? {
         val form = FormBody.Builder()
             .add("xnm", term.xnm.toString())
-            .add("xqm", xqm)
+            .add("xqm", term.xqm)
             .add("_search", "false")
             .add("nd", System.currentTimeMillis().toString())
             .add("queryModel.showCount", "100")
@@ -702,53 +702,14 @@ class GradeRepository(
             response.body?.string().orEmpty()
         }
         if (loginPage(body)) throw SessionExpiredException()
-        parseGradePayload(body, term, xqm, endpoint.pageUrl)?.let { return it }
+        GradeParser.parsePayload(body, term)?.let { return it }
         // 某些学校成绩入口需要先 GET 页面拿 HTML 表格再解析
         val pageBody = runCatching { sharedGetPage(endpoint.pageUrl, cookie) }.getOrElse { err ->
             if (err is SessionExpiredException) throw err
             return null
         }
         if (loginPage(pageBody)) throw SessionExpiredException()
-        return parseGradePayload(pageBody, term, xqm, endpoint.pageUrl)
-    }
-
-    internal fun parseGradePayload(
-        body: String,
-        term: TermSpec,
-        xqm: String = xqmOf(term.term),
-        pageUrl: String = baseUrl,
-    ): GradeSnapshot? {
-        val trimmed = body.trim()
-        if (trimmed.startsWith("{")) {
-            val json = runCatching { JSONObject(trimmed) }.getOrNull()
-            if (json != null) {
-                val wrapped = JSONObject()
-                    .put("xnm", term.xnm)
-                    .put("xqm", xqm)
-                    .put("data", json.toString())
-                GradeParser.parse(wrapped)?.let { return it }
-            }
-        }
-        if (body.contains('<')) {
-            GradeParser.parseHtml(body, term.xnm, term.term)?.let { return it }
-        }
-        val json = runCatching { JSONObject(body) }.getOrNull()
-        if (json != null) {
-            val wrapped = JSONObject()
-                .put("xnm", term.xnm)
-                .put("xqm", xqm)
-                .put("data", json.toString())
-            GradeParser.parse(wrapped)?.let { return it }
-        }
-        val document = Jsoup.parse(body, pageUrl)
-        val hasTermSelectors = document.select("#xnm, #xqm").isNotEmpty()
-        val hasEmptyNotice = document.body().text().let {
-            it.contains("暂无成绩") || it.contains("没有成绩") || it.contains("未录入") || it.contains("无记录")
-        }
-        if (hasTermSelectors || hasEmptyNotice) {
-            return GradeSnapshot(xnm = term.xnm, term = term.term, fetchedAt = System.currentTimeMillis())
-        }
-        return null
+        return GradeParser.parsePayload(pageBody, term)
     }
 
     private data class GradeEndpoint(val pageUrl: String, val queryUrl: String)
@@ -905,13 +866,6 @@ class GradeRepository(
     fun clearSession() {
         sessionReady = false
         cookieJar.clear()
-    }
-
-    private fun xqmOf(term: Int): String = when (term) {
-        1 -> "3"
-        2 -> "12"
-        3 -> "16"
-        else -> "3"
     }
 
     private fun inputValue(html: String, name: String): String? {

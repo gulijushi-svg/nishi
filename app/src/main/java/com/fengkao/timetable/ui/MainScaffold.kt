@@ -33,7 +33,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -46,7 +45,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -56,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.fengkao.timetable.data.update.UpdateInfo
 import com.fengkao.timetable.ui.grades.LearningScreen
 import com.fengkao.timetable.ui.home.HomeScreen
 import com.fengkao.timetable.ui.navigation.LocalPageActive
@@ -68,6 +65,7 @@ import com.fengkao.timetable.ui.theme.CampusCard
 import com.fengkao.timetable.ui.theme.CampusCardEdge
 import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.appBackground
+import com.fengkao.timetable.ui.update.UpdatePrompt
 import com.fengkao.timetable.ui.wash.WashViewModel
 import com.fengkao.timetable.ui.water.WaterScreen
 import com.fengkao.timetable.ui.water.WaterViewModel
@@ -88,7 +86,6 @@ private data class ScaffoldState(
     val visitedTabs: Set<Int>,
     val tabResetVersions: Map<Int, Int>,
     val predictiveBack: Boolean,
-    val updateAvailable: UpdateInfo?,
 )
 
 /** 画布排课时收起底栏，给表单留出底部空间。 */
@@ -110,12 +107,11 @@ fun MainScaffold(
                 visitedTabs = it.visitedTabs,
                 tabResetVersions = it.tabResetVersions,
                 predictiveBack = it.settings.predictiveBack,
-                updateAvailable = it.updateAvailable,
             )
         }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
         initialValue = viewModel.state.value.let {
-            ScaffoldState(it.selectedTab, it.visitedTabs, it.tabResetVersions, it.settings.predictiveBack, it.updateAvailable)
+            ScaffoldState(it.selectedTab, it.visitedTabs, it.tabResetVersions, it.settings.predictiveBack)
         },
     )
     BackHandler(enabled = scaffoldState.selectedTab != 0) {
@@ -192,20 +188,7 @@ fun MainScaffold(
         }
     }
 
-    // 检查更新：冷启动在后台静默查一次（12 小时内不重复），命中就弹窗
-    val context = LocalContext.current
-    LaunchedEffect(Unit) { viewModel.autoCheckUpdate() }
-    scaffoldState.updateAvailable?.let { info ->
-        com.fengkao.timetable.ui.update.UpdateDialog(
-            info = info,
-            onDownload = {
-                com.fengkao.timetable.ui.update.openUpdatePage(context, info)
-                viewModel.dismissUpdatePrompt()
-            },
-            onLater = { viewModel.dismissUpdatePrompt() },
-            onSkipVersion = { viewModel.skipUpdateVersion(info.version) },
-        )
-    }
+    UpdatePrompt()
 }
 
 @Composable

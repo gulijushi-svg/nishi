@@ -15,7 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.fengkao.timetable.MainActivity
 import com.fengkao.timetable.R
-import com.fengkao.timetable.data.local.CourseNoteStore
+import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.data.model.CourseNote
 
 /**
@@ -36,25 +36,25 @@ object NoteReminders {
     private const val RC_NOTIFY = 7303
 
     /** 取消旧闹钟，按「未完成 + 未到点」的最近一条重排。 */
-    fun reschedule(context: Context, notes: List<CourseNote>? = null) {
-        val app = context.applicationContext
-        val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val pi = alarmIntent(app)
-        am.cancel(pi)
-        val list = notes ?: CourseNoteStore(app).all()
+    @Synchronized
+    fun reschedule(context: Context, notes: List<CourseNote>? = null): Boolean = try {
+        val app = context.applicationContext as TimetableApp
+        val list = notes ?: app.container.notes.all()
+        val manager = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pending = alarmIntent(app)
         val now = System.currentTimeMillis()
-        val next = list
-            .filter { !it.done && it.remindAt != null && it.remindAt > now }
-            .minByOrNull { it.remindAt ?: Long.MAX_VALUE } ?: return
-        val target = next.remindAt ?: return
-        runCatching {
-            val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
-            if (exact) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pi)
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pi)
-            }
+        val target = list.asSequence().filterNot { it.done }.mapNotNull { it.remindAt }
+            .filter { it > now }.minOrNull()
+        if (target == null) {
+            manager.cancel(pending)
+        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager.canScheduleExactAlarms()) {
+            manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pending)
+        } else {
+            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pending)
         }
+        true
+    } catch (_: Exception) {
+        false
     }
 
     fun cancel(context: Context) {
@@ -150,8 +150,8 @@ class NoteReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
-        val store = CourseNoteStore(app)
-        val notes = store.all()
+        val store = (app as TimetableApp).container.notes
+        val notes = runCatching { store.all() }.getOrNull() ?: return
         if (intent.action != ACTION_TICK) {
             // 开机 / 改时间 / 换时区：系统会清掉已排的闹钟，整体重排一遍
             NoteReminders.reschedule(app, notes)
@@ -159,7 +159,7 @@ class NoteReminderReceiver : BroadcastReceiver() {
         }
         val now = System.currentTimeMillis()
         // 给 60 秒余量：手机可能延迟唤醒，稍有偏差的也不能漏掉。
-        val due = notes.filter { !it.done && it.remindAt != null && (it.remindAt ?: 0L) <= now + 60_000L }
+        val due = notes.filter { !it.done && it.remindAt != null && it.remindAt <= now + 60_000L }
         if (due.isNotEmpty()) NoteReminders.notifyDue(app, due)
         NoteReminders.reschedule(app, notes)
     }

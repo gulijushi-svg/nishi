@@ -25,6 +25,7 @@ import com.fengkao.timetable.R
 import com.fengkao.timetable.ui.MainUiState
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.login.AcademicLoginForm
+import com.fengkao.timetable.ui.update.CheckForUpdatesRow
 import com.fengkao.timetable.ui.wash.*
 import com.fengkao.timetable.ui.water.*
 import com.fengkao.timetable.ui.theme.*
@@ -44,7 +45,7 @@ internal fun LoadingHint(text: String) {
 @Composable
 internal fun SyncSummary(state: MainUiState, onSync: () -> Unit) {
     val busy = state.syncing || state.backgroundSyncing
-    val error = state.syncMessage ?: state.backgroundSyncError
+    val error = state.syncFailure
     val status = when {
         busy -> "同步中"
         error != null -> "同步失败"
@@ -65,7 +66,7 @@ internal fun SyncSummary(state: MainUiState, onSync: () -> Unit) {
             else Text("立即同步", fontSize = 12.sp)
         }
     }
-    error?.takeUnless { busy }?.let { SettingsHint(it, error = true) }
+    if (!busy) (error ?: state.syncMessage)?.let { SettingsHint(it, error = error != null) }
 }
 
 @Composable
@@ -136,9 +137,6 @@ private fun ServiceAccountDetails(account: String, busy: Boolean, name: String, 
 @Composable
 internal fun AboutPage(
     openLicenses: () -> Unit,
-    state: MainUiState,
-    onCheckUpdate: () -> Unit,
-    onOpenUpdate: (com.fengkao.timetable.data.update.UpdateInfo) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -146,17 +144,7 @@ internal fun AboutPage(
         Text("泥石", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = InkDark)
         Text("版本 ${BuildConfig.VERSION_NAME}", color = InkGray, fontSize = 13.sp)
     }
-    com.fengkao.timetable.ui.update.UpdateRow(
-        checking = state.updateChecking,
-        latest = state.updateAvailable,
-        hint = state.updateHint,
-        hintError = state.updateHintError,
-        onCheck = {
-            // 已经查到新版本时再点一次，是「去看更新内容」而不是重新检查
-            val found = state.updateAvailable
-            if (found != null) onOpenUpdate(found) else onCheckUpdate()
-        },
-    )
+    CheckForUpdatesRow()
     SettingsSection { SettingsItem("开源许可", Icons.Outlined.Description, onClick = openLicenses) }
     SettingsHint("课表数据来自新版正方教务系统。教务凭据仅保存在本机，课表同步直连学校；喝水与洗衣登录分别连接对应校园服务。")
 }

@@ -35,4 +35,15 @@ class TermCalculatorTest {
         assertEquals(manual, settings.copy(termStartEpochDay = manual.toEpochDay(),
             termStartXnm = 2026, termStartTerm = 1).termStartFor(current))
     }
+
+    @Test fun manualRefreshWinsOverCalendarAndLastSuccessfulSync() {
+        val calendar = TermSpec(2025, 2)
+        val settings = AppSettings(lastXnm = 2026, lastTerm = 1)
+        val selected = TermSpec(2024, 1)
+        assertEquals(selected, settings.syncTerm(selected, calendar))
+        assertEquals(TermSpec(2026, 1), settings.syncTerm(null, calendar))
+        assertEquals(calendar, AppSettings().syncTerm(null, calendar))
+        assertEquals(calendar, settings.copy(lastTerm = 9).syncTerm(null, calendar))
+        assertEquals(calendar, settings.copy(lastXnm = 2024).syncTerm(null, calendar))
+    }
 }

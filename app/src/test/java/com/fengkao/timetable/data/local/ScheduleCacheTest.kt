@@ -38,4 +38,38 @@ class ScheduleCacheTest {
         assertEquals(legacy, cache.load(TermSpec(2025, 2)))
         assertEquals(current, cache.load())
     }
+
+    @Test fun interruptedWritesAndUnrelatedFilesCannotChangeTheDisplayedTerm() {
+        val cache = ScheduleCache(folder.root)
+        val current = schedule(2026, 1, "有效课表")
+        cache.save(current)
+        val invalid = Json.encodeToString(CachedSchedule.serializer(), schedule(2027, 2, "未写完"))
+        val directory = File(folder.root, "schedule_terms")
+        File(directory, "2027_2.json.123.tmp").writeText(invalid)
+        File(directory, "copy.json").writeText(invalid)
+        File(directory, "2027_1.json").writeText(invalid)
+        assertEquals(current, cache.load())
+        assertNull(cache.load(TermSpec(2027, 1)))
+        assertNull(cache.load(TermSpec(2027, 2)))
+    }
+
+    @Test fun aBrokenLatestFileFallsBackToTheMostRecentValidSemester() {
+        val cache = ScheduleCache(folder.root)
+        val current = schedule(2026, 1, "新学期")
+        cache.save(schedule(2025, 2, "上学期"))
+        cache.save(current)
+        File(folder.root, "schedule_cache.json").writeText("broken")
+        assertEquals(current, ScheduleCache(folder.root).load())
+        cache.clear()
+        assertNull(cache.load())
+        assertNull(cache.load(TermSpec(2025, 2)))
+    }
+
+    @Test fun replacingAnExistingFileFailureCleansUpOnlyTheTemporaryFile() {
+        val directory = folder.newFolder("target")
+        val original = File(directory, "keep.json").apply { writeText("original") }
+        assertThrows(java.io.IOException::class.java) { writeAtomically(directory, "replacement") }
+        assertEquals("original", original.readText())
+        assertEquals(listOf(directory), folder.root.listFiles().orEmpty().toList())
+    }
 }

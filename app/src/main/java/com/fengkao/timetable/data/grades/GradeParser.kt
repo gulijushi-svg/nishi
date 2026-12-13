@@ -1,6 +1,9 @@
 package com.fengkao.timetable.data.grades
 
 import com.fengkao.timetable.data.TermCalculator
+import com.fengkao.timetable.data.TermSpec
+import com.fengkao.timetable.data.termFromXqm
+import com.fengkao.timetable.data.xqm
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.json.JSONArray
@@ -11,6 +14,22 @@ import java.text.Normalizer
  * 解析 zfn_api 的 `get_grade` 对应接口，以及教务网页中的成绩表格。
  */
 object GradeParser {
+
+    internal fun parsePayload(body: String, term: TermSpec): GradeSnapshot? {
+        val trimmed = body.trim()
+        if (trimmed.startsWith("{")) {
+            val data = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+            return parse(JSONObject().put("xnm", term.xnm).put("xqm", term.xqm).put("data", data))
+        }
+        val document = Jsoup.parse(trimmed)
+        parseTableSnapshot(document, term.xnm, term.term)?.let { return it }
+        val hasTermSelectors = document.select("#xnm, #xqm").isNotEmpty()
+        val text = document.body().text()
+        val emptyNotice = listOf("暂无成绩", "没有成绩", "未录入", "无记录").any { it in text }
+        return if (hasTermSelectors || emptyNotice) {
+            GradeSnapshot(xnm = term.xnm, term = term.term, fetchedAt = System.currentTimeMillis())
+        } else null
+    }
 
     fun parse(raw: JSONObject): GradeSnapshot? {
         val data = when (val value = raw.opt("data")) {
@@ -23,7 +42,9 @@ object GradeParser {
         val xnm = first(raw, "xnm").toIntOrNull()
             ?: first(data, "xnm").toIntOrNull()
             ?: TermCalculator.autoTerm().xnm
-        val term = termOf(first(raw, "xqm", "term").ifBlank { first(data, "xqm", "term") })
+        val code = first(raw, "xqm").ifBlank { first(data, "xqm") }
+        val term = if (code.isNotBlank()) termFromXqm(code)
+            else first(raw, "term").ifBlank { first(data, "term") }.toIntOrNull()?.takeIf { it in 1..3 } ?: 1
         val records = buildList {
             for (i in 0 until items.length()) {
                 val item = items.optJSONObject(i) ?: continue
@@ -67,6 +88,10 @@ object GradeParser {
     fun parseHtml(html: String, xnm: Int, term: Int): GradeSnapshot? {
         if (html.isBlank()) return null
         val document = runCatching { Jsoup.parse(html) }.getOrNull() ?: return null
+        return parseTableSnapshot(document, xnm, term)
+    }
+
+    private fun parseTableSnapshot(document: Element, xnm: Int, term: Int): GradeSnapshot? {
         val table = document.select("table")
             .mapNotNull { candidate -> parseTable(candidate) }
             .maxWithOrNull(
@@ -74,7 +99,7 @@ object GradeParser {
             ) ?: return null
         return GradeSnapshot(
             xnm = xnm,
-            term = termOf(term.toString()),
+            term = term,
             fetchedAt = System.currentTimeMillis(),
             records = table.records,
         ).withFallbackGradePoints()
@@ -255,13 +280,6 @@ object GradeParser {
             data.optJSONArray(key)?.let { return it }
         }
         return null
-    }
-
-    private fun termOf(raw: String): Int = when (cleanText(raw)) {
-        "3", "1" -> 1
-        "12", "2" -> 2
-        "16", "3" -> 3
-        else -> cleanText(raw).toIntOrNull()?.let { if (it > 2) 1 else it } ?: 1
     }
 
     private fun numberOrNull(value: String): Double? {

@@ -1,14 +1,16 @@
 package com.fengkao.timetable.widget
 
 import android.content.Context
+import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.TermSpec
 import com.fengkao.timetable.data.local.AppSettings
-import com.fengkao.timetable.data.local.ScheduleCache
-import com.fengkao.timetable.data.local.SettingsStore
-import kotlinx.coroutines.flow.first
+import com.fengkao.timetable.data.model.CachedSchedule
+import com.fengkao.timetable.data.schedule.CourseResolver
+import java.io.IOException
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
@@ -89,35 +91,48 @@ data class WidgetSnapshot(
 object WidgetData {
 
     suspend fun load(context: Context): WidgetSnapshot {
-        val settings = runCatching { SettingsStore(context).first() }.getOrNull() ?: AppSettings()
-        val schedule = ScheduleCache(context).load()
-        val pts = settings.periodTimes()
+        val container = (context.applicationContext as TimetableApp).container
+        val settings = try {
+            container.settings.first()
+        } catch (_: IOException) {
+            AppSettings()
+        }
+        return snapshot(container.schedules.cached(), settings, LocalDateTime.now())
+    }
 
-        if (schedule == null || schedule.isEmpty()) {
+    internal fun snapshot(
+        schedule: CachedSchedule?,
+        settings: AppSettings,
+        timestamp: LocalDateTime,
+    ): WidgetSnapshot {
+        val courses = CourseResolver.visible(schedule, settings)
+        if (courses.isEmpty()) {
+            val hidden = !schedule?.courses.isNullOrEmpty() || settings.customCourses.isNotEmpty()
             return WidgetSnapshot(
                 status = WidgetStatus(
                     kind = WidgetStatus.Kind.NO_DATA,
                     tone = WidgetTone.IDLE,
                     label = "课程表",
-                    title = "打开 App 同步课表",
-                    restText = "登录后自动同步",
+                    title = if (hidden) "课程已全部隐藏" else "打开 App 同步课表",
+                    restText = if (hidden) "可在课程管理中恢复" else "登录后自动同步",
                 ),
                 today = emptyList(),
             )
         }
 
-        val today = LocalDate.now()
-        val now = LocalTime.now()
-        val term = TermSpec(schedule.xnm, schedule.term)
+        val pts = settings.periodTimes()
+        val today = timestamp.toLocalDate()
+        val now = timestamp.toLocalTime()
+        val term = schedule?.let { TermSpec(it.xnm, it.term) } ?: TermCalculator.autoTerm(today)
         val termStart = settings.termStartFor(term)
         val week = TermCalculator.weekOf(termStart, today)
         val inTerm = !today.isBefore(termStart) && week <= settings.termWeeks
 
         fun coursesOfDay(day: LocalDate): List<WidgetCourse> {
             val w = TermCalculator.weekOf(termStart, day)
-            if (w < 1 || w > settings.termWeeks) return emptyList()
-            return schedule.courses.asSequence()
-                .filter { it.dayOfWeek == day.dayOfWeek.value && w in it.weeks && it.stableKey !in settings.hiddenCourses }
+            if (day.isBefore(termStart) || w > settings.termWeeks) return emptyList()
+            return courses.asSequence()
+                .filter { it.dayOfWeek == day.dayOfWeek.value && w in it.weeks }
                 .mapNotNull { c ->
                     val st = pts.getOrNull(c.startPeriod - 1)?.let { LocalTime.of(it.startHour, it.startMinute) }
                         ?: return@mapNotNull null
@@ -174,7 +189,7 @@ object WidgetData {
             status = status,
             today = todayCourses,
             tomorrow = if (showTomorrow) nextCourses else emptyList(),
-            tomorrowLabel = "明日课程",
+            tomorrowLabel = if (nextDay == null || nextDay == today.plusDays(1)) "明日课程" else "${dayLabel(today, nextDay)}课程",
         )
     }
 

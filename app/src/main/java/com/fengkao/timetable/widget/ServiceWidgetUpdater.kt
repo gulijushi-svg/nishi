@@ -12,7 +12,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
 import com.fengkao.timetable.R
-import com.fengkao.timetable.data.water.WaterStore
+import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.widget.service.*
 
 abstract class ServiceWidgetProvider : AppWidgetProvider() {
@@ -49,7 +49,7 @@ object ServiceWidgetUpdater {
         val service = service(context, id) ?: return
         val store = ServiceWidgetStore(context)
         val binding = store.binding(id)?.takeIf { it.service == service }
-        val water = WaterStore(context)
+        val water = (context.applicationContext as TimetableApp).container.waterStore
         val device = water.devices().firstOrNull { it.id == binding?.deviceId }?.name
         val valid = binding != null && device != null &&
             water.phone() == binding.accountPhone && water.token().isNotBlank()

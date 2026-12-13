@@ -2,15 +2,7 @@ package com.fengkao.timetable
 
 import android.app.Application
 import android.content.Context
-import androidx.work.Constraints
-import androidx.work.CoroutineWorker
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkManager
-import androidx.work.WorkerParameters
 import com.fengkao.timetable.data.ScheduleRepository
-import com.fengkao.timetable.data.local.Crypto
 import com.fengkao.timetable.data.local.ScheduleCache
 import com.fengkao.timetable.data.local.CourseChangeStore
 import com.fengkao.timetable.data.local.CourseNoteStore
@@ -26,12 +18,13 @@ import com.fengkao.timetable.data.electricity.ElectricityStore
 import com.fengkao.timetable.data.pocket.PocketApi
 import com.fengkao.timetable.data.pocket.PocketRepository
 import com.fengkao.timetable.data.pocket.PocketStore
+import com.fengkao.timetable.data.wash.WashRepository
+import com.fengkao.timetable.data.wash.WashStore
+import com.fengkao.timetable.data.water.WaterApi
+import com.fengkao.timetable.data.water.WaterStore
 import com.fengkao.timetable.data.xuexitong.XuexitongRepository
-import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.time.Duration
 
 /** 手工依赖容器（规模小，不引入 Hilt） */
 class AppContainer(context: Context) {
@@ -41,6 +34,9 @@ class AppContainer(context: Context) {
     val changes = CourseChangeStore(appContext)
     val notes = CourseNoteStore(appContext)
     val grades = GradeStore(appContext)
+    val waterStore by lazy { WaterStore(appContext) }
+    val waterApi by lazy { WaterApi() }
+    val washRepository by lazy { WashRepository(WashStore(appContext)) }
     val electricityStore = ElectricityStore(appContext)
     val httpClient = com.fengkao.timetable.data.net.SharedHttp.base.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -55,15 +51,22 @@ class AppContainer(context: Context) {
     )
     val academicSession = AcademicSessionStore(appContext, settings)
     val gradeRepository = GradeRepository(appContext, httpClient, academicSession)
-    val repository = ScheduleRepository(appContext, settings, cache, changes)
     val xuexitong = XuexitongRepository(appContext)
+    // 展示本进程内最近的后台同步结果，不改变原任务或持久化结构。
+    val backgroundSyncError = MutableStateFlow<String?>(null)
+    val schedules = ScheduleRepository(
+        settings, cache, gradeRepository, grades, xuexitong,
+        demo = appContext.packageName.endsWith(".demo"),
+        onCommitted = {
+            backgroundSyncError.value = null
+            com.fengkao.timetable.widget.WidgetUpdater.requestUpdateAll(appContext)
+        },
+    )
     val pocket = PocketRepository(
         api = PocketApi(httpClient),
         store = PocketStore(appContext),
         demo = appContext.packageName.endsWith(".demo"),
     )
-    // 展示本进程内最近的后台同步结果，不改变原任务或持久化结构。
-    val backgroundSyncError = MutableStateFlow<String?>(null)
 }
 
 class TimetableApp : Application() {
@@ -85,88 +88,5 @@ class TimetableApp : Application() {
         super.onConfigurationChanged(newConfig)
         // 深浅模式切换：玻璃底图按新配置重绘（进程存活时立即生效）
         com.fengkao.timetable.widget.WidgetUpdater.requestUpdateAll(this)
-    }
-}
-
-/** 周期性后台同步：登录态有效时自动拉取最新课表并更新本地缓存 */
-class SyncWorker(
-    context: Context,
-    params: WorkerParameters,
-) : CoroutineWorker(context, params) {
-
-    override suspend fun doWork(): Result {
-        val app = applicationContext as? TimetableApp ?: return Result.failure()
-        val container = app.container
-        val s = runCatching { container.settings.first() }.getOrNull()
-            ?: return Result.retry()
-        if (!s.autoSync || s.account.isBlank()) {
-            return Result.success()
-        }
-        // 自动同步已开启但凭据不可用：必须显式告诉用户，而不是静默“成功”让课表永远停在旧版本。
-        if (s.passwordEnc.isBlank()) {
-            container.backgroundSyncError.value = CREDENTIALS_UNAVAILABLE
-            return Result.success()
-        }
-        val password = runCatching { Crypto.decrypt(s.passwordEnc) }.getOrNull()
-        if (password.isNullOrBlank()) {
-            container.backgroundSyncError.value = CREDENTIALS_UNAVAILABLE
-            return Result.success()
-        }
-        return when (val outcome = container.gradeRepository.loginAndFetch(
-            s.account, password, includeSchedule = true, reuseSession = true,
-        )) {
-            is com.fengkao.timetable.data.grades.GradeRepository.Outcome.Success -> {
-                val schedule = outcome.schedule
-                if (schedule == null) {
-                    container.backgroundSyncError.value = "自动同步没有读取到课表"
-                    Result.retry()
-                } else {
-                    container.cache.save(schedule)
-                    outcome.snapshot?.let { container.grades.save(it) }
-                    container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())
-                    container.backgroundSyncError.value = null
-                    Result.success()
-                }
-            }
-            is com.fengkao.timetable.data.grades.GradeRepository.Outcome.Failure -> {
-                container.backgroundSyncError.value = outcome.message
-                if (runAttemptCount < 3) Result.retry() else Result.success()
-            }
-        }
-    }
-
-    companion object {
-        const val CREDENTIALS_UNAVAILABLE = "自动同步无法读取已保存的教务密码，请在“我的 → 教务系统账户”重新登录并勾选记住密码"
-    }
-}
-
-object SyncScheduler {
-    const val WORK_NAME = "timetable_periodic_sync"
-    /**
-     * 课表一学期内很少变化：6 小时同步一次足够及时（与 README 描述一致），
-     * 同时避免每 30 分钟一次完整登录带来的耗电、流量与教务风控风险。
-     * 需要立即更新时可在“我的 → 课表同步”手动同步。
-     */
-    const val PERIOD_MINUTES = 360L
-    /** 给界面展示的同步间隔文案 */
-    const val PERIOD_LABEL = "6 小时"
-
-    fun ensure(context: Context) {
-        val request = PeriodicWorkRequestBuilder<SyncWorker>(Duration.ofMinutes(PERIOD_MINUTES))
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build()
-            )
-            .build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
-            request,
-        )
-    }
-
-    fun cancel(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
     }
 }

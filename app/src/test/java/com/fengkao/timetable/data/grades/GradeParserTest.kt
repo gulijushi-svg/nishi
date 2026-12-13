@@ -17,6 +17,28 @@ import java.io.File
 class GradeParserTest {
     @get:Rule val folder = TemporaryFolder()
 
+    @Test fun payloadKeepsRequestedSemesterAcrossHtmlAndJson() {
+        val json = """{"items":[{"kcmc":"物理","cj":"80"}]}"""
+        for (semester in 1..3) {
+            val term = TermSpec(2025, semester)
+            for (body in listOf(json, fixture("zfn_grades.html"))) {
+                val result = requireNotNull(GradeParser.parsePayload(body, term))
+                assertEquals(term.xnm, result.xnm)
+                assertEquals(term.term, result.term)
+                assertTrue(result.records.isNotEmpty())
+            }
+        }
+    }
+
+    @Test fun payloadRecognizesAnEmptySemesterButNotAnUnknownResponse() {
+        val term = TermSpec(2024, 2)
+        val empty = requireNotNull(GradeParser.parsePayload("<p>暂无成绩</p>", term))
+        assertTrue(empty.records.isEmpty())
+        assertEquals(2, empty.term)
+        assertNull(GradeParser.parsePayload("<p>登录页面</p>", term))
+        assertNull(GradeParser.parsePayload("{invalid", term))
+    }
+
     @Test fun parsesZfnGradeResponse() {
         val item = JSONObject()
             .put("kch_id", "DEMO-CS101")

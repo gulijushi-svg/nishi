@@ -267,6 +267,18 @@ scripts/            构建辅助脚本
 
 界面使用 Kotlin、Jetpack Compose 和 Material 3；本地设置使用 DataStore，后台同步使用 WorkManager，笔记提醒使用 AlarmManager，课表默认从教务直连同步，教务网页导入使用 WebView。
 
+### Android 课表数据流
+
+| 维护内容 | 入口与约定 |
+| --- | --- |
+| 同步与导入 | [ScheduleRepository](app/src/main/java/com/fengkao/timetable/data/ScheduleRepository.kt) 串行处理教务直连、网页导入、学习通导入和后台刷新。成功写入缓存和设置后再通知桌面组件。 |
+| 学期选择 | [MainUiState](app/src/main/java/com/fengkao/timetable/ui/MainUiState.kt) 管理当前学期和周次。手选学期后，后台更新不能切走当前页面。同学期刷新保留正在查看的周次。 |
+| 课程展示 | [CourseResolver](app/src/main/java/com/fengkao/timetable/data/schedule/CourseResolver.kt) 合并导入课和手动课。搜索和排课需要完整列表，日程、统计和桌面组件按隐藏设置过滤。 |
+| 本地缓存 | [TermFileStore](app/src/main/java/com/fengkao/timetable/data/local/TermFileStore.kt) 管理分学期 JSON 和旧版单文件兼容。课表和成绩分别存储，浏览或同步历史学期不会覆盖最新学期。 |
+| 笔记与提醒 | 日程和周课表共用 [CourseDetails](app/src/main/java/com/fengkao/timetable/ui/schedule/CourseDetails.kt) 与 [CourseNotesViewModel](app/src/main/java/com/fengkao/timetable/ui/schedule/CourseNotesViewModel.kt)。保存成功后刷新笔记并重排提醒，保存失败保留编辑内容。 |
+
+修改上述流程后可运行 `./gradlew testDebugUnitTest assembleDemo`。在离线 Demo 中从日程给课程添加笔记，再切到周课表查看同一门课。统计卡片入口位于「我的 → 同步与数据 → 课程表洞察」。
+
 ## 许可证
 
 本项目采用 [MIT License](LICENSE)。其他依赖的许可信息可在应用「我的 → 关于 → 开源许可」中查看。

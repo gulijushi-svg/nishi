@@ -49,7 +49,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.data.TermSpec
+import com.fengkao.timetable.data.grades.GradeParser
 import com.fengkao.timetable.data.grades.GradeRepository
+import com.fengkao.timetable.data.xqm
 import com.fengkao.timetable.ui.theme.CardWhite
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
@@ -132,8 +134,7 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
                 val payload = runCatching { JSONObject(raw) }.getOrNull()
                 if (payload?.optBoolean("ok") == true) {
                     val body = payload.optString("body")
-                    val xqm = payload.optString("xqm")
-                    val snapshot = container.gradeRepository.parseGradePayload(body, term, xqm)
+                    val snapshot = withContext(Dispatchers.Default) { GradeParser.parsePayload(body, term) }
                     if (snapshot != null) {
                         withContext(Dispatchers.IO) { container.grades.save(snapshot) }
                         onDone()
@@ -262,12 +263,7 @@ private const val HOST = "jwgl.zznu.edu.cn"
 private const val START_URL = "https://$HOST/jwglxt/xtgl/login_slogin.html"
 
 private fun buildFetchGradesJs(term: TermSpec): String {
-    val xqm = when (term.term) {
-        1 -> "3"
-        2 -> "12"
-        3 -> "16"
-        else -> "3"
-    }
+    val xqm = term.xqm
     return """(function(){
   ${bridgeSendJs("NishiGradeBridge")}
   var xnm = '${term.xnm}';

@@ -4,6 +4,7 @@ import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.model.CachedSchedule
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.StudentInfo
+import com.fengkao.timetable.data.termFromXqm
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -31,7 +32,7 @@ object WebScheduleParser {
 
         val xnm = raw.optString("xnm").toIntOrNull()
             ?: TermCalculator.autoTerm().xnm
-        val term = termOf(raw.optString("xqm"))
+        val term = termFromXqm(raw.optString("xqm"))
         val xsxx = data.optJSONObject("xsxx") ?: findStudent(data)
         val className = xsxx?.optString("BJMC").orEmpty()
         val student = StudentInfo(
@@ -96,13 +97,6 @@ object WebScheduleParser {
             student = student,
             courses = merged.values.sortedWith(compareBy({ it.dayOfWeek }, { it.startPeriod })),
         )
-    }
-
-    private fun termOf(raw: String): Int = when (raw.trim()) {
-        "3" -> 1
-        "12" -> 2
-        "16" -> 3
-        else -> raw.toIntOrNull()?.let { if (it > 2) 1 else it } ?: 1
     }
 
     private fun dayOf(text: String): Int? {

@@ -312,6 +312,7 @@ fun formatRemind(at: Long): String {
 fun NoteEditorSheet(
     courseName: String,
     existing: CourseNote?,
+    saving: Boolean,
     onDismiss: () -> Unit,
     onSave: (CourseNote) -> Unit,
     onDelete: (String) -> Unit,
@@ -325,7 +326,6 @@ fun NoteEditorSheet(
     var remindEnabled by remember { mutableStateOf(existing?.remindAt != null) }
     var remindAt by remember { mutableStateOf(existing?.remindAt ?: (System.currentTimeMillis() + 24 * 3600_000L)) }
     var remindText by remember { mutableStateOf(existing?.remindText.orEmpty()) }
-    var saving by remember { mutableStateOf(false) }
 
     // 图片：用系统相册选择器（无需存储权限），选完立刻复制进私有目录
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
@@ -336,7 +336,9 @@ fun NoteEditorSheet(
             } ?: return@launch
             // 大图先缩：笔记里只需要看得到内容，原图很占空间
             val compressed = withContext(Dispatchers.IO) { downscaleJpeg(bytes) }
-            onImportImage(compressed)?.let { images += it }
+            val path = onImportImage(compressed)
+            if (path != null) images += path
+            else android.widget.Toast.makeText(context, "图片保存失败，请重试", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -579,7 +581,11 @@ fun NoteEditorSheet(
             val now = System.currentTimeMillis()
             val canSave = text.isNotBlank() || images.isNotEmpty()
             Text(
-                if (canSave) "保存" else "写点内容或加张图",
+                when {
+                    saving -> "保存中…"
+                    canSave -> "保存"
+                    else -> "写点内容或加张图"
+                },
                 fontSize = 15.sp,
                 lineHeight = 20.sp,
                 fontWeight = FontWeight.Bold,
@@ -590,7 +596,6 @@ fun NoteEditorSheet(
                     .clip(RoundedCornerShape(14.dp))
                     .background(if (canSave) InkDark else GlassControlColor)
                     .clickable(enabled = canSave && !saving) {
-                        saving = true
                         onSave(
                             CourseNote(
                                 id = existing?.id ?: UUID.randomUUID().toString(),
