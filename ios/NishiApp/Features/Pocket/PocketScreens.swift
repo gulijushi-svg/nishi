@@ -18,7 +18,20 @@ enum PocketRoute: Hashable {
     case signLog(Int64)
     case calendar
     case scan
+    case credit
     case web(String, String)
+}
+
+private enum PocketModalTarget: Identifiable {
+    case credit
+    case web(title: String, url: String)
+
+    var id: String {
+        switch self {
+        case .credit: return "credit"
+        case .web(let title, let url): return "web:\(title):\(url)"
+        }
+    }
 }
 
 extension View {
@@ -62,8 +75,14 @@ extension View {
             PocketCalendarView()
         case .scan:
             PocketStaffScanView()
+        case .credit:
+            PocketCreditEmbeddedHostView()
         case .web(let name, let url):
-            PocketWebPageView(title: name, url: url)
+            if PocketLinks.isCreditApplyWebUrl(url) {
+                PocketCreditEmbeddedHostView()
+            } else {
+                PocketWebPageView(title: name, url: url)
+            }
         }
     }
 }
@@ -281,6 +300,7 @@ struct PocketHomeView: View {
     @State private var showLinkSheet = false
     @State private var linkInput = ""
     @State private var linkError: String?
+    @State private var modalTarget: PocketModalTarget?
 
     var body: some View {
         Group {
@@ -358,6 +378,16 @@ struct PocketHomeView: View {
             }
             .presentationDetents([.medium])
         }
+        .fullScreenCover(item: $modalTarget) { target in
+            switch target {
+            case .credit:
+                PocketCreditModalView()
+            case .web(let title, let url):
+                NavigationStack {
+                    PocketWebPageView(title: title, url: url)
+                }
+            }
+        }
     }
 
     private func prepareModel() {
@@ -387,6 +417,14 @@ struct PocketHomeView: View {
         showLinkSheet = true
     }
 
+    private func openPocketPage(_ page: PocketWebPage) {
+        if page.code == "apply" || PocketLinks.isCreditApplyWebUrl(page.url) {
+            modalTarget = .credit
+        } else {
+            modalTarget = .web(title: page.name, url: page.url)
+        }
+    }
+
     @ViewBuilder
     private func pocketBody(_ model: PocketModel) -> some View {
         if model.account.loggedIn {
@@ -399,9 +437,9 @@ struct PocketHomeView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 if tab == 0 {
-                    PocketActivityHome(model: model, onOpenLinkSheet: presentLinkSheet)
+                    PocketActivityHome(model: model, onOpenLinkSheet: presentLinkSheet, onOpenPage: openPocketPage)
                 } else {
-                    PocketMineHome(account: model.account)
+                    PocketMineHome(account: model.account, onOpenPage: openPocketPage)
                 }
             }
             .background(NishiTheme.canvasBackground)
@@ -532,6 +570,7 @@ private struct PocketLoginView: View {
 private struct PocketActivityHome: View {
     @Bindable var model: PocketModel
     let onOpenLinkSheet: () -> Void
+    let onOpenPage: (PocketWebPage) -> Void
 
     var body: some View {
         ScrollView {
@@ -656,7 +695,10 @@ private struct PocketActivityHome: View {
 
                 ForEach(pocketH5Pages()) { page in
                     let meta = pocketH5Meta(page.code)
-                    NavigationLink(value: PocketRoute.web(page.name, page.url)) {
+                    Button {
+                        NishiHaptics.selection()
+                        onOpenPage(page)
+                    } label: {
                         HStack(spacing: 6) {
                             Image(systemName: meta.icon)
                                 .font(.caption.weight(.semibold))
@@ -680,6 +722,7 @@ private struct PocketActivityHome: View {
 private struct PocketMineHome: View {
     @Environment(AppEnvironment.self) private var env
     let account: PocketAccountSnapshot
+    let onOpenPage: (PocketWebPage) -> Void
     @State private var stats = PocketStats()
     @State private var message: String?
 
@@ -775,7 +818,15 @@ private struct PocketMineHome: View {
                         ForEach(pocketH5Pages()) { page in
                             let meta = pocketH5Meta(page.code)
                             Divider().padding(.leading, 56)
-                            settingLink(page.name, icon: meta.icon, tint: meta.tint, route: .web(page.name, page.url))
+                            Button {
+                                NishiHaptics.selection()
+                                onOpenPage(page)
+                            } label: {
+                                NishiSettingRow(icon: meta.icon, tint: meta.tint, title: page.name, showsChevron: true)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 11)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .nishiCard(cornerRadius: 16)

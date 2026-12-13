@@ -289,6 +289,7 @@ public struct ProfileEntryView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("我的")
             .pocketNavigationDestinations(path: $path)
+            .toolbar(path.isEmpty ? .visible : .hidden, for: .tabBar)
             .onAppear { pocketAccount = env.pocketService.snapshot() }
             .onChange(of: env.sessionEpoch) { _, _ in pocketAccount = env.pocketService.snapshot() }
             .onChange(of: path.count) { _, count in

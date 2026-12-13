@@ -21,7 +21,7 @@ struct PocketWebPageView: View {
             if trusted {
                 let session = env.pocketService.webSession()
                 PocketWebRepresentable(
-                    url: pocketClassWebUrl(url, token: session.token, sid: session.sid),
+                    url: env.isDemoMode ? nil : pocketClassWebUrl(url, token: session.token, sid: session.sid),
                     session: session,
                     controls: browser,
                     onClose: { dismiss() },
@@ -115,7 +115,7 @@ private struct PocketFileShare: UIViewControllerRepresentable {
 }
 
 private struct PocketWebRepresentable: UIViewRepresentable {
-    var url: String
+    var url: String?
     var session: PocketWebSession
     var controls: PocketWebControls
     var onClose: () -> Void
@@ -129,6 +129,23 @@ private struct PocketWebRepresentable: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
+        guard let url else {
+            let web = WKWebView(frame: .zero)
+            web.clipsToBounds = true
+            web.scrollView.clipsToBounds = true
+            controls.webView = web
+            web.loadHTMLString("""
+                <!doctype html>
+                <html lang="zh-CN">
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <meta name="color-scheme" content="light dark">
+                <body style="font: -apple-system-body; padding: 16px">
+                <h2>PU 口袋 · 离线演示</h2>
+                <p>演示模式不会连接 PU 网站。请退出演示模式并登录后查看此页面。</p>
+                </body></html>
+                """, baseURL: nil)
+            return web
+        }
         let configuration = WKWebViewConfiguration()
         // 仅向主文档注入，并在 JS 内再做一次 https + *.pocketuni.net 域名校验。
         let script = WKUserScript(
@@ -140,6 +157,8 @@ private struct PocketWebRepresentable: UIViewRepresentable {
         configuration.userContentController.add(context.coordinator, name: "pocketNative")
         configuration.applicationNameForUserAgent = "puapp/7.1.39"
         let web = WKWebView(frame: .zero, configuration: configuration)
+        web.clipsToBounds = true
+        web.scrollView.clipsToBounds = true
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = true

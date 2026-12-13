@@ -60,14 +60,15 @@ final class NishiParsersTests: XCTestCase {
         XCTAssertEqual(snap?.gpa() ?? 0, (4.0 * 4.2 + 1.0 * 3.0) / 5.0, accuracy: 0.01)
     }
 
-    func testNoticeExtractTasksAndScheduleChanges() {
-        let notices = DemoFixtures.notices()
-        let tasks = NoticeExtract.buildTasks(notices: notices)
+    func testNoticeExtractTasksAndScheduleChanges() throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-10T12:00:00+08:00"))
+        let notices = DemoFixtures.notices(now: now)
+        let tasks = NoticeExtract.buildTasks(notices: notices, nowMillis: Int64(now.timeIntervalSince1970 * 1000))
         XCTAssertEqual(tasks.count, 3)
         XCTAssertEqual(tasks.first?.status, .urgent)
         XCTAssertEqual(tasks.first?.submitState, .notSubmitted)
 
-        let changes = NoticeExtract.buildChanges(notices: notices)
+        let changes = NoticeExtract.buildChanges(notices: notices, now: now)
         XCTAssertEqual(changes.count, 1)
         XCTAssertEqual(changes.first?.kind, .move)
         XCTAssertEqual(changes.first?.applicable, true)
