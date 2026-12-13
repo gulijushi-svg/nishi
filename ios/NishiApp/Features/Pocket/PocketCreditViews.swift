@@ -252,7 +252,9 @@ struct PocketCreditHomeView: View {
             }
         }
         .refreshable {
-            await reload(forceOverview: true)
+            await Task {
+                await reload(forceOverview: true, showSpinner: false)
+            }.value
         }
         .onChange(of: selectedPuType) { _, _ in
             Task { await reload(forceOverview: false) }
@@ -424,9 +426,10 @@ struct PocketCreditHomeView: View {
         .buttonStyle(.plain)
     }
 
-    private func reload(forceOverview: Bool) async {
-        loading = true
-        defer { loading = false }
+    private func reload(forceOverview: Bool, showSpinner: Bool = true) async {
+        let trackLoading = showSpinner || categories.isEmpty
+        if trackLoading { loading = true }
+        defer { if trackLoading { loading = false } }
         do {
             if forceOverview {
                 overview = try await env.pocketService.creditOverview()
@@ -449,6 +452,9 @@ struct PocketCreditHomeView: View {
 struct PocketCreditHistoryView: View {
     @Environment(AppEnvironment.self) private var env
     let initialTab: PocketCreditStatusTab
+    var serviceOverride: (any PocketServicing)? = nil
+    var refreshTrigger: Int = 0
+    var onRecordsChanged: (([Int64]) -> Void)? = nil
     var onOpenDetail: (Int64, Int64) -> Void
     var onEdit: (Int64, Int64) -> Void
 
@@ -458,16 +464,27 @@ struct PocketCreditHistoryView: View {
     @State private var currentPage = 0
     @State private var hasMore = false
     @State private var loading = false
+    @State private var loadGeneration = 0
     @State private var errorMessage: String?
     @State private var pendingDelete: PocketCreditRecord?
     @State private var deletingId: Int64?
 
+    private var service: any PocketServicing {
+        serviceOverride ?? env.pocketService
+    }
+
     init(
         initialTab: PocketCreditStatusTab = .pending,
+        serviceOverride: (any PocketServicing)? = nil,
+        refreshTrigger: Int = 0,
+        onRecordsChanged: (([Int64]) -> Void)? = nil,
         onOpenDetail: @escaping (Int64, Int64) -> Void,
         onEdit: @escaping (Int64, Int64) -> Void
     ) {
         self.initialTab = initialTab
+        self.serviceOverride = serviceOverride
+        self.refreshTrigger = refreshTrigger
+        self.onRecordsChanged = onRecordsChanged
         self.onOpenDetail = onOpenDetail
         self.onEdit = onEdit
         _selectedTab = State(initialValue: initialTab)
@@ -535,20 +552,29 @@ struct PocketCreditHistoryView: View {
                 .padding(.bottom, 28)
             }
             .refreshable {
-                await loadPage(reset: true)
+                await Task {
+                    await loadPage(reset: true, clearExisting: false)
+                }.value
             }
         }
         .background(NishiTheme.canvasBackground)
         .navigationTitle("历史申请记录")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: selectedTab) { _, _ in
-            Task { await loadPage(reset: true) }
+            Task { await loadPage(reset: true, clearExisting: true) }
+        }
+        .onChange(of: refreshTrigger) { _, _ in
+            Task { await loadPage(reset: true, clearExisting: false) }
+        }
+        .onChange(of: records.map(\.id)) { _, ids in
+            onRecordsChanged?(ids)
         }
         .task {
-            if let loadedOverview = try? await env.pocketService.creditOverview() {
+            async let loadedOverview: PocketCreditOverview? = try? await service.creditOverview()
+            await loadPage(reset: true, clearExisting: false)
+            if let loadedOverview = await loadedOverview {
                 overview = loadedOverview
             }
-            await loadPage(reset: true)
         }
         .alert("确认删除该条申请？", isPresented: Binding(
             get: { pendingDelete != nil },
@@ -681,17 +707,27 @@ struct PocketCreditHistoryView: View {
         .nishiCard(cornerRadius: 16)
     }
 
-    private func loadPage(reset: Bool) async {
-        if reset {
+    private func loadPage(reset: Bool, clearExisting: Bool = false) async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        let targetTab = selectedTab
+        if clearExisting {
             currentPage = 0
             records = []
             hasMore = false
+            errorMessage = nil
         }
-        let nextPage = currentPage + 1
-        loading = true
-        defer { loading = false }
+        let nextPage = reset ? 1 : (currentPage + 1)
+        let trackLoading = records.isEmpty || !reset
+        if trackLoading { loading = true }
+        defer {
+            if trackLoading && generation == loadGeneration {
+                loading = false
+            }
+        }
         do {
-            let result = try await env.pocketService.creditRecords(status: selectedTab, page: nextPage)
+            let result = try await service.creditRecords(status: targetTab, page: nextPage)
+            guard generation == loadGeneration, targetTab == selectedTab else { return }
             currentPage = max(result.page, nextPage)
             records = reset
                 ? pocketMergeUnique([], with: result.items, by: \.id)
@@ -705,8 +741,11 @@ struct PocketCreditHistoryView: View {
         } catch is CancellationError {
             return
         } catch {
+            guard generation == loadGeneration, targetTab == selectedTab else { return }
             errorMessage = error.localizedDescription
-            hasMore = false
+            if !reset || records.isEmpty {
+                hasMore = false
+            }
         }
     }
 
@@ -714,7 +753,7 @@ struct PocketCreditHistoryView: View {
         deletingId = record.id
         defer { deletingId = nil }
         do {
-            try await env.pocketService.deleteCreditRecord(id: record.id)
+            try await service.deleteCreditRecord(id: record.id)
             records.removeAll { $0.id == record.id }
             NishiHaptics.notify(.success)
         } catch is CancellationError {
