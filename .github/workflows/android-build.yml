@@ -51,6 +51,28 @@ jobs:
       - name: Assemble debug APK
         run: ./gradlew --no-daemon assembleDebug
 
+      - name: Assemble signed, side-by-side QA APK
+        # QA uses the debug key and a distinct application ID; it never consumes release signing secrets.
+        run: ./gradlew --no-daemon :app:assembleQa
+
+      - name: Verify QA APK identity and signature
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/36.0.0"
+          apk="$(find app/build/outputs/apk/qa -maxdepth 1 -name '*.apk' -type f -print -quit)"
+          test -n "$apk"
+          "$sdk/apksigner" verify --print-certs "$apk"
+          badging="$("$sdk/aapt" dump badging "$apk")"
+          grep -F "package: name='com.fengkao.timetable.testrepo'" <<< "$badging"
+          grep -F "launchable-activity:" <<< "$badging"
+
+      - name: Upload side-by-side QA APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nishi-qa-apk
+          path: app/build/outputs/apk/qa/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Assemble release APK (R8 / 混淆规则校验，未签名)
         # 只验证 R8 能通过；没有密钥库时 build.gradle.kts 会生成未签名包，不上传。
         run: ./gradlew --no-daemon assembleRelease

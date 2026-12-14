@@ -30,6 +30,7 @@ struct WashServiceView: View {
     @State private var showScanner = false
     @State private var showManual = false
     @State private var manualCode = ""
+    @State private var submittedManualCode: String?
     @State private var showDetail = false
     @State private var detailLoading = false
     @State private var detailError: String?
@@ -73,12 +74,15 @@ struct WashServiceView: View {
                 onFailure: { text in show(text, error: true) }
             )
         }
-        .sheet(isPresented: $showManual) {
+        .sheet(isPresented: $showManual, onDismiss: {
+            guard let code = submittedManualCode else { return }
+            submittedManualCode = nil
+            Task { await scan(code, manual: true) }
+        }) {
             WashManualSheet(text: $manualCode, isBusy: isBusy) {
-                let code = manualCode
+                submittedManualCode = manualCode
                 manualCode = ""
                 showManual = false
-                Task { await scan(code) }
             }
         }
         .sheet(isPresented: $showDetail, onDismiss: { selectedID = nil }) {
@@ -193,11 +197,12 @@ struct WashServiceView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .disabled(isBusy)
-                Button("模拟器无法扫码？手动输入设备编号") {
+                Button("手动输入设备编号或二维码") {
                     showManual = true
                 }
                 .font(.footnote)
                 .frame(maxWidth: .infinity)
+                .disabled(isBusy || payingSkuID != nil)
                 Text("扫码后在设备详情里选择洗衣模式并支付；洗衣机由校园洗衣平台控制。")
                     .font(.footnote)
                     .foregroundStyle(NishiTheme.inkSecondary)
@@ -470,20 +475,24 @@ struct WashServiceView: View {
         guard !token.isEmpty else { return }
         let heads = Array(orders.prefix(8))
         var clocks: [Int: WashRunningClock] = [:]
+        var seen = Set<String>()
+        let account = token
         for order in heads {
+            guard epoch == env.sessionEpoch, account == token, !Task.isCancelled else { return }
             let orderNo = order.orderNo ?? order.id ?? ""
-            guard !orderNo.isEmpty else { continue }
-            guard let detail = try? await env.washService.orderDetail(token: token, orderId: orderNo) else { continue }
-            guard epoch == env.sessionEpoch else { return }
+            guard !orderNo.isEmpty, seen.insert(orderNo).inserted else { continue }
+            guard let detail = try? await env.washService.orderDetail(token: account, orderId: orderNo) else { continue }
+            guard epoch == env.sessionEpoch, account == token, !Task.isCancelled else { return }
             guard let finish = washDate(detail.completeTime), finish > Date() else { continue }
             guard let goodsId = detail.lineItems?.first?.goodsId, goodsId > 0 else { continue }
+            if let existing = clocks[goodsId], existing.finishAt >= finish { continue }
             let start = washDate(detail.createTime) ?? finish
             clocks[goodsId] = WashRunningClock(
                 finishAt: finish,
                 totalSeconds: max(1, Int(finish.timeIntervalSince(start)))
             )
         }
-        guard epoch == env.sessionEpoch else { return }
+        guard epoch == env.sessionEpoch, account == token, !Task.isCancelled else { return }
         running = clocks
     }
 
@@ -501,13 +510,19 @@ struct WashServiceView: View {
         addonCounts = [:]
         detailError = nil
         detailLoading = true
-        defer { detailLoading = false }
+        defer {
+            if selectedID == goodsID && !Task.isCancelled { detailLoading = false }
+        }
         func stillHere() -> Bool {
             epoch == env.sessionEpoch && selectedID == goodsID && !Task.isCancelled
         }
         do {
             let fetchedDetail = try await env.washService.goodsDetails(token: token, goodsId: goodsID)
             guard stillHere() else { return }
+            guard fetchedDetail.goodsId == goodsID else {
+                detailError = "设备编号不一致，请核对机身后重新选择"
+                return
+            }
             detail = fetchedDetail
         } catch {
             if nishiIsCancellation(error) || !stillHere() { return }
@@ -567,6 +582,9 @@ struct WashServiceView: View {
         orderHasMore = false
         running = [:]
         selectedID = nil
+        showDetail = false
+        openedOrder = nil
+        orderDetail = nil
         detail = nil
         skus = []
         addons = []
@@ -577,21 +595,33 @@ struct WashServiceView: View {
     }
 
     private func openDevice(_ goodsID: Int) {
-        guard goodsID > 0 else { return }
+        guard goodsID > 0, !token.isEmpty, payingSkuID == nil else { return }
+        detail = nil
+        skus = []
+        addons = []
+        detailError = nil
+        detailLoading = true
         selectedID = goodsID
         showDetail = true
     }
 
-    private func scan(_ raw: String) async {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let nqt = washNQT(trimmed)
-        guard !nqt.isEmpty else {
-            show("未识别到二维码内容，请重试", error: true)
-            return
-        }
+    private func scan(_ raw: String, manual: Bool = false) async {
+        guard !isBusy, payingSkuID == nil else { return }
         guard !token.isEmpty else {
             show("请先登录洗衣账户", error: true)
             return
+        }
+        guard let input = WashDeviceInput.parse(raw, manual: manual) else {
+            show("未识别到设备，请检查编号或二维码中的 NQT", error: true)
+            return
+        }
+        let nqt: String
+        switch input {
+        case .device(let id):
+            openDevice(id)
+            return
+        case .scan(let code):
+            nqt = code
         }
         let epoch = env.sessionEpoch
         isBusy = true
@@ -617,7 +647,8 @@ struct WashServiceView: View {
             show("设备信息尚未加载完成", error: true)
             return
         }
-        guard payingSkuID == nil else { return }
+        guard payingSkuID == nil, !detailLoading, detail.goodsId == selectedID, !token.isEmpty,
+              sku.skuId > 0, !sku.isAddon, skus.contains(sku) else { return }
         let timed = !sku.timeTiers.isEmpty || isTimedWashCategory(detail.categoryCode)
         if timed {
             guard sku.portAvailable else {
@@ -635,6 +666,7 @@ struct WashServiceView: View {
             return
         }
         let epoch = env.sessionEpoch
+        let account = token
         payingSkuID = sku.skuId
         defer { payingSkuID = nil }
         do {
@@ -649,10 +681,7 @@ struct WashServiceView: View {
             var items: [[String: String]] = [
                 washPrimaryTradeItem(goodsId: String(detail.goodsId), skuId: String(sku.skuId), quantity: quantity),
             ]
-            let modeName = sku.name ?? ""
-            let supportsAddons = !timed && (sku.attach != 0
-                || (!modeName.isEmpty && !modeName.contains("桶自洁") && !modeName.contains("单脱水")))
-            if supportsAddons {
+            if !timed && sku.supportsWashAddons {
                 let offers = washAddonOffers(
                     addons: addons,
                     extras: skus.filter(\.isAddon),
@@ -672,17 +701,19 @@ struct WashServiceView: View {
             }
             let promotionsJSON = String(data: try JSONSerialization.data(withJSONObject: promotions), encoding: .utf8) ?? "[]"
             let itemsJSON = String(data: try JSONSerialization.data(withJSONObject: items), encoding: .utf8) ?? "[]"
-            let trade = try await env.washService.createTrade(token: token, promotions: promotionsJSON, items: itemsJSON)
-            guard epoch == env.sessionEpoch else { return }
+            let trade = try await env.washService.createTrade(token: account, promotions: promotionsJSON, items: itemsJSON)
+            guard epoch == env.sessionEpoch, account == token, selectedID == detail.goodsId else { return }
             let orderNo = trade.orderId.flatMap { $0.isEmpty ? nil : $0 } ?? trade.tradeNo.flatMap { $0.isEmpty ? nil : $0 }
             guard let orderNo else {
-                show("创建订单失败", error: true)
+                showDetail = false
+                show("订单结果未确认，请先核对历史订单，勿重复下单", error: true)
                 return
             }
-            let prepay = try await env.washService.prePay(token: token, orderNo: orderNo, payType: 13)
-            guard epoch == env.sessionEpoch else { return }
+            let prepay = try await env.washService.prePay(token: account, orderNo: orderNo, payType: 13)
+            guard epoch == env.sessionEpoch, account == token, selectedID == detail.goodsId else { return }
             guard let param = prepay.prepayParam, !param.isEmpty else {
-                show("支付参数为空", error: true)
+                showDetail = false
+                show("订单已创建，暂时无法付款，请查看历史订单", error: true)
                 return
             }
             let outcome = await withCheckedContinuation { continuation in
@@ -690,20 +721,26 @@ struct WashServiceView: View {
                     continuation.resume(returning: result)
                 }
             }
-            guard epoch == env.sessionEpoch else { return }
+            guard epoch == env.sessionEpoch, account == token else { return }
+            showDetail = false
             switch outcome {
             case .success:
                 show(washPaidMessage(categoryCode: detail.categoryCode, portName: sku.name, minutes: timed ? minutes : nil), error: false)
                 await loadAccountData()
             case .cancelled:
-                show("已取消支付", error: true)
-            case .failed(let text):
-                show(text, error: true)
+                show("已取消支付，请在历史订单核对记录", error: true)
+            case .failed:
+                show("支付结果未确认，请先核对历史订单，勿重复下单", error: true)
             }
         } catch {
-            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
-            if nishiIsSessionExpired(error) { expireWashSession() }
-            show(error.localizedDescription, error: true)
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch || account != token { return }
+            showDetail = false
+            if nishiIsSessionExpired(error) {
+                expireWashSession()
+                show(error.localizedDescription, error: true)
+            } else {
+                show("下单或支付结果未确认，请先核对历史订单，勿重复下单", error: true)
+            }
         }
     }
 
@@ -835,15 +872,6 @@ private func washDate(_ raw: String?) -> Date? {
     return nil
 }
 
-private func washNQT(_ raw: String) -> String {
-    guard let components = URLComponents(string: raw),
-          let value = components.queryItems?.first(where: { $0.name.caseInsensitiveCompare("NQT") == .orderedSame })?.value,
-          !value.isEmpty else {
-        return raw
-    }
-    return value
-}
-
 private enum WashPage {
     case nearby
     case orders
@@ -858,7 +886,7 @@ private struct WashManualSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 16) {
-                Text("输入洗衣机二维码里的 NQT 或设备编号。")
+                Text("纯数字按设备编号查询。也可粘贴二维码链接或 NQT，纯数字令牌请加 NQT=。")
                     .font(.subheadline)
                     .foregroundStyle(NishiTheme.inkSecondary)
                 TextField("设备编号 / NQT", text: $text)
@@ -902,6 +930,31 @@ private struct WashDetailSheet: View {
     var onPay: (WashSku, Int?) -> Void
     @State private var selectedPortID: Int?
     @State private var selectedMinutes: Int?
+    @State private var review: OrderReview?
+
+    private struct OrderReview: Identifiable {
+        let id = UUID()
+        let sku: WashSku
+        let minutes: Int?
+    }
+
+    private func summary(_ review: OrderReview) -> String {
+        guard let detail else { return "请重新选择设备" }
+        let sku = review.sku
+        var lines = ["\(detail.name ?? kind) · ID \(detail.goodsId)"]
+        if let org = detail.orgName, !org.isEmpty { lines.append(org) }
+        let label = sku.name ?? "套餐 \(sku.skuId)"
+        if let minutes = review.minutes {
+            let tier = enabledWashTier(sku, minutes: minutes)
+            lines.append("\(label) · \(minutes) 分钟 · \(priceLabel(tier?.price))")
+        } else {
+            lines.append("\(label) · \(priceLabel(sku.price))")
+            let extras = washAddonSummary(offers: offers, counts: addonCounts)
+            if !extras.isEmpty { lines.append(sku.supportsWashAddons ? extras : "此模式不含已选洗护用品") }
+        }
+        lines.append("\n以上为标价，实付以支付宝为准。")
+        return lines.joined(separator: "\n")
+    }
 
     private var timed: Bool { washDeviceIsTimed(categoryCode: detail?.categoryCode, skus: skus) }
     private var kind: String {
@@ -928,7 +981,7 @@ private struct WashDetailSheet: View {
                                 .foregroundStyle(NishiTheme.signalRed)
                             Button("重试", action: onRetry)
                                 .buttonStyle(.borderedProminent)
-                                .disabled(isLoading)
+                                .disabled(isLoading || isBusy)
                         }
                         .padding(18)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -982,7 +1035,7 @@ private struct WashDetailSheet: View {
                             .font(.title3.weight(.bold))
                         ForEach(skus) { sku in
                             Button {
-                                onPay(sku, nil)
+                                review = OrderReview(sku: sku, minutes: nil)
                             } label: {
                                 HStack(alignment: .center, spacing: 12) {
                                     VStack(alignment: .leading, spacing: 4) {
@@ -1010,7 +1063,7 @@ private struct WashDetailSheet: View {
                                 .nishiCard(cornerRadius: 18)
                             }
                             .buttonStyle(.plain)
-                            .disabled(isBusy)
+                            .disabled(isBusy || isLoading)
                         }
                     }
                 }
@@ -1019,11 +1072,24 @@ private struct WashDetailSheet: View {
             .background(NishiTheme.canvasBackground)
             .navigationTitle("\(kind)详情")
             .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(payingSkuID != nil)
+            .alert(item: $review) { order in
+                Alert(
+                    title: Text("核对设备与订单"),
+                    message: Text(summary(order)),
+                    primaryButton: .default(Text("确认下单并去支付")) {
+                        guard !isBusy, !isLoading, skus.contains(order.sku) else { return }
+                        onPay(order.sku, order.minutes)
+                    },
+                    secondaryButton: .cancel(Text("返回修改"))
+                )
+            }
             .onAppear(perform: chooseDefaults)
             .onChange(of: skus) { _, _ in chooseDefaults() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
+                        .disabled(payingSkuID != nil)
                 }
                 if detail != nil {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -1038,7 +1104,7 @@ private struct WashDetailSheet: View {
     private func chooseDefaults() {
         let available = ports.first { $0.portAvailable }
         selectedPortID = available?.skuId
-        selectedMinutes = available?.timeTiers.first { $0.enabled }?.minutes
+        selectedMinutes = nil
     }
 
     @ViewBuilder
@@ -1070,7 +1136,7 @@ private struct WashDetailSheet: View {
                         nishiLightHaptic()
                         selectedPortID = port.skuId
                         if enabledWashTier(port, minutes: selectedMinutes ?? -1) == nil {
-                            selectedMinutes = port.timeTiers.first { $0.enabled }?.minutes
+                            selectedMinutes = nil
                         }
                     } label: {
                         VStack(spacing: 4) {
@@ -1155,7 +1221,7 @@ private struct WashDetailSheet: View {
             }
             Button {
                 guard let selectedPort, let selectedTier else { return }
-                onPay(selectedPort, selectedTier.minutes)
+                review = OrderReview(sku: selectedPort, minutes: selectedTier.minutes)
             } label: {
                 Group {
                     if payingSkuID != nil {
@@ -1164,7 +1230,7 @@ private struct WashDetailSheet: View {
                         Text("暂无可用出风口")
                             .font(.body.weight(.semibold))
                     } else if let selectedTier {
-                        Text("支付 \(priceLabel(selectedTier.price))")
+                        Text("核对订单 · \(priceLabel(selectedTier.price))")
                             .font(.body.weight(.semibold))
                     } else {
                         Text("请选择时长")
@@ -1176,7 +1242,7 @@ private struct WashDetailSheet: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .disabled(selectedTier == nil || isBusy)
+            .disabled(selectedTier == nil || isBusy || isLoading)
             Text("付款成功后由胖乖自动启动所选出风口，不需要在机器上再点开始。")
                 .font(.caption)
                 .foregroundStyle(NishiTheme.inkSecondary)

@@ -25,6 +25,7 @@ public struct NishiIconBadge: View {
 }
 
 public struct NishiStatusPill: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     public let text: String
     public let tint: Color
 
@@ -36,10 +37,10 @@ public struct NishiStatusPill: View {
     public var body: some View {
         Text(text)
             .font(.caption2.weight(.semibold))
-            .foregroundStyle(tint)
+            .foregroundStyle(contrast == .increased ? NishiTheme.inkPrimary : tint)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(tint.opacity(0.14), in: Capsule())
+            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -53,21 +54,34 @@ public struct NishiSectionHeader: View {
     }
 
     public var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(NishiTheme.inkPrimary)
-            Spacer()
-            if let trailing, !trailing.isEmpty {
-                Text(trailing)
-                    .font(.subheadline)
-                    .foregroundStyle(NishiTheme.inkSecondary)
+        let heading = Text(title)
+            .font(.headline)
+            .foregroundStyle(NishiTheme.inkPrimary)
+            .accessibilityAddTraits(.isHeader)
+        if let trailing, !trailing.isEmpty {
+            let detail = Text(trailing)
+                .font(.subheadline)
+                .foregroundStyle(NishiTheme.inkSecondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    heading.fixedSize()
+                    Spacer(minLength: 0)
+                    detail.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    heading
+                    detail
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            heading.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
 
 public struct NishiStatTile: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     public let title: String
     public let value: String
     public let subtitle: String
@@ -84,28 +98,36 @@ public struct NishiStatTile: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                NishiIconBadge(systemName: icon, tint: tint, size: 26)
-                Text(title)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(NishiTheme.inkSecondary)
-                    .lineLimit(1)
+            let heading = Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(NishiTheme.inkSecondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    NishiIconBadge(systemName: icon, tint: tint, size: 26)
+                    heading.fixedSize()
+                }
+                heading.fixedSize(horizontal: false, vertical: true)
             }
             Text(value)
                 .font(.title3.weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(NishiTheme.inkPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.75)
             Text(subtitle)
                 .font(.caption2)
                 .foregroundStyle(NishiTheme.inkSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.82)
         }
         .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
         .padding(12)
         .nishiCard(cornerRadius: 16)
+        .multilineTextAlignment(.leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text([value == "--" ? "暂无数据" : value, subtitle].filter { !$0.isEmpty }.joined(separator: "，")))
     }
 }
 
@@ -125,6 +147,7 @@ public struct NishiEmptyState: View {
             Image(systemName: systemName)
                 .font(.system(size: 36, weight: .regular))
                 .foregroundStyle(NishiTheme.inkTertiary)
+                .accessibilityHidden(true)
             Text(title)
                 .font(.headline)
                 .foregroundStyle(NishiTheme.inkPrimary)
@@ -136,10 +159,12 @@ public struct NishiEmptyState: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 32)
         .padding(.horizontal, 20)
+        .accessibilityElement(children: .combine)
     }
 }
 
 public struct NishiSettingRow<Trailing: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     public let icon: String
     public let tint: Color
     public let title: String
@@ -166,26 +191,34 @@ public struct NishiSettingRow<Trailing: View>: View {
     public var body: some View {
         HStack(spacing: 12) {
             NishiIconBadge(systemName: icon, tint: tint, size: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body)
-                    .foregroundStyle(NishiTheme.inkPrimary)
-                    .lineLimit(1)
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(NishiTheme.inkSecondary)
-                        .lineLimit(1)
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body)
+                        .foregroundStyle(NishiTheme.inkPrimary)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(NishiTheme.inkSecondary)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                trailing()
+                    .layoutPriority(1)
             }
-            Spacer(minLength: 8)
-            trailing()
             if showsChevron {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(NishiTheme.inkTertiary)
+                    .accessibilityHidden(true)
             }
         }
+        .multilineTextAlignment(.leading)
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
 }

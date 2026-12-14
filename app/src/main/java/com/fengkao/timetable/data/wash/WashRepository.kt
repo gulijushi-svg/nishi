@@ -26,7 +26,8 @@ class WashRepository(context: Context) {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(25, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
+            // 同一客户端也发送创建订单、预支付等非幂等请求，不能自动重放。
+            .retryOnConnectionFailure(false)
             .addInterceptor(WashSigningInterceptor { store.token() })
             .build()
         api = Retrofit.Builder()

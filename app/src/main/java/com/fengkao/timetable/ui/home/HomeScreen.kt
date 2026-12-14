@@ -57,12 +57,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,6 +101,7 @@ import com.fengkao.timetable.ui.theme.CampusHighlightMuted
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
+import com.fengkao.timetable.ui.theme.IsDark
 import com.fengkao.timetable.ui.theme.SheetColor
 import com.fengkao.timetable.ui.theme.appBackground
 import com.fengkao.timetable.ui.theme.campusBackground
@@ -248,6 +251,7 @@ private fun HomeDashboard(
         expandCourseDates(courses, settings.hiddenCourses, termStart, settings.termWeeks)
     }
     val todayCourses = occurrences[today].orEmpty()
+    val current = currentHomeCourse(todayCourses, periodTimes, now.toLocalTime())
     val next = remember(occurrences, periodTimes, now) { nextCourseAfter(occurrences, periodTimes, now) }
     val greeting = when (now.hour) {
         in 5..10 -> "早上好"
@@ -258,13 +262,6 @@ private fun HomeDashboard(
     val room = electricity.rooms.firstOrNull()
     val gradeSummary = grades.snapshot?.let { snapshot ->
         snapshot.gpa()?.let { gpa -> "%.2f".format(gpa) to "绩点 · %.1f 学分".format(snapshot.totalCredits()) }
-    }
-    val nextDetails = next?.let {
-        listOfNotNull(
-            if (it.date == today) "今天" else "${it.date.monthValue}月${it.date.dayOfMonth}日",
-            periodTimes.getOrNull(it.course.startPeriod - 1)?.startText(),
-            it.course.place.takeIf(String::isNotBlank),
-        ).joinToString(" · ")
     }
     val date = "${today.monthValue}月${today.dayOfMonth}日 · ${shortWeekday(today)}"
     val studentId = PocketIdentity.academicStudentId(state.schedule?.student?.studentId, settings.account)
@@ -290,9 +287,15 @@ private fun HomeDashboard(
                 Text(if (week == null) date else "$date · 第 $week 周", color = InkMid, fontSize = 14.sp)
             }
             TodayCourseCard(
-                todayCount = todayCourses.size,
+                todayTitle = homeDayTitle(
+                    count = todayCourses.size,
+                    hasTimetable = state.schedule != null || settings.customCourses.isNotEmpty(),
+                    syncing = state.syncing || state.backgroundSyncing,
+                ),
+                currentName = current?.name,
+                currentDetails = current?.let { homeCourseDetails(it, today, today, periodTimes) },
                 nextName = next?.course?.name,
-                nextDetails = nextDetails,
+                nextDetails = next?.let { homeCourseDetails(it.course, it.date, today, periodTimes) },
                 onToday = { onOpenAgenda(today) },
                 onNext = { onOpenAgenda(next?.date ?: today) },
             )
@@ -305,55 +308,80 @@ private fun HomeDashboard(
                     modifier = Modifier.semantics { heading() },
                 )
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val columns = if (maxWidth < 280.dp || LocalDensity.current.fontScale >= 1.5f) 1 else 2
+                    val columns = homeShortcutColumns(maxWidth.value, LocalDensity.current.fontScale)
+                    // FlowRow 按最小内在宽度预估等高行。保留列宽，避免三字标题被按单字折行计算。
+                    val minCardWidth = if (columns == 1) maxWidth else (maxWidth - 12.dp) / 2
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         maxItemsInEachRow = columns,
                     ) {
+                        val card = Modifier.weight(1f).widthIn(min = minCardWidth).fillMaxRowHeight()
                         HomeShortcut(
                             title = "成绩",
                             icon = Icons.Outlined.EmojiEvents,
                             value = gradeSummary?.first,
                             subtitle = gradeSummary?.second ?: "查看绩点与学分",
-                            modifier = Modifier.weight(1f),
+                            modifier = card,
                             onClick = { context.startActivity(Intent(context, GradesActivity::class.java)) },
                         )
                         HomeShortcut(
                             title = "考试",
                             icon = Icons.Outlined.EventAvailable,
                             subtitle = if (tools.exams.isEmpty()) "查看考试安排" else "${tools.exams.size} 场安排",
-                            modifier = Modifier.weight(1f),
+                            modifier = card,
                             onClick = onOpenExams,
                         )
                         HomeShortcut(
                             title = "喝水",
                             icon = Icons.Outlined.WaterDrop,
-                            subtitle = water.device?.name ?: "绑定校园饮水机",
-                            modifier = Modifier.weight(1f),
+                            subtitle = when {
+                                !water.loggedIn -> "登录后查看饮水机"
+                                water.refreshFailed -> "设备状态待刷新"
+                                else -> water.device?.name?.takeIf(String::isNotBlank) ?: "绑定校园饮水机"
+                            },
+                            modifier = card,
                             onClick = { onOpenService(0) },
                         )
                         HomeShortcut(
                             title = "洗衣",
                             icon = Icons.Outlined.LocalLaundryService,
-                            subtitle = if (wash.devices.isEmpty()) "查看校园洗衣机"
-                            else "${wash.devices.count { it.workStatus == 10 }} 台空闲",
-                            modifier = Modifier.weight(1f),
+                            subtitle = when {
+                                !wash.loggedIn -> "登录后查看洗衣机"
+                                wash.loadingDevices -> "正在查询设备"
+                                wash.error -> "设备状态待核实"
+                                wash.devices.isEmpty() -> "查看校园洗衣机"
+                                else -> {
+                                    val free = wash.devices.count { it.workStatus == 10 && it.goodsId !in wash.running }
+                                    "最近设备 · $free 台空闲"
+                                }
+                            },
+                            modifier = card,
                             onClick = { onOpenService(1) },
                         )
                         HomeShortcut(
                             title = "电费",
                             icon = Icons.Outlined.Bolt,
                             value = room?.remainingKwh?.let { "%.1f 度".format(it) },
-                            subtitle = room?.roomName ?: "查看宿舍电量",
-                            modifier = Modifier.weight(1f),
+                            subtitle = when {
+                                room == null -> "查看宿舍电量"
+                                electricity.offline -> "缓存 · ${room.roomName}"
+                                !room.isPoweredOn -> "已断电 · ${room.roomName}"
+                                room.remainingKwh < electricity.threshold -> "电量偏低 · ${room.roomName}"
+                                else -> room.roomName
+                            },
+                            modifier = card,
                             onClick = { onOpenService(2) },
                         )
                         HomeShortcut(
                             title = "学习通",
                             icon = Icons.Outlined.Notifications,
-                            subtitle = if (xuexitong.unreadCount > 0) "${xuexitong.unreadCount} 条未读通知" else "作业与通知",
-                            modifier = Modifier.weight(1f),
+                            subtitle = when {
+                                xuexitong.sessionExpired -> "登录已失效，点此重连"
+                                xuexitong.unreadCount > 0 -> "${xuexitong.unreadCount} 条未读通知"
+                                else -> "作业与通知"
+                            },
+                            modifier = card,
                             onClick = { showNoticeCenter = true },
                         )
                     }
@@ -417,56 +445,75 @@ private fun HomeDashboard(
 
 @Composable
 private fun TodayCourseCard(
-    todayCount: Int,
+    todayTitle: String,
+    currentName: String?,
+    currentDetails: String?,
     nextName: String?,
     nextDetails: String?,
     onToday: () -> Unit,
     onNext: () -> Unit,
 ) {
+    val ink = if (IsDark) Color(0xFFEAF2FF) else CampusHighlightInk
+    val muted = if (IsDark) Color(0xFFBCD3F2) else CampusHighlightMuted
+    val background = if (IsDark) {
+        Brush.horizontalGradient(listOf(Color(0xFF25466F), Color(0xFF193455)))
+    } else campusHighlight()
     Surface(
-        color = Color(0xFFD8E8FC),
+        color = Color.Transparent,
         shape = RoundedCornerShape(25.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            Modifier.background(campusHighlight()).drawBehind {
+            Modifier.background(background).drawBehind {
                 val center = Offset(size.width - 20.dp.toPx(), 12.dp.toPx())
                 for (radius in 36..78 step 21) {
-                    drawCircle(CampusHighlightInk.copy(alpha = 0.08f), radius.dp.toPx(), center, style = Stroke(1.dp.toPx()))
+                    drawCircle(ink.copy(alpha = 0.08f), radius.dp.toPx(), center, style = Stroke(1.dp.toPx()))
                 }
             }.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                Modifier.fillMaxWidth().clickable(onClickLabel = "查看今天的日程", role = Role.Button, onClick = onToday),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                Modifier.fillMaxWidth().clickable(onClickLabel = "查看今天的日程", role = Role.Button, onClick = onToday)
+                    .heightIn(min = 48.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
             ) {
-                Box(
-                    Modifier.size(42.dp).background(CampusHighlightInk.copy(alpha = 0.10f), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(23.dp), tint = CampusHighlightInk)
+                    Box(
+                        Modifier.size(42.dp).background(ink.copy(alpha = 0.10f), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(23.dp), tint = ink)
+                    }
+                    Text(
+                        todayTitle,
+                        modifier = Modifier.weight(1f),
+                        color = ink,
+                        fontSize = 22.sp,
+                        lineHeight = 29.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ink)
                 }
-                Text(
-                    if (todayCount == 0) "今天没有课" else "今天有 $todayCount 节课",
-                    modifier = Modifier.weight(1f),
-                    color = CampusHighlightInk,
-                    fontSize = 22.sp,
-                    lineHeight = 29.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = CampusHighlightInk)
+                if (currentName != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("正在上课 · $currentName", color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        if (currentDetails != null) Text(currentDetails, color = muted, fontSize = 13.sp)
+                    }
+                }
             }
             if (nextName != null) {
-                HorizontalDivider(color = CampusHighlightInk.copy(alpha = 0.15f))
+                HorizontalDivider(color = ink.copy(alpha = 0.15f))
                 Column(
                     Modifier.fillMaxWidth().clickable(onClickLabel = "查看下节课的日程", role = Role.Button, onClick = onNext)
                         .heightIn(min = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                 ) {
-                    Text("下节课 · $nextName", color = CampusHighlightInk, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    if (nextDetails != null) Text(nextDetails, color = CampusHighlightMuted, fontSize = 13.sp)
+                    Text("下节课 · $nextName", color = ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    if (nextDetails != null) Text(nextDetails, color = muted, fontSize = 13.sp)
                 }
             }
         }
@@ -487,7 +534,7 @@ private fun HomeShortcut(
         color = CampusCard,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, CampusCardEdge),
-        modifier = modifier.heightIn(min = 108.dp),
+        modifier = modifier.heightIn(min = 108.dp).semantics { role = Role.Button },
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(

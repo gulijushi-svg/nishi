@@ -4,6 +4,7 @@ import com.fengkao.timetable.data.net.SharedHttp
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -33,6 +34,12 @@ class XuexitongApi(
         .cookieJar(cookieJar)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .apply {
+            // Cover redirects and a slow trickle of data, not just each individual read.
+            if (client == null || client.callTimeoutMillis !in 1..30_000) {
+                callTimeout(30, TimeUnit.SECONDS)
+            }
+        }
         .retryOnConnectionFailure(true)
         .build()
 
@@ -72,12 +79,31 @@ class XuexitongApi(
         }
     }
 
+    // Both endpoints can return an HTML gateway error. Never turn a transient
+    // outage into a session reset / automatic password resubmission.
+    private fun Response.readPayload(service: String): JSONObject {
+        if (code == 401) throw XuexitongSessionExpired()
+        if (code == 429) throw IOException("学习通访问频繁，请稍后再试")
+        if (!isSuccessful) throw IOException("${service}服务暂时不可用（$code），请稍后重试")
+        if (request.url.host.contains("passport")) throw XuexitongSessionExpired()
+        val text = body?.string().orEmpty().trimStart()
+        if (text.startsWith("<")) {
+            if (text.contains("登录") || text.contains("fanyalogin", ignoreCase = true)) {
+                throw XuexitongSessionExpired()
+            }
+            throw IOException("${service}返回了非预期页面，请检查网络后重试")
+        }
+        return runCatching { JSONObject(text) }.getOrNull()
+            ?: throw IOException("${service}接口返回异常，请稍后重试")
+    }
+
     /** 读取最近的通知（默认最多两页），列表已按服务端顺序倒序返回。 */
-    fun fetchNotices(maxPages: Int = 2): List<XuexitongNotice> {
+    fun fetchNotices(maxPages: Int = 2, checkActive: () -> Unit = {}): List<XuexitongNotice> {
         val result = mutableListOf<XuexitongNotice>()
         var lastId = ""
-        var page = 0
-        while (page < maxPages.coerceAtLeast(1)) {
+        val visited = mutableSetOf<String>()
+        repeat(maxPages.coerceAtLeast(1)) {
+            checkActive()
             val form = FormBody.Builder()
                 .add("type", "0")
                 .add("notice_type", "0")
@@ -102,15 +128,8 @@ class XuexitongApi(
                 .post(form)
                 .build()
             http.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (response.request.url.host.contains("passport") ||
-                    body.trimStart().startsWith("<")
-                ) {
-                    throw XuexitongSessionExpired()
-                }
-                if (!response.isSuccessful) throw IOException("通知服务暂时不可用（${response.code}）")
-                val json = runCatching { JSONObject(body) }.getOrNull()
-                    ?: throw IOException("通知接口返回异常")
+                val json = response.readPayload("学习通通知")
+                checkActive()
                 if (!json.optBoolean("status", false)) {
                     val message = json.optString("msg")
                     if (message.contains("登录") || message.contains("失效") || message.contains("未授权")) {
@@ -118,20 +137,19 @@ class XuexitongApi(
                     }
                     throw IOException(message.ifBlank { "通知接口返回失败" })
                 }
-                val notices = json.optJSONObject("notices") ?: JSONObject()
-                val list = notices.optJSONArray("list") ?: JSONArray()
+                val notices = json.optJSONObject("notices")
+                    ?: throw IOException("学习通通知数据不完整，请稍后重试")
+                val list = notices.optJSONArray("list")
+                    ?: throw IOException("学习通通知列表不完整，请稍后重试")
                 for (i in 0 until list.length()) {
                     list.optJSONObject(i)?.let { result += parseNotice(it) }
                 }
-                val next = notices.optString("lastGetId")
+                val next = clean(notices.optString("lastGetId"))
                 val lastPage = notices.optBoolean("lastPage", false)
-                page++
-                if (lastPage || next.isBlank() || next == lastId || list.length() == 0) {
-                    lastId = ""
-                    page = maxPages
-                } else {
-                    lastId = next
+                if (lastPage || next.isBlank() || !visited.add(next) || list.length() == 0) {
+                    return result.distinctBy { it.id }
                 }
+                lastId = next
             }
         }
         return result.distinctBy { it.id }
@@ -152,13 +170,7 @@ class XuexitongApi(
             .post(form)
             .build()
         http.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            if (response.request.url.host.contains("passport") || body.trimStart().startsWith("<")) {
-                throw XuexitongSessionExpired()
-            }
-            if (!response.isSuccessful) throw IOException("学习通课表服务暂时不可用（${response.code}）")
-            val json = runCatching { JSONObject(body) }.getOrNull()
-                ?: throw IOException("学习通课表接口返回异常")
+            val json = response.readPayload("学习通课表")
             val result = json.optInt("result", -1)
             if (result != 1) {
                 val message = json.optString("msg")
@@ -167,9 +179,11 @@ class XuexitongApi(
                 }
                 throw IOException(message.ifBlank { "学习通课表接口返回失败" })
             }
-            val data = json.optJSONObject("data") ?: JSONObject()
+            val data = json.optJSONObject("data")
+                ?: throw IOException("学习通课表数据不完整，请稍后重试")
             val curriculum = data.optJSONObject("curriculum") ?: JSONObject()
-            val lessonArray = data.optJSONArray("lessonArray") ?: JSONArray()
+            val lessonArray = data.optJSONArray("lessonArray")
+                ?: throw IOException("学习通课程列表不完整，请稍后重试")
             val lessons = buildList {
                 for (i in 0 until lessonArray.length()) {
                     lessonArray.optJSONObject(i)?.let { item ->

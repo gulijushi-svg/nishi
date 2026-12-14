@@ -6,11 +6,14 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
+import java.io.IOException
+import java.util.concurrent.CancellationException
 
 @RunWith(JUnit4::class)
 class XuexitongApiTest {
@@ -27,6 +30,7 @@ class XuexitongApiTest {
         api = XuexitongApi(
             passportBase = server.url("/").toString().trimEnd('/'),
             noticeBase = server.url("/").toString().trimEnd('/'),
+            scheduleBase = server.url("/").toString().trimEnd('/'),
             cookieJar = jar,
             client = OkHttpClient(),
         )
@@ -174,5 +178,68 @@ class XuexitongApiTest {
             MockResponse().setBody("""{"status":true,"notices":{"lastPage":true,"list":[]}}""")
         )
         assertTrue(api.fetchNotices(maxPages = 1).isEmpty())
+    }
+
+    @Test
+    fun gatewayAndRateLimitErrorsDoNotExpireTheSession() {
+        for (code in listOf(429, 502, 503)) {
+            server.enqueue(MockResponse().setResponseCode(code).setBody("<html>用户登录</html>"))
+            val failure = assertThrows(IOException::class.java) { api.fetchNotices() }
+            assertFalse(failure is XuexitongSessionExpired)
+            assertTrue(failure.message.orEmpty().contains("稍后"))
+        }
+        server.enqueue(MockResponse().setBody("<html>系统维护</html>"))
+        val maintenance = assertThrows(IOException::class.java) { api.fetchSchedule() }
+        assertFalse(maintenance is XuexitongSessionExpired)
+    }
+
+    @Test
+    fun unauthorizedJsonStillExpiresTheSession() {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
+        assertThrows(XuexitongSessionExpired::class.java) { api.fetchSchedule() }
+    }
+
+    @Test
+    fun incompletePagesAreNotSuccessfulEmptyLists() {
+        server.enqueue(MockResponse().setBody("""{"status":true,"notices":{}}"""))
+        assertThrows(IOException::class.java) { api.fetchNotices() }
+        server.enqueue(MockResponse().setBody("""{"result":1,"data":{}}"""))
+        assertThrows(IOException::class.java) { api.fetchSchedule() }
+        server.enqueue(MockResponse().setBody("""{"result":1,"data":{"lessonArray":[]}}"""))
+        assertTrue(api.fetchSchedule().lessons.isEmpty())
+    }
+
+    @Test
+    fun nonpositivePageCountStillStopsAfterTheFirstPage() {
+        server.enqueue(MockResponse().setBody("""{"status":true,"notices":{"list":[]}}"""))
+        server.enqueue(MockResponse().setResponseCode(500))
+        assertTrue(api.fetchNotices(maxPages = 0).isEmpty())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun repeatedCursorsStopPaginationAndKeepFirstOccurrence() {
+        for ((id, cursor) in listOf("1" to "a", "2" to "b", "1" to "a")) {
+            server.enqueue(MockResponse().setBody(
+                """{"status":true,"notices":{"lastGetId":"$cursor","list":[{"id":"$id"}]}}"""
+            ))
+        }
+        server.enqueue(MockResponse().setResponseCode(500))
+        assertEquals(listOf("1", "2"), api.fetchNotices(maxPages = 6).map { it.id })
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun cancellationStopsBeforeTheNextPage() {
+        server.enqueue(MockResponse().setBody(
+            """{"status":true,"notices":{"lastGetId":"next","list":[{"id":"1"}]}}"""
+        ))
+        server.enqueue(MockResponse().setResponseCode(500))
+        assertThrows(CancellationException::class.java) {
+            api.fetchNotices {
+                if (server.requestCount != 0) throw CancellationException()
+            }
+        }
+        assertEquals(1, server.requestCount)
     }
 }

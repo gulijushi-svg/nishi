@@ -1,19 +1,10 @@
 package com.fengkao.timetable.ui.login
 
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.material3.IconButton
-import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentType
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,12 +12,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,6 +35,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -48,14 +45,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -66,12 +72,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.theme.BrandGreen
-import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
+import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.CardWhite
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
+import com.fengkao.timetable.ui.welcome.learningSessionReady
 import com.fengkao.timetable.ui.xuexitong.XuexitongLogin
 import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
 
@@ -86,8 +93,9 @@ fun LoginScreen(viewModel: MainViewModel) {
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) viewModel.reloadAfterWebImport()
     }
-    LaunchedEffect(xuexitong.loggedIn) {
-        if (xuexitong.loggedIn && state.schedule?.courses.isNullOrEmpty() != false) {
+    val learningReady = learningSessionReady(xuexitong.loggedIn, xuexitong.sessionExpired)
+    LaunchedEffect(learningReady) {
+        if (learningReady && !state.loginBusy && !state.syncing && state.schedule?.courses.isNullOrEmpty() != false) {
             viewModel.importXuexitongSchedule()
         }
     }
@@ -99,6 +107,8 @@ fun LoginScreen(viewModel: MainViewModel) {
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 26.dp)
         ) {
@@ -120,7 +130,7 @@ fun LoginScreen(viewModel: MainViewModel) {
             OutlinedButton(
                 onClick = { webImportLauncher.launch(Intent(context, ScheduleWebImportActivity::class.java)) },
                 enabled = !state.loginBusy && !state.syncing,
-                modifier = Modifier.fillMaxWidth().height(46.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Text("使用教务网页登录导入", color = BrandInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -146,7 +156,7 @@ fun LoginScreen(viewModel: MainViewModel) {
                 )
             }
 
-            state.syncMessage?.let {
+            state.syncMessage?.takeUnless { it == state.loginError }?.let {
                 Spacer(Modifier.height(6.dp))
                 Text(it, color = InkGray, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
@@ -162,12 +172,23 @@ fun LoginScreen(viewModel: MainViewModel) {
 internal fun AcademicLoginForm(
     viewModel: MainViewModel,
     submitLabel: String = "登录并导入课表与成绩",
+    showError: Boolean = true,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var account by rememberSaveable { mutableStateOf(state.settings.account) }
-    var password by rememberSaveable { mutableStateOf("") }
-    var remember by rememberSaveable { mutableStateOf(true) }
-    var showPassword by rememberSaveable { mutableStateOf(false) }
+    // Keep the password in this form, never in the Activity saved-state bundle.
+    var password by remember { mutableStateOf("") }
+    var savePassword by rememberSaveable { mutableStateOf(state.settings.rememberPassword) }
+    var showPassword by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val busy = state.loginBusy || state.firstFetchActive || state.syncing
+    val canSubmit = !busy && account.isNotBlank() && password.isNotBlank()
+    fun submit() {
+        if (!canSubmit) return
+        showPassword = false
+        focus.clearFocus()
+        viewModel.login(account.trim(), password, state.settings.baseUrl, savePassword)
+    }
 
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardWhite).padding(20.dp),
@@ -176,6 +197,7 @@ internal fun AcademicLoginForm(
         Spacer(Modifier.height(14.dp))
         OutlinedTextField(
             value = account,
+            enabled = !busy,
             onValueChange = { account = it },
             label = { Text("学号") },
             placeholder = { Text("请输入学号", color = InkGray) },
@@ -187,20 +209,17 @@ internal fun AcademicLoginForm(
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             value = password,
+            enabled = !busy,
             onValueChange = { password = it },
             label = { Text("密码") },
             placeholder = { Text("请输入密码", color = InkGray) },
             singleLine = true,
             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = {
-                if (!state.loginBusy && account.isNotBlank() && password.isNotBlank()) {
-                    viewModel.login(account.trim(), password, state.settings.baseUrl, remember)
-                }
-            }),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
             trailingIcon = {
                 // IconButton 提供 48dp 触控热区（原来只有 20dp），并按状态播报“显示/隐藏密码”
-                IconButton(onClick = { showPassword = !showPassword }) {
+                IconButton(enabled = !busy, onClick = { showPassword = !showPassword }) {
                     Icon(
                         if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                         if (showPassword) "隐藏密码" else "显示密码",
@@ -215,20 +234,22 @@ internal fun AcademicLoginForm(
             verticalAlignment = Alignment.CenterVertically,
             // 整行作为一个复选框：读屏只播报一次，点文字也能切换
             modifier = Modifier.fillMaxWidth()
-                .toggleable(value = remember, role = Role.Checkbox, onValueChange = { remember = it })
-                .padding(top = 2.dp),
+                .toggleable(value = savePassword, enabled = !busy, role = Role.Checkbox,
+                    onValueChange = { savePassword = it })
+                .heightIn(min = 48.dp),
         ) {
             Checkbox(
-                checked = remember,
+                checked = savePassword,
+                enabled = !busy,
                 onCheckedChange = null,
                 colors = CheckboxDefaults.colors(checkedColor = BrandInk),
             )
-            Text("记住密码并自动更新课表", fontSize = 13.sp, color = InkMid)
+            Text("在本机记住密码", fontSize = 13.sp, color = InkMid, modifier = Modifier.padding(start = 8.dp))
         }
         Spacer(Modifier.height(8.dp))
         Button(
-            onClick = { viewModel.login(account.trim(), password, state.settings.baseUrl, remember) },
-            enabled = !state.loginBusy && account.isNotBlank() && password.isNotBlank(),
+            onClick = ::submit,
+            enabled = canSubmit,
             shape = RoundedCornerShape(24.dp),
             // 禁用态保留品牌色的淡化版本：原来默认的灰底在卡片上几乎看不出是按钮
             colors = ButtonDefaults.buttonColors(
@@ -237,18 +258,24 @@ internal fun AcademicLoginForm(
                 disabledContainerColor = BrandGreen.copy(alpha = 0.38f),
                 disabledContentColor = Color.White.copy(alpha = 0.9f),
             ),
-            modifier = Modifier.fillMaxWidth().height(48.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
-            if (state.loginBusy) {
+            if (busy) {
                 CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                Text(if (state.syncing) "正在同步课表…" else "正在登录并同步…",
+                    modifier = Modifier.padding(start = 8.dp), fontSize = 14.sp)
             } else {
                 Text(submitLabel, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        state.loginError?.let {
+        val failure = state.loginError ?: state.fetchLogs.lastOrNull()?.takeIf { state.firstFetchFailed }
+        if (showError && !busy && failure != null) {
             Spacer(Modifier.height(8.dp))
-            Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            Text(failure, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, lineHeight = 19.sp,
+                modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
         }
-        Text("账号密码仅保存在本机；不勾选记住密码时只用于本次登录。", color = InkGray, fontSize = 11.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 10.dp))
+        Text(if (savePassword) "密码加密保存在本机。自动更新需在“同步与数据”中开启。"
+            else "密码仅用于本次登录，不会保存。后台自动更新需要记住密码。",
+            color = InkMid, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp))
     }
 }

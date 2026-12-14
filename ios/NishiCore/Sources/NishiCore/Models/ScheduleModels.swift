@@ -77,6 +77,15 @@ public enum TermCalculator {
         return days / 7 + 1
     }
 
+    /// 周导航可夹到第 1 周，但月历和日程不能把寒暑假当作第 1 周反复显示。
+    public static func teachingWeek(termStart: Date, termWeeks: Int, on date: Date) -> Int? {
+        let start = shanghaiCalendar.startOfDay(for: termStart)
+        let day = shanghaiCalendar.startOfDay(for: date)
+        guard day >= start else { return nil }
+        let week = weekOf(termStart: start, today: day)
+        return week <= termWeeks ? week : nil
+    }
+
     public static func weekStart(termStart: Date, week: Int) -> Date {
         let startDay = shanghaiCalendar.startOfDay(for: termStart)
         let offset = max(0, (week - 1) * 7)
@@ -152,6 +161,23 @@ public struct CourseBlock: Codable, Sendable, Equatable, Hashable, Identifiable 
 
     public var stableKey: String {
         "\(name)|\(dayOfWeek)|\(startPeriod)|\(endPeriod)|\(teacher)|\(className)"
+    }
+}
+
+/// 同次绘制共用合并、排序后的课表快照，不因逐日查询重复合并和排序。
+public struct ScheduleDayIndex: Sendable {
+    private let byWeekday: [Int: [CourseBlock]]
+
+    public init(courses: [CourseBlock]) {
+        byWeekday = Dictionary(grouping: courses, by: \.dayOfWeek)
+    }
+
+    public func courses(forWeek week: Int, dayOfWeek: Int) -> [CourseBlock] {
+        byWeekday[dayOfWeek]?.filter { $0.coversWeek(week) } ?? []
+    }
+
+    public func hasCourses(forWeek week: Int, dayOfWeek: Int) -> Bool {
+        byWeekday[dayOfWeek]?.contains { $0.coversWeek(week) } ?? false
     }
 }
 

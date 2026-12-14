@@ -58,16 +58,39 @@ internal fun nextCourseAfter(
     periodTimes: List<PeriodTime>,
     now: LocalDateTime = LocalDateTime.now(),
 ): DatedCourse? {
-    return occurrences.asSequence()
-        .filter { it.key >= now.toLocalDate() }
-        .flatMap { (date, courses) -> courses.asSequence().map { DatedCourse(date, it) } }
-        .filter { item ->
-            val period = periodTimes.getOrNull(item.course.startPeriod - 1)
-            val start = period?.let { LocalTime.of(it.startHour, it.startMinute) } ?: LocalTime.MIN
-            item.date > now.toLocalDate() || start.isAfter(now.toLocalTime())
+    val today = now.toLocalDate()
+    val time = now.toLocalTime()
+    // 只在今天检查上课时间；今天没有余课才查下一个非空日期。
+    // 同节次保持原来的名称排序，不依赖 Map 的插入顺序。
+    val order = compareBy<CourseBlock>({ it.startPeriod }, { it.name })
+    val laterToday = occurrences[today].orEmpty().asSequence()
+        .filter { course ->
+            val period = periodTimes.getOrNull(course.startPeriod - 1) ?: return@filter false
+            LocalTime.of(period.startHour, period.startMinute).isAfter(time)
         }
-        .sortedWith(compareBy({ it.date }, { it.course.startPeriod }, { it.course.name }))
-        .firstOrNull()
+        .minWithOrNull(order)
+    if (laterToday != null) return DatedCourse(today, laterToday)
+
+    val next = occurrences.asSequence()
+        .filter { (date, courses) -> date > today && courses.isNotEmpty() }
+        .minByOrNull { it.key } ?: return null
+    return next.value.minWithOrNull(order)?.let { DatedCourse(next.key, it) }
+}
+
+/** 每个课程键优先选择今天起最近的一次；只有往期时沿用原列表的首条。 */
+internal fun agendaSearchDates(
+    occurrences: Map<LocalDate, List<CourseBlock>>,
+    today: LocalDate,
+): Map<String, LocalDate> = buildMap {
+    for ((date, courses) in occurrences) {
+        for (course in courses) {
+            val key = course.stableKey
+            val previous = get(key)
+            if (previous == null || (date >= today && (previous < today || date < previous))) {
+                put(key, date)
+            }
+        }
+    }
 }
 
 internal fun chineseMonth(month: Int): String =

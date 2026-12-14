@@ -19,6 +19,13 @@ class WaterApiTest {
     @After fun tearDown() { server.shutdown() }
     private fun reply(body: String) { server.enqueue(MockResponse().setBody(body)) }
 
+    @Test fun mismatchedDeviceAndMissingLinkAreNotReady() {
+        reply("""{"code":0,"data":{"device":{"id":"different","status":1,"gene":{"status":99}}}}""")
+        assertThrows(IOException::class.java) { api.status("test", "expected") }
+        reply("""{"code":0,"data":{"device":{"id":"expected","gene":{"status":99}}}}""")
+        assertThrows(IOException::class.java) { api.status("test", "expected") }
+    }
+
     @Test fun smsUsesGraphCodeAndAccountHeaders() {
         reply("""{"code":0}""")
         api.sendSms("13800000000", "ABCD", "captcha-key")

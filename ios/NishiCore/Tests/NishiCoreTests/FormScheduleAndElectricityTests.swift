@@ -2,6 +2,36 @@ import XCTest
 @testable import NishiCore
 
 final class FormScheduleAndElectricityTests: XCTestCase {
+    func testScheduleDayIndexMatchesFilteringWithoutDuplicatingRepeatedWeeks() {
+        let courses = [
+            CourseBlock(name: "算法", dayOfWeek: 2, startPeriod: 1, endPeriod: 2, weeks: [1, 1, 3]),
+            CourseBlock(name: "实验", dayOfWeek: 2, startPeriod: 5, endPeriod: 6, weeks: [1, 2]),
+            CourseBlock(name: "研讨", dayOfWeek: 7, startPeriod: 3, endPeriod: 4, weeks: [2]),
+        ]
+        let index = ScheduleDayIndex(courses: courses)
+        for week in 1...4 {
+            for day in 1...7 {
+                let expected = courses.filter { $0.dayOfWeek == day && $0.coversWeek(week) }
+                XCTAssertEqual(index.courses(forWeek: week, dayOfWeek: day), expected)
+                XCTAssertEqual(index.hasCourses(forWeek: week, dayOfWeek: day), !expected.isEmpty)
+            }
+        }
+    }
+
+    func testAgendaDoesNotRepeatFirstWeekDuringHolidays() {
+        let start = TermCalculator.defaultTermStart(xnm: 2026, term: 1)
+        let day: TimeInterval = 86_400
+        func week(_ offset: TimeInterval) -> Int? {
+            TermCalculator.teachingWeek(termStart: start, termWeeks: 2, on: start.addingTimeInterval(offset))
+        }
+        XCTAssertNil(week(-1))
+        XCTAssertEqual(week(0), 1)
+        XCTAssertEqual(week(7 * day), 2)
+        XCTAssertEqual(week(14 * day - 1), 2)
+        XCTAssertNil(week(14 * day))
+        XCTAssertEqual(TermCalculator.weekOf(termStart: start, today: start.addingTimeInterval(-day)), 1)
+    }
+
     func testFormPreservesLiteralPlusAndDuplicateFields() {
         let body = FormEncoding.encode([
             ("mm", "a+b/c=="),

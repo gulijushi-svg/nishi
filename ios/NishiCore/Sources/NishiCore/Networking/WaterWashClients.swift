@@ -72,8 +72,17 @@ public final class WaterClient: WaterServicing, @unchecked Sendable {
               let dev = data["device"] as? [String: Any] else {
             throw NishiError.server("设备状态读取失败")
         }
-        let link = (dev["status"] as? Int) ?? 1
-        let gene = ((dev["gene"] as? [String: Any])?["status"] as? Int) ?? 0
+        if let reported = dev["id"], !(reported is NSNull) {
+            let reportedID = String(describing: reported).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard reportedID.isEmpty || reportedID == "null" || reportedID == id else {
+                throw NishiError.server("设备编号不一致，请核对后再试")
+            }
+        }
+        guard let rawLink = dev["status"], let link = Int(String(describing: rawLink)) else {
+            throw NishiError.server("设备链路状态未知")
+        }
+        let rawGene = (dev["gene"] as? [String: Any])?["status"]
+        let gene = rawGene.flatMap { Int(String(describing: $0)) } ?? 0
         return WaterDeviceStatus(link: link, gene: gene)
     }
 

@@ -26,6 +26,12 @@ Debug 产物位于 app/build/outputs/apk/debug/。Release 位于 app/build/outpu
 
 将 keystore.properties.example 复制为 keystore.properties，填写自己的签名密钥路径和凭据。没有签名密钥时生成未签名 Release 包；发布可安装包需要正式签名。密钥库、密码和本机配置不得提交。
 
+## PR 试装包
+
+Android PR 构建中的 `nishi-qa-apk` 使用独立包名 `com.fengkao.timetable.testrepo`，可与正式版并存。它以调试密钥签名，仅用于试装和测试，不能覆盖正式版。不同 PR 构建若使用不同调试证书，安装前可能需要卸载旧 QA 包；不要为此卸载正式版。QA 会联网，演示请用下文的离线演示包。
+
+iOS PR 构建在 GitHub Actions 的 macOS runner 上运行模拟器测试，并输出两个**未签名** IPA：轻量侧载版（仅主 App）与完整构建（含小组件）。IPA 生成成功不代表能直接在 iPhone 上安装；需要按所选的分发方式签名和配置设备。在无需小组件时，优先用轻量侧载版做安装验证。
+
 ## 离线演示与截图
 
 ~~~powershell

@@ -12,9 +12,11 @@ public struct AgendaListView: View {
     }
 
     public var body: some View {
-        let days = upcomingDays()
-        let paletteMap = NishiCoursePalette.paletteMap(for: env.allMergedCourses, dark: colorScheme == .dark)
-        let periods = Dictionary(uniqueKeysWithValues: env.settings.periodTimes.map { ($0.period, $0) })
+        let courses = env.allMergedCourses
+        let days = upcomingDays(index: ScheduleDayIndex(courses: courses))
+        let paletteMap = NishiCoursePalette.paletteMap(for: courses, dark: colorScheme == .dark)
+        let periods = Dictionary(env.settings.periodTimes.map { ($0.period, $0) }, uniquingKeysWith: { first, _ in first })
+        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
 
         ScrollView {
             LazyVStack(spacing: 12) {
@@ -37,14 +39,12 @@ public struct AgendaListView: View {
                 .nishiCard(cornerRadius: 12)
 
                 ForEach(days, id: \.date) { item in
-                    let filtered = item.courses.filter { c in
-                        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !q.isEmpty else { return true }
-                        return c.name.localizedCaseInsensitiveContains(q)
-                            || c.place.localizedCaseInsensitiveContains(q)
-                            || c.teacher.localizedCaseInsensitiveContains(q)
+                    let filtered = keyword.isEmpty ? item.courses : item.courses.filter { c in
+                        c.name.localizedCaseInsensitiveContains(keyword)
+                            || c.place.localizedCaseInsensitiveContains(keyword)
+                            || c.teacher.localizedCaseInsensitiveContains(keyword)
                     }
-                    if !filtered.isEmpty || query.isEmpty {
+                    if !filtered.isEmpty || keyword.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 Text(dayTitle(item.date))
@@ -54,7 +54,7 @@ public struct AgendaListView: View {
                                     NishiStatusPill(text: "今天", tint: NishiTheme.accentBlue)
                                 }
                                 Spacer()
-                                Text("第 \(item.week) 周")
+                                Text(item.week.map { "第 \($0) 周" } ?? "非教学周")
                                     .font(.caption)
                                     .foregroundStyle(NishiTheme.inkSecondary)
                             }
@@ -113,20 +113,20 @@ public struct AgendaListView: View {
 
     private struct DayAgenda {
         let date: Date
-        let week: Int
+        let week: Int?
         let isToday: Bool
         let courses: [CourseBlock]
     }
 
-    private func upcomingDays() -> [DayAgenda] {
+    private func upcomingDays(index: ScheduleDayIndex) -> [DayAgenda] {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
         let today = cal.startOfDay(for: Date())
         return (0..<14).compactMap { offset -> DayAgenda? in
             guard let date = cal.date(byAdding: .day, value: offset, to: today) else { return nil }
-            let week = TermCalculator.weekOf(termStart: env.settings.termStartDate, today: date)
+            let week = TermCalculator.teachingWeek(termStart: env.settings.termStartDate, termWeeks: env.settings.termWeeks, on: date)
             let weekday = TermCalculator.isoWeekday(of: date)
-            let courses = env.courses(forWeek: week, dayOfWeek: weekday)
+            let courses = week.map { index.courses(forWeek: $0, dayOfWeek: weekday) } ?? []
             return DayAgenda(date: date, week: week, isToday: offset == 0, courses: courses)
         }
     }

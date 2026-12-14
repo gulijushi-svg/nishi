@@ -44,11 +44,12 @@ public struct ScheduleRootView: View {
                 Group {
                     switch mode {
                     case .week:
+                        let courses = env.allMergedCourses
                         WeekGridView(
                             week: env.selectedWeek,
                             currentWeek: currentWeek,
-                            courses: env.courses(forWeek: env.selectedWeek),
-                            allCourses: env.allMergedCourses,
+                            courses: courses.filter { $0.coversWeek(env.selectedWeek) },
+                            allCourses: courses,
                             periodTimes: env.settings.periodTimes,
                             termStart: env.settings.termStartDate,
                             showWeekend: env.showWeekend,
@@ -230,7 +231,8 @@ private struct HiddenCoursesSheet: View {
 
     var body: some View {
         let hiddenKeys = Set(env.settings.hiddenCourseKeys)
-        let hiddenBlocks = env.allMergedCourses.filter { hiddenKeys.contains($0.stableKey) }
+        // allMergedCourses 已排除隐藏课程；只能从原始课表恢复单项。
+        let hiddenBlocks = (env.schedule?.courses ?? []).filter { hiddenKeys.contains($0.stableKey) }
 
         NavigationStack {
             List {

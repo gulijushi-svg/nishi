@@ -42,30 +42,26 @@ internal fun LoadingHint(text: String) {
 }
 
 @Composable
-internal fun SyncSummary(state: MainUiState, onSync: () -> Unit) {
-    val busy = state.syncing || state.backgroundSyncing
-    val error = state.syncMessage ?: state.backgroundSyncError
-    val status = when {
-        busy -> "同步中"
-        error != null -> "同步失败"
-        state.settings.lastSyncAt > 0 -> "已同步"
-        else -> "未同步"
-    }
+internal fun SyncSummary(state: MainUiState, actionLabel: String, onSync: () -> Unit) {
+    val busy = state.loginBusy || state.firstFetchActive || state.syncing || state.backgroundSyncing
+    val status = syncPresentation(busy, state.settings.lastSyncAt, state.firstFetchFailed,
+        state.loginError, state.syncMessage, state.backgroundSyncError.takeIf { state.settings.autoSync })
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(BrandGreenSoft).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(Icons.Outlined.Sync, null, tint = BrandInk, modifier = Modifier.size(24.dp))
         Column(Modifier.weight(1f)) {
-            Text("当前状态：$status", color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("当前状态：${status.label}", color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             val at = state.settings.lastSyncAt
             val time = if (at > 0) Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.CHINA)) else "从未同步"
             Text("上次同步：$time", color = InkGray, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
         }
         TextButton(onClick = onSync, enabled = !busy) {
             if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = BrandInk)
-            else Text("立即同步", fontSize = 12.sp)
+            else Text(actionLabel, fontSize = 12.sp)
         }
     }
-    error?.takeUnless { busy }?.let { SettingsHint(it, error = true) }
+    status.note?.let { SettingsHint(it) }
+    status.error?.let { SettingsHint(it, error = true) }
 }
 
 @Composable
@@ -88,15 +84,17 @@ internal fun WashAccountPage(state: WashUiState, model: WashViewModel, confirm: 
 
 @Composable
 internal fun TeachingAccountPage(state: MainUiState, model: MainViewModel, onWebLogin: () -> Unit) {
-    var showLogin by rememberSaveable { mutableStateOf(!state.loggedIn) }
+    val configured = state.loggedIn && state.settings.account.isNotBlank()
+    val needsPassword = state.settings.autoSync && state.settings.passwordEnc.isBlank()
+    var showLogin by rememberSaveable(configured, needsPassword) { mutableStateOf(!configured || needsPassword) }
     val busy = state.loginBusy || state.syncing || state.backgroundSyncing
     SettingsSection {
         SettingsValue("账号", maskAccount(state.settings.account))
-        SettingsValue("账户状态", if (state.loggedIn) "已登录" else "未登录")
+        SettingsValue("账户状态", if (configured) "已设置" else "未设置")
         SettingsValue("同步凭据", if (state.settings.passwordEnc.isNotBlank()) "已加密保存" else "未保存，自动同步不可用")
         if (!showLogin) {
             SettingsItem(
-                if (state.loggedIn) "重新登录" else "登录",
+                if (configured) "重新登录" else "登录",
                 Icons.AutoMirrored.Outlined.Login,
                 "课表、成绩与教务服务共用此会话",
                 enabled = !busy,
@@ -107,7 +105,7 @@ internal fun TeachingAccountPage(state: MainUiState, model: MainViewModel, onWeb
     if (showLogin) {
         AcademicLoginForm(
             model,
-            submitLabel = if (state.loggedIn) "重新登录并同步" else "登录并导入课表与成绩",
+            submitLabel = if (configured) "重新登录并同步" else "登录并导入课表与成绩",
         )
         OutlinedButton(
             onClick = onWebLogin,
