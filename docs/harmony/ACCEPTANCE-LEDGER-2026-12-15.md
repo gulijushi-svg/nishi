@@ -6,7 +6,7 @@
 
 | 页面 / 功能 | iOS 源与截图 | 鸿蒙实现 | 当前实现情况 | 已发现差异 / 本轮修复 | 离线测试 | 鸿蒙实际运行 | 真实业务验收 | 剩余 / 阻塞 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 首次启动 / 首次登录 | `ios/NishiApp/Features/Auth/AuthEntryView.swift:18-233`；iOS 截图缺（无 welcome 截图） | `features/welcome/WelcomeScreen.ets`（5 步）、`profile/TeachingLoginScreen.ets`、`teaching/NativeTeachingForm.ets` | 部分实现；离线测试通过；实际界面验收通过（step1 表单修复后实截） | 鸿蒙是 Android 式 5 步初设，不是 iOS 3 页引导（大结构差，未改）；**已修**：首启 step1 原是 disabled 假字段+「未接通」→ 内嵌真 `NativeTeachingForm`，实测虚构错凭据「用户名或密码不正确」 | 297/297；welcome 7/7 | step0→1→4→login→仅手动→首页 实点通过（`evidence/academic-login/t4-*`） | 错误凭据真实链路通过；正确账号成功=外部条件阻塞 | 3 页 iOS 引导未改；真实账号未验 |
+| 首次启动 / 首次登录 | ios/NishiApp/Features/Auth/AuthEntryView.swift:18-233；iOS 实际截图缺（7 张主 tab 截图不含首启） | eatures/welcome/WelcomeScreen.ets（3 页 iOS 引导）、eatures/welcome/WelcomeState.ts、profile/TeachingLoginScreen.ets（登录泥石）、	eaching/NativeTeachingForm.ets | 已实现；离线测试通过；实际界面验收通过（按 SwiftUI 源码，3 页引导+登录页逐屏实截） | **第3轮已重做**：旧 5 步 Android 初设 → iOS AuthEntryView 3 页引导（课表与上课进度/成绩、考试与待办/水电与校园洗衣，原字）+「欢迎」+分页点+继续→开始使用+跳过引导 →「登录泥石」页（默认学习通、学习通/教务系统 seg、再看一遍引导、手动课表入口保留）。残差：SF symbol 近似、无横向滑动、无原「免登录体验离线演示模式」、学习通仅占位 disabled、NativeTeachingForm 多 remember 行 | 312/312；welcome tests | harmony-50..57（bm clean 后首启逐屏实点：3 页→登录→restart→skip→仅手动→首页） | 错误凭据真实链路通过（我的→教务系统 与首启 step1 旧版均验证）；正确账号成功=外部条件阻塞 | 上述残差；TermAndPeriod 未改 |
 | 免登录手动课表 | iOS 无直接入口（用 `-demo` 演示代替） | `pages/Index.ets:603-618` `manualScheduleChoice`、`WelcomeState.ts` | 已实现；离线测试通过；实际界面验收通过 | 空态首页/三视图实际截图（harmony-01..04-after） | 含在 297/297 | 手动模式空课表三视图实截；welcome→仅手动→首页实走 | 未验证（手动本地，无需外部） | 有课数据态未验 |
 | 五个主 tab / 底部 dock | `ios/NishiApp/App/MainTabView.swift:11-42`；`ios-01..07` 七张 | `pages/Index.ets:296-334` `dock` | 已实现；实际界面验收通过（五 tab 实点） | 全部一致（五个 tab 顺序 首页/课表/学习/服务/我的） | 297/297 | `harmony-01..07-after` | 不适用 | — |
 | 课表 · 周表 | `ScheduleRootView.swift:13-226`、`WeekGridView.swift`；`ios-02-schedule-week.png` | `features/schedule/SchedulePage.ets`、`ScheduleWeek.ets` | 已实现；实际界面验收通过（空态） | **已修 F2**：右上 ⋯ 实心黑盘→线框圆圈三点（去 fillColor + 圆环 fill=none）；加了`本周`、日期导航、节次列/网格 结构 OK | 297/297 | `harmony-02-schedule-week-after.jpeg` | 空态不涉及 | 有课数据/课块未验 |
@@ -41,3 +41,10 @@
 | 其他 | 见 UI-PARITY | — |
 
 > 详细逐项证据（iOS 源码行号、截图文件名、差异、复测）见 `docs/harmony/UI-PARITY-2026-12-15.md` 与 `docs/harmony/ACADEMIC-LOGIN-2026-12-15.md`。
+
+## 3. 第二轮追加（2026-12-15 20:10，基于 3856f4f）
+
+- **首次启动 / 首次登录**：已按 iOS `AuthEntryView.swift` 重做为 3 页 welcome（原字/原配色/84 badge/分页点/继续→开始使用/跳过引导）→「登录泥石」页（默认学习通、学习通/教务系统 segmented、再看一遍引导、保留仅手动使用课表）；实截 harmony-50..57。状态升为 **已实现 · 已通过离线测试 · 已通过实际界面对照（按 SwiftUI 源码，缺 iOS 首启实际截图）**；残差：SF symbol 近似、无横滑、无原「免登录体验离线演示模式」、学习通表单占位、NativeTeachingForm 多 remember 行。
+- **学习通协议层**：新增 `features/study/XuexitongClient.ts`（809 行）/`XuexitongNative.ets`（100）/`XuexitongNoticeAdapter.ets`（69）+ 13 条合成单测。同 iOS/Android 的 fanyalogin/login 字段顺序+AES128-CBC、getNoticeList 15 字段分页、getMyLessons 课表、CookieJar、错误分类。**状态：已实现（协议层）· 已通过离线测试（13/13）；未通过实际界面对照，未通过真实业务验收**（未接 UI，未发真实学习通请求，无账号）。UI 接线 diff 见 `evidence/xuexitong/xuexitong-index-diff.md`；report 见 `evidence/xuexitong/xuexitong-report.md`。
+- 本轮全量：**312/312**（Shanghai & UTC）；官方 SDK BUILD SUCCESSFUL；HAP `6B0BDEBD…508B331` 4,044,538B，已 install+冷启动（另 ui 自建 `FC9A…` 同源）。
+- 未做：TermAndPeriodViews 学期/作息；学习通 UI 接线/session store/课表映射；其他未接通模块同上。

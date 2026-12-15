@@ -6,7 +6,7 @@ import { refreshCards } from '../widget/WidgetStore'
 import { ROOT_TABS, TabGuard, editorKey } from '../ui/TabGuard'
 import { Dashboard } from '../ui/Dashboard'
 import { WelcomeScreen } from '../features/welcome/WelcomeScreen'
-import { WelcomeState, changeSetupStep, completeSetup, resolveSetupEntry, shouldRefreshSetupEntry } from '../features/welcome/WelcomeState'
+import { WelcomeState, changeSetupStep, completeSetup, resolveSetupEntry, shouldRefreshSetupEntry, welcomeSkip, welcomeRestart, LOGIN_STEP } from '../features/welcome/WelcomeState'
 import { readSetup, saveSetup } from '../features/welcome/WelcomeStore'
 import { ScheduleData, initialSchedule, setPreferences } from '../features/schedule/ScheduleModel'
 import { commitSchedule, readSchedule } from '../features/schedule/ScheduleStore'
@@ -453,6 +453,26 @@ struct Index {
     }
   }
 
+  /** iOS AuthEntryView "跳过引导": welcomeCompleted = true, i.e. the login page (step 3). */
+  private async skipWelcome(): Promise<void> {
+    if (this.setupBusy || !this.setupReady || this.setup.completed) return
+    try {
+      await this.persistSetup(welcomeSkip(this.setup))
+    } catch {
+      // Keep the current welcome page when the write fails.
+    }
+  }
+
+  /** iOS AuthEntryView "再看一遍引导": back to welcome page 1 without any account state. */
+  private async restartWelcome(): Promise<void> {
+    if (this.setupBusy) return
+    try {
+      await this.persistSetup(welcomeRestart())
+    } catch {
+      // Keep the login page when the write fails.
+    }
+  }
+
   private async finishWelcome(manualSchedule: boolean = false): Promise<void> {
     if (this.setupBusy || !this.setupReady || (this.setup.completed && !manualSchedule)) return
     try {
@@ -508,14 +528,18 @@ struct Index {
   private welcomeView() {
     if (this.preferenceEditor.length > 0) {
       SchedulePreferences({ initialSection: this.preferenceEditor, onBack: () => this.closeSetupPreference() })
+    } else if (this.setup.step === LOGIN_STEP) {
+      // SwiftUI AuthEntryView.loginScreen: the same login page the app shows from "我的".
+      TeachingLoginScreen({ firstRun: true,
+        onDone: () => { this.finishWelcome(false) },
+        onSkip: () => { this.restartWelcome() },
+        onManual: () => { this.finishWelcome(true) },
+        onActivity: (active: boolean) => { this.teachingLoginWorking = active } })
     } else {
-      WelcomeScreen({ step: this.setup.step, saving: this.setupBusy, error: this.setupProblem,
-        academicReady: this.teachingConnected, academicScheduleRead: this.setupBook.courses.length > 0,
-        termStart: this.setupBook.termStart, termWeeks: this.setupBook.termWeeks, showWeekend: this.setupBook.showWeekends,
-        preferencesAvailable: this.setupBookAvailable, onPreferences: (section: string) => this.openSetupPreference(section),
-        onSetShowWeekend: (value: boolean) => { this.saveWeekendPreference(value) },
-        onStepChange: (step: number) => { this.changeWelcomeStep(step) },
-        onFinish: () => { this.finishWelcome() } })
+      // SwiftUI AuthEntryView.welcomeScreen: three pages then "开始使用".
+      WelcomeScreen({ page: this.setup.step,
+        onContinue: () => { this.changeWelcomeStep(this.setup.step + 1) },
+        onSkip: () => { this.skipWelcome() } })
     }
   }
 
@@ -625,7 +649,6 @@ struct Index {
         Column() {
           this.welcomeView()
         }.width('100%').layoutWeight(1)
-        if (this.setup.step === 4 && !this.teachingConnected) this.manualScheduleChoice()
       }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
     } else if (this.entryStage === 'login') {
       TeachingLoginScreen({

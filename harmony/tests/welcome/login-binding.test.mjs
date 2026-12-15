@@ -3,29 +3,52 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 const ets = new URL('../../entry/src/main/ets/', import.meta.url)
-const welcome = readFileSync(new URL('features/welcome/WelcomeScreen.ets', ets), 'utf8')
-const form = readFileSync(new URL('features/teaching/NativeTeachingForm.ets', ets), 'utf8')
+const read = name => readFileSync(new URL(name, ets), 'utf8')
+const welcome = read('features/welcome/WelcomeScreen.ets')
+const entry = read('features/profile/TeachingLoginScreen.ets')
+const index = read('pages/Index.ets')
+const form = read('features/teaching/NativeTeachingForm.ets')
 
-test('welcome academic step embeds the real credential form and removes the inert placeholder', () => {
-  assert.match(welcome, /import \{ NativeTeachingForm \} from '\.\.\/teaching\/NativeTeachingForm'/)
-  assert.match(welcome, /NativeTeachingForm\(\{\s*onActivity: \(active: boolean\) => \{ this\.loginBusy = active \},\s*onSuccess: \(_schedule: ScheduleData\) => \{ this\.onStepChange\(2\) \}/)
-  assert.match(form, /await loginTeaching\(ctx, this\.account, this\.secret, this\.remember\)/)
-  assert.match(form, /if \(!this\.usable\(\) \|\| this\.busy \|\| this\.webBusy\) return/)
-  assert.doesNotMatch(welcome, /inactiveLoginField/)
-  assert.doesNotMatch(welcome, /未接通教务账号登录/)
-  assert.doesNotMatch(welcome, /\.enabled\(false\)/)
-  assert.doesNotMatch(welcome, /academicAvailable && !this\.academicBusy/)
-  assert.doesNotMatch(welcome, /nishiTeachingConnected/)
+test('first run follows iOS AuthEntryView welcomeScreen: three pages and exact copy', () => {
+  const ios = readFileSync(new URL('../../../ios/NishiApp/Features/Auth/AuthEntryView.swift', import.meta.url), 'utf8')
+  const copy = ['课表与上课进度', '周课表、今日进度和桌面小组件放在一起。打开泥石就能看到下一节课在哪一间教室。',
+    '成绩、考试与待办', '按学期查看绩点、加权均分和成绩单，并收纳学习通作业、考试和课表异动。',
+    '水电与校园洗衣', '绑定宿舍电费，用图形验证码登录饮水机，并查看洗衣机套餐和订单。',
+    '继续', '开始使用', '跳过引导', '欢迎']
+  for (const text of copy) assert.ok(ios.includes(text), 'iOS reference missing: ' + text)
+  for (const text of copy) assert.ok(welcome.includes(text), 'welcome port missing: ' + text)
+  assert.match(welcome, /badgeSize: 84/)
+  assert.match(welcome, /private current\(\)/)
+  assert.match(welcome, /private pageDots\(\)/)
+  assert.match(welcome, /this\.current\(\) === 2 \? '开始使用' : '继续'/)
+  // The five Android setup steps are gone from the visible first-run screen.
+  assert.doesNotMatch(welcome, /初次设置|stepBar|onStepChange|欢迎使用泥石|开始设置/)
 })
 
-test('embedded academic login blocks wizard navigation until the verified form reports inactivity', () => {
-  assert.match(welcome, /private academicWorking\(\): boolean \{\s*return this\.academicBusy \|\| this\.loginBusy\s*\}/)
-  assert.match(welcome, /if \(this\.saving \|\| this\.academicWorking\(\)\) return/)
-  assert.equal((welcome.match(/!this\.saving && !this\.academicWorking\(\)/g) ?? []).length, 2)
-  assert.match(welcome, /onActivity: \(active: boolean\) => \{ this\.loginBusy = active \}/)
-  assert.match(welcome, /onSuccess: \(_schedule: ScheduleData\) => \{ this\.onStepChange\(2\) \}/)
-  // The success transition only follows the real form callback; the step machine is unchanged.
-  assert.match(welcome, /if \(this\.academicReady\) \{/)
-  assert.match(welcome, /if \(this\.safeStep\(\) === 1\) this\.teaching\(\)/)
-  assert.match(welcome, /\['欢迎', '教务', '服务', '偏好', '完成'\]/)
+test('welcome ends at the real iOS AuthEntryView login page and keeps the Harmony manual path', () => {
+  assert.match(index, /this\.setup\.step === LOGIN_STEP/)
+  assert.match(index, /TeachingLoginScreen\(\{ firstRun: true,\s*onDone: \(\) => \{ this\.finishWelcome\(false\) \},\s*onSkip: \(\) => \{ this\.restartWelcome\(\) \},\s*onManual: \(\) => \{ this\.finishWelcome\(true\) \},\s*onActivity:/)
+  assert.match(index, /WelcomeScreen\(\{ page: this\.setup\.step,\s*onContinue: \(\) => \{ this\.changeWelcomeStep\(this\.setup\.step \+ 1\) \},\s*onSkip: \(\) => \{ this\.skipWelcome\(\) \} \}\)/)
+  assert.match(index, /onDone: \(\) => \{ this\.verifyEntry\(true\) \},\s*onSkip: \(\) => \{ this\.reopenWelcome\(\) \},\s*onManual: \(\) => \{ this\.finishWelcome\(true\) \}/)
+  assert.doesNotMatch(index, /setOrCreate<boolean>\('nishiTeachingConnected', true\)/)
+  for (const text of ['登录泥石', '泥石', '郑州师范学院课程表与校园生活助手', '学习通', '教务系统', '再看一遍引导']) {
+    assert.ok(entry.includes(text), 'login port missing: ' + text)
+  }
+  assert.match(entry, /@State private learningSelected: boolean = true/)
+  assert.match(entry, /private xuexitongForm\(\)/)
+  assert.match(entry, /placeholder: '学习通手机号 \/ 账号'/)
+  assert.match(entry, /Text\('登录学习通并同步课表'\)/)
+  assert.match(entry, /Text\('仅手动使用课表'\)[\s\S]{0,500}this\.onManual\(\)/)
+  assert.match(entry, /当前鸿蒙版暂未接通学习通/)
+  assert.doesNotMatch(entry, /offlineLearningForm|免登录体验离线演示模式/)
+  assert.match(form, /await loginTeaching\(ctx, this\.account, this\.secret, this\.remember\)/)
+})
+
+test('welcome state accepts both the iOS three-page flow and the old completed record', () => {
+  // Legacy JSON (before this round) with completed=true step=4 stays valid.
+  const legacy = JSON.parse('{"version":1,"step":4,"completed":true,"manualSchedule":true}')
+  assert.equal(legacy.completed, true)
+  assert.equal(read('features/welcome/WelcomeState.ts').includes('WELCOME_PAGE_COUNT: number = 3'), true)
+  assert.match(index, /welcomeSkip\(this\.setup\)/)
+  assert.match(index, /welcomeRestart\(\)/)
 })

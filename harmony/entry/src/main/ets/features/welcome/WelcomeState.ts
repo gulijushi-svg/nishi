@@ -1,6 +1,11 @@
-/** Android release setup steps; no substitutes for account identity or service status. */
+/** First-run flow mirrors iOS AuthEntryView (v1.3.2): three welcome pages then the login page.
+ * step 0..2 = welcome page, step 3 = login page (welcome completed), step 4 = setup completed.
+ * Older v1 records (step 0..4 five-step) remain readable: completed step 4 is the same record.
+ */
 export const INITIAL_SETUP_STEP: number = 0
 export const LAST_SETUP_STEP: number = 4
+export const WELCOME_PAGE_COUNT: number = 3
+export const LOGIN_STEP: number = 3
 
 export class WelcomeState {
   version: number = 1
@@ -21,6 +26,27 @@ export function setupNext(step: number): number {
 
 export function setupPrevious(step: number): number {
   return isStep(step) ? Math.max(INITIAL_SETUP_STEP, step - 1) : INITIAL_SETUP_STEP
+}
+
+/** Advance one iOS welcome page (0→1→2→3 login page). */
+export function welcomeNext(state: WelcomeState): WelcomeState {
+  if (state.completed || state.step < INITIAL_SETUP_STEP || state.step >= LOGIN_STEP) throw new Error('WELCOME_SEQUENCE')
+  return new WelcomeState(state.step + 1)
+}
+
+/** "跳过引导" lands on the login page (iOS welcomeCompleted = true). */
+export function welcomeSkip(state: WelcomeState): WelcomeState {
+  if (state.completed) throw new Error('WELCOME_SEQUENCE')
+  return new WelcomeState(LOGIN_STEP)
+}
+
+/** "再看一遍引导": back to welcome page 1 without any account state. */
+export function welcomeRestart(): WelcomeState {
+  return new WelcomeState()
+}
+
+export function isLoginStep(state: WelcomeState): boolean {
+  return !state.completed && state.step === LOGIN_STEP
 }
 
 function isStep(value: number): boolean {
@@ -45,7 +71,8 @@ export function changeSetupStep(state: WelcomeState, next: number): WelcomeState
 }
 
 export function completeSetup(state: WelcomeState, manualSchedule: boolean = false): WelcomeState {
-  if (state.step !== LAST_SETUP_STEP) throw new Error('WELCOME_SEQUENCE')
+  // Accept both the iOS login step (3) and the historic completed marker (4).
+  if (state.step < LOGIN_STEP || state.step > LAST_SETUP_STEP) throw new Error('WELCOME_SEQUENCE')
   return new WelcomeState(LAST_SETUP_STEP, true, manualSchedule || state.manualSchedule)
 }
 

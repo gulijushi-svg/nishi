@@ -41,3 +41,17 @@ iOS 参考截图在 `../ios-screenshots/`（ios-01…07，1260×2736，来自 ru
 | harmony-45-add-course-sheet-month.jpeg | 月历 → ＋ → 添加课程 sheet |
 | harmony-46-search-sheet.jpeg | ⋯ → 搜索课程 → 搜索 sheet |
 
+## 第3轮（task-6）新增
+
+| 文件 | 内容 |
+| --- | --- |
+| harmony-50-welcome-page1.jpeg | 首次启动 3 页引导 page1 课表与上课进度（bm clean 后） |
+| harmony-51-welcome-page2.jpeg | page2 成绩、考试与待办 |
+| harmony-52-welcome-page3.jpeg | page3 水电与校园洗衣（开始使用） |
+| harmony-53-login-learning.jpeg | 登录泥石 登录页，默认 学习通 |
+| harmony-54-login-academic.jpeg | 点 教务系统 tab 后的凭证表单 |
+| harmony-55-welcome-restart.jpeg | 「再看一遍引导」→ 回 welcome page1 |
+| harmony-56-login-via-skip.jpeg | 首屏「跳过引导」→ 直接登录页 |
+| harmony-57-manual-after-login-page.jpeg | 登录页→教务系统→滚到底→「仅手动使用课表」→ 首页（completed manual） |
+
+

@@ -20,9 +20,13 @@ $env:TZ = 'UTC';          node scripts/check.mjs
 | 第一轮整合 | UTC | 295 | 295 | 0 | check-utc-round4.log |
 | 本轮最终（累计新增 7 条回归） | Asia/Shanghai | 297 | 297 | 0 | check-shanghai-round5.log |
 | 本轮最终 | UTC | 297 | 297 | 0 | check-utc-round5.log |
+| 第二轮最终（+Xuexitong 协议层与 Welcome 引导重做） | Asia/Shanghai | 312 | 312 | 0 | check-shanghai-round6.log |
+| 第二轮最终 | UTC | 312 | 312 | 0 | check-utc-round6.log |
 
 - 首次 289/290 的失败：`harmony/tests/ui/ios-wash-detail.test.mjs` 的 `cut()` 用 `'\n  @Builder\n  private stepButton'` 字面量；本机 Windows 检出为 CRLF（`core.autocrlf=true`）找不到。已把该文件 `source()` 统一 `.replaceAll('\r\n','\n')`。这是测试夹具的 Windows 换行适配，不改业务断言。
 - 新增 7 条：1 条真实学校登录页形状回归（teaching）、2 条 WelcomeScreen 登录绑定回归（welcome）、4 条 UI 屏保回归（screen-fidelity：首轮 2 + 二轮 2）。
+- 第二轮（312）：新增 XuexitongClient 11 条合成协议测试 + XuexitongNoticeAdapter 2 条 + Welcome 3 页状态机相关 2 条净增。
+- 运行中的 `node scripts/check.mjs` 截尾：`tests 312 / pass 312 / fail 0`（Shanghai 与 UTC 一致）。
 - `node scripts/check.mjs` 跑全部 `tests/**/*.test.mjs`（26 个文件）。**这些只是宿主 Node 离线测试，不等于真机业务验收。**
 
 ## 2. 华为官方 SDK 构建
@@ -43,6 +47,7 @@ hvigorw.bat assembleHap --mode module -p product=default -p module=entry@default
 | 教务解析修复后（biz-verify 验证的构建） | BUILD SUCCESSFUL in 7 s 173 ms | 684E4D24E4BE5C70D8523019893641EAC7DDFF716E1BDFD45DA72F0C2F292507 | 4,118,972 |
 | 第一轮整合（UI 修复 + WelcomeScreen 修复） | BUILD SUCCESSFUL | 8F5EE9A20F46EFC2D960B544F6116C59D5406C3F37467BB2761D14367346CA67 | 4,112,642 |
 | 本轮最终（+ task-5：colorFilter 图标/添课 sheet/学习空态） | BUILD SUCCESSFUL in 1 s 499 ms（增量） | 53FBC3E8B9246F195C735A2A8B09342E9B10597EDE9F07067DBDE75A267580F8 | 4,129,667 |
+| 第二轮最终（+ 首启 iOS 3页引导 + Xuexitong 协议层） | BUILD SUCCESSFUL in 8 s 142 ms | 6B0BDEBD44484960A6B598CC4E9CE953142051A631F379BF62047B1DD508B331 | 4,044,538 |
 
 最终产物：`harmony/entry/build/default/outputs/default/entry-default-unsigned.hap`（上面最后一行 SHA-256；已 `hdc install -r` 成功并冷启动）
 - **签名状态：未签名**（`build-profile.json5` 的 `signingConfigs` 为空；证书/私钥/签名配置未写入仓库）。
@@ -54,7 +59,7 @@ hvigorw.bat assembleHap --mode module -p product=default -p module=entry@default
 - 安装：`hdc install -r <hap>` → `install bundle successfully.`（多次，数据保留）；`bm dump` 显示 versionName 1.3.2 / versionCode 55。
 - 冷启动：`hdc shell aa force-stop com.fengkao.timetable.harmony` → `hdc shell aa start -a EntryAbility -b com.fengkao.timetable.harmony` → 成功；截图 `.qa/lead-efdb857.jpeg`、`.qa/lead-round3.jpeg`。
 - 本轮最终 HAP 已安装并冷启动成功。`hdc install` 对未签名 HAP 在模拟器可装；**真机签名安装未做**，真机未验。
-- 模拟器为共享单人设备，本轮多次重装/重起。截屏证据：`docs/harmony/evidence/harmony/`（45 张，含修复前/后/r2 复截）与 `docs/harmony/evidence/academic-login/`。
+- 模拟器为共享单人设备，本轮多次重装/重起。截屏证据：`docs/harmony/evidence/harmony/`（53 张，含修复前/后/r2 复截、harmony-50..57 首启）与 `docs/harmony/evidence/academic-login/`。
 
 ## 4. 记录边界
 

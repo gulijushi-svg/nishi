@@ -23,7 +23,7 @@ export struct TeachingLoginScreen {
   @State @Watch('portalChanged') private web: boolean = false
   @State @Watch('publishActivity') private busy: boolean = false
   @State @Watch('publishActivity') private nativeBusy: boolean = false
-  @State private learningSelected: boolean = false
+  @State private learningSelected: boolean = true
   @State private feedback: string = ''
   @State private saved: boolean = false
   @State private year: number = 2026
@@ -153,6 +153,11 @@ export struct TeachingLoginScreen {
 
   @Builder
   private entryAlternatives() {
+    // AuthEntryView.loginScreen's last button; the manual path is the Harmony-only addition after it.
+    Button({ type: ButtonType.Normal }) {
+      Text('再看一遍引导').fontSize(13).fontColor($r('app.color.nishi_ios_secondary')).textAlign(TextAlign.Center)
+    }.width('100%').constraintSize({ minHeight: 44 }).backgroundColor(Color.Transparent)
+      .enabled(!this.working()).onClick(() => this.onSkip())
     if (this.onManual !== undefined) {
       Button({ type: ButtonType.Normal }) {
         Text('仅手动使用课表').width('100%').textAlign(TextAlign.Center)
@@ -163,10 +168,33 @@ export struct TeachingLoginScreen {
       Text('无需登录即可手动加课，之后可在「我的」登录教务。')
         .width('100%').fontSize(12).textAlign(TextAlign.Center).fontColor($r('app.color.nishi_ios_secondary'))
     }
-    Button({ type: ButtonType.Normal }) {
-      Text('再看一遍引导').fontSize(13).fontColor($r('app.color.nishi_ios_secondary')).textAlign(TextAlign.Center)
-    }.width('100%').constraintSize({ minHeight: 44 }).backgroundColor(Color.Transparent)
-      .enabled(!this.working()).onClick(() => this.onSkip())
+  }
+
+  /** AuthEntryView.loginScreen 学习通 branch (the iOS default login mode). The protocol layer
+   * is not connected yet; show its real fields and disabled action rather than fake a login. */
+  @Builder
+  private xuexitongForm() {
+    Column({ space: 12 }) {
+      TextInput({ placeholder: '学习通手机号 / 账号' })
+        .width('100%').constraintSize({ minHeight: 44 }).maxLength(64).fontSize(17)
+        .fontColor($r('app.color.nishi_ios_ink')).placeholderColor($r('app.color.nishi_ios_secondary'))
+        .backgroundColor($r('app.color.nishi_ios_card')).borderRadius(8)
+        .border({ width: 0.5, color: $r('app.color.nishi_ios_strong_line') })
+        .accessibilityText('学习通手机号 / 账号').enabled(false)
+      TextInput({ placeholder: '密码' }).type(InputType.Password).showPasswordIcon(true)
+        .width('100%').constraintSize({ minHeight: 44 }).maxLength(64).fontSize(17)
+        .fontColor($r('app.color.nishi_ios_ink')).placeholderColor($r('app.color.nishi_ios_secondary'))
+        .backgroundColor($r('app.color.nishi_ios_card')).borderRadius(8)
+        .border({ width: 0.5, color: $r('app.color.nishi_ios_strong_line') })
+        .accessibilityText('密码').enabled(false)
+      Text('当前鸿蒙版暂未接通学习通登录，请选择教务系统登录，或仅使用手动课表。')
+        .fontSize(13).width('100%').fontColor($r('app.color.nishi_ios_secondary'))
+      Button({ type: ButtonType.Normal }) {
+        Text('登录学习通并同步课表').fontSize(16).fontWeight(600).fontColor($r('app.color.nishi_ios_secondary'))
+          .width('100%').textAlign(TextAlign.Center).padding({ top: 9, bottom: 9 })
+      }.width('100%').constraintSize({ minHeight: 44 }).borderRadius(10)
+        .backgroundColor($r('app.color.nishi_ios_surface')).enabled(false)
+    }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
   @Builder
@@ -197,15 +225,12 @@ export struct TeachingLoginScreen {
       } else {
         this.navTitle()
         Scroll() {
-          Column({ space: this.firstRun ? 15 : 12 }) {
+          Column({ space: this.firstRun ? 22 : 12 }) {
             if (this.saved) this.importedContent()
             else {
               if (this.firstRun) this.entryIntro()
-              if (this.firstRun && this.learningSelected) {
-                Text('当前鸿蒙版暂未接通学习通。请选择教务系统登录，或仅使用手动课表。')
-                  .fontSize(14).width('100%').fontColor($r('app.color.nishi_ios_secondary'))
-                  .padding(14).borderRadius(12).backgroundColor($r('app.color.nishi_ios_card'))
-              } else this.credentialContent()
+              if (this.firstRun && this.learningSelected) this.xuexitongForm()
+              else this.credentialContent()
               if (this.feedback !== '') {
                 Text(this.feedback).width('100%').fontSize(13).fontColor($r('app.color.nishi_ios_red'))
                   .padding(12).borderRadius(12).backgroundColor($r('app.color.nishi_ios_red_soft'))
