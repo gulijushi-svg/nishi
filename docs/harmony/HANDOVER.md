@@ -110,3 +110,10 @@ efdb857 Align iOS laundry details and notice task groups on HarmonyOS  ← 起�
 ## 10. 交付后用户追加需求（待办）
 
 - **R-001 登录页主图标换成 Nishi logo**：用户 2026-12-15 截图「登录泥石」页（标题下蓝色日历图标）要求换成 nishi logo，并说先记下来。详见 `docs/harmony/USER-REQUIREMENTS-BACKLOG.md`；截图 `docs/harmony/evidence/user-requirements/2026-12-15-login-logo.png`。**未实现**。
+
+## 11. 第二轮追加（2026-12-15 20:15，起点 3856f4f → `98c4ab53da5bf2a2ade7edd80576e9d6fec37674`）
+
+- **首次启动已按 iOS `AuthEntryView` 重做**：3 页 welcome（`课表与上课进度` / `成绩、考试与待办` / `水电与校园洗衣`，原字、84 `IOSIconBadge`、分页点、继续→开始使用、跳过引导）→ 登录泥石页（默认学习通、学习通/教务系统 segmented、再看一遍引导、保留仅手动使用课表入口）。状态：已实现·已通过离线测试·已通过实际界面对照（按 SwiftUI 源码；iOS 无首启实际截图）。实截 `harmony-50..57`。残差：SF symbol 近似、无横向滑动、无原「免登录体验离线演示模式」、学习通表单占位 disabled、NativeTeachingForm 多 remember 行。
+- **学习通协议层已移植**（`XuexitongClient.ts` 809 行 + `XuexitongNative.ets` 100 + `XuexitongNoticeAdapter.ets` 69 + 13 条合成单测）：同 iOS/Android 端点字段与解析、CookieJar、错误分类。状态：已实现（协议层）·已通过离线测试；**未接 UI、未发真实学习通请求、未通过真实业务验收**。接线 diff 在 `docs/harmony/evidence/xuexitong/xuexitong-index-diff.md`。
+- 本轮验证：**312/312**（Shanghai & UTC）；官方 SDK BUILD SUCCESSFUL；HAP `6B0BDEBD44484960A6B598CC4E9CE953142051A631F379BF62047B1DD508B331`（4,044,538B，未签名）已 install + 冷启动。文档/截图已刷新（`UI-PARITY` §7、`TEST-BUILD-REPORT`、`ACCEPTANCE-LEDGER` §3、`evidence/xuexitong/`）。
+- 仍未做：TermAndPeriodViews 学期设置/作息时间；学习通 UI 接线/session store/课表映射；其他未接通模块（后台同步/PU/洗衣/电费/喝水）；R-001 登录 logo 仍按用户“先记下”未做。
