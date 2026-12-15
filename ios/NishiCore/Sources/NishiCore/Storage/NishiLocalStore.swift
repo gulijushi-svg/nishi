@@ -22,6 +22,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var periodTimes: [PeriodTime]
     public var colorScheme: AppColorSchemePreference
     public var hiddenCourseKeys: [String]
+    public var usesCustomCourseIDsForHiding = true
     public var waterSelectedId: String
     public var xuexitongReadIds: [String]
     public var xuexitongArchivedIds: [String]
@@ -74,6 +75,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         periodTimes = try values.decode([PeriodTime].self, forKey: .periodTimes)
         colorScheme = try values.decode(AppColorSchemePreference.self, forKey: .colorScheme)
         hiddenCourseKeys = try values.decode([String].self, forKey: .hiddenCourseKeys)
+        usesCustomCourseIDsForHiding = try values.decodeIfPresent(Bool.self, forKey: .usesCustomCourseIDsForHiding)
+            ?? hiddenCourseKeys.isEmpty
         waterSelectedId = try values.decode(String.self, forKey: .waterSelectedId)
         xuexitongReadIds = try values.decode([String].self, forKey: .xuexitongReadIds)
         xuexitongArchivedIds = try values.decode([String].self, forKey: .xuexitongArchivedIds)

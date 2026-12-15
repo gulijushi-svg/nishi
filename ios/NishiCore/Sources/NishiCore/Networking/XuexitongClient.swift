@@ -72,8 +72,10 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
         var lastId = ""
         var page = 0
         let limitPages = max(1, maxPages)
+        var visited = Set<String>()
 
         while page < limitPages {
+            try Task.checkCancellation()
             let form = FormEncoding.encode([
                 ("type", "0"), ("notice_type", "0"), ("lastValue", lastId), ("sort", "0"),
                 ("folderUUID", ""), ("kw", ""), ("startTime", ""), ("endTime", ""),
@@ -84,16 +86,7 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
                 throw NishiError.invalidInput("无效的通知地址")
             }
             let (data, httpResp) = try await perform(url: url, method: "POST", body: form, referer: "https://notice.chaoxing.com/pc/notice/myNotice")
-            let bodyText = String(data: data, encoding: .utf8) ?? ""
-            if (httpResp.url?.host ?? "").contains("passport") || bodyText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") {
-                throw NishiError.sessionExpired("学习通登录已失效，请重新登录")
-            }
-            guard (200..<300).contains(httpResp.statusCode) else {
-                throw NishiError.server("通知服务暂时不可用（\(httpResp.statusCode)）")
-            }
-            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw NishiError.server("通知接口返回异常")
-            }
+            let json = try Self.readPayload(data, response: httpResp, service: "学习通通知")
             guard (json["status"] as? Bool) == true else {
                 let msg = (json["msg"] as? String) ?? ""
                 if msg.contains("登录") || msg.contains("失效") || msg.contains("未授权") {
@@ -101,15 +94,17 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
                 }
                 throw NishiError.server(msg.isEmpty ? "通知接口返回失败" : msg)
             }
-            let noticesObj = json["notices"] as? [String: Any] ?? [:]
-            let list = noticesObj["list"] as? [[String: Any]] ?? []
+            guard let noticesObj = json["notices"] as? [String: Any],
+                  let list = noticesObj["list"] as? [[String: Any]] else {
+                throw NishiError.server("学习通通知列表不完整，请稍后重试")
+            }
             for item in list {
                 result.append(parseNotice(item))
             }
-            let next = (noticesObj["lastGetId"] as? String) ?? ""
+            let next = clean(noticesObj["lastGetId"])
             let lastPage = (noticesObj["lastPage"] as? Bool) ?? false
             page += 1
-            if lastPage || next.isEmpty || next == lastId || list.isEmpty {
+            if lastPage || next.isEmpty || list.isEmpty || !visited.insert(next).inserted {
                 break
             }
             lastId = next
@@ -128,16 +123,7 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
             throw NishiError.invalidInput("无效的课表地址")
         }
         let (data, httpResp) = try await perform(url: url, method: "POST", body: form, referer: base + "/pc/curriculum/index")
-        let bodyText = String(data: data, encoding: .utf8) ?? ""
-        if (httpResp.url?.host ?? "").contains("passport") || bodyText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") {
-            throw NishiError.sessionExpired("学习通登录已失效，请重新登录")
-        }
-        guard (200..<300).contains(httpResp.statusCode) else {
-            throw NishiError.server("学习通课表服务暂时不可用（\(httpResp.statusCode)）")
-        }
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw NishiError.server("学习通课表接口返回异常")
-        }
+        let json = try Self.readPayload(data, response: httpResp, service: "学习通课表")
         let resCode = (json["result"] as? Int) ?? -1
         guard resCode == 1 else {
             let msg = (json["msg"] as? String) ?? ""
@@ -147,9 +133,11 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
             throw NishiError.server(msg.isEmpty ? "学习通课表接口返回失败" : msg)
         }
 
-        let payload = json["data"] as? [String: Any] ?? [:]
+        guard let payload = json["data"] as? [String: Any],
+              let lessonArray = payload["lessonArray"] as? [[String: Any]] else {
+            throw NishiError.server("学习通课程列表不完整，请稍后重试")
+        }
         let curriculum = payload["curriculum"] as? [String: Any] ?? [:]
-        let lessonArray = payload["lessonArray"] as? [[String: Any]] ?? []
         let lessons: [XuexitongLesson] = lessonArray.compactMap { item in
             let parsed = parseLesson(item, fallbackWeek: week)
             return parsed.name.isEmpty ? nil : parsed
@@ -199,6 +187,7 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
     static func fullSchedule(
         fetchWeek: (Int?) async throws -> XuexitongTimetable
     ) async throws -> CachedSchedule {
+        try Task.checkCancellation()
         let initial = try await fetchWeek(nil)
         let maxWeek = min(max(1, initial.maxWeek), 30)
         var lessons: [LessonKey: (lesson: XuexitongLesson, weeks: Set<Int>)] = [:]
@@ -220,6 +209,7 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
                 lessons[key] = entry
             }
         }
+        try Task.checkCancellation()
         let blocks = lessons.values.map { entry in
             let sortedWeeks = entry.weeks.filter { $0 > 0 }.sorted()
             return CourseBlock(
@@ -259,6 +249,28 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
 
     // MARK: - Helpers
 
+    // An HTML 5xx / rate-limit response is not proof of an invalid session.
+    static func readPayload(_ data: Data, response: HTTPURLResponse, service: String) throws -> [String: Any] {
+        let code = response.statusCode
+        if code == 401 { throw NishiError.sessionExpired("学习通登录已失效，请重新登录") }
+        if code == 429 { throw NishiError.server("学习通访问频繁，请稍后再试") }
+        guard (200..<300).contains(code) else {
+            throw NishiError.server("\(service)服务暂时不可用（\(code)），请稍后重试")
+        }
+        if response.url?.host?.contains("passport") == true {
+            throw NishiError.sessionExpired("学习通登录已失效，请重新登录")
+        }
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { return json }
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("<") {
+            if text.contains("登录") || text.localizedCaseInsensitiveContains("fanyalogin") {
+                throw NishiError.sessionExpired("学习通登录已失效，请重新登录")
+            }
+            throw NishiError.server("\(service)返回了非预期页面，请检查网络后重试")
+        }
+        throw NishiError.server("\(service)接口返回异常，请稍后重试")
+    }
+
     private func perform(url: URL, method: String, body: Data?, referer: String?) async throws -> (Data, HTTPURLResponse) {
         var req = URLRequest(url: url)
         req.httpMethod = method
@@ -271,6 +283,7 @@ public final class XuexitongClient: XuexitongServicing, @unchecked Sendable {
             req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         }
         let (data, resp) = try await session.data(for: req)
+        try Task.checkCancellation()
         guard let httpResp = resp as? HTTPURLResponse else {
             throw NishiError.network("无效的服务器响应")
         }

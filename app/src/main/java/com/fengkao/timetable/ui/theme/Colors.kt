@@ -24,8 +24,9 @@ val Hairline: Color get() = if (themeDark) Color(0x24FFFFFF) else Color(0xFFE0E0
 
 // ---------------- 文字（iOS 语义色：label / secondary / tertiary） ----------------
 val InkDark: Color get() = if (themeDark) Color(0xF5FFFFFF) else Color(0xFF1D1D1F)
-val InkMid: Color get() = if (themeDark) Color(0xBDEBEBF5) else Color(0xB83C3C43)
-val InkGray: Color get() = if (themeDark) Color(0x85EBEBF5) else Color(0x6B3C3C43)
+// 次级文字也承载教室和时间；固定前景色，避免在渐变和玻璃卡片上叠加透明度。
+val InkMid: Color get() = if (themeDark) Color(0xFFCCD3DE) else Color(0xFF505B6F)
+val InkGray: Color get() = if (themeDark) Color(0xFFAEBBD1) else Color(0xFF606B7D)
 
 // ---------------- 泥石主强调色：RGB 23 / 75 / 142 ----------------
 val BrandGreen: Color get() = Color(0xFF174B8E)
@@ -103,15 +104,23 @@ data class CoursePalette(
     val dot: Color,
 )
 
-/** 马卡龙色：淡色底 + 同色系深色字（参考 WakeUp 课程表配色） */
-private fun macaron(h: Float) = CoursePalette(
+/**
+ * 保留课程底色和色相；不同色相相同的 HSL 明度不等于相同的视觉亮度。
+ * 预先按色相校准小字，兼顾课表的半透明教室文字（见 CourseContrastTest）。
+ */
+private fun macaron(h: Float, bodyLightness: Float) = CoursePalette(
     container = Color.hsl(h, 0.68f, 0.90f),
-    title = Color.hsl(h, 0.52f, 0.36f),
-    body = Color.hsl(h, 0.46f, 0.42f),
+    title = Color.hsl(h, 0.52f, bodyLightness - 0.03f),
+    body = Color.hsl(h, 0.46f, bodyLightness),
     dot = Color.hsl(h, 0.52f, 0.36f),
 )
 
-val CoursePalettes = listOf(0f, 25f, 50f, 85f, 130f, 165f, 195f, 225f, 265f, 300f, 330f, 355f).map { macaron(it) }
+val CoursePalettes = listOf(
+    macaron(0f, 0.39f), macaron(25f, 0.32f), macaron(50f, 0.26f),
+    macaron(85f, 0.25f), macaron(130f, 0.27f), macaron(165f, 0.26f),
+    macaron(195f, 0.29f), macaron(225f, 0.40f), macaron(265f, 0.42f),
+    macaron(300f, 0.36f), macaron(330f, 0.38f), macaron(355f, 0.39f),
+)
 
 /**
  * 按学期课程表分配颜色：同一周内出现的两门不同课程绝不撞色（贪心选第一个不冲突色）。

@@ -130,3 +130,38 @@ private func washFlexBoolOrNil(_ value: Any?) -> Bool? {
 private func washFlexEnabled(_ value: Any?) -> Bool {
     washFlexBoolOrNil(value) != false
 }
+
+/// 只有手输入口把纯数字当作设备编号；扫码得到的数字仍是 NQT。
+public enum WashDeviceInput: Equatable, Sendable {
+    case device(Int)
+    case scan(String)
+
+    public static func parse(_ raw: String, manual: Bool) -> WashDeviceInput? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if manual, text.utf8.allSatisfy({ (48...57).contains($0) }) {
+            guard let id = Int32(text), id > 0 else { return nil }
+            return .device(Int(id))
+        }
+        let fields = text.split(omittingEmptySubsequences: false, whereSeparator: { "?&#".contains($0) })
+        let values = fields.filter { $0.prefix(4).lowercased() == "nqt=" }
+        let token: String
+        if let value = values.first {
+            guard values.count == 1, let decoded = String(value.dropFirst(4)).removingPercentEncoding else { return nil }
+            token = decoded
+        } else {
+            guard !text.contains("://"), !text.contains("?"), !text.contains("#") else { return nil }
+            token = text
+        }
+        guard !token.isEmpty, !token.contains("\u{FFFD}"),
+              token.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil else { return nil }
+        return .scan(token)
+    }
+}
+
+public extension WashSku {
+    var supportsWashAddons: Bool {
+        let mode = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return attach != 0 || (!mode.isEmpty && !mode.contains("桶自洁") && !mode.contains("单脱水"))
+    }
+}

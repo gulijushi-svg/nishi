@@ -115,7 +115,12 @@ class WaterApi(
     fun status(token: String, id: String): WaterDeviceStatus {
         val device = json("/ui/app/dev/status?did=${encode(id)}&more=false", token)
             .optJSONObject("data")?.optJSONObject("device") ?: throw IOException("设备状态读取失败")
-        return WaterDeviceStatus(device.optInt("status", 1), device.optJSONObject("gene")?.optInt("status", 0) ?: 0)
+        val reportedId = device.optString("id").trim()
+        if (reportedId.isNotEmpty() && reportedId != "null" && reportedId != id) {
+            throw IOException("设备编号不一致，请核对后再试")
+        }
+        val link = device.optString("status").toIntOrNull() ?: throw IOException("设备链路状态未知")
+        return WaterDeviceStatus(link, device.optJSONObject("gene")?.optInt("status", 0) ?: 0)
     }
 
     /** [ptype] 91 为钱包支付，21 为支付宝免密支付；参数与官方客户端保持一致。 */

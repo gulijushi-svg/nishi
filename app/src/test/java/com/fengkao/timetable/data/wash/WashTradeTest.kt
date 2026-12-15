@@ -9,6 +9,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WashTradeTest {
+    @Test fun deviceIdsAndQrTokensUseDifferentPaths() {
+        assertEquals(WashDeviceInput.Device(127), parseWashDeviceInput(" 127 ", manual = true))
+        assertEquals(WashDeviceInput.Scan("127"), parseWashDeviceInput("127", manual = false))
+        assertEquals(WashDeviceInput.Scan("127"), parseWashDeviceInput("NQT=127", manual = true))
+        assertEquals(WashDeviceInput.Scan("foo+bar+/="),
+            parseWashDeviceInput("https://example.test/?id=7&nqt=foo+bar%2B%2F%3D#data", manual = true))
+        assertEquals(WashDeviceInput.Scan("abc/xy="), parseWashDeviceInput("abc/xy=", manual = false))
+        for (input in listOf("", "0", "99999999999999999", "x y", "https://example.test/",
+            "https://example.test/?nqt=", "?nqt=a&NQT=b", "NQT=a%0Ab", "NQT=x%ZZ")) {
+            assertEquals(null, parseWashDeviceInput(input, manual = true))
+        }
+    }
+
+    @Test fun campusClockDoesNotDependOnDeviceTimeZone() {
+        for (text in listOf("2025-01-01 08:00", "2025-01-01T08:00:00", "2025-01-01 08:00:00")) {
+            assertEquals(1735689600000L, washCampusTimeMillis(text))
+        }
+        assertEquals(null, washCampusTimeMillis("2025-02-30 10:00:00"))
+    }
+
+    @Test fun addonsStayOutOfUnsupportedModes() {
+        assertFalse(WashSku(name = "桶自洁").supportsWashAddons())
+        assertFalse(WashSku(name = "单脱水").supportsWashAddons())
+        assertTrue(WashSku(name = "标准洗").supportsWashAddons())
+    }
+
     @Test fun hairDryerSkuExposesTimeTiersInsteadOfTheUnitPrice() {
         val skus: List<WashSku> = Gson().fromJson(
             """

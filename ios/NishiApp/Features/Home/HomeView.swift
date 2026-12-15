@@ -5,9 +5,34 @@ private enum HomeRoute: Hashable {
     case notices
 }
 
+// Only the week picker should clamp dates. Before/after term, today's dashboard
+// must not present courses from the first/last teaching week as current classes.
+enum HomeTermState: Equatable {
+    case upcoming, teaching(Int), ended
+
+    init(at date: Date, start: Date, weeks: Int) {
+        let calendar = NishiFormat.shanghaiCalendar
+        if calendar.startOfDay(for: date) < calendar.startOfDay(for: start) {
+            self = .upcoming
+        } else {
+            let week = TermCalculator.weekOf(termStart: start, today: date)
+            self = week <= weeks ? .teaching(week) : .ended
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .upcoming: return "尚未开学"
+        case .teaching(let week): return "第 \(week) 周"
+        case .ended: return "学期已结束"
+        }
+    }
+}
+
 public struct HomeView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedCourse: CourseBlock?
     @State private var path = NavigationPath()
     @State private var pocketAccount = PocketAccountSnapshot()
@@ -18,20 +43,25 @@ public struct HomeView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    let todayList = todayCourses(at: context.date)
+                    let term = termState(at: context.date)
+                    let todayList = courses(at: context.date, term: term)
+                    let palette = todayList.isEmpty ? [:] : NishiCoursePalette.paletteMap(
+                        for: env.allMergedCourses, dark: colorScheme == .dark
+                    )
+                    let tasks = env.pendingTasks
                     VStack(spacing: 16) {
-                        headerMetaRow(at: context.date)
+                        headerMetaRow(term: term)
 
-                        heroCard(at: context.date, todayList: todayList)
+                        heroCard(at: context.date, todayList: todayList, palette: palette)
 
-                        metricRow
+                        metricRow(taskCount: tasks.count)
 
                         if !todayList.isEmpty {
-                            todayCoursesSection(todayList: todayList)
+                            todayCoursesSection(todayList: todayList, paletteMap: palette)
                         }
 
-                        if !env.pendingTasks.isEmpty || !env.changes.isEmpty {
-                            noticesPreviewSection
+                        if !tasks.isEmpty || !env.changes.isEmpty {
+                            noticesPreviewSection(tasks: tasks)
                         }
 
                         pocketEntry
@@ -99,7 +129,7 @@ public struct HomeView: View {
                     Text(pocketSubtitle)
                         .font(.caption)
                         .foregroundStyle(NishiTheme.inkSecondary)
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -111,7 +141,7 @@ public struct HomeView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("PU 口袋")
-        .accessibilityHint(pocketSubtitle)
+        .accessibilityValue(Text(pocketSubtitle))
     }
 
     private var pocketSubtitle: String {
@@ -123,52 +153,52 @@ public struct HomeView: View {
         return "郑州师范学院 · 学号已准备好，可以改成 PU 账号"
     }
 
-    private func todayCourses(at date: Date) -> [CourseBlock] {
-        let week = TermCalculator.clampWeek(
-            TermCalculator.weekOf(termStart: env.settings.termStartDate, today: date),
-            termWeeks: env.settings.termWeeks
-        )
-        let weekday = TermCalculator.isoWeekday(of: date)
-        return env.courses(forWeek: week, dayOfWeek: weekday)
+    private func termState(at date: Date) -> HomeTermState {
+        HomeTermState(at: date, start: env.settings.termStartDate, weeks: env.settings.termWeeks)
     }
 
-    private func headerMetaRow(at date: Date) -> some View {
-        let currentWeek = TermCalculator.clampWeek(
-            TermCalculator.weekOf(termStart: env.settings.termStartDate, today: date),
-            termWeeks: env.settings.termWeeks
+    private func courses(at date: Date, term: HomeTermState) -> [CourseBlock] {
+        guard case let .teaching(week) = term else { return [] }
+        return env.courses(forWeek: week, dayOfWeek: TermCalculator.isoWeekday(of: date))
+    }
+
+    private func headerMetaRow(term: HomeTermState) -> some View {
+        NishiSectionHeader(
+            title: "\(env.settings.currentTerm.label) · \(term.label)",
+            trailing: env.isDemoMode ? "离线演示" : nil
         )
-        return HStack(spacing: 8) {
-            Text("\(env.settings.currentTerm.label) · 第 \(currentWeek) 周")
-                .font(.subheadline)
-                .foregroundStyle(NishiTheme.inkSecondary)
-            Spacer()
-            if env.isDemoMode {
-                NishiStatusPill(text: "离线演示", tint: NishiTheme.signalIndigo)
-            }
-        }
     }
 
     @ViewBuilder
-    private func heroCard(at date: Date, todayList: [CourseBlock]) -> some View {
-        if let info = env.currentOrNextClass(at: date) {
-            let pal = NishiCoursePalette.paletteMap(for: env.allMergedCourses, dark: colorScheme == .dark)[info.course.name]
-                ?? NishiCoursePalette.palette(at: 0, dark: colorScheme == .dark)
-
+    private func heroCard(at date: Date, todayList: [CourseBlock], palette: [String: NishiCoursePalette]) -> some View {
+        if !todayList.isEmpty, let info = env.currentOrNextClass(at: date) {
+            let pal = palette[info.course.name] ?? NishiCoursePalette.palette(at: 0, dark: colorScheme == .dark)
+            let status = info.isInProgress
+                ? "正在上课 · 剩 \(info.minutesRemainingOrUntil) 分钟"
+                : "下一节课 · \(info.minutesRemainingOrUntil) 分钟后"
             Button {
                 NishiHaptics.selection()
                 selectedCourse = info.course
             } label: {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        NishiStatusPill(
-                            text: info.isInProgress ? "正在上课 · 剩 \(info.minutesRemainingOrUntil) 分钟" : "下一节课 · \(info.minutesRemainingOrUntil) 分钟后",
-                            tint: info.isInProgress ? NishiTheme.signalGreen : NishiTheme.accentBlue
-                        )
-                        Spacer()
-                        Text("\(info.startTimeText)–\(info.endTimeText)")
-                            .font(.subheadline.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(NishiTheme.inkSecondary)
+                    let badge = NishiStatusPill(
+                        text: status,
+                        tint: info.isInProgress ? NishiTheme.signalGreen : NishiTheme.accentBlue
+                    )
+                    let time = Text("\(info.startTimeText)–\(info.endTimeText)")
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            badge.fixedSize()
+                            Spacer(minLength: 0)
+                            time.fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            badge
+                            time
+                        }
                     }
 
                     Text(info.course.name)
@@ -176,19 +206,18 @@ public struct HomeView: View {
                         .foregroundStyle(NishiTheme.inkPrimary)
                         .multilineTextAlignment(.leading)
 
-                    HStack(spacing: 12) {
-                        if !info.course.place.isEmpty {
-                            Label(info.course.place, systemImage: "mappin.and.ellipse")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            courseMetadata(info.course)
                         }
-                        if !info.course.teacher.isEmpty {
-                            Label(info.course.teacher, systemImage: "person")
+                        .fixedSize()
+                        VStack(alignment: .leading, spacing: 6) {
+                            courseMetadata(info.course)
                         }
-                        Text("第 \(info.course.startPeriod)–\(info.course.endPeriod) 节")
-                            .monospacedDigit()
                     }
                     .font(.subheadline)
                     .foregroundStyle(NishiTheme.inkSecondary)
-                    .lineLimit(1)
+                    .multilineTextAlignment(.leading)
 
                     if info.isInProgress {
                         ProgressView(value: info.progress)
@@ -215,6 +244,9 @@ public struct HomeView: View {
                 )
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text("\(status)，\(info.course.name)"))
+            .accessibilityValue(Text(Self.courseSummary(info.course, start: info.startTimeText, end: info.endTimeText)))
+            .accessibilityHint("查看课程详情")
         } else {
             let tomorrowFirst = tomorrowFirstClass(after: date)
             VStack(alignment: .leading, spacing: 8) {
@@ -242,31 +274,54 @@ public struct HomeView: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .nishiCard(cornerRadius: 18)
+            .accessibilityElement(children: .combine)
         }
+    }
+
+    @ViewBuilder
+    private func courseMetadata(_ course: CourseBlock) -> some View {
+        if !course.place.isEmpty {
+            Label(course.place, systemImage: "mappin.and.ellipse")
+        }
+        if !course.teacher.isEmpty {
+            Label(course.teacher, systemImage: "person")
+        }
+        Text("第 \(course.startPeriod)–\(course.endPeriod) 节").monospacedDigit()
+    }
+
+    static func courseSummary(_ course: CourseBlock, start: String, end: String) -> String {
+        let periods = course.startPeriod == course.endPeriod
+            ? "第 \(course.startPeriod) 节"
+            : "第 \(course.startPeriod) 至 \(course.endPeriod) 节"
+        return [
+            start == "--:--" || end == "--:--" ? "" : "\(start) 至 \(end)",
+            periods,
+            course.place,
+            course.teacher
+        ].filter { !$0.isEmpty }.joined(separator: "，")
     }
 
     private func tomorrowFirstClass(after date: Date) -> CourseBlock? {
         guard let tomorrow = NishiFormat.shanghaiCalendar.date(byAdding: .day, value: 1, to: date) else { return nil }
-        let week = TermCalculator.weekOf(termStart: env.settings.termStartDate, today: tomorrow)
-        guard week >= 1, week <= env.settings.termWeeks else { return nil }
-        let weekday = TermCalculator.isoWeekday(of: tomorrow)
-        return env.courses(forWeek: week, dayOfWeek: weekday).first
+        return courses(at: tomorrow, term: termState(at: tomorrow)).first
     }
 
-    private var metricRow: some View {
+    private func metricRow(taskCount: Int) -> some View {
         let validSnapshot = env.gradeSnapshots.first(where: { !$0.records.isEmpty }) ?? env.gradeSnapshots.first
         let latestGpa = validSnapshot?.gpa()
         let gpaText = latestGpa.map { String(format: "%.2f", $0) } ?? "--"
         let elecRoom = env.electricitySnapshot?.rooms.first
-        let elecText = elecRoom.map { String(format: "%.1f°", $0.remainingKwh) } ?? "--"
+        let elecText = elecRoom.map { String(format: "%.1f 度", $0.remainingKwh) } ?? "--"
         let cleanRoom = NishiDisplayUtils.cleanDormRoomName(elecRoom?.roomName)
-        let taskCount = env.pendingTasks.count
 
         let gpaSubtitle = validSnapshot.map {
             "\($0.xnm % 100)-\(($0.xnm + 1) % 100) 第\($0.term)学期"
         } ?? "暂无成绩"
 
-        return HStack(spacing: 10) {
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
             Button {
                 NishiHaptics.selection()
                 env.selectedTab = .learning
@@ -280,6 +335,7 @@ public struct HomeView: View {
                 )
             }
             .buttonStyle(.plain)
+            .accessibilityHint("打开学习页")
 
             Button {
                 NishiHaptics.selection()
@@ -294,25 +350,27 @@ public struct HomeView: View {
                 )
             }
             .buttonStyle(.plain)
+            .accessibilityHint("打开校园服务")
 
             Button {
                 NishiHaptics.selection()
-                env.selectedTab = .learning
+                path.append(HomeRoute.notices)
             } label: {
                 NishiStatTile(
                     title: "待办提醒",
                     value: "\(taskCount)",
-                    subtitle: taskCount > 0 ? "学习通待办" : "全部完成",
+                    subtitle: taskCount > 0 ? "学习通待办" : "暂无待办",
                     icon: "checklist",
                     tint: taskCount > 0 ? NishiTheme.signalRed : NishiTheme.signalGreen
                 )
             }
             .buttonStyle(.plain)
+            .accessibilityHint("打开待办列表")
+            .accessibilityIdentifier("home.tasks")
         }
     }
 
-    private func todayCoursesSection(todayList: [CourseBlock]) -> some View {
-        let paletteMap = NishiCoursePalette.paletteMap(for: env.allMergedCourses, dark: colorScheme == .dark)
+    private func todayCoursesSection(todayList: [CourseBlock], paletteMap: [String: NishiCoursePalette]) -> some View {
         let periods = Dictionary(uniqueKeysWithValues: env.settings.periodTimes.map { ($0.period, $0) })
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -328,31 +386,46 @@ public struct HomeView: View {
                         HStack(spacing: 12) {
                             RoundedRectangle(cornerRadius: 3, style: .continuous)
                                 .fill(pal.dot)
-                                .frame(width: 4, height: 36)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(course.name)
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(NishiTheme.inkPrimary)
-                                Text([course.place, course.teacher].filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(.caption)
-                                    .foregroundStyle(NishiTheme.inkSecondary)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text("\(startP)–\(endP)")
-                                    .font(.caption.weight(.medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(NishiTheme.inkPrimary)
-                                Text("第\(course.startPeriod)-\(course.endPeriod)节")
-                                    .font(.caption2)
-                                    .monospacedDigit()
-                                    .foregroundStyle(NishiTheme.inkSecondary)
+                                .frame(width: 4)
+                                .accessibilityHidden(true)
+                            let layout = typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                : AnyLayout(HStackLayout(spacing: 12))
+                            layout {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(course.name)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(NishiTheme.inkPrimary)
+                                    let details = [course.place, course.teacher].filter { !$0.isEmpty }.joined(separator: " · ")
+                                    if !details.isEmpty {
+                                        Text(details)
+                                            .font(.caption)
+                                            .foregroundStyle(NishiTheme.inkSecondary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
+                                    Text("\(startP)–\(endP)")
+                                        .font(.caption.weight(.medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(NishiTheme.inkPrimary)
+                                    Text("第\(course.startPeriod)-\(course.endPeriod)节")
+                                        .font(.caption2)
+                                        .monospacedDigit()
+                                        .foregroundStyle(NishiTheme.inkSecondary)
+                                }
+                                .layoutPriority(1)
                             }
                         }
+                        .multilineTextAlignment(.leading)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(Text(course.name))
+                    .accessibilityValue(Text(Self.courseSummary(course, start: startP, end: endP)))
+                    .accessibilityHint("查看课程详情")
 
                     if index < todayList.count - 1 {
                         Divider().padding(.leading, 30)
@@ -363,35 +436,48 @@ public struct HomeView: View {
         }
     }
 
-    private var noticesPreviewSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            NishiSectionHeader(title: "动态与待办", trailing: "查看全部 ›")
-            NavigationLink(value: HomeRoute.notices) {
+    private func noticesPreviewSection(tasks: [TaskItem]) -> some View {
+        NavigationLink(value: HomeRoute.notices) {
+            VStack(alignment: .leading, spacing: 10) {
+                NishiSectionHeader(title: "动态与待办", trailing: "查看全部 ›")
                 VStack(spacing: 0) {
-                    ForEach(Array(env.pendingTasks.prefix(2).enumerated()), id: \.element.id) { idx, task in
+                    ForEach(Array(tasks.prefix(2).enumerated()), id: \.element.id) { idx, task in
                         HStack(spacing: 12) {
                             NishiIconBadge(
                                 systemName: task.kind == .exam ? "doc.text.fill" : "pencil.and.list.clipboard",
                                 tint: task.status == .urgent ? NishiTheme.signalRed : NishiTheme.accentBlue
                             )
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(task.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(NishiTheme.inkPrimary)
-                                    .lineLimit(1)
-                                Text(task.courseName.isEmpty ? task.kind.label : task.courseName)
-                                    .font(.caption)
-                                    .foregroundStyle(NishiTheme.inkSecondary)
+                            let layout = typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                : AnyLayout(HStackLayout(spacing: 10))
+                            layout {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(task.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(NishiTheme.inkPrimary)
+                                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                                    if !task.courseName.isEmpty {
+                                        Text(task.courseName)
+                                            .font(.caption)
+                                            .foregroundStyle(NishiTheme.inkSecondary)
+                                    }
+                                    if let deadline = task.deadlineMillis, deadline > 0 {
+                                        Text("\(task.deadlineEstimated ? "预计截止" : "截止") \(NishiFormat.dateTime(millis: deadline))")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(NishiTheme.inkSecondary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                NishiStatusPill(
+                                    text: task.status == .urgent ? "即将截止" : task.kind.label,
+                                    tint: task.status == .urgent ? NishiTheme.signalRed : NishiTheme.accentBlue
+                                )
+                                .layoutPriority(1)
                             }
-                            Spacer()
-                            NishiStatusPill(
-                                text: task.status == .urgent ? "即将截止" : task.kind.label,
-                                tint: task.status == .urgent ? NishiTheme.signalRed : NishiTheme.accentBlue
-                            )
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
-                        if idx < min(env.pendingTasks.count, 2) - 1 || !env.changes.isEmpty {
+                        if idx < min(tasks.count, 2) - 1 || !env.changes.isEmpty {
                             Divider().padding(.leading, 58)
                         }
                     }
@@ -402,11 +488,11 @@ public struct HomeView: View {
                                 Text("课表异动 · \(firstChange.course)")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(NishiTheme.inkPrimary)
-                                    .lineLimit(1)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                                 Text(firstChange.detail)
                                     .font(.caption)
                                     .foregroundStyle(NishiTheme.inkSecondary)
-                                    .lineLimit(1)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                             }
                             Spacer()
                         }
@@ -416,7 +502,11 @@ public struct HomeView: View {
                 }
                 .nishiCard(cornerRadius: 16)
             }
-            .buttonStyle(.plain)
+            .multilineTextAlignment(.leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.notices")
+        .accessibilityHint("查看全部动态与待办")
     }
 }

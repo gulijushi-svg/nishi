@@ -33,10 +33,12 @@ import com.fengkao.timetable.data.wash.washCategoryKind
 import com.fengkao.timetable.data.wash.washDeviceIsTimed
 import com.fengkao.timetable.data.wash.washMoney
 import com.fengkao.timetable.data.wash.washPortSummary
+import com.fengkao.timetable.data.wash.supportsWashAddons
 import com.fengkao.timetable.ui.navigation.LocalPageActive
 import com.fengkao.timetable.ui.service.rememberDeviceQrScanner
 import com.fengkao.timetable.ui.theme.*
-import com.fengkao.timetable.ui.water.*import kotlinx.coroutines.delay
+import com.fengkao.timetable.ui.water.*
+import kotlinx.coroutines.delay
 
 @Composable
 fun WashScreen(model: WashViewModel, embedded: Boolean = false) {
@@ -63,22 +65,16 @@ private fun WashMainPage(model: WashViewModel, state: WashUiState, embedded: Boo
             WashLogin(state, model, showHeading = true)
         } else {
             WashServiceSwitch(state, model)
-            if (state.showOrders) {
-                WashOrders(state, model)
-            } else {
-                WashHome(state, model)
-            }
+            if (!state.showOrders) WashHome(state, model)
         }
         ServiceMessage(
             message = state.message,
             error = state.error,
-            retry = state.loggedIn && state.error,
+            retry = state.loggedIn && !state.showOrders && state.error,
             busy = state.busy,
-            onRetry = {
-                model.clearMessage()
-                if (state.showOrders) model.refreshOrders() else model.refreshDevices()
-            },
+            onRetry = { model.refreshDevices() },
         )
+        if (state.loggedIn && state.showOrders) WashOrders(state, model)
     }
 }
 
@@ -169,7 +165,7 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
             enabled = !state.busy,
             modifier = Modifier.align(Alignment.CenterHorizontally),
         ) {
-            Text("模拟器无法扫码？手动输入设备编号", color = InkMid, fontSize = 12.sp)
+            Text("手动输入设备编号或二维码", color = InkMid, fontSize = 12.sp)
         }
         Spacer(Modifier.height(4.dp))
         Text("扫码后在设备详情里选择洗衣模式并支付；洗衣机由校园洗衣平台控制。", color = InkMid, fontSize = 12.sp)
@@ -181,7 +177,7 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
             title = { Text("手动输入设备编号") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("输入洗衣机二维码里的 NQT 或设备编号。", color = InkGray, fontSize = 12.sp)
+                    Text("纯数字按设备编号查询。也可粘贴二维码链接或 NQT，纯数字令牌请加 NQT=。", color = InkGray, fontSize = 12.sp)
                     OutlinedTextField(
                         value = manualCode,
                         onValueChange = { manualCode = it },
@@ -195,7 +191,7 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
                 TextButton(
                     onClick = {
                         showManual = false
-                        model.scanResult(manualCode.trim())
+                        model.openInput(manualCode, manual = true)
                         manualCode = ""
                     },
                     enabled = manualCode.isNotBlank(),
@@ -309,16 +305,25 @@ private fun WashDeviceCard(
 
 @Composable
 private fun WashOrders(state: WashUiState, model: WashViewModel) {
-    Text("历史订单", color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-    if (state.ordersLoading && state.orders.isEmpty()) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("历史订单", color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        TextButton(onClick = { model.refreshOrders() }, enabled = !state.ordersLoading) {
+            Text(if (state.ordersLoading) "刷新中…" else "刷新订单")
+        }
+    }
+    if (state.ordersLoading && (state.ordersOutdated || state.orders.isEmpty())) {
         Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = ServiceKind.Laundry.action)
         }
+    } else if (state.ordersOutdated) {
+        LifeCard {
+            Text("暂时无法核对最新订单。请刷新订单，勿重复下单。", color = InkMid, fontSize = 14.sp)
+        }
     } else if (state.orders.isEmpty()) {
         LifeCard {
-            Text("暂无洗衣订单", color = InkDark, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text("暂未查到洗衣订单", color = InkDark, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
-            Text("完成一次扫码洗衣后，订单会出现在这里。", color = InkMid, fontSize = 13.sp)
+            Text("订单可能延迟显示。刚提交过订单时，请先刷新核对，勿重复下单。", color = InkMid, fontSize = 13.sp)
         }
     } else {
         state.orders.forEach { WashOrderCard(it) }
@@ -362,11 +367,12 @@ private fun WashOrderCard(item: WashOrderItem) {
 @Composable
 private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: Boolean) {
     val activity = LocalActivity.current
+    var review by remember(state.detail?.goodsId) { mutableStateOf<Pair<WashSku, Int?>?>(null) }
     val timed = washDeviceIsTimed(state.detail?.categoryCode, state.skus)
     val kind = if (timed) washCategoryKind(state.detail?.categoryCode).let { if (it == "设备") "计时设备" else it } else "洗衣机"
     LifePage(embedded = embedded) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = model::closeDetail) {
+            IconButton(onClick = model::closeDetail, enabled = state.payingSkuId == null) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回设备列表", tint = InkDark)
             }
             Text("${kind}详情", color = InkDark, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -404,7 +410,7 @@ private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: B
                 val skuAddons = state.skus.filter { it.isAddon }
                 val modes = state.skus.filterNot { it.isAddon }
                 if (timed) {
-                    WashTimedOptions(model, state, kind)
+                    WashTimedOptions(model, state, kind) { sku, minutes -> review = sku to minutes }
                 } else if (state.addons.isNotEmpty()) {
                     Text("选配洗涤用品", color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     state.addons.groupBy { it.name }
@@ -449,7 +455,7 @@ private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: B
                         LifeCard { Text("该设备暂未配置可用的洗衣模式", color = InkMid, fontSize = 14.sp) }
                     } else {
                         modes.forEach { sku ->
-                            WashSkuCard(sku, state.payingSkuId, state.busy) { model.pay(activity, sku) }
+                            WashSkuCard(sku, state.payingSkuId, state.busy) { review = sku to null }
                         }
                     }
                     Text("支付完成后，请按洗衣机面板提示放置衣物并启动。", color = InkGray, fontSize = 12.sp)
@@ -460,11 +466,57 @@ private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: B
             }
         }
     }
+    val detail = state.detail
+    val selection = review
+    if (selection != null && detail != null) {
+        val (sku, minutes) = selection
+        val price = if (minutes == null) sku.price else enabledWashTier(sku, minutes)?.price
+        val summary = buildString {
+            appendLine("${detail.name ?: kind} · ID ${detail.goodsId}")
+            detail.orgName?.takeIf { it.isNotBlank() }?.let { appendLine(it) }
+            append(sku.name ?: "套餐 ${sku.skuId}")
+            if (minutes != null) append(" · $minutes 分钟")
+            appendLine(" · ¥${washMoney(price)}")
+            if (minutes == null && sku.supportsWashAddons()) {
+                state.skus.filter { it.isAddon && it.skuId in state.selectedAddonIds }.forEach {
+                    appendLine("+ ${it.name ?: "洗护用品"} · ¥${washMoney(it.price)}")
+                }
+                state.selectedAddonKeys.forEach { name ->
+                    val variants = state.addons.filter { it.name == name && it.isConfigured }.sortedBy { it.copyCount }
+                    variants.getOrNull(state.addonQuantities[name] ?: 0)?.let {
+                        appendLine("+ $name × ${it.copyCount} · ¥${washMoney(it.price)}")
+                    }
+                }
+            } else if (minutes == null && (state.selectedAddonIds.isNotEmpty() || state.selectedAddonKeys.isNotEmpty())) {
+                appendLine("此模式不含已选洗护用品")
+            }
+            append("\n以上为标价，实付以支付宝为准。")
+        }
+        AlertDialog(
+            onDismissRequest = { review = null },
+            title = { Text("核对设备与订单") },
+            text = { Text(summary) },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.busy && !state.detailLoading && state.payingSkuId == null,
+                    onClick = {
+                        review = null
+                        model.pay(activity, detail.goodsId, sku, minutes)
+                    },
+                ) { Text("确认下单并去支付") }
+            },
+            dismissButton = { TextButton(onClick = { review = null }) { Text("返回修改") } },
+        )
+    }
 }
 
 @Composable
-private fun WashTimedOptions(model: WashViewModel, state: WashUiState, kind: String) {
-    val activity = LocalActivity.current
+private fun WashTimedOptions(
+    model: WashViewModel,
+    state: WashUiState,
+    kind: String,
+    onReview: (WashSku, Int) -> Unit,
+) {
     val ports = state.skus.filter { it.timeTiers.isNotEmpty() }
     val freeCount = ports.count { it.portAvailable }
     val selected = ports.firstOrNull { it.skuId == state.selectedPortSkuId && it.portAvailable }
@@ -578,7 +630,7 @@ private fun WashTimedOptions(model: WashViewModel, state: WashUiState, kind: Str
     }
     val price = tier?.let { washMoney(it.price) }
     Button(
-        onClick = { model.paySelected(activity) },
+        onClick = { if (selected != null && tier != null) onReview(selected, tier.minutes) },
         enabled = price != null && !paying,
         modifier = Modifier.fillMaxWidth().height(52.dp),
         shape = RoundedCornerShape(16.dp),
@@ -594,7 +646,7 @@ private fun WashTimedOptions(model: WashViewModel, state: WashUiState, kind: Str
                 when {
                     freeCount == 0 -> "暂无可用出风口"
                     price == null -> "请选择时长"
-                    else -> "支付 ¥$price"
+                    else -> "核对订单 · ¥$price"
                 },
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,

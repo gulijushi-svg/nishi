@@ -2,6 +2,7 @@ package com.fengkao.timetable.ui.schedule
 
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.model.CourseBlock
+import com.fengkao.timetable.data.model.PeriodTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -68,6 +69,43 @@ class WeekBrowseLogicTest {
         assertEquals(16, week)
         repeat(5) { week = TermCalculator.clampWeek(week - 1, 18) }
         assertEquals(11, week)
+    }
+
+    @Test fun searchDatesAreIndependentOfWeekOrderingAndRefreshAtMidnight() {
+        val today = LocalDate.of(2026, 12, 31)
+        val recurring = course("算法")
+        val past = course("结课")
+        val occurrences = linkedMapOf(
+            today.minusWeeks(2) to listOf(recurring, past),
+            today.plusWeeks(3) to listOf(recurring),
+            today.plusWeeks(1) to listOf(recurring),
+            today to listOf(recurring),
+        )
+
+        assertEquals(
+            mapOf(recurring.stableKey to today, past.stableKey to today.minusWeeks(2)),
+            agendaSearchDates(occurrences, today),
+        )
+        assertEquals(today.plusWeeks(1), agendaSearchDates(occurrences, today.plusDays(1))[recurring.stableKey])
+        assertTrue(agendaSearchDates(emptyMap(), today).isEmpty())
+    }
+
+    @Test fun nextClassSkipsAlreadyStartedAndEmptyDaysWithoutSortingTheTerm() {
+        val today = LocalDate.of(2026, 12, 31)
+        val periods = listOf(PeriodTime(1, 8, 0, 8, 45), PeriodTime(2, 9, 0, 9, 45))
+        val started = course("A")
+        val later = course("B", start = 2)
+        val next = course("C")
+        val occurrences = linkedMapOf(
+            today.plusDays(6) to listOf(started),
+            today.plusDays(1) to emptyList(),
+            today.plusDays(2) to listOf(course("D"), next),
+            today to listOf(later, started),
+        )
+
+        assertEquals(DatedCourse(today, later), nextCourseAfter(occurrences, periods, today.atTime(8, 0)))
+        assertEquals(DatedCourse(today.plusDays(2), next), nextCourseAfter(occurrences, periods, today.atTime(9, 0)))
+        assertEquals(null, nextCourseAfter(occurrences, periods, today.plusDays(7).atStartOfDay()))
     }
 
     private fun course(

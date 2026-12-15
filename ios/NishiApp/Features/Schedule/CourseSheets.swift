@@ -116,17 +116,16 @@ public struct CourseDetailSheet: View {
                         } label: {
                             Label("删除自定义课程", systemImage: "trash")
                         }
-                    } else {
-                        Button(role: isHidden ? nil : .destructive) {
-                            env.setCourseHidden(course, hidden: !isHidden)
-                            NishiHaptics.impact(.light)
-                            dismiss()
-                        } label: {
-                            Label(
-                                isHidden ? "取消隐藏该课程" : "在课表中隐藏该课程",
-                                systemImage: isHidden ? "eye" : "eye.slash"
-                            )
-                        }
+                    }
+                    Button(role: isHidden ? nil : .destructive) {
+                        env.setCourseHidden(course, hidden: !isHidden)
+                        NishiHaptics.impact(.light)
+                        dismiss()
+                    } label: {
+                        Label(
+                            isHidden ? "取消隐藏该课程" : "在课表中隐藏该课程",
+                            systemImage: isHidden ? "eye" : "eye.slash"
+                        )
                     }
                 }
             }

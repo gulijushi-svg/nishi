@@ -16,9 +16,13 @@ public struct MonthCalendarView: View {
 
     public var body: some View {
         let days = monthCells(for: displayMonth)
-        let paletteMap = NishiCoursePalette.paletteMap(for: env.allMergedCourses, dark: colorScheme == .dark)
-        let selectedWeek = TermCalculator.weekOf(termStart: env.settings.termStartDate, today: selectedDate)
-        let selectedCourses = env.courses(forWeek: selectedWeek, dayOfWeek: TermCalculator.isoWeekday(of: selectedDate))
+        let today = Date()
+        let courses = env.allMergedCourses
+        let index = ScheduleDayIndex(courses: courses)
+        let paletteMap = NishiCoursePalette.paletteMap(for: courses, dark: colorScheme == .dark)
+        let selectedWeek = teachingWeek(on: selectedDate)
+        let selectedCourses = selectedWeek.map { index.courses(forWeek: $0, dayOfWeek: TermCalculator.isoWeekday(of: selectedDate)) } ?? []
+        let weekLabel = selectedWeek.map { "第 \($0) 周" } ?? "非教学周"
 
         ScrollView {
             VStack(spacing: 14) {
@@ -56,10 +60,11 @@ public struct MonthCalendarView: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
                         ForEach(Array(days.enumerated()), id: \.offset) { _, date in
                             if let date {
-                                let week = TermCalculator.weekOf(termStart: env.settings.termStartDate, today: date)
-                                let hasCourses = !env.courses(forWeek: week, dayOfWeek: TermCalculator.isoWeekday(of: date)).isEmpty
+                                let hasCourses = teachingWeek(on: date).map {
+                                    index.hasCourses(forWeek: $0, dayOfWeek: TermCalculator.isoWeekday(of: date))
+                                } ?? false
                                 let isSelected = isSameDay(date, selectedDate)
-                                let isToday = isSameDay(date, Date())
+                                let isToday = isSameDay(date, today)
 
                                 Button {
                                     selectedDate = date
@@ -91,7 +96,7 @@ public struct MonthCalendarView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     NishiSectionHeader(
                         title: selectedDateTitle(selectedDate),
-                        trailing: "第 \(selectedWeek) 周 · \(selectedCourses.count) 节"
+                        trailing: "\(weekLabel) · \(selectedCourses.count) 节"
                     )
                     if selectedCourses.isEmpty {
                         NishiEmptyState(systemName: "calendar.badge.checkmark", title: "当日无课程", message: "可以自由安排自习或休息。")
@@ -138,10 +143,14 @@ public struct MonthCalendarView: View {
         }
     }
 
-    private var shanghaiCal: Calendar {
+    private let shanghaiCal: Calendar = {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
         return cal
+    }()
+
+    private func teachingWeek(on date: Date) -> Int? {
+        TermCalculator.teachingWeek(termStart: env.settings.termStartDate, termWeeks: env.settings.termWeeks, on: date)
     }
 
     private func monthCells(for monthDate: Date) -> [Date?] {

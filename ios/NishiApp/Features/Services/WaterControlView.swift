@@ -326,7 +326,7 @@ struct WaterControlView: View {
         if status.offline { return "设备离线" }
         if status.disabled { return "设备已停用" }
         if status.available { return "可取水" }
-        return "状态 \(status.gene)"
+        return "设备忙或状态未知，请刷新后再试"
     }
 
     private func restore() async {
@@ -490,6 +490,8 @@ struct WaterControlView: View {
     }
 
     private func start(_ device: WaterDevice) async {
+        guard !isBusy, !token.isEmpty, device.id == selectedDevice?.id else { return }
+        let account = token
         let epoch = env.sessionEpoch
         if WaterControlCooldown.remaining() > 0 {
             show("刚发送过启动请求，请先确认设备状态", error: true)
@@ -500,25 +502,28 @@ struct WaterControlView: View {
             return
         }
         isBusy = true
-        if let status = try? await env.waterService.deviceStatus(token: token, id: device.id) {
-            guard epoch == env.sessionEpoch else {
+        do {
+            let status = try await env.waterService.deviceStatus(token: account, id: device.id)
+            guard epoch == env.sessionEpoch, account == token, selectedDevice?.id == device.id, !Task.isCancelled else {
                 isBusy = false
                 return
             }
             statuses[device.id] = status
-            if status.offline {
+            guard status.available else {
                 isBusy = false
-                show("设备当前不在线，请稍后再试", error: true)
+                show(statusLine(device.id) + "，本次未启动", error: true)
                 return
             }
-            if status.disabled {
-                isBusy = false
-                show("设备已被禁用，请联系管理员", error: true)
-                return
-            }
-        }
-        guard epoch == env.sessionEpoch else {
+        } catch {
             isBusy = false
+            if nishiIsCancellation(error) || epoch != env.sessionEpoch || account != token { return }
+            if nishiIsSessionExpired(error) {
+                expireWaterSession()
+                show(error.localizedDescription, error: true)
+            } else {
+                statuses[device.id] = nil
+                show("无法确认饮水机状态，本次未启动，请稍后刷新", error: true)
+            }
             return
         }
         WaterControlCooldown.mark()

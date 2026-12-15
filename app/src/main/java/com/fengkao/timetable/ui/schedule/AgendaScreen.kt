@@ -511,7 +511,7 @@ private fun AgendaDayHeader(date: LocalDate, highlighted: Boolean) {
             fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.weight(1f))
-        Text(lunarDateFullText(date), color = InkGray, fontSize = 14.sp)
+        Text(remember(date) { lunarDateFullText(date) }, color = InkGray, fontSize = 14.sp)
     }
 }
 
@@ -645,7 +645,7 @@ private fun MonthDayCell(
             fontWeight = if (highlighted || isToday) FontWeight.Bold else FontWeight.Normal,
         )
         Text(
-            lunarDateText(date),
+            remember(date) { lunarDateText(date) },
             color = if (highlighted) Color.White.copy(alpha = 0.85f) else InkGray,
             fontSize = 11.sp,
             maxLines = 1,
@@ -682,7 +682,7 @@ private fun DayAgendaSheet(
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
             )
-            Text(lunarDateFullText(date), color = InkGray, fontSize = 14.sp)
+            Text(remember(date) { lunarDateFullText(date) }, color = InkGray, fontSize = 14.sp)
             Spacer(Modifier.height(12.dp))
             if (courses.isEmpty()) {
                 Text("这一天没有课程", color = InkGray, modifier = Modifier.padding(vertical = 20.dp))
@@ -705,9 +705,19 @@ private fun AgendaSearchDialog(
     onPick: (CourseBlock, LocalDate?) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    val results = courses.filter {
-        query.isBlank() || it.name.contains(query, true) || it.teacher.contains(query, true) || it.place.contains(query, true)
-    }.distinctBy { listOf(it.name, it.teacher, it.place, it.dayOfWeek, it.startPeriod) }.take(50)
+    // 课程或日期变化时才重建；输入、滚动和复用列表项都不再扫描全学期。
+    val datesByCourse = remember(occurrences, today) { agendaSearchDates(occurrences, today) }
+    val results = remember(courses, query) {
+        val keyword = query.trim()
+        courses.asSequence()
+            .filter {
+                keyword.isEmpty() || it.name.contains(keyword, true) ||
+                    it.teacher.contains(keyword, true) || it.place.contains(keyword, true)
+            }
+            .distinctBy { listOf(it.name, it.teacher, it.place, it.dayOfWeek, it.startPeriod) }
+            .take(50)
+            .toList()
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("搜索课程") },
@@ -721,11 +731,11 @@ private fun AgendaSearchDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 LazyColumn(Modifier.height(360.dp).padding(top = 8.dp)) {
+                    if (results.isEmpty()) {
+                        item { Text("没有匹配的课程", color = InkGray, modifier = Modifier.padding(vertical = 12.dp)) }
+                    }
                     items(results) { course ->
-                        val nextDate = occurrences.entries
-                            .filter { (_, list) -> list.any { it.stableKey == course.stableKey } }
-                            .map { it.key }.sorted().firstOrNull { !it.isBefore(today) }
-                            ?: occurrences.entries.firstOrNull { (_, list) -> list.any { it.stableKey == course.stableKey } }?.key
+                        val nextDate = datesByCourse[course.stableKey]
                         Column(
                             Modifier.fillMaxWidth().clickable { onPick(course, nextDate) }.padding(vertical = 12.dp),
                         ) {

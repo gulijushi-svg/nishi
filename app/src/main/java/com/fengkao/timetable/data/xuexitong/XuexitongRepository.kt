@@ -1,7 +1,10 @@
 package com.fengkao.timetable.data.xuexitong
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -99,25 +102,27 @@ class XuexitongRepository(context: Context) {
 
     suspend fun login(account: String, password: String): Result<Unit> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            runCatching {
+            try {
                 val name = account.trim()
                 if (name.isBlank() || password.isBlank()) {
                     throw IOException("请输入学习通账号和密码")
                 }
                 val switching = store.phone().isNotBlank() && store.phone() != name
-                val previousCookies = cookieJar.dump()
-                if (switching) cookieJar.clear()
-                val result = api.login(name, password)
-                if (!result.ok) {
-                    // 换号失败时恢复旧账号的登录态，避免把原有会话一并清掉。
-                    if (switching) {
-                        cookieJar.load(previousCookies)
-                        store.saveCookies(previousCookies)
-                    }
-                    throw IOException(result.message)
-                }
-                store.saveLogin(name, password, cookieJar.dump())
-                store.setSessionExpired(false)
+                // Only publish new cookies after login and local persistence succeed.
+                // A failed or cancelled account switch must leave the old session intact.
+                val candidate = XuexitongCookieJar(if (switching) "" else cookieJar.dump())
+                val result = XuexitongApi(cookieJar = candidate).login(name, password)
+                currentCoroutineContext().ensureActive()
+                if (!result.ok) throw IOException(result.message)
+                val cookies = candidate.dump()
+                store.saveLogin(name, password, cookies)
+                cookieJar.load(cookies)
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                Result.failure(e)
             }
         }
     }
@@ -132,6 +137,7 @@ class XuexitongRepository(context: Context) {
                 val old = store.notices()
                 val read = store.localReadIds()
                 val merged = mergeNotices(fetched, old, read, first)
+                currentCoroutineContext().ensureActive()
                 store.saveNotices(merged.notices)
                 store.setLastFetchAt(System.currentTimeMillis())
                 if (fetched.isNotEmpty()) store.setBaselineDone()
@@ -142,25 +148,32 @@ class XuexitongRepository(context: Context) {
                     newUnread = merged.newUnread,
                     firstBaseline = first,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: XuexitongSessionExpired) {
+                currentCoroutineContext().ensureActive()
                 store.setSessionExpired(true)
                 XuexitongRefresh.NeedLogin(e.message ?: "学习通登录已失效，请重新登录")
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 XuexitongRefresh.Failure(e.message ?: "学习通通知抓取失败")
             }
         }
     }
 
-    private fun fetchWithRelogin(pages: Int): List<XuexitongNotice> {
+    private suspend fun fetchWithRelogin(pages: Int): List<XuexitongNotice> {
+        val context = currentCoroutineContext()
         return try {
-            api.fetchNotices(maxPages = pages)
+            api.fetchNotices(maxPages = pages) { context.ensureActive() }
         } catch (first: XuexitongSessionExpired) {
+            currentCoroutineContext().ensureActive()
             val phone = store.phone()
             val password = store.password() ?: throw first
             val result = api.login(phone, password)
+            currentCoroutineContext().ensureActive()
             if (!result.ok) throw XuexitongSessionExpired("学习通登录已失效，请重新登录")
             store.saveCookies(cookieJar.dump())
-            api.fetchNotices(maxPages = pages)
+            api.fetchNotices(maxPages = pages) { context.ensureActive() }
         }
     }
 
@@ -182,25 +195,29 @@ class XuexitongRepository(context: Context) {
         }
     }
 
-    private fun fetchTimetableWithRelogin(): XuexitongTimetable {
+    private suspend fun fetchTimetableWithRelogin(): XuexitongTimetable {
         return try {
             fetchTimetableFull()
         } catch (first: XuexitongSessionExpired) {
+            currentCoroutineContext().ensureActive()
             val phone = store.phone()
             val password = store.password() ?: throw first
             val result = api.login(phone, password)
+            currentCoroutineContext().ensureActive()
             if (!result.ok) throw XuexitongSessionExpired("学习通登录已失效，请重新登录")
             store.saveCookies(cookieJar.dump())
             fetchTimetableFull()
         }
     }
 
-    private fun fetchTimetableFull(): XuexitongTimetable {
+    private suspend fun fetchTimetableFull(): XuexitongTimetable {
+        currentCoroutineContext().ensureActive()
         val first = api.fetchSchedule()
         val maxWeek = first.maxWeek.coerceIn(1, 30)
         val merged = LinkedHashMap<String, XuexitongLesson>()
         var emptyStreak = 0
         for (week in 1..maxWeek) {
+            currentCoroutineContext().ensureActive()
             val page = if (week == first.currentWeek) first else api.fetchSchedule(week)
             if (page.lessons.isEmpty()) {
                 emptyStreak++
@@ -226,6 +243,7 @@ class XuexitongRepository(context: Context) {
                 }
             }
         }
+        currentCoroutineContext().ensureActive()
         return first.copy(lessons = merged.values.toList())
     }
 }

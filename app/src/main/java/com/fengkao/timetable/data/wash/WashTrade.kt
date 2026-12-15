@@ -3,6 +3,10 @@ package com.fengkao.timetable.data.wash
 import com.google.gson.JsonElement
 import com.google.gson.JsonParser
 import java.math.BigDecimal
+import java.net.URLDecoder
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
  * 吹风机、烘干机的一个时长档。价格是这一档的成交标价，不是单价乘分钟。
@@ -153,3 +157,52 @@ private fun jsonFlagOrNull(value: JsonElement?): Boolean? {
 }
 
 private fun String.toBigDecimalOrNull(): BigDecimal? = runCatching { BigDecimal(this) }.getOrNull()
+
+
+/** 数字二维码仍是 NQT；只有在手输入口才把纯数字当作 goodsId。 */
+sealed interface WashDeviceInput {
+    data class Device(val id: Int) : WashDeviceInput
+    data class Scan(val nqt: String) : WashDeviceInput
+}
+
+fun parseWashDeviceInput(raw: String, manual: Boolean): WashDeviceInput? {
+    val text = raw.trim()
+    if (text.isBlank()) return null
+    if (manual && text.all { it in '0'..'9' }) {
+        return text.toIntOrNull()?.takeIf { it > 0 }?.let { WashDeviceInput.Device(it) }
+    }
+    val parameter = Regex("""(?:^|[?&#])NQT=([^&#]*)""", RegexOption.IGNORE_CASE)
+        .findAll(text).toList()
+    val token = when {
+        parameter.size == 1 -> {
+            val encoded = parameter.single().groupValues[1]
+            // URLDecoder 默认按表单处理 +，但二维码中的 + 是令牌本身的一部分。
+            try {
+                URLDecoder.decode(encoded.replace("+", "%2B"), "UTF-8")
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+        }
+        parameter.isNotEmpty() || "://" in text || '?' in text || '#' in text -> return null
+        else -> text
+    }
+    if (token.isBlank() || token.any { it.isWhitespace() || it.isISOControl() || it == '\uFFFD' }) return null
+    return WashDeviceInput.Scan(token)
+}
+
+fun WashSku.supportsWashAddons(): Boolean = attach != 0 ||
+    (!name.isNullOrBlank() && !name.contains("桶自洁") && !name.contains("单脱水"))
+
+private val washClock = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm[:ss]")
+    .withResolverStyle(java.time.format.ResolverStyle.STRICT)
+private val campusTimeZone = ZoneId.of("Asia/Shanghai")
+
+/** 接口的无时区时间是校园当地时间，不能受手机当前时区影响。 */
+fun washCampusTimeMillis(raw: String?): Long? {
+    val text = raw?.trim()?.replace('T', ' ') ?: return null
+    return try {
+        LocalDateTime.parse(text, washClock).atZone(campusTimeZone).toInstant().toEpochMilli()
+    } catch (_: java.time.DateTimeException) {
+        null
+    }
+}

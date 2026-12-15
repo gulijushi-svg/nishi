@@ -44,11 +44,12 @@ public struct ScheduleRootView: View {
                 Group {
                     switch mode {
                     case .week:
+                        let courses = env.allMergedCourses
                         WeekGridView(
                             week: env.selectedWeek,
                             currentWeek: currentWeek,
-                            courses: env.courses(forWeek: env.selectedWeek),
-                            allCourses: env.allMergedCourses,
+                            courses: courses.filter { $0.coversWeek(env.selectedWeek) },
+                            allCourses: courses,
                             periodTimes: env.settings.periodTimes,
                             termStart: env.settings.termStartDate,
                             showWeekend: env.showWeekend,
@@ -230,7 +231,7 @@ private struct HiddenCoursesSheet: View {
 
     var body: some View {
         let hiddenKeys = Set(env.settings.hiddenCourseKeys)
-        let hiddenBlocks = env.allMergedCourses.filter { hiddenKeys.contains($0.stableKey) }
+        let hiddenBlocks = env.hiddenCourses
 
         NavigationStack {
             List {
@@ -247,7 +248,7 @@ private struct HiddenCoursesSheet: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(course.name)
                                         .font(.body.weight(.medium))
-                                    Text("周\(course.dayOfWeek) 第 \(course.startPeriod)–\(course.endPeriod) 节 · \(course.place)")
+                                    Text("\(course.customCourseID == nil ? "" : "自建 · ")周\(course.dayOfWeek) 第 \(course.startPeriod)–\(course.endPeriod) 节\(course.place.isEmpty ? "" : " · \(course.place)")")
                                         .font(.caption)
                                         .foregroundStyle(NishiTheme.inkSecondary)
                                 }
@@ -260,8 +261,8 @@ private struct HiddenCoursesSheet: View {
                             }
                         }
                     } footer: {
-                        if hiddenBlocks.isEmpty && !hiddenKeys.isEmpty {
-                            Text("存在 \(hiddenKeys.count) 条已归档的隐藏记录。")
+                        if hiddenKeys.count > hiddenBlocks.count {
+                            Text("另有 \(hiddenKeys.count - hiddenBlocks.count) 条已归档的隐藏记录。")
                         }
                     }
 

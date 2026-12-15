@@ -87,7 +87,13 @@ fun WelcomeScreen(mainModel: MainViewModel) {
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     val holder = rememberSaveableStateHolder()
     val keyboard = LocalSoftwareKeyboardController.current
-    val busy = main.loginBusy || main.firstFetchActive || main.welcomeSaving ||
+    val teaching = teachingPhase(
+        main.loginBusy || main.firstFetchActive || main.syncing,
+        main.firstFetchFailed, main.loggedIn, main.settings.account,
+    )
+    val learningReady = learningSessionReady(xuexitong.loggedIn, xuexitong.sessionExpired)
+    val autoSync = autoSyncStatus(main.settings.autoSync, main.settings.account, main.settings.passwordEnc.isNotBlank())
+    val busy = teaching == TeachingPhase.SYNCING || main.welcomeSaving ||
         water.busy || wash.busy || xuexitong.busy
 
     fun go(next: Int) {
@@ -102,10 +108,10 @@ fun WelcomeScreen(mainModel: MainViewModel) {
             if (service != null) service = null else go(step - 1)
         }
     }
-    LaunchedEffect(water.loggedIn, wash.loggedIn, xuexitong.loggedIn) {
+    LaunchedEffect(service, water.loggedIn, wash.loggedIn, learningReady) {
         if ((service == "water" && water.loggedIn) ||
             (service == "wash" && wash.loggedIn) ||
-            (service == "xuexitong" && xuexitong.loggedIn)
+            (service == "xuexitong" && learningReady)
         ) {
             service = null
         }
@@ -116,8 +122,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
         CompositionLocalProvider(LocalPredictiveBack provides main.settings.predictiveBack) {
             val isService = service != null
             val current = WelcomeStep.entries[step]
-            val canContinue = !busy && (current != WelcomeStep.TEACHING ||
-                (main.loggedIn && !main.firstFetchFailed))
+            val deferTeaching = current == WelcomeStep.TEACHING && teaching != TeachingPhase.READY
             WelcomeLayout(
                 step = current,
                 onBack = if (current == WelcomeStep.INTRO) null else ::back,
@@ -125,18 +130,25 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                 nextLabel = when {
                     isService -> "返回账户列表"
                     current == WelcomeStep.INTRO -> "开始设置"
+                    current == WelcomeStep.TEACHING -> teaching.nextLabel
                     current == WelcomeStep.READY -> if (main.loggedIn) "开始使用" else "完成并去登录"
                     else -> "下一步"
                 },
-                nextEnabled = if (isService) !busy else canContinue,
+                nextEnabled = !busy,
                 saving = main.welcomeSaving,
                 onNext = {
                     if (isService) { keyboard?.hide(); service = null }
                     else if (current == WelcomeStep.READY) mainModel.finishWelcome()
-                    else go(current.ordinal + 1)
+                    else {
+                        // Defer the failed import and advance in one tap; do not leave
+                        // firstFetchFailed behind to reopen the error after setup.
+                        if (current == WelcomeStep.TEACHING && teaching == TeachingPhase.FAILED) {
+                            mainModel.skipFirstFetch()
+                        }
+                        go(current.ordinal + 1)
+                    }
                 },
-                skip = if (current == WelcomeStep.TEACHING && !main.loggedIn && !busy)
-                    ({ go(current.ordinal + 1) }) else null,
+                deferTeaching = deferTeaching,
                 error = main.welcomeError,
                 servicePage = isService,
             ) {
@@ -169,12 +181,14 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                     ServiceMessage(wash.message, wash.error)
                                 }
                                 "xuexitong" -> {
-                                    XuexitongLogin(xuexitong, xuexitongModel, showHeading = false, submitLabel = "登录学习通")
+                                    if (xuexitong.sessionExpired) SettingsHint("学习通登录已过期，请重新登录。", error = true)
+                                    XuexitongLogin(xuexitong, xuexitongModel, showHeading = false,
+                                        submitLabel = if (xuexitong.sessionExpired) "重新登录学习通" else "登录学习通")
                                     ServiceMessage(xuexitong.message, xuexitong.error)
                                 }
                                 else -> when (current) {
                                     WelcomeStep.INTRO -> WelcomeIntro()
-                                    WelcomeStep.TEACHING -> TeachingSetup(main, mainModel)
+                                    WelcomeStep.TEACHING -> TeachingSetup(main, mainModel, teaching)
                                     WelcomeStep.SERVICES -> {
                                         SettingsSection {
                                             SetupAccountItem("喝水账户", Icons.Outlined.WaterDrop,
@@ -186,8 +200,12 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                                 wash.loggedIn, wash.busy) { service = "wash" }
                                             SettingsDivider()
                                             SetupAccountItem("学习通账户", Icons.Outlined.Notifications,
-                                                if (xuexitong.loggedIn) maskAccount(xuexitong.phone) else "可导入课表 · 汇总作业与通知",
-                                                xuexitong.loggedIn && !xuexitong.sessionExpired, xuexitong.busy) { service = "xuexitong" }
+                                                when {
+                                                    xuexitong.sessionExpired -> "登录已过期，请重新登录"
+                                                    learningReady -> maskAccount(xuexitong.phone)
+                                                    else -> "可导入课表 · 汇总作业与通知"
+                                                },
+                                                learningReady, xuexitong.busy) { service = "xuexitong" }
                                         }
                                     }
                                     WelcomeStep.PREFERENCES -> {
@@ -208,19 +226,28 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                             SettingsItem("上课时间", Icons.Outlined.Schedule,
                                                 "查看并调整每一节课的时间") { editor = "periods" }
                                         }
-                                        SettingsHint("登录教务账户并勾选“记住密码”后，会自动同步课表和成绩。")
+                                        SettingsHint(when (autoSync) {
+                                            AutoSyncStatus.OFF -> "已关闭自动更新，仍可在“我的 → 同步与数据”手动同步。"
+                                            AutoSyncStatus.MISSING_CREDENTIALS -> "自动更新需要教务账户和已保存的密码。登录时勾选“记住密码”后生效。"
+                                            AutoSyncStatus.ENABLED -> "已开启后台自动更新，可在“我的 → 同步与数据”中调整。"
+                                        })
                                     }
                                     WelcomeStep.READY -> {
                                         ReadyMark()
                                         SettingsSection("账户连接") {
-                                            SetupStatus("教务账户", if (main.loggedIn) "已连接" else "稍后登录", main.loggedIn)
+                                            SetupStatus("教务账户", if (teaching == TeachingPhase.READY) "已设置" else "稍后登录",
+                                                teaching == TeachingPhase.READY)
                                             SetupStatus("喝水账户", if (water.loggedIn) "已登录" else "稍后登录", water.loggedIn)
                                             SetupStatus("洗衣账户", if (wash.loggedIn) "已登录" else "稍后登录", wash.loggedIn)
-                                            SetupStatus("学习通账户", if (xuexitong.loggedIn) "已登录" else "稍后登录", xuexitong.loggedIn && !xuexitong.sessionExpired)
+                                            SetupStatus("学习通账户", when {
+                                                xuexitong.sessionExpired -> "需重新登录"
+                                                learningReady -> "已登录"
+                                                else -> "稍后登录"
+                                            }, learningReady)
                                         }
                                         SettingsSection("课表偏好") {
                                             SettingsValue("显示周末", if (main.settings.showWeekend) "开启" else "关闭", InkMid)
-                                            SettingsValue("自动更新", if (main.settings.autoSync) "开启" else "关闭", InkMid)
+                                            SettingsValue("自动更新", autoSync.label, InkMid)
                                             SettingsValue("学期周数", "${main.settings.termWeeks} 周", InkMid)
                                         }
                                         SettingsHint("喝水和洗衣服务可在对应页面扫码或管理设备；学习通通知可在课程页卡片中查看。")
@@ -242,7 +269,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
 private fun WelcomeLayout(
     step: WelcomeStep, onBack: (() -> Unit)?, backEnabled: Boolean,
     nextLabel: String, nextEnabled: Boolean, saving: Boolean, onNext: () -> Unit,
-    skip: (() -> Unit)?, error: String?, servicePage: Boolean, content: @Composable () -> Unit,
+    deferTeaching: Boolean, error: String?, servicePage: Boolean, content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -264,8 +291,13 @@ private fun WelcomeLayout(
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 16.dp)) {
             if (error != null) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
                 modifier = Modifier.padding(bottom = 8.dp))
-            Button(onClick = onNext, enabled = nextEnabled, interactionSource = interaction,
-                modifier = Modifier.fillMaxWidth().height(52.dp).graphicsLayer { scaleX = scale; scaleY = scale },
+            if (deferTeaching) {
+                OutlinedButton(onClick = onNext, enabled = nextEnabled,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp)) {
+                    Text(nextLabel, fontSize = 15.sp)
+                }
+            } else Button(onClick = onNext, enabled = nextEnabled, interactionSource = interaction,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).graphicsLayer { scaleX = scale; scaleY = scale },
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = BrandGreen, contentColor = Color.White)) {
                 if (saving) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
@@ -281,18 +313,14 @@ private fun WelcomeLayout(
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
-                if (skip != null) TextButton(onClick = skip) { Text("暂时跳过", color = InkMid) }
-                else {
-                    val hint = when {
-                        servicePage -> "可以稍后登录"
-                        step == WelcomeStep.SERVICES -> "可跳过，之后也能添加"
-                        step == WelcomeStep.READY -> "之后可在“我的”中修改设置"
-                        else -> null
-                    }
-                    if (hint != null) Text(hint, color = InkMid, fontSize = 12.sp)
-                }
+            val hint = when {
+                servicePage -> "可以稍后登录"
+                step == WelcomeStep.SERVICES -> "可跳过，之后也能添加"
+                step == WelcomeStep.READY -> "之后可在“我的”中修改设置"
+                else -> null
             }
+            if (hint != null) Text(hint, color = InkMid, fontSize = 12.sp, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
         }
     }
 }
@@ -396,40 +424,25 @@ private fun WelcomeFeature(title: String, detail: String, icon: ImageVector) {
 }
 
 @Composable
-private fun TeachingSetup(state: MainUiState, model: MainViewModel) {
-    when {
-        state.firstFetchActive || state.syncing -> LifeCard {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CircularProgressIndicator(Modifier.size(22.dp), color = BrandInk, strokeWidth = 2.dp)
-                Text("正在同步教务课程", color = InkDark, fontWeight = FontWeight.Medium)
-            }
+private fun TeachingSetup(state: MainUiState, model: MainViewModel, phase: TeachingPhase) {
+    if (phase == TeachingPhase.READY) {
+        LifeCard {
+            Icon(Icons.Outlined.CheckCircle, null, tint = BrandInk, modifier = Modifier.size(36.dp))
             Spacer(Modifier.height(12.dp))
-            Text(state.fetchLogs.lastOrNull() ?: "正在登录并读取课表和成绩…", color = InkMid, fontSize = 13.sp, lineHeight = 20.sp)
+            Text(if (state.schedule != null) "已读取课表" else "教务账户已设置",
+                color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(state.schedule?.student?.name?.takeIf { it.isNotBlank() } ?: maskAccount(state.settings.account),
+                color = InkMid, modifier = Modifier.padding(top = 6.dp))
+            Text(state.syncMessage ?: "可在“我的 → 同步与数据”中更新课表。",
+                color = InkMid, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
         }
-        state.loggedIn && !state.firstFetchFailed -> {
-            LifeCard {
-                Icon(Icons.Outlined.CheckCircle, null, tint = BrandInk, modifier = Modifier.size(36.dp))
-                Spacer(Modifier.height(12.dp))
-                Text(if (state.schedule != null) "课表已同步" else "教务账户已连接",
-                    color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text(state.schedule?.student?.name?.takeIf { it.isNotBlank() } ?: maskAccount(state.settings.account),
-                    color = InkMid, modifier = Modifier.padding(top = 6.dp))
-                Text(if (state.schedule != null) "课表和成绩已导入，点击下一步继续设置。" else "稍后可在“我的 → 校园服务账户”中登录教务并获取成绩。",
-                    color = InkGray, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
-            }
-        }
-        else -> {
-            if (state.firstFetchFailed) LifeCard {
-                Text("课表暂未获取成功", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)
-                Text(state.fetchLogs.lastOrNull() ?: "请检查教务账号后重试", color = InkMid, fontSize = 12.sp,
-                    lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
-                Row {
-                    TextButton(onClick = model::skipFirstFetch) { Text("稍后同步") }
-                }
-            }
-            AcademicLoginForm(model)
-            SettingsHint("登录教务账号后会同时导入课表、成绩和个人信息；账号密码只保存在本机。")
-        }
+    } else {
+        // Keep the same form in composition during the request so a failure does
+        // not discard the typed account, password or local preference.
+        AcademicLoginForm(model,
+            submitLabel = if (phase == TeachingPhase.FAILED) "重试登录并同步" else "登录并导入课表与成绩",
+            showError = phase == TeachingPhase.FAILED)
+        SettingsHint("也可以先完成设置，之后再登录教务或导入学习通课表。")
     }
 }
 

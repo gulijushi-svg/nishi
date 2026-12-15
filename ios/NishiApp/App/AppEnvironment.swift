@@ -118,6 +118,17 @@ public final class AppEnvironment {
     public let keychain: KeychainStoring
 
     public private(set) var sessionEpoch: Int = 0
+    private var washGeneration: UInt64 = 0
+    var washScope: WashSessionScope {
+        WashSessionScope(appEpoch: sessionEpoch, washGeneration: washGeneration)
+    }
+
+    /// Both wash entry points and the services summary share this generation.
+    /// Do not invalidate unrelated services on a laundry-only account change.
+    func advanceWashSession() {
+        washGeneration &+= 1
+    }
+
     public private(set) var isDemoMode: Bool = false
     public var hasAcademicSession: Bool = false
 
@@ -202,6 +213,8 @@ public final class AppEnvironment {
 
         if launchDemo {
             enableDemoMode()
+        } else {
+            migrateHiddenCourseKeys()
         }
     }
 
@@ -285,6 +298,7 @@ public final class AppEnvironment {
             TermCalculator.weekOf(termStart: settings.termStartDate),
             termWeeks: settings.termWeeks
         )
+        migrateHiddenCourseKeys()
         syncWidgetSnapshot()
     }
 
@@ -406,14 +420,23 @@ public final class AppEnvironment {
         return NoticeExtract.buildTasks(notices: notices).filter { $0.status != .closed && !done.contains($0.key) }
     }
 
-    public var allMergedCourses: [CourseBlock] {
-        let hidden = Set(settings.hiddenCourseKeys)
-        let base = (schedule?.courses ?? []).filter { !hidden.contains($0.stableKey) }
-        let custom = customCourses.map { $0.toCourseBlock() }
-        return (base + custom).sorted {
-            if $0.dayOfWeek != $1.dayOfWeek { return $0.dayOfWeek < $1.dayOfWeek }
-            return $0.startPeriod < $1.startPeriod
-        }
+    private var courseVisibility: CourseVisibility {
+        CourseVisibility(
+            imported: schedule?.courses ?? [], custom: customCourses, hiddenKeys: settings.hiddenCourseKeys
+        )
+    }
+
+    public var allMergedCourses: [CourseBlock] { courseVisibility.visible }
+    public var hiddenCourses: [CourseBlock] { courseVisibility.hidden }
+
+    private func migrateHiddenCourseKeys() {
+        // 只判断一次来源。以后注销或切换学期，已归档的教务课不能误伤同名自建课。
+        guard !settings.usesCustomCourseIDsForHiding else { return }
+        settings.hiddenCourseKeys = CourseVisibility.migratedKeys(
+            settings.hiddenCourseKeys, imported: schedule?.courses ?? [], custom: customCourses
+        )
+        settings.usesCustomCourseIDsForHiding = true
+        if !isDemoMode { localStore.saveSettings(settings) }
     }
 
     public func courses(forWeek week: Int, dayOfWeek: Int? = nil) -> [CourseBlock] {
@@ -508,15 +531,20 @@ public final class AppEnvironment {
     }
 
     public func deleteCustomCourse(id: String) {
+        guard let course = customCourses.first(where: { $0.id == id }) else { return }
+        let key = course.toCourseBlock().stableKey
         customCourses.removeAll { $0.id == id }
+        if settings.hiddenCourseKeys.contains(key) {
+            settings.hiddenCourseKeys.removeAll { $0 == key }
+            if !isDemoMode { localStore.saveSettings(settings) }
+        }
         if !isDemoMode { localStore.saveCustomCourses(customCourses) }
         syncWidgetSnapshot()
     }
 
     public func customCourse(matching block: CourseBlock) -> CustomCourse? {
-        customCourses.first { course in
-            course.toCourseBlock().stableKey == block.stableKey
-        }
+        guard let id = block.customCourseID else { return nil }
+        return customCourses.first { $0.id == id }
     }
 
     public func setCourseHidden(_ block: CourseBlock, hidden: Bool) {

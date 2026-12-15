@@ -1,6 +1,7 @@
 package com.fengkao.timetable.ui.profile
 
 import android.app.Activity
+import kotlinx.coroutines.launch
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -70,6 +71,14 @@ fun ProfileScreen(
     var confirm by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmXuexitongImport by rememberSaveable { mutableStateOf(false) }
     val s = state.settings
+    val learningReady = xuexitong.loggedIn && !xuexitong.sessionExpired
+    val scope = rememberCoroutineScope()
+    var academicReady by remember(s.account, s.passwordEnc) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(s.account, s.passwordEnc) {
+        academicReady = viewModel.canSyncAcademically(s)
+    }
+    val manualRoute = academicReady?.let { manualSyncRoute(s.account, it, learningReady) }
+    val importing = state.loginBusy || state.firstFetchActive || state.syncing || state.backgroundSyncing
     val student = state.schedule?.student
     val name = student?.name?.takeIf { it.isNotBlank() } ?: s.account.ifBlank { "当前用户" }
     val studentId = student?.studentId?.takeIf { it.isNotBlank() } ?: s.account
@@ -140,7 +149,7 @@ fun ProfileScreen(
                     }
                     SettingsHint(if (student == null) "暂无学生信息，完成学习通同步后会自动显示" else "个人信息来自学习通课表，本页仅展示当前学生身份")
                 }
-                ProfilePage.TEACHING_ACCOUNT -> TeachingAccountPage(state, viewModel) {
+                ProfilePage.TEACHING_ACCOUNT -> TeachingAccountPage(state, viewModel, academicReady) {
                     webImportLauncher.launch(Intent(context, com.fengkao.timetable.ui.login.ScheduleWebImportActivity::class.java))
                 }
                 ProfilePage.SCHEDULE -> {
@@ -167,14 +176,36 @@ fun ProfileScreen(
                 }
                 ProfilePage.COURSES -> CourseManagement(state, viewModel)
                 ProfilePage.SYNC -> {
-                    SyncSummary(state, viewModel::refresh)
+                    SyncSummary(state, manualRoute?.action ?: "检查中", manualRoute != null) {
+                        when (manualRoute) {
+                            ManualSyncRoute.ACADEMIC -> scope.launch {
+                                if (!viewModel.tryAcademicRefresh()) {
+                                    academicReady = false
+                                    if (learningReady) confirmXuexitongImport = true else go(ProfilePage.SERVICES)
+                                }
+                            }
+                            ManualSyncRoute.LEARNING -> confirmXuexitongImport = true
+                            ManualSyncRoute.CONNECT -> go(ProfilePage.SERVICES)
+                            null -> Unit
+                        }
+                    }
+                    val needsLogin = autoSyncStatus(s.autoSync, s.account, academicReady != false) ==
+                        AutoSyncStatus.MISSING_CREDENTIALS
                     SettingsSection {
                         SettingsSwitchItem("自动更新课程表", Icons.Outlined.Sync,
-                            "每 ${SyncScheduler.PERIOD_LABEL}后台自动同步；关闭后只手动同步", s.autoSync, viewModel::setAutoSync, divider = true)
+                            if (needsLogin) "已暂停，需先保存教务登录凭据" else "每 ${SyncScheduler.PERIOD_LABEL}后台自动同步；关闭后只手动同步",
+                            s.autoSync, viewModel::setAutoSync, divider = true)
+                        if (needsLogin) {
+                            SettingsItem("登录教务账户", Icons.Outlined.School, "登录时勾选“在本机记住密码”，即可启用自动更新",
+                                divider = true) { go(ProfilePage.TEACHING_ACCOUNT) }
+                        }
                         SettingsItem("从学习通导入课表", Icons.Outlined.MenuBook,
-                            "使用学习通课程表覆盖本地课表", divider = true) { confirmXuexitongImport = true }
+                            if (learningReady) "确认后覆盖本地课表" else "请先登录学习通账户",
+                            enabled = !importing && !xuexitong.busy, divider = true) {
+                            if (learningReady) confirmXuexitongImport = true else go(ProfilePage.XUEXITONG)
+                        }
                         SettingsItem("从教务网页导入课表", Icons.Outlined.Language,
-                            "郑州师范学院网页登录 · 不保存密码", divider = true) {
+                            "郑州师范学院网页登录 · 不保存密码", enabled = !importing, divider = true) {
                             webImportLauncher.launch(Intent(context, com.fengkao.timetable.ui.login.ScheduleWebImportActivity::class.java))
                         }
                         SettingsItem("课表同步设置", Icons.Outlined.School, divider = true) { go(ProfilePage.TEACHING_SYNC) }
@@ -184,15 +215,15 @@ fun ProfileScreen(
                 ProfilePage.TEACHING_SYNC -> {
                     SettingsSection {
                         SettingsValue("学习通账号", maskAccount(xuexitong.phone))
-                        SettingsValue("数据来源", "学习通课程表")
+                        SettingsValue("手动同步来源", manualRoute?.source ?: "正在检查凭据")
                         SettingsItem("教务系统地址", Icons.Outlined.Language, value = hostOf(s.baseUrl)) { editor = "url" }
                     }
-                    SettingsHint("默认登录学习通后自动同步课表；网页导入仅作为备用，不保存教务密码。")
+                    SettingsHint("自动更新需要已保存的教务密码。也可手动从学习通或教务网页导入课表。")
                     SettingsHint("当前学校适配引擎固定连接郑州师范学院教务系统 jwgl.zznu.edu.cn；地址设置保留原有保存行为，修改不会切换学校适配。")
                 }
                 ProfilePage.SERVICES -> {
                     SettingsSection {
-                        AccountItem("教务系统账户", Icons.Outlined.School, maskAccount(s.account), state.loggedIn,
+                        AccountItem("教务系统账户", Icons.Outlined.School, maskAccount(s.account), state.loggedIn && s.account.isNotBlank(),
                             state.loginBusy || state.syncing || state.backgroundSyncing, { go(ProfilePage.TEACHING_ACCOUNT) }, divider = true)
                         AccountItem("喝水账户", Icons.Outlined.WaterDrop, maskAccount(water.phone), water.loggedIn, water.busy, { go(ProfilePage.WATER) }, divider = true)
                         AccountItem("洗衣账户", Icons.Outlined.LocalLaundryService, maskAccount(wash.phone), wash.loggedIn, wash.busy, { go(ProfilePage.LAUNDRY) }, divider = true)
@@ -234,17 +265,13 @@ fun ProfileScreen(
         }
         }
         ProfileEditors(editor, s, start, viewModel) { editor = null }
-        // 覆盖式导入会替换整份本地课表（含学期起始日与上课时间），先确认，避免误触丢失当前课表。
         if (confirmXuexitongImport) {
-            AlertDialog(onDismissRequest = { confirmXuexitongImport = false },
-                title = { Text("用学习通课表覆盖本地课表？") },
-                text = { Text("将用学习通当前学期的课程表替换本机课表，并同步学期第一天与上课时间。当前课表会被覆盖，无法恢复。") },
-                confirmButton = { TextButton(enabled = !state.syncing, onClick = {
-                    confirmXuexitongImport = false
-                    viewModel.importXuexitongSchedule()
-                }) { Text("覆盖导入", color = DangerFg) } },
-                dismissButton = { TextButton(onClick = { confirmXuexitongImport = false }) { Text("取消") } },
-                containerColor = CardWhite)
+            LearningImportDialog(
+                busy = importing || xuexitong.busy,
+                onDismiss = { confirmXuexitongImport = false },
+                onImport = viewModel::importXuexitongSchedule,
+                onReauthenticate = if (learningReady) null else ({ go(ProfilePage.XUEXITONG) }),
+            )
         }
         confirm?.let { action ->
             val user = action == "user"

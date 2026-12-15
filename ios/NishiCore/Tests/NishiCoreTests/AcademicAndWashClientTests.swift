@@ -217,6 +217,24 @@ final class AcademicAndWashClientTests: XCTestCase {
         XCTAssertEqual(allGrades[1].records.first?.title, "高等数学")
     }
 
+    func testWashDeviceIDsAreDistinctFromScannedTokens() {
+        XCTAssertEqual(WashDeviceInput.parse(" 127 ", manual: true), .device(127))
+        XCTAssertEqual(WashDeviceInput.parse("127", manual: false), .scan("127"))
+        XCTAssertEqual(WashDeviceInput.parse("NQT=127", manual: true), .scan("127"))
+        XCTAssertEqual(WashDeviceInput.parse("https://example.test/?id=7&nqt=foo+bar%2B%2F%3D#data", manual: true), .scan("foo+bar+/="))
+        XCTAssertEqual(WashDeviceInput.parse("abc/xy=", manual: false), .scan("abc/xy="))
+        for input in ["", "0", "99999999999999999", "x y", "https://example.test/",
+                      "https://example.test/?nqt=", "?nqt=a&NQT=b", "NQT=a%0Ab", "NQT=x%ZZ"] {
+            XCTAssertNil(WashDeviceInput.parse(input, manual: true))
+        }
+    }
+
+    func testUnsupportedModesDoNotAddPaidExtras() {
+        XCTAssertFalse(WashSku(name: "桶自洁").supportsWashAddons)
+        XCTAssertFalse(WashSku(name: "单脱水").supportsWashAddons)
+        XCTAssertTrue(WashSku(name: "标准洗").supportsWashAddons)
+    }
+
     func testWashSMSAcceptsAbsentNullAndUntypedData() async throws {
         for json in [#"{"code":0}"#, #"{"code":0,"data":null}"#, #"{"code":0,"data":true}"#] {
             StubHTTPProtocol.handler = { request in

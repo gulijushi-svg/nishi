@@ -96,6 +96,18 @@ data class MainUiState(
     internal fun resetTab(tab: Int): MainUiState =
         copy(tabResetVersions = tabResetVersions + (tab to ((tabResetVersions[tab] ?: 0) + 1)))
 
+    /** 跳过失败的导入时，一并消费这次尝试的错误和日志，避免下个登录表单再次显示。 */
+    internal fun afterSkippingFirstFetch(): MainUiState {
+        if (!firstFetchFailed || firstFetchActive || loginBusy || syncing) return this
+        return copy(
+            firstFetchFailed = false,
+            loginError = null,
+            fetchLogs = emptyList(),
+            // 学习通导入失败时，同一个错误也会在同步消息中出现。
+            syncMessage = syncMessage?.takeUnless { it == loginError },
+        )
+    }
+
     /** 分享链接把首页切到 PU 口袋，并记下要打开的活动。 */
     internal fun openPocketActivity(id: Long): MainUiState = copy(
         selectedTab = 0,
@@ -364,7 +376,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 首次获取失败后跳过（使用本地缓存/空数据进入应用） */
-    fun skipFirstFetch() = _state.update { it.copy(firstFetchActive = false, firstFetchFailed = false) }
+    fun skipFirstFetch() = _state.update { it.afterSkippingFirstFetch() }
 
     /** 网页登录导入完成后，从已经写入的缓存重新装载状态。 */
     fun reloadAfterWebImport() = viewModelScope.launch {
@@ -525,15 +537,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------ 同步
 
-    /** 刷新课表：有保存的教务凭据时走直连，否则使用学习通。 */
+    // Only the availability flag reaches Compose. Never keep plaintext in UI or saved state.
+    internal suspend fun canSyncAcademically(s: AppSettings): Boolean = withContext(Dispatchers.IO) {
+        usableAcademicPassword(s.account, s.passwordEnc, Crypto::decrypt) != null
+    }
+
+    /** Revalidate at execution, even if the profile previously displayed a usable credential. */
+    internal suspend fun tryAcademicRefresh(): Boolean {
+        val s = container.settings.first()
+        val password = withContext(Dispatchers.IO) {
+            usableAcademicPassword(s.account, s.passwordEnc, Crypto::decrypt)
+        } ?: return false
+        val current = container.settings.first()
+        if (current.account != s.account || current.passwordEnc != s.passwordEnc) return false
+        login(current.account, password, current.baseUrl, current.rememberPassword)
+        return true
+    }
+
+    /** Non-interactive refreshes must never silently replace a timetable from another source. */
     fun refresh() {
         viewModelScope.launch {
-            val s = container.settings.first()
-            val password = runCatching { Crypto.decrypt(s.passwordEnc) }.getOrNull()
-            if (s.account.isNotBlank() && !password.isNullOrBlank()) {
-                login(s.account, password, s.baseUrl, s.rememberPassword)
-            } else {
-                importXuexitongSchedule()
+            if (!tryAcademicRefresh()) {
+                val message = "教务凭据不可用，请重新登录教务或到「同步与数据」确认从学习通导入"
+                _state.update { it.copy(syncMessage = message, loginError = if (it.firstFetchFailed) message else it.loginError) }
             }
         }
     }
@@ -561,7 +587,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 后台静默同步（定期/手动刷新）：有教务凭据时直连，否则使用学习通。 */
+    /** 切换学期仅尝试教务直连；学习通覆盖式导入必须由用户确认。 */
     fun sync(term: TermSpec? = null) {
         refresh()
     }
