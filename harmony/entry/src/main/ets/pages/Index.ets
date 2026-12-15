@@ -18,6 +18,7 @@ import { CourseChange } from '../features/study/LearningParser'
 import { ServicesPage } from '../features/services/ServicesPage'
 import { ProfilePage } from '../features/profile/ProfilePage'
 import { TeachingLoginScreen } from '../features/profile/TeachingLoginScreen'
+import { PocketPage } from '../features/pocket/PocketPage'
 import { restoreTeaching } from '../features/teaching/TeachingActions'
 import { checkHarmonyUpdate } from '../features/update/HarmonyUpdate'
 
@@ -66,6 +67,7 @@ struct Index {
   @State private serviceVersion: number = 0
   @State private unreadStudy: number = 0
   @State private studyNotice: boolean = false
+  @State private pocketOpen: boolean = false
   @StorageProp('nishiStudyNested') studyNested: boolean = false
   @StorageProp('nishiTeachingConnected') @Watch('teachingChanged') teachingConnected: boolean = false
   @StorageProp('nishiScheduleRevision') @Watch('scheduleChanged') scheduleRevision: number = 0
@@ -142,6 +144,10 @@ struct Index {
       return false
     }
     if (this.entryStage !== 'main') return true
+    if (this.pocketOpen) {
+      this.pocketOpen = false
+      return true
+    }
     this.guard.clear()
     if (this.tab === 2 && this.studyNotice) {
       this.studyNotice = false
@@ -221,6 +227,7 @@ struct Index {
       this.serviceVersion++
       this.commitTab(3, false)
     } else if (section === 'notices') this.home = 'notices'
+    else if (section === 'pocket') this.pocketOpen = true
   }
 
   private openProfile(section: string): void {
@@ -591,6 +598,7 @@ struct Index {
         Column() {
           ForEach([this.profileVersion], (_value: number) => {
             ProfilePage({ destination: this.profileDestination, onWelcome: () => { this.reopenWelcome() },
+              onPocket: () => { this.pocketOpen = true },
               onUpdateCheck: () => checkHarmonyUpdate(AppStorage.get<string>('nishiVersionName') ?? '') })
           }, (version: number): string => version.toString())
         }
@@ -658,7 +666,11 @@ struct Index {
         onActivity: (active: boolean) => { this.teachingLoginWorking = active }
       })
     } else if (this.entryStage === 'main') {
-      this.shell()
+      if (this.pocketOpen) {
+        PocketPage({ onClose: () => { this.pocketOpen = false } })
+      } else {
+        this.shell()
+      }
     } else {
       Column() {
         Column() {

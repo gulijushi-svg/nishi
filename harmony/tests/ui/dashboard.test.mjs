@@ -114,7 +114,7 @@ test('iOS copy formats only real room names and shows a China local task deadlin
   assert.equal(iosShortDeadline(Date.parse('2026-09-07T16:05:00Z')), '9月8日 00:05')
 })
 
-test('the root dashboard reproduces original group headlines, real metric routes, and truthful PU state', () => {
+test('the root dashboard reproduces original group headlines, real metric routes, and the real PU entry', () => {
   const ui = read('ui/Dashboard.ets')
   const shell = read('pages/Index.ets')
   assert.deepEqual([...ui.matchAll(/this\.metric\('([^']+)', '([^']+)'/g)].map(match => match.slice(1, 3)),
@@ -128,7 +128,8 @@ test('the root dashboard reproduces original group headlines, real metric routes
   assert.match(shell, /index === 2 && this\.unreadStudy > 0/)
   assert.doesNotMatch(shell, /index === (0|1|3|4) && this\.unreadStudy/)
   const pocket = ui.slice(ui.indexOf('private pocket()'), ui.indexOf('private courseSheet()'))
-  assert.match(pocket, /PU 口袋，当前版本暂不可用/)
-  assert.doesNotMatch(pocket, /onClick|onTap|this\.open\(|nishi_ios_arrow|openLink/)
-  assert.doesNotMatch(ui, /本机计时|扫码收藏|余电手记|PocketPage|常用工具|郑师校园助手|this\.shortcut\(/)
+  assert.match(pocket, /this\.open\('pocket'\)/)
+  assert.match(pocket, /nishi_ios_arrow/)
+  assert.doesNotMatch(pocket, /当前版本暂不可用/)
+  assert.doesNotMatch(ui, /本机计时|扫码收藏|余电手记|常用工具|郑师校园助手|this\.shortcut\(/)
 })

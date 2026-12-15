@@ -33,6 +33,7 @@ export struct ProfilePage {
   onLearningImport: (() => Promise<void>) | undefined = undefined
   onLogout: (() => Promise<void>) | undefined = undefined
   onWelcome: (() => void) | undefined = undefined
+  onPocket: (() => void) | undefined = undefined
   onUpdateCheck: (() => Promise<string>) | undefined = undefined
   @State private pages: string[] = ['home']
   @State private page: string = 'home'
@@ -325,6 +326,10 @@ export struct ProfilePage {
   }
 
   private openProfileHome(target: string): void {
+    if (target === 'pocket' && this.onPocket !== undefined) {
+      this.onPocket()
+      return
+    }
     if (target === 'schedule:term' || target === 'schedule:periods' || target === 'schedule:courses') {
       this.scheduleSection = target === 'schedule:term' ? 'termSettings' :
         target === 'schedule:periods' ? 'periodSettings' : 'courseList'
@@ -339,7 +344,7 @@ export struct ProfilePage {
   private profileHome() {
     IOSProfileHome({ studentName: this.studentName, studentId: this.studentId, className: this.studentClass,
       teachingConnected: this.teachingConnected, learningConnected: this.learningConnected,
-      pocketReady: false, updateReady: this.onUpdateCheck !== undefined && !this.busy, theme: this.theme,
+      pocketReady: true, updateReady: this.onUpdateCheck !== undefined && !this.busy, theme: this.theme,
       open: (target: string) => this.openProfileHome(target), checkUpdate: () => { this.checkUpdate() } })
   }
 
@@ -389,8 +394,8 @@ export struct ProfilePage {
       ParitySettingsRow({ title: '洗衣账户', icon: $r('app.media.ni_wash'), divider: true, action: () => this.go('wash') })
       ParitySettingsRow({ title: '学习通账户', subtitle: this.learningConnected ? '已登录' : '未设置',
         icon: $r('app.media.ni_bell'), divider: true, action: () => this.go('xuexitong') })
-      ParitySettingsRow({ title: 'PU 口袋', icon: $r('app.media.ni_ticket'),
-        subtitle: '当前版本暂不可用', available: false })
+      ParitySettingsRow({ title: 'PU 口袋', icon: $r('app.media.ni_ticket'), subtitle: '郑州师范学院',
+        divider: true, action: () => this.openProfileHome('pocket') })
     }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
     this.hint('分别管理教务、校园喝水、洗衣、学习通与 PU 口袋账户。')
   }

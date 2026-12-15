@@ -1,5 +1,7 @@
 /** Local settings primitives from the Android 1.3.2 pages: section caption,
  * neutral grouped surface and a disclosure only when the row has an action. */
+import { IOSInlineNavigationBar } from '../../ui/ios/IOSVisuals'
+
 @Component
 export struct ParitySettingsRow {
   @Prop title: string = ''
@@ -45,14 +47,13 @@ export struct ParityPageTitle {
   back: () => void = () => {}
 
   build() {
-    Row({ space: 6 }) {
-      if (this.canBack) {
-        Button('‹').width(42).height(45).borderRadius(12).fontSize(26)
-          .backgroundColor(Color.Transparent).fontColor($r('app.color.nishi_text'))
-          .accessibilityText('返回').onClick(() => this.back())
-      }
-      Text(this.title).fontSize(this.canBack ? 21 : 28).fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.nishi_text')).layoutWeight(1)
-    }.width('100%').constraintSize({ minHeight: 42 }).alignItems(VerticalAlign.Center)
+    // SwiftUI subpages use navigationBarTitleDisplayMode(.inline): small 17pt title
+    // centred in the bar with only the back chevron at the left (never a big left title).
+    if (this.canBack) {
+      IOSInlineNavigationBar({ title: this.title, backLabel: '返回', onBack: () => this.back() })
+    } else {
+      Text(this.title).fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+        .textAlign(TextAlign.Center).width('100%').padding({ top: 8, bottom: 8 })
+    }
   }
 }

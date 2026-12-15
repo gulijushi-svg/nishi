@@ -5,6 +5,12 @@ const PREFS: string = 'nishi_app_appearance'
 const KEY: string = 'appearance'
 const ACTIVE: string = 'nishiAppAppearance'
 let writingAppearance: boolean = false
+let appearanceObserver: ((mode: string) => void) | undefined = undefined
+
+/** EntryAbility subscribes so the window status/navigation bars follow in-app theme switches. */
+export function watchAppearance(listener: ((mode: string) => void) | undefined): void {
+  appearanceObserver = listener
+}
 
 function normalizeAppearance(value: preferences.ValueType): string {
   return value === 'light' || value === 'dark' ? value : 'system'
@@ -28,6 +34,13 @@ export function applyAppearance(ctx: common.Context, mode: string): void {
 
 function publishAppearance(mode: string): void {
   AppStorage.setOrCreate<string>(ACTIVE, mode)
+  if (appearanceObserver !== undefined) {
+    try {
+      appearanceObserver(mode)
+    } catch {
+      // A window-bar repaint failure must not turn a successful appearance save into an error.
+    }
+  }
 }
 
 function tryApplyAppearance(ctx: common.Context, mode: string): boolean {

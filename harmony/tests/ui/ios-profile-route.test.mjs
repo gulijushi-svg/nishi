@@ -45,11 +45,14 @@ test('No-account users can choose an explicit durable manual schedule and add a 
   assert.match(timetable, /await\s+commitSchedule\(context,\s*saveCourse\(this\.book,/);
 });
 
-test('Unavailable PU remains disabled and profile version comes from the installed bundle', () => {
+test('PU entry is the real pocket route and profile version comes from the installed bundle', () => {
   assert.match(profileHome, /'PU 口袋'[\s\S]{0,300}interactive:\s*this\.pocketReady/);
+  assert.match(profileHome, /'PU 口袋'[\s\S]{0,300}this\.open\('pocket'\)/);
+  assert.match(ui, /onPocket: \(\) => \{ this\.pocketOpen = true \}/);
+  assert.match(profile, /if \(target === 'pocket' && this\.onPocket !== undefined\)/);
   const source = part(profileHome, '  private aboutGroup()', '  build()');
   assert.doesNotMatch(source, /status:\s*'\d+\.\d+\.\d+'/);
   assert.match(source, /bundleVersion/);
   assert.match(profileHome, /@StorageProp\('nishiVersionName'\)\s+bundleVersion/);
-  assert.match(profile, /IOSProfileHome\(\{[\s\S]{0,400}pocketReady:\s*false/);
+  assert.match(profile, /IOSProfileHome\(\{[\s\S]{0,400}pocketReady:\s*true/);
 });

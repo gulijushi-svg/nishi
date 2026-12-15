@@ -5,6 +5,7 @@ import {
 } from './ScheduleModel'
 import { CN_DAYS, PERIODS, termLabel, termOf } from './ScheduleParity'
 import { commitSchedule, readSchedule } from './ScheduleStore'
+import { IOSInlineNavigationBar } from '../../ui/ios/IOSVisuals'
 
 @Component
 export struct SchedulePreferences {
@@ -291,29 +292,9 @@ export struct SchedulePreferences {
 
   @Builder
   private header() {
-    Row() {
-      Button({ type: ButtonType.Circle }) {
-        Image($r('app.media.nishi_sched_back'))
-          .width(24)
-          .height(24)
-          .fillColor($r('app.color.nishi_sched_ink'))
-          .accessibilityLevel('no')
-      }
-      .width(48)
-      .height(48)
-      .backgroundColor(Color.Transparent)
-      .padding(0)
-      .accessibilityText('返回')
-      .onClick(() => this.back())
-      Text(this.title())
-        .layoutWeight(1)
-        .fontSize(22)
-        .lineHeight(28)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.nishi_sched_ink'))
-    }
-    .width('100%')
-    .constraintSize({ minHeight: 48 })
+    // iOS TermSettingsView/PeriodSettingsView use navigationBarTitleDisplayMode(.inline):
+    // 17pt title centred, back chevron only on the left.
+    IOSInlineNavigationBar({ title: this.title(), backLabel: '返回', onBack: () => this.back() })
   }
 
   @Builder

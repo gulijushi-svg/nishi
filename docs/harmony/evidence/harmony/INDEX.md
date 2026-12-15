@@ -54,4 +54,32 @@ iOS 参考截图在 `../ios-screenshots/`（ios-01…07，1260×2736，来自 ru
 | harmony-56-login-via-skip.jpeg | 首屏「跳过引导」→ 直接登录页 |
 | harmony-57-manual-after-login-page.jpeg | 登录页→教务系统→滚到底→「仅手动使用课表」→ 首页（completed manual） |
 
+## 第4轮（task-8）新增 — PU 口袋
+
+| 文件 | 内容 |
+| --- | --- |
+| harmony-60-home-pu-entry.jpeg | 首页 PU 口袋入口：新副标题 + chevron（可点） |
+| harmony-61-pocket-login.jpeg | PocketPage 未登录 PocketLoginView |
+| harmony-62-pocket-login-filled.jpeg | 填账号/密码 + 显示密码态 |
+| harmony-63-pocket-login-unconnected.jpeg | 点登录→「尚未接通 PU 口袋登录服务，未发送请求」 |
+| harmony-64-dark-pocket-login.jpeg | 深色 PU 登录 |
+
+## 深色审计 / 导航标题 新增
+
+| 文件 | 内容 |
+| --- | --- |
+| harmony-70-dark-home.jpeg | 深色首页（状态栏 #000） |
+| harmony-71-dark-schedule-week.jpeg … 73-dark-schedule-month.jpeg | 深色课表三视图（sched_add/more 深色变体修复后） |
+| harmony-74-dark-learning.jpeg | 深色学习（export 白） |
+| harmony-75-dark-services.jpeg | 深色服务 |
+| harmony-76-dark-profile.jpeg | 深色我的 |
+| harmony-77-light-after-statusbar-fix.jpeg | 浅色状态栏 #F2F2F7 与 canvas 同色 |
+| harmony-80-dark-welcome-page1.jpeg … 82-dark-welcome-page3.jpeg | 深色欢迎 3 页 |
+| harmony-83-dark-login-learning.jpeg | 深色登录页（学习通） |
+| harmony-90-inline-term-settings.jpeg | 学期设置：居中 inline 标题 |
+| harmony-91-inline-teaching-account.jpeg | 教务系统账户：居中 inline 标题（无遮挡） |
+| harmony-92-inline-profile-fixed.jpeg | 我的：居中标题独立 44 高，卡片完整不被遮 |
+| harmony-93/94/95-inline-home/learning/services.jpeg | 主顶「泥石/学习/校园服务」居中检查 |
+
+
 

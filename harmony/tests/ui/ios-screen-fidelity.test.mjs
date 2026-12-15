@@ -62,3 +62,18 @@ test('schedule + and search open through bindSheet and show every add field', ()
   }
   assert.doesNotMatch(addDialog, /Column\(\) \{\s*this\.formField\('课程名'/)
 })
+
+test('secondary page navigation uses the iOS inline centered title, not a large left title', () => {
+  // ParityPageTitle backs 教务系统账户/学籍与账号/学习通/课程管理/学期设置/学业生涯 etc.
+  const settings = read('features/profile/ParitySettings.ets')
+  assert.match(settings, /IOSInlineNavigationBar\(\{ title: this\.title, backLabel: '返回', onBack: \(\) => this\.back\(\) \}\)/)
+  assert.doesNotMatch(settings, /fontSize\(this\.canBack \? 21 : 28\)/)
+  // SchedulePreferences had its own large left header: now the same centred inline bar.
+  const prefs = read('features/schedule/SchedulePreferences.ets')
+  assert.match(prefs, /IOSInlineNavigationBar\(\{ title: this\.title\(\), backLabel: '返回', onBack: \(\) => this\.back\(\) \}\)/)
+  assert.doesNotMatch(prefs, /Text\(this\.title\(\)\)\s*\n\s*\.layoutWeight\(1\)/)
+  // Services/Notice/Pocket already use the shared inline bar; it stays centered.
+  const visuals = read('ui/ios/IOSVisuals.ets')
+  assert.match(visuals, /export struct IOSInlineNavigationBar/)
+  assert.match(visuals, /Text\(this\.title\)\.fontSize\(17\)\.fontWeight\(600\)/)
+})

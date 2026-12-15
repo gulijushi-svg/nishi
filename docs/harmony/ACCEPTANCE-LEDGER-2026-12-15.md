@@ -48,3 +48,12 @@
 - **学习通协议层**：新增 `features/study/XuexitongClient.ts`（809 行）/`XuexitongNative.ets`（100）/`XuexitongNoticeAdapter.ets`（69）+ 13 条合成单测。同 iOS/Android 的 fanyalogin/login 字段顺序+AES128-CBC、getNoticeList 15 字段分页、getMyLessons 课表、CookieJar、错误分类。**状态：已实现（协议层）· 已通过离线测试（13/13）；未通过实际界面对照，未通过真实业务验收**（未接 UI，未发真实学习通请求，无账号）。UI 接线 diff 见 `evidence/xuexitong/xuexitong-index-diff.md`；report 见 `evidence/xuexitong/xuexitong-report.md`。
 - 本轮全量：**312/312**（Shanghai & UTC）；官方 SDK BUILD SUCCESSFUL；HAP `6B0BDEBD…508B331` 4,044,538B，已 install+冷启动（另 ui 自建 `FC9A…` 同源）。
 - 未做：TermAndPeriodViews 学期/作息；学习通 UI 接线/session store/课表映射；其他未接通模块同上。
+
+## 4. 第四批追加（2026-12-15 20:50，基于 722d607）
+
+- **PU 口袋 UI（task-8）**：新增 `features/pocket/PocketPage.ets`：未登录 `PocketLoginView`（学校 郑州师范学院 / 学号或手机号默认 nishiStudentId / PU 口袋密码 显隐 / 登录 / 原 footer 两句）；登录后 第二课堂/我的 segmented 骨架。首页 PU 入口去掉「当前版本暂不可用」→ iOS 原副标题+chevron 可点；Profile PU 入口可点。**状态：UI 骨架 · 已通过离线测试；未接真实协议登录，点登录仍提示「当前鸿蒙版尚未接通 PU 口袋登录服务，未发送请求。」**。实截 harmony-60..64。
+- **PU 协议层（task-9）**：`features/pocket/PocketProtocol.ts` 784 行（login/短信/activities 核心、xsign AES）、10 条合成单测。状态：已实现协议层 · 已通过离线测试；未接 UI、未真连。
+- **状态栏颜色割裂已修**：EntryAbility `syncSystemBarColors`（浅 #F2F2F7 / 深 #000000，appearance 切换回调 + 配置变化），像素实测一致；图 harmony-77/70。
+- **深色审计**：补 dark sched_more/add 两 SVG（原缺则黑）、修 dark export/pencil/qr stroke；深色逐页图 70–76、80–83、64。仍有 legacy 页未逐页（ledger §）。
+- **居中 inline 导航标题**：`IOSInlineNavigationBar` 覆盖 16 Profile 子页 + 3 学习二级 + 2 AcademicPortal + 4 SchedulePreferences；`IOSLargeTitle` 44 高居中 17 并独立占位 → 修复用户截图「我的」卡片被盖。图 90–95。
+- 本轮验证：**327/327**（Shanghai & UTC）；官方 SDK BUILD SUCCESSFUL；HAP `740894B01060BAA64874495D0408DCE24F414B4D5CDF53B3978E03AD504A1F5B`（4,131,345B，未签名），已 install + 冷启动。

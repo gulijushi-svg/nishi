@@ -47,7 +47,10 @@ test('floating native dock includes services; Notice Center is pushed in Home, n
   assert.match(source, /'nishiStudyBack'/)
   assert.match(source, /'nishiHomeCourseBack'/)
   assert.doesNotMatch(source, /nishiStudyEditing/)
-  assert.doesNotMatch(source, /pocket:|PocketPage|nishiPendingPocket|nishiPocketVisible|this\.dockTab\(5/)
+  assert.doesNotMatch(source, /nishiPendingPocket|nishiPocketVisible|this\.dockTab\(5/)
+  // PU 口袋 is a pushed full-screen page from the real home/profile entry, not a sixth tab.
+  assert.match(source, /PocketPage\(\{ onClose: \(\) => \{ this\.pocketOpen = false \} \}\)/)
+  assert.match(source, /if \(this\.pocketOpen\) \{[\s\S]{0,120}this\.pocketOpen = false/)
 })
 
 test('course-note reminder decodes only a safe positive local identifier and no remote payload', async () => {

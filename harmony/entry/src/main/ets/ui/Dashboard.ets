@@ -43,6 +43,7 @@ export struct Dashboard {
   @StorageProp('nishiAcademicRevision') @Watch('refreshAcademics') academicRevision: number = 0
   @StorageProp('nishiTeachingIdentity') @Watch('accountChanged') teachingIdentity: string = ''
   @StorageProp('nishiXuexitongIdentity') @Watch('accountChanged') noticeIdentity: string = ''
+  @StorageProp('nishiStudentId') studentId: string = ''
   @StorageProp('nishiHomeCourseBack') @Watch('closeCourse') courseBack: number = 0
   @StorageProp('nishiCourseNoteEditing') notesEditing: boolean = false
   @State private homeDay: IOSHomeDay = new IOSHomeDay()
@@ -451,19 +452,26 @@ export struct Dashboard {
       .onClick(() => this.open('notices'))
   }
 
+  private pocketSubtitle(): string {
+    return this.studentId.trim().length > 0 ? '郑州师范学院 · 学号已准备好，可以改成 PU 账号' :
+      '郑州师范学院 · 进入后填写账号和密码'
+  }
+
   @Builder
   private pocket() {
-    // Original home position preserved; no enabled button or fake account/web replacement.
+    // iOS HomeView.pocketEntry (118-145): real navigation entry into PocketHomeView.
     Row({ space: 12 }) {
       IOSIconBadge({ icon: $r('app.media.nishi_ios_pocket'), tint: $r('app.color.nishi_ios_green'),
         back: $r('app.color.nishi_ios_green_soft') })
       Column({ space: 3 }) {
         Text('PU 口袋').fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
-        Text('当前版本暂不可用').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+        Text(this.pocketSubtitle()).fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      Image($r('app.media.nishi_ios_arrow')).width(13).height(13).accessibilityLevel('no')
     }.width('100%').padding(14).borderRadius(16)
       .backgroundColor($r('app.color.nishi_ios_card'))
-      .accessibilityGroup(true).accessibilityText('PU 口袋，当前版本暂不可用')
+      .focusable(true).accessibilityGroup(true).accessibilityText('PU 口袋，' + this.pocketSubtitle())
+      .onClick(() => this.open('pocket'))
   }
 
   @Builder
