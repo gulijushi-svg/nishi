@@ -246,23 +246,76 @@ export struct NoticeCenter {
     }.width('100%')
   }
 
+  private taskPhase(row: Coursework): string {
+    if (this.done(row.key)) return '已完成'
+    return row.status === '已截止' ? '已截止' : '待完成'
+  }
+
+  private taskRows(phase: string): Coursework[] {
+    return this.todoRows.slice(0, this.shown).filter((row: Coursework): boolean => this.taskPhase(row) === phase)
+  }
+
+  @Builder
+  private taskTags(row: Coursework) {
+    IOSStatusPill({ text: row.kind === 'exam' ? '考试' : '作业',
+      tint: $r('app.color.nishi_ios_accent_ink'), back: $r('app.color.nishi_ios_accent_soft') })
+    if (row.status === '24 小时内截止' && !this.done(row.key)) {
+      IOSStatusPill({ text: '即将截止', tint: $r('app.color.nishi_ios_red'), back: $r('app.color.nishi_ios_red_soft') })
+    }
+    if (row.notSubmitted && !this.done(row.key)) {
+      IOSStatusPill({ text: '未提交', tint: $r('app.color.nishi_ios_orange'), back: $r('app.color.nishi_ios_orange_soft') })
+    }
+  }
+
+  @Builder
+  private taskToggle(row: Coursework) {
+    Button({ type: ButtonType.Circle }) {
+      Stack() {
+        if (this.done(row.key)) Text('✓').fontSize(14).fontWeight(700).fontColor(Color.White)
+      }.width(23).height(23).borderRadius(12).border({ width: 1.5,
+        color: this.done(row.key) ? $r('app.color.nishi_ios_green') : $r('app.color.nishi_ios_secondary') })
+        .backgroundColor(this.done(row.key) ? $r('app.color.nishi_ios_green') : Color.Transparent)
+    }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+      .accessibilityText(this.done(row.key) ? '标为未完成' : '标为已完成')
+      .enabled(!this.refreshing && this.owner !== '')
+      .onClick(() => this.updateLocal(row.key, this.done(row.key) ? 'reopen' : 'complete'))
+  }
+
   @Builder
   private taskCard(row: Coursework) {
-    Column({ space: 6 }) {
-      Row() {
-        Text('●  ' + row.course).fontSize(12).fontColor($r('app.color.nishi_ios_secondary')).layoutWeight(1)
-        Text(this.done(row.key) ? '已完成' : row.status).fontSize(12).fontColor($r('app.color.nishi_ios_accent_ink'))
-      }.width('100%')
-      Text(row.title).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
-      Row() {
-        Text(row.deadline > 0 ? (row.estimated ? '约 ' : '') + schoolClock(row.deadline).slice(5) : '未注明截止')
-          .fontSize(12).fontColor($r('app.color.nishi_ios_secondary')).layoutWeight(1)
-        this.smallAction(this.done(row.key) ? '取消完成' : '标记完成',
-          () => this.updateLocal(row.key, this.done(row.key) ? 'reopen' : 'complete'))
-      }.width('100%')
-    }.width('100%').padding({ left: 13, right: 13, top: 10, bottom: 7 }).alignItems(HorizontalAlign.Start)
-      .backgroundColor($r('app.color.nishi_ios_card')).borderRadius(15)
-      .border({ width: 1, color: $r('app.color.nishi_ios_line') }).onClick(() => this.openRaw(row.latest.key))
+    Row({ space: 5 }) {
+      this.taskToggle(row)
+      Row({ space: 10 }) {
+        Column({ space: 6 }) {
+          if (this.textScale >= 1.4) {
+            Column({ space: 4 }) { this.taskTags(row) }.alignItems(HorizontalAlign.Start)
+          } else {
+            Row({ space: 6 }) { this.taskTags(row) }
+          }
+          Text(row.title).fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+            .decoration({ type: this.done(row.key) ? TextDecorationType.LineThrough : TextDecorationType.None })
+          Text(row.course || '未注明课程').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+          Text(row.deadline > 0 ? (row.estimated ? '约 ' : '') + schoolClock(row.deadline).slice(5) : '未注明截止')
+            .fontSize(11).fontColor($r('app.color.nishi_ios_secondary'))
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        Image($r('app.media.nishi_ios_arrow')).width(14).height(14).accessibilityLevel('no')
+      }.layoutWeight(1).focusable(true).accessibilityGroup(true).accessibilityDescription('查看通知原文')
+        .onClick(() => this.openRaw(row.latest.key))
+    }.width('100%').alignItems(VerticalAlign.Top).padding({ left: 8, right: 16, top: 9, bottom: 9 })
+  }
+
+  @Builder
+  private taskGroup(label: string, visible: Coursework[]) {
+    if (visible.length > 0) {
+      Text(label + ' ' + visible.length).fontSize(13).fontColor($r('app.color.nishi_ios_secondary')).padding({ left: 14 })
+      Column() {
+        ForEach(visible, (row: Coursework, index: number) => {
+          this.taskCard(row)
+          if (index < visible.length - 1) Divider().strokeWidth(0.5)
+            .color($r('app.color.nishi_ios_line')).margin({ left: 57 })
+        }, (row: Coursework): string => row.key + ':' + this.book.revision + ':' + this.tick)
+      }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
+    }
   }
 
   @Builder
@@ -343,9 +396,9 @@ export struct NoticeCenter {
         .onClick(() => this.onConnect())
     } else if (this.tab === '待办') {
       if (this.todoRows.length === 0) { this.empty('没有待办', '作业和考试提醒会从学习通通知里整理到这里。', $r('app.media.nishi_ios_tasks')) }
-      ForEach(this.todoRows.slice(0, this.shown), (row: Coursework) => {
-        this.taskCard(row)
-      }, (row: Coursework): string => row.key + ':' + this.book.revision + ':' + this.tick)
+      this.taskGroup('待完成', this.taskRows('待完成'))
+      this.taskGroup('已完成', this.taskRows('已完成'))
+      this.taskGroup('已截止', this.taskRows('已截止'))
       if (this.todoRows.length > 0) {
         Text('已合并同一份作业的多条提醒 · 截止时间来自学习通原文')
           .fontSize(11).lineHeight(17).fontColor($r('app.color.nishi_ios_secondary'))
