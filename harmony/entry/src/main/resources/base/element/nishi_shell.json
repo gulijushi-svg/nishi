@@ -1,0 +1,76 @@
+{
+  "color": [
+    {
+      "name": "nishi_shell_page",
+      "value": "#F7F7F9"
+    },
+    {
+      "name": "nishi_shell_campus_top",
+      "value": "#EAF1FD"
+    },
+    {
+      "name": "nishi_shell_campus_tail",
+      "value": "#F5F7FB"
+    },
+    {
+      "name": "nishi_shell_card",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "nishi_shell_edge",
+      "value": "#DCE5F1"
+    },
+    {
+      "name": "nishi_shell_ink",
+      "value": "#1D1D1F"
+    },
+    {
+      "name": "nishi_shell_muted",
+      "value": "#505B6F"
+    },
+    {
+      "name": "nishi_shell_selected",
+      "value": "#E8EDF4"
+    },
+    {
+      "name": "nishi_shell_selected_ink",
+      "value": "#174B8E"
+    },
+    {
+      "name": "nishi_shell_hero_from",
+      "value": "#D8E8FC"
+    },
+    {
+      "name": "nishi_shell_hero_to",
+      "value": "#B9CFF0"
+    },
+    {
+      "name": "nishi_shell_hero_ink",
+      "value": "#142C53"
+    },
+    {
+      "name": "nishi_shell_hero_muted",
+      "value": "#395379"
+    },
+    {
+      "name": "nishi_shell_hero_tile",
+      "value": "#1A142C53"
+    },
+    {
+      "name": "nishi_shell_hero_rule",
+      "value": "#26142C53"
+    },
+    {
+      "name": "nishi_shell_pocket_tile",
+      "value": "#D7F3E3"
+    },
+    {
+      "name": "nishi_shell_pocket_ink",
+      "value": "#0E3D26"
+    },
+    {
+      "name": "nishi_shell_sheet",
+      "value": "#FFFFFF"
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "color": [
+    {
+      "name": "nishi_welcome_canvas",
+      "value": "#F7F7F9"
+    },
+    {
+      "name": "nishi_welcome_card",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "nishi_welcome_line",
+      "value": "#E0E0E0"
+    },
+    {
+      "name": "nishi_welcome_ink",
+      "value": "#1D1D1F"
+    },
+    {
+      "name": "nishi_welcome_mid",
+      "value": "#505B6F"
+    },
+    {
+      "name": "nishi_welcome_hint",
+      "value": "#606B7D"
+    },
+    {
+      "name": "nishi_welcome_brand",
+      "value": "#174B8E"
+    },
+    {
+      "name": "nishi_welcome_accent",
+      "value": "#174B8E"
+    },
+    {
+      "name": "nishi_welcome_soft",
+      "value": "#E8EDF4"
+    },
+    {
+      "name": "nishi_welcome_danger",
+      "value": "#BA1A1A"
+    }
+  ]
+}

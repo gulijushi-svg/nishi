@@ -1,0 +1,112 @@
+import { AcademicData, AcademicRecord, AcademicTerm, hasTerm } from './AcademicData'
+import { parseAcademic } from './AcademicParser'
+import { NoticePage, parseLearningPage } from './LearningParser'
+
+// A provider may service these fixed READ queries only in an explicitly authorized
+// first-party session. No Cookie, password or arbitrary URL flows through ArkUI.
+export class AcademicQuery {
+  origin: string = 'https://jwgl.zznu.edu.cn'
+  path: string = ''
+  method: string = 'POST'
+  form: string = ''
+}
+
+export interface AcademicFeed {
+  read(query: AcademicQuery): Promise<string>
+  active(): boolean
+}
+
+export function academicQuery(kind: string, year: number, semester: number, cursor: string = ''): AcademicQuery {
+  const selected: AcademicTerm = new AcademicTerm(year, semester)
+  const xqm: string = selected.semester === 1 ? '3' : (selected.semester === 2 ? '12' : '16')
+  const req: AcademicQuery = new AcademicQuery()
+  const paging: string = '_search=false&nd=' + Date.now().toString() + '&queryModel.currentPage=1&time=0'
+  switch (kind) {
+    case 'grades':
+    case 'gradesBackup':
+    case 'exams':
+      if (kind === 'exams') {
+        req.path = '/jwglxt/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105'
+      } else {
+        const page: string = kind === 'grades' ? 'cjcx_cxXsgrcj' : 'cjcx_cxDgXscj'
+        req.path = '/jwglxt/cjcx/' + page + '.html?doType=query&gnmkdm=N305005'
+      }
+      req.form = 'xnm=' + selected.year + '&xqm=' + xqm + '&' + paging +
+        '&queryModel.showCount=100&queryModel.sortName=&queryModel.sortOrder=asc'
+      break
+    case 'news':
+      req.path = '/jwglxt/xtgl/index_cxDbsy.html?doType=query'
+      req.form = 'sfyy=0&flag=1&' + paging +
+        '&queryModel.showCount=1000&queryModel.sortName=cjsj&queryModel.sortOrder=desc'
+      break
+    case 'selected':
+      req.path = '/jwglxt/xsxk/zzxkyzb_cxZzxkYzbChoosedDisplay.html?gnmkdm=N253512'
+      req.form = 'xkxnm=' + selected.year + '&xkxqm=' + xqm
+      break
+    case 'overview':
+      req.path = '/jwglxt/xsxy/xsxyqk_cxXsxyqkIndex.html?gnmkdm=N105515&layout=default'
+      req.method = 'GET'
+      break
+    case 'notices':
+      if (cursor !== '' && !/^[A-Za-z0-9_.:-]{1,200}$/.test(cursor)) throw new Error('INVALID_CURSOR')
+      req.origin = 'https://notice.chaoxing.com'
+      req.path = '/pc/notice/getNoticeList'
+      req.form = 'type=0&notice_type=0&lastValue=' + encodeURIComponent(cursor) +
+        '&sort=0&folderUUID=&kw=&startTime=&endTime=&gKw=&gName=&year=&tag=&fidsCode=&filterSenderPuids=&filterTags='
+      break
+    default: throw new Error('UNSUPPORTED_QUERY')
+  }
+  return req
+}
+
+async function readPage(feed: AcademicFeed, query: AcademicQuery): Promise<string> {
+  if (!feed.active()) throw new Error('SESSION_CHANGED')
+  const raw: string = await feed.read(query)
+  if (!feed.active()) throw new Error('SESSION_CHANGED')
+  return raw
+}
+
+export async function fetchAcademic(feed: AcademicFeed, kind: string, term: AcademicTerm): Promise<AcademicData> {
+  if (kind !== 'notices') {
+    const raw: string = await readPage(feed, academicQuery(kind, term.year, term.semester))
+    const data: AcademicData = parseAcademic(raw, kind, term)
+    if (hasTerm(kind) && (data.year !== term.year || data.semester !== term.semester)) throw new Error('TERM_MISMATCH')
+    return data
+  }
+  const data: AcademicData = new AcademicData()
+  data.kind = 'notices'
+  data.received = Date.now()
+  const seen: Set<string> = new Set<string>()
+  const visited: Set<string> = new Set<string>()
+  let cursor: string = ''
+  for (let i: number = 0; i < 2; i++) {
+    const raw: string = await readPage(feed, academicQuery('notices', term.year, term.semester, cursor))
+    const page: NoticePage = parseLearningPage(raw, data.received)
+    page.rows.forEach((row: AcademicRecord) => {
+      if (seen.has(row.key)) return
+      seen.add(row.key)
+      data.rows.push(row)
+    })
+    if (page.cursor === '' || visited.has(page.cursor) || page.rows.length === 0) break
+    cursor = page.cursor
+    visited.add(cursor)
+  }
+  return data
+}
+
+/** The original GradeWebImportActivity tries these two fixed paths, in order.
+ * A changed/expired session and a mismatched term must never trigger a retry. */
+export async function fetchWebGrades(feed: AcademicFeed, term: AcademicTerm): Promise<AcademicData> {
+  try {
+    return await fetchAcademic(feed, 'grades', term)
+  } catch (failure) {
+    const code: string = failure instanceof Error ? failure.message : 'GRADE_QUERY_FAILED'
+    if (!feed.active() || code === 'SESSION_CHANGED' || code === 'SESSION_REQUIRED' || code === 'TERM_MISMATCH') {
+      throw new Error(code)
+    }
+  }
+  const raw: string = await readPage(feed, academicQuery('gradesBackup', term.year, term.semester))
+  const data: AcademicData = parseAcademic(raw, 'grades', term)
+  if (data.year !== term.year || data.semester !== term.semester) throw new Error('TERM_MISMATCH')
+  return data
+}

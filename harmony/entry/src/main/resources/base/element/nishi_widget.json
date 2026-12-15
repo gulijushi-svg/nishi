@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "nishi_form_desc",
+      "value": "课表小组件"
+    },
+    {
+      "name": "nishi_form_compact",
+      "value": "下一节课"
+    },
+    {
+      "name": "nishi_form_compact_desc",
+      "value": "一眼看到下一节课、倒计时和教室"
+    },
+    {
+      "name": "nishi_form_wide",
+      "value": "下一节课 · 今日概览"
+    },
+    {
+      "name": "nishi_form_wide_desc",
+      "value": "下一节课倒计时，附今日课程时间轴"
+    }
+  ]
+}
