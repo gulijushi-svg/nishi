@@ -1,0 +1,224 @@
+name: Publish Nishi v1.3.2 (one-time)
+
+on:
+  push:
+    branches: [dot/publish-v1.3.2]
+    paths: ['.github/workflows/publish-v1.3.2.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      ios_run_id: ${{ steps.verify.outputs.ios_run_id }}
+    steps:
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: 41eb0368157e3ac94d50596db284b266af0c8f7a
+        run: |
+          set -euo pipefail
+          ci() {
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --event push --branch main --commit "$SOURCE_SHA" --limit 10 --json databaseId,status,conclusion,headSha --jq 'sort_by(.databaseId) | last // {}'
+          }
+          for attempt in $(seq 1 75); do
+            android="$(ci android-build.yml)"
+            ios="$(ci ios-build.yml)"
+            as="$(jq -r '.conclusion // ""' <<< "$android")"
+            is="$(jq -r '.conclusion // ""' <<< "$ios")"
+            if [[ "$as" == success && "$is" == success ]]; then
+              [[ "$(jq -r .headSha <<< "$android")" == "$SOURCE_SHA" && "$(jq -r .headSha <<< "$ios")" == "$SOURCE_SHA" ]]
+              echo "ios_run_id=$(jq -r .databaseId <<< "$ios")" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$(jq -r '.status // ""' <<< "$android")" == completed || "$(jq -r '.status // ""' <<< "$ios")" == completed ]]; then
+              if [[ "$(jq -r '.status // ""' <<< "$android")" == completed && "$as" != success ]] || [[ "$(jq -r '.status // ""' <<< "$ios")" == completed && "$is" != success ]]; then
+                echo "Exact main CI did not succeed: Android=$as iOS=$is"
+                exit 1
+              fi
+            fi
+            sleep 30
+          done
+          echo "Timed out waiting for exact main CI."
+          exit 1
+
+  android-release:
+    name: Build & verify signed Android Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      apk_name: ${{ steps.meta.outputs.apk_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 41eb0368157e3ac94d50596db284b266af0c8f7a
+
+      - name: Validate tag matches app/build.gradle.kts versionName
+        id: meta
+        env:
+          INPUT_TAG: v1.3.2
+          IS_PRE: "false"
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_TAG#v}"
+          GRADLE_VER=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "Tag: $INPUT_TAG -> version=$VERSION, gradle versionName=$GRADLE_VER"
+          if [ "$IS_PRE" != "true" ] && [ "$VERSION" != "$GRADLE_VER" ]; then
+            echo "ERROR: Tag version ($VERSION) does not match app/build.gradle.kts versionName ($GRADLE_VER)"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "apk_name=nishi-${VERSION}-release.apk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Use official Gradle distribution on CI
+        run: |
+          sed -i 's#https\\://mirrors.cloud.tencent.com/gradle/#https\\://services.gradle.org/distributions/#' gradle/wrapper/gradle-wrapper.properties
+          chmod +x gradlew
+
+      - name: Restore Android release signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "ERROR: Missing required Android signing secrets"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > timetable-release.jks
+          cat > keystore.properties <<EOF
+          storeFile=timetable-release.jks
+          storePassword=${STORE_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASSWORD}
+          EOF
+
+      - name: Unit tests & lint
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug
+
+      - name: Assemble signed Release APK
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Verify APK badging and signing certificate
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: Signed release APK not found at $APK"
+            ls -la app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          AAPT2=$(find "$SDK_DIR/build-tools" -name aapt2 | sort -V | tail -n 1)
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner | sort -V | tail -n 1)
+
+          BADGING=$("$AAPT2" dump badging "$APK")
+          echo "$BADGING" | grep -E "package:|application-label:|native-code:"
+          echo "$BADGING" | grep -q "name='com.fengkao.timetable'"
+          echo "$BADGING" | grep -q "versionName='${EXPECTED_VERSION}'"
+          echo "$BADGING" | grep -q "arm64-v8a"
+
+          VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK")
+          echo "$VERIFY_OUT"
+          # 与 v1.2.1 正式版证书 SHA-256 一致，确保老用户可无缝覆盖升级。
+          echo "$VERIFY_OUT" | grep -qi "1ce1f97cc9d712dbc775fcb267d7c40d2023a11280cf797b8f7f234ad1b9ad08"
+
+          mkdir -p release-out
+          cp "$APK" "release-out/${APK_NAME}"
+          sha256sum "release-out/${APK_NAME}"
+
+      - name: Clean up signing materials
+        if: always()
+        run: rm -f timetable-release.jks keystore.properties
+
+      - name: Upload signed Android Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android-apk
+          path: release-out/${{ steps.meta.outputs.apk_name }}
+          retention-days: 1
+
+  publish-release:
+    name: Create annotated tag & publish GitHub Release
+    needs: [android-release, quality-gate]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 41eb0368157e3ac94d50596db284b266af0c8f7a
+          fetch-depth: 0
+
+      - name: Download Android Release APK
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android-apk
+          path: release-assets
+
+      - name: Download iOS IPAs from specified CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IOS_RUN_ID: ${{ needs.quality-gate.outputs.ios_run_id }}
+          VERSION: ${{ needs.android-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p ios-dl release-assets
+          gh run download "$IOS_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            -n nishi-ios-sideload-ipa \
+            -n nishi-ios-unsigned-ipa \
+            -D ios-dl
+          cp "ios-dl/nishi-ios-sideload-ipa/nishi-ios-${VERSION}-sideload.ipa" release-assets/
+          cp "ios-dl/nishi-ios-unsigned-ipa/nishi-ios-${VERSION}-unsigned.ipa" release-assets/
+
+      - name: Verify release assets
+        env:
+          VERSION: ${{ needs.android-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -lh release-assets/
+          test -f "release-assets/nishi-${VERSION}-release.apk"
+          test -f "release-assets/nishi-ios-${VERSION}-sideload.ipa"
+          test -f "release-assets/nishi-ios-${VERSION}-unsigned.ipa"
+          sha256sum release-assets/*
+
+      - name: Tag exact main commit and publish v1.3.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: 41eb0368157e3ac94d50596db284b266af0c8f7a
+        run: |
+          set -euo pipefail
+          TAG=v1.3.2
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$SOURCE_SHA" ]]
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "Release tag already exists; refusing to move or replace it."
+            exit 1
+          fi
+          awk 'NR>1 && /^# 泥石 / {exit} {print}' docs/RELEASE_NOTES.md > release-notes.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" "$SOURCE_SHA" -m "泥石 v1.3.2"
+          git push origin "refs/tags/$TAG"
+          gh release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "泥石 v1.3.2" --notes-file release-notes.md
