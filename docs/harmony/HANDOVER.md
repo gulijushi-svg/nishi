@@ -106,3 +106,7 @@ efdb857 Align iOS laundry details and notice task groups on HarmonyOS  ← 起�
 - `ui-parity`（task-2 / task-5）：iOS 截图取得、逐屏台账、图标/弹层/空态修复；`.qa/ui/screen-ledger.md`、`screens/`。
 - Lead：基线核验、task-3、测试/构建/安装、整合提交、docs 与验收台账。
 `.qa/` 是本地完整工作底稿（被 gitignore），入库的脱敏副本在 `docs/harmony/evidence/`。
+
+## 10. 交付后用户追加需求（待办）
+
+- **R-001 登录页主图标换成 Nishi logo**：用户 2026-12-15 截图「登录泥石」页（标题下蓝色日历图标）要求换成 nishi logo，并说先记下来。详见 `docs/harmony/USER-REQUIREMENTS-BACKLOG.md`；截图 `docs/harmony/evidence/user-requirements/2026-12-15-login-logo.png`。**未实现**。
