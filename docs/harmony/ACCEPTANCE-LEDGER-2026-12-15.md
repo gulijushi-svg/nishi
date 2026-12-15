@@ -57,3 +57,12 @@
 - **深色审计**：补 dark sched_more/add 两 SVG（原缺则黑）、修 dark export/pencil/qr stroke；深色逐页图 70–76、80–83、64。仍有 legacy 页未逐页（ledger §）。
 - **居中 inline 导航标题**：`IOSInlineNavigationBar` 覆盖 16 Profile 子页 + 3 学习二级 + 2 AcademicPortal + 4 SchedulePreferences；`IOSLargeTitle` 44 高居中 17 并独立占位 → 修复用户截图「我的」卡片被盖。图 90–95。
 - 本轮验证：**327/327**（Shanghai & UTC）；官方 SDK BUILD SUCCESSFUL；HAP `740894B01060BAA64874495D0408DCE24F414B4D5CDF53B3978E03AD504A1F5B`（4,131,345B，未签名），已 install + 冷启动。
+
+## 5. 第五批追加（2026-12-15 21:08，基于 23d0d5e）
+
+- **学习通 UI 接线（task-12）**：`TeachingLoginScreen` 学习通 tab 已从占位改为真实输入 + `xuexitongSignIn`（XuexitongClient+XuexitongNative）；`XuexitongSession.ets` 仅在 login resolve 后置 `nishiXuexitongConnected/Identity/Account`；`Index` 新增 `xuexitongLoginOpen`/`providerConnected()`/`xuexitongChanged`；`NoticeCenter` 两处接 `loadNotices`（open 时若 connected+owner 自动刷新，错误用 xuexitongHelp）。profile→学习通账户：Index 通过 onService 打开 `TeachingLoginScreen({firstRun:false, learningOnly:true})`（lead 补完）。新增 `tests/study/xuexitong-ui-wiring.test.mjs` 4 条；更新旧「未接通」断言。状态：已实现（UI+协议）· 已通过离线测试；**未做真实账号登录；真实业务验收仍未验证**。
+- **深色中性 palette（lead）**：`dark/nishi_ui.json`、`nishi_service.json`、`nishi_welcome_colors.json`、`schedule_color.json`、`color.json` 的旧蓝灰全部改为 iOS system dark：canvas #000000 / card #1C1C1E / surface #2C2C2E / ink #F5F5FA / secondary #AEAEB6 / blue #6CB3FF / action #0867CC。`palette.test.mjs` 对比度 3/3 通过。旧「教务系统账户/学习通账户/应用设置/同步与数据/个人账户」截图的蓝色来自这里。新截图 `harmony-96-dark-neutral-home.jpeg`。
+- **首页标题纠正**：上一批把主 tab 的 large title 也改为居中 17，是错误的（用户「我的」居中截图是 iOS 滚动折叠状态）；已恢复主 tab large 左对齐 34（用户真实 iOS 首页截图基准）。二级 inline 居中保留。
+- **饮水/洗衣协议**：`WaterWashClient.ts` 433 行 + 9 单测（已入 tree）。电费 `ElectricityClient.ts` 759 行 + 10 单测。**未接 UI**。
+- 本轮验证：**350/350**（Shanghai & UTC）；官方 SDK BUILD SUCCESSFUL；HAP `CF1EE9C5D093A1DE086E4B712AA4B552E729F99C9F67CB54A2FC92274749F663`（4,290,303B，未签名）已 install + 冷启动。
+- 仍在跑：service-ui（task-14 服务 UI 接真协议）、dark-audit（task-15 深色全页 QA）、ui-parity（task-12 收尾/继续）。task-13 未开始。

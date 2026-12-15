@@ -2,39 +2,39 @@
   "color": [
     {
       "name": "nishi_service_page",
-      "value": "#08080B"
+      "value": "#000000"
     },
     {
       "name": "nishi_service_card",
-      "value": "#1C1C20"
+      "value": "#1C1C1E"
     },
     {
       "name": "nishi_service_ink",
-      "value": "#F5FFFFFF"
+      "value": "#F5F5FA"
     },
     {
       "name": "nishi_service_mid",
-      "value": "#CCD3DE"
+      "value": "#AEAEB6"
     },
     {
       "name": "nishi_service_gray",
-      "value": "#AEBBD1"
+      "value": "#8E8E93"
     },
     {
       "name": "nishi_service_line",
-      "value": "#24FFFFFF"
+      "value": "#30FFFFFF"
     },
     {
       "name": "nishi_service_chip",
-      "value": "#2E2E35"
+      "value": "#2C2C2E"
     },
     {
       "name": "nishi_service_brand",
-      "value": "#174B8E"
+      "value": "#0867CC"
     },
     {
       "name": "nishi_service_accent",
-      "value": "#8AB4F8"
+      "value": "#6CB3FF"
     },
     {
       "name": "nishi_service_on_action",
@@ -42,59 +42,59 @@
     },
     {
       "name": "nishi_service_campus",
-      "value": "#1D2635"
+      "value": "#1C1C1E"
     },
     {
       "name": "nishi_service_campus_edge",
-      "value": "#303E52"
+      "value": "#30FFFFFF"
     },
     {
       "name": "nishi_service_water_from",
-      "value": "#D8E8FC"
+      "value": "#2C2C2E"
     },
     {
       "name": "nishi_service_water_to",
-      "value": "#B9CFF0"
+      "value": "#1C1C1E"
     },
     {
       "name": "nishi_service_water_ink",
-      "value": "#142C53"
+      "value": "#F5F5FA"
     },
     {
       "name": "nishi_service_water_mid",
-      "value": "#395379"
+      "value": "#AEAEB6"
     },
     {
       "name": "nishi_service_water_rule",
-      "value": "#26142C53"
+      "value": "#26FFFFFF"
     },
     {
       "name": "nishi_service_water_chip",
-      "value": "#1A142C53"
+      "value": "#1AFFFFFF"
     },
     {
       "name": "nishi_service_water_soft",
-      "value": "#132C4F"
+      "value": "#1F3550"
     },
     {
       "name": "nishi_service_wash_action",
-      "value": "#2F6F9F"
+      "value": "#0867CC"
     },
     {
       "name": "nishi_service_wash_ink",
-      "value": "#9CC9EA"
+      "value": "#6CB3FF"
     },
     {
       "name": "nishi_service_wash_soft",
-      "value": "#1D2D3A"
+      "value": "#1F3550"
     },
     {
       "name": "nishi_service_warning",
-      "value": "#FFD18A"
+      "value": "#FFBB59"
     },
     {
       "name": "nishi_service_danger",
-      "value": "#FFB2B8"
+      "value": "#FF7A77"
     }
   ]
 }

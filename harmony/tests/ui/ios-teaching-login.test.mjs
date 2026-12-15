@@ -18,7 +18,8 @@ test('first run follows the actual iOS AuthEntryView structure and title, with a
   }
   assert.match(ios, /\.pickerStyle\(\.segmented\)/)
   assert.match(entry, /if \(this.firstRun\) this.entryIntro\(\)/)
-  assert.match(entry, /当前鸿蒙版暂未接通学习通/)
+  assert.match(entry, /await xuexitongSignIn\(this\.xxtAccount, this\.xxtPassword\)/)
+  assert.doesNotMatch(entry, /当前鸿蒙版暂未接通学习通/)
   assert.doesNotMatch(entry, /offlineLearningForm|使用学习通登录|免登录体验离线演示模式/)
   assert.match(index, /onManual: \(\) => \{ this\.finishWelcome\(true\) \}/)
   assert.match(entry, /if \(this\.firstRun\) this\.entryAlternatives\(\)/)

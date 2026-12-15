@@ -2,67 +2,67 @@
   "color": [
     {
       "name": "nishi_sched_top",
-      "value": "#293C58"
+      "value": "#1C1C1E"
     },
     {
       "name": "nishi_sched_canvas",
-      "value": "#111824"
+      "value": "#000000"
     },
     {
       "name": "nishi_sched_card",
-      "value": "#1D2635"
+      "value": "#1C1C1E"
     },
     {
       "name": "nishi_sched_edge",
-      "value": "#303E52"
+      "value": "#30FFFFFF"
     },
     {
       "name": "nishi_sched_ink",
-      "value": "#F5FFFFFF"
+      "value": "#F5F5FA"
     },
     {
       "name": "nishi_sched_mid",
-      "value": "#CCD3DE"
+      "value": "#AEAEB6"
     },
     {
       "name": "nishi_sched_gray",
-      "value": "#AEBBD1"
+      "value": "#8E8E93"
     },
     {
       "name": "nishi_sched_brand",
-      "value": "#174B8E"
+      "value": "#0867CC"
     },
     {
       "name": "nishi_sched_brand_ink",
-      "value": "#8AB4F8"
+      "value": "#6CB3FF"
     },
     {
       "name": "nishi_sched_brand_soft",
-      "value": "#132C4F"
+      "value": "#1F3550"
     },
     {
       "name": "nishi_sched_on_soft",
-      "value": "#A8CFFF"
+      "value": "#6CB3FF"
     },
     {
       "name": "nishi_sched_line",
-      "value": "#24FFFFFF"
+      "value": "#30FFFFFF"
     },
     {
       "name": "nishi_sched_sheet",
-      "value": "#F62A2A31"
+      "value": "#F62C2C2E"
     },
     {
       "name": "nishi_sched_pane",
-      "value": "#08080B"
+      "value": "#000000"
     },
     {
       "name": "nishi_sched_section",
-      "value": "#1C1C20"
+      "value": "#1C1C1E"
     },
     {
       "name": "nishi_sched_control",
-      "value": "#2E2E35"
+      "value": "#2C2C2E"
     },
     {
       "name": "nishi_sched_glass_edge",
@@ -70,15 +70,15 @@
     },
     {
       "name": "nishi_sched_chip",
-      "value": "#3A3A42"
+      "value": "#2C2C2E"
     },
     {
       "name": "nishi_sched_chip_on",
-      "value": "#2E5AAC"
+      "value": "#0867CC"
     },
     {
       "name": "nishi_sched_chip_text",
-      "value": "#E6E6ED"
+      "value": "#F5F5FA"
     },
     {
       "name": "nishi_sched_chip_text_on",
@@ -86,35 +86,35 @@
     },
     {
       "name": "nishi_sched_danger",
-      "value": "#FF6B61"
+      "value": "#FF7A77"
     },
     {
       "name": "nishi_sched_week_focus",
-      "value": "#14174B8E"
+      "value": "#140A84FF"
     },
     {
       "name": "nishi_sched_field",
-      "value": "#FF3A3A44"
+      "value": "#FF2C2C2E"
     },
     {
       "name": "nishi_sched_mark",
-      "value": "#9AE6B4"
+      "value": "#58DD83"
     },
     {
       "name": "nishi_sched_ghost",
-      "value": "#14174B8E"
+      "value": "#140A84FF"
     },
     {
       "name": "nishi_sched_warning_bg",
-      "value": "#FFF5F5"
+      "value": "#3A2A12"
     },
     {
       "name": "nishi_sched_warning_line",
-      "value": "#FED7D7"
+      "value": "#FFBB59"
     },
     {
       "name": "nishi_sched_warning_text",
-      "value": "#C53030"
+      "value": "#FFD18A"
     }
   ]
 }

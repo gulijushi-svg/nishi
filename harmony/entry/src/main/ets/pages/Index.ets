@@ -15,6 +15,8 @@ import { SchedulePage } from '../features/schedule/SchedulePage'
 import { StudyPage } from '../features/study/StudyPage'
 import { NoticeCenter } from '../features/study/NoticeCenter'
 import { CourseChange } from '../features/study/LearningParser'
+import { AcademicData } from '../features/study/AcademicData'
+import { loadXuexitongSessionNotices } from '../features/study/XuexitongSession'
 import { ServicesPage } from '../features/services/ServicesPage'
 import { ProfilePage } from '../features/profile/ProfilePage'
 import { TeachingLoginScreen } from '../features/profile/TeachingLoginScreen'
@@ -68,8 +70,10 @@ struct Index {
   @State private unreadStudy: number = 0
   @State private studyNotice: boolean = false
   @State private pocketOpen: boolean = false
+  @State private xuexitongLoginOpen: boolean = false
   @StorageProp('nishiStudyNested') studyNested: boolean = false
   @StorageProp('nishiTeachingConnected') @Watch('teachingChanged') teachingConnected: boolean = false
+  @StorageProp('nishiXuexitongConnected') @Watch('xuexitongChanged') xuexitongConnected: boolean = false
   @StorageProp('nishiScheduleRevision') @Watch('scheduleChanged') scheduleRevision: number = 0
   @StorageProp('nishiScheduleArranging') arranging: boolean = false
   @StorageProp('nishiLaunchRoute') @Watch('openLaunchRoute') launchRoute: string = ''
@@ -146,6 +150,11 @@ struct Index {
     if (this.entryStage !== 'main') return true
     if (this.pocketOpen) {
       this.pocketOpen = false
+      return true
+    }
+    if (this.xuexitongLoginOpen) {
+      if (this.teachingLoginWorking) return true
+      this.xuexitongLoginOpen = false
       return true
     }
     this.guard.clear()
@@ -352,6 +361,10 @@ struct Index {
     }
   }
 
+  private async xuexitongNotices(): Promise<AcademicData> {
+    return await loadXuexitongSessionNotices(2)
+  }
+
   @Builder
   private homeView() {
     Stack() {
@@ -364,7 +377,8 @@ struct Index {
           onClose: () => { this.home = '' },
           onConnect: () => this.openProfile('xuexitong'),
           onOpenLearning: () => { this.openOfficialLearning() },
-          onApplyChange: (change: CourseChange) => this.applyNoticeChange(change)
+          onApplyChange: (change: CourseChange) => this.applyNoticeChange(change),
+          loadNotices: () => this.xuexitongNotices()
         })
       }
     }
@@ -391,9 +405,18 @@ struct Index {
   }
 
   private teachingChanged(): void {
-    if (shouldRefreshSetupEntry(this.setupReady, this.setup.completed, this.entryStage, this.teachingConnected)) {
+    if (shouldRefreshSetupEntry(this.setupReady, this.setup.completed, this.entryStage, this.providerConnected())) {
       this.verifyEntry(false)
     }
+  }
+
+  private xuexitongChanged(): void {
+    this.teachingChanged()
+  }
+
+  /** A verified 教务 session or a verified 学习通 session both satisfy the login gate. */
+  private providerConnected(): boolean {
+    return this.teachingConnected || this.xuexitongConnected
   }
 
   /** Welcome completion admits a verified session, a real cache, or explicit manual use. */
@@ -409,7 +432,7 @@ struct Index {
       if (ticket !== this.entryTicket || !this.setup.completed) return
       this.setupBook = saved
       this.setupBookAvailable = true
-      this.entryStage = resolveSetupEntry(this.setup, this.teachingConnected, saved.courses.length)
+      this.entryStage = resolveSetupEntry(this.setup, this.providerConnected(), saved.courses.length)
       if (this.entryStage === 'main') {
         this.syncCards()
         this.openLaunchRoute()
@@ -579,7 +602,8 @@ struct Index {
               onClose: () => { this.studyNotice = false },
               onConnect: () => this.openProfile('xuexitong'),
               onOpenLearning: () => { this.openOfficialLearning() },
-              onApplyChange: (change: CourseChange) => this.applyNoticeChange(change)
+              onApplyChange: (change: CourseChange) => this.applyNoticeChange(change),
+              loadNotices: () => this.xuexitongNotices()
             })
           }
         }.width('100%').height('100%')
@@ -599,6 +623,9 @@ struct Index {
           ForEach([this.profileVersion], (_value: number) => {
             ProfilePage({ destination: this.profileDestination, onWelcome: () => { this.reopenWelcome() },
               onPocket: () => { this.pocketOpen = true },
+              onService: (target: string) => {
+                if (target === 'xuexitong') this.xuexitongLoginOpen = true
+              },
               onUpdateCheck: () => checkHarmonyUpdate(AppStorage.get<string>('nishiVersionName') ?? '') })
           }, (version: number): string => version.toString())
         }
@@ -668,6 +695,11 @@ struct Index {
     } else if (this.entryStage === 'main') {
       if (this.pocketOpen) {
         PocketPage({ onClose: () => { this.pocketOpen = false } })
+      } else if (this.xuexitongLoginOpen) {
+        TeachingLoginScreen({ firstRun: false, learningOnly: true,
+          onDone: () => { this.xuexitongLoginOpen = false; this.verifyEntry(false) },
+          onClose: () => { this.xuexitongLoginOpen = false },
+          onActivity: (active: boolean) => { this.teachingLoginWorking = active } })
       } else {
         this.shell()
       }

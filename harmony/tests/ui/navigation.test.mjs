@@ -69,7 +69,8 @@ test('course-note reminder decodes only a safe positive local identifier and no 
 
 test('first-run setup cannot bypass the dedicated original login or invent an authenticated state', () => {
   const source = readFileSync(new URL('../../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8')
-  assert.match(source, /resolveSetupEntry\(this.setup, this.teachingConnected, saved.courses.length\)/)
+  assert.match(source, /resolveSetupEntry\(this.setup, this.providerConnected\(\), saved.courses.length\)/)
+  assert.match(source, /private providerConnected\(\): boolean \{\s*return this\.teachingConnected \|\| this\.xuexitongConnected\s*\}/)
   assert.match(source, /await this\.persistSetup\(completeSetup\(this\.setup, manualSchedule\)\)/)
   assert.match(source, /TeachingLoginScreen\(\{\s*onDone: \(\) => \{ this\.verifyEntry\(true\) \},\s*onSkip: \(\) => \{ this\.reopenWelcome\(\) \}/)
   assert.doesNotMatch(source, /AppStorage\.setOrCreate<boolean>\('nishiTeachingConnected', true\)/)

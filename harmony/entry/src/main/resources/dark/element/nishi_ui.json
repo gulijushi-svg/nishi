@@ -2,71 +2,71 @@
   "color": [
     {
       "name": "nishi_bg",
-      "value": "#101722"
+      "value": "#000000"
     },
     {
       "name": "nishi_surface",
-      "value": "#1A2535"
+      "value": "#1C1C1E"
     },
     {
       "name": "nishi_surface_alt",
-      "value": "#222F42"
+      "value": "#2C2C2E"
     },
     {
       "name": "nishi_line",
-      "value": "#344359"
+      "value": "#3A3A3C"
     },
     {
       "name": "nishi_text",
-      "value": "#F2F5FC"
+      "value": "#F5F5FA"
     },
     {
       "name": "nishi_muted",
-      "value": "#B4C1D6"
+      "value": "#AEAEB6"
     },
     {
       "name": "nishi_accent",
-      "value": "#AACFFF"
+      "value": "#6CB3FF"
     },
     {
       "name": "nishi_accent_soft",
-      "value": "#17395E"
+      "value": "#1F3550"
     },
     {
       "name": "nishi_success",
-      "value": "#80DDB9"
+      "value": "#58DD83"
     },
     {
       "name": "nishi_warning",
-      "value": "#FFD08B"
+      "value": "#FFBB59"
     },
     {
       "name": "nishi_danger",
-      "value": "#FFABAD"
+      "value": "#FF7A77"
     },
     {
       "name": "nishi_action",
-      "value": "#A5CAFF"
+      "value": "#0867CC"
     },
     {
       "name": "nishi_on_action",
-      "value": "#092544"
+      "value": "#FFFFFF"
     },
     {
       "name": "nishi_focus",
-      "value": "#1B395B"
+      "value": "#2C2C2E"
     },
     {
       "name": "nishi_focus_text",
-      "value": "#EFF6FF"
+      "value": "#F5F5FA"
     },
     {
       "name": "nishi_focus_muted",
-      "value": "#BED9FC"
+      "value": "#B5B5BD"
     },
     {
       "name": "nishi_focus_line",
-      "value": "#355679"
+      "value": "#3A3A3C"
     }
   ]
 }

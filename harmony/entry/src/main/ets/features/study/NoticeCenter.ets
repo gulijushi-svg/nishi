@@ -4,6 +4,7 @@ import { AcademicBook, findSet, markCoursework, markNotice, replaceSet } from '.
 import { readAcademics, saveAcademics } from './AcademicStore'
 import { CourseChange, Coursework, courseChanges, coursework } from './LearningParser'
 import { matchesNotice } from './ParityRoutes'
+import { XUEXITONG_SESSION_EXPIRED, xuexitongHelp } from './XuexitongClient'
 import { IOSIconBadge, IOSInlineNavigationBar, IOSStatusPill } from '../../ui/ios/IOSVisuals'
 
 /** SwiftUI NoticesEntryView structure over the existing local, account-scoped notice model. */
@@ -71,6 +72,10 @@ export struct NoticeCenter {
     } catch {
       if (!this.alive || ticket !== this.serial) return
       this.message = '本地通知暂不可读，原有记录未改动'
+    }
+    // Connected + provider loader: opening the notice center performs one real refresh.
+    if (this.alive && ticket === this.serial && this.connected && this.loadNotices !== undefined && this.owner !== '') {
+      await this.refreshNotices()
     }
   }
 
@@ -169,8 +174,9 @@ export struct NoticeCenter {
     } catch (failure) {
       if (this.alive && ticket === this.serial) {
         const code: string = failure instanceof Error ? failure.message : ''
-        this.message = code === 'SESSION_CHANGED' || code === 'SESSION_REQUIRED' ? '学习通登录已失效，请重新连接' :
-          '暂时无法刷新通知，原有通知仍可查看'
+        this.message = code === 'SESSION_CHANGED' || code === 'SESSION_REQUIRED' || code === XUEXITONG_SESSION_EXPIRED ?
+          '学习通登录已失效，请重新连接' :
+          code.startsWith('XUEXITONG_') ? xuexitongHelp(code) : '暂时无法刷新通知，原有通知仍可查看'
       }
     } finally {
       if (this.alive && ticket === this.serial) this.refreshing = false

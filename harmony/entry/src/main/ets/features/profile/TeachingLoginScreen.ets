@@ -6,11 +6,14 @@ import { ScheduleData } from '../schedule/ScheduleModel'
 import { YearTerm, termLabel, termOf } from '../schedule/ScheduleParity'
 import { readSchedule } from '../schedule/ScheduleStore'
 import { IOSIconBadge } from '../../ui/ios/IOSVisuals'
+import { xuexitongHelp } from '../study/XuexitongClient'
+import { xuexitongSignIn, xuexitongSignOut } from '../study/XuexitongSession'
 
 /** SwiftUI AuthEntryView or its Profile/Learning credential sheet at v1.3.2. */
 @Component
 export struct TeachingLoginScreen {
   @Prop firstRun: boolean = true
+  @Prop learningOnly: boolean = false
   @Prop @Watch('closeWeb') modalBack: number = 0
   onDone: () => void = () => {}
   onSkip: () => void = () => {}
@@ -24,6 +27,11 @@ export struct TeachingLoginScreen {
   @State @Watch('publishActivity') private busy: boolean = false
   @State @Watch('publishActivity') private nativeBusy: boolean = false
   @State private learningSelected: boolean = true
+  @State private xxtAccount: string = ''
+  @State private xxtPassword: string = ''
+  @State private xxtBusy: boolean = false
+  @StorageProp('nishiXuexitongConnected') private xxtConnected: boolean = false
+  @StorageProp('nishiXuexitongAccount') private xxtConnectedAccount: string = ''
   @State private feedback: string = ''
   @State private saved: boolean = false
   @State private year: number = 2026
@@ -33,6 +41,7 @@ export struct TeachingLoginScreen {
 
   aboutToAppear(): void {
     this.live = true
+    this.xxtAccount = AppStorage.get<string>('nishiXuexitongAccount') ?? ''
     this.portalChanged()
   }
 
@@ -55,7 +64,35 @@ export struct TeachingLoginScreen {
   }
 
   private working(): boolean {
-    return this.busy || this.nativeBusy
+    return this.busy || this.nativeBusy || this.xxtBusy
+  }
+
+  /** Real Xuexitong login through the protocol layer — no fake success. */
+  private async submitXuexitong(): Promise<void> {
+    if (this.working() || this.logoutPending) return
+    const ticket: number = ++this.serial
+    this.xxtBusy = true
+    this.feedback = ''
+    try {
+      await xuexitongSignIn(this.xxtAccount, this.xxtPassword)
+      if (!this.live || this.serial !== ticket) return
+      this.xxtPassword = ''
+      this.onDone()
+    } catch (error) {
+      if (this.live && this.serial === ticket) {
+        const code: string = error instanceof Error ? error.message : ''
+        this.feedback = xuexitongHelp(code)
+      }
+    } finally {
+      if (this.live && this.serial === ticket) this.xxtBusy = false
+    }
+  }
+
+  private logoutXuexitong(): void {
+    if (this.working()) return
+    xuexitongSignOut()
+    this.xxtPassword = ''
+    this.feedback = '已退出学习通。'
   }
 
   private async beginWeb(): Promise<void> {
@@ -115,8 +152,8 @@ export struct TeachingLoginScreen {
         }.constraintSize({ minWidth: 58, minHeight: 44 }).backgroundColor(Color.Transparent).padding(5)
           .enabled(!this.working()).onClick(() => this.onClose())
       } else Blank().width(58)
-      Text(this.firstRun ? '登录泥石' : '教务登录').fontSize(17).fontWeight(600)
-        .fontColor($r('app.color.nishi_ios_ink')).textAlign(TextAlign.Center).layoutWeight(1)
+      Text(this.learningOnly ? '学习通账户' : (this.firstRun ? '登录泥石' : '教务登录'))
+        .fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink')).textAlign(TextAlign.Center).layoutWeight(1)
       Blank().width(58)
     }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 11, right: 11 })
       .backgroundColor($r('app.color.nishi_ios_canvas'))
@@ -129,8 +166,7 @@ export struct TeachingLoginScreen {
         .fontColor($r('app.color.nishi_ios_ink')).textAlign(TextAlign.Center).width('100%').padding(6)
     }.layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(8).padding(0)
       .backgroundColor(this.learningSelected === learning ? $r('app.color.nishi_ios_card') : Color.Transparent)
-      .accessibilityText(label + (this.learningSelected === learning ? '，已选中' : '') +
-        (learning ? '，当前暂未开通' : ''))
+      .accessibilityText(label + (this.learningSelected === learning ? '，已选中' : ''))
       .enabled(!this.working()).onClick(() => { this.learningSelected = learning })
   }
 
@@ -170,30 +206,43 @@ export struct TeachingLoginScreen {
     }
   }
 
-  /** AuthEntryView.loginScreen 学习通 branch (the iOS default login mode). The protocol layer
-   * is not connected yet; show its real fields and disabled action rather than fake a login. */
+  /** AuthEntryView.loginScreen 学习通 branch wired to the real XuexitongClient protocol. */
   @Builder
   private xuexitongForm() {
     Column({ space: 12 }) {
-      TextInput({ placeholder: '学习通手机号 / 账号' })
+      if (this.xxtConnected) {
+        Row({ space: 8 }) {
+          Text('已登录：' + (this.xxtConnectedAccount || '学习通')).fontSize(13)
+            .fontColor($r('app.color.nishi_ios_secondary')).layoutWeight(1)
+          Button('退出学习通').height(36).fontSize(13).borderRadius(8)
+            .fontColor($r('app.color.nishi_ios_red')).backgroundColor($r('app.color.nishi_ios_red_soft'))
+            .enabled(!this.working()).onClick(() => this.logoutXuexitong())
+        }.width('100%')
+      }
+      TextInput({ text: this.xxtAccount, placeholder: '学习通手机号 / 账号' })
         .width('100%').constraintSize({ minHeight: 44 }).maxLength(64).fontSize(17)
         .fontColor($r('app.color.nishi_ios_ink')).placeholderColor($r('app.color.nishi_ios_secondary'))
         .backgroundColor($r('app.color.nishi_ios_card')).borderRadius(8)
         .border({ width: 0.5, color: $r('app.color.nishi_ios_strong_line') })
-        .accessibilityText('学习通手机号 / 账号').enabled(false)
-      TextInput({ placeholder: '密码' }).type(InputType.Password).showPasswordIcon(true)
+        .accessibilityText('学习通手机号 / 账号').enabled(!this.working())
+        .onChange((value: string) => { this.xxtAccount = value })
+      TextInput({ text: this.xxtPassword, placeholder: '密码' }).type(InputType.Password).showPasswordIcon(true)
         .width('100%').constraintSize({ minHeight: 44 }).maxLength(64).fontSize(17)
         .fontColor($r('app.color.nishi_ios_ink')).placeholderColor($r('app.color.nishi_ios_secondary'))
         .backgroundColor($r('app.color.nishi_ios_card')).borderRadius(8)
         .border({ width: 0.5, color: $r('app.color.nishi_ios_strong_line') })
-        .accessibilityText('密码').enabled(false)
-      Text('当前鸿蒙版暂未接通学习通登录，请选择教务系统登录，或仅使用手动课表。')
+        .accessibilityText('密码').enabled(!this.working())
+        .onChange((value: string) => { this.xxtPassword = value })
+      Text('通过官方学习通接口登录，仅本次运行有效，不会保存密码。')
         .fontSize(13).width('100%').fontColor($r('app.color.nishi_ios_secondary'))
       Button({ type: ButtonType.Normal }) {
-        Text('登录学习通并同步课表').fontSize(16).fontWeight(600).fontColor($r('app.color.nishi_ios_secondary'))
+        Text(this.xxtBusy ? '正在登录…' : '登录学习通并同步课表').fontSize(16).fontWeight(600)
+          .fontColor(this.xxtAccount.trim() !== '' && this.xxtPassword !== '' ? Color.White : $r('app.color.nishi_ios_secondary'))
           .width('100%').textAlign(TextAlign.Center).padding({ top: 9, bottom: 9 })
       }.width('100%').constraintSize({ minHeight: 44 }).borderRadius(10)
-        .backgroundColor($r('app.color.nishi_ios_surface')).enabled(false)
+        .backgroundColor(this.xxtAccount.trim() !== '' && this.xxtPassword !== '' ?
+          $r('app.color.nishi_ios_login_button') : $r('app.color.nishi_ios_surface'))
+        .enabled(!this.working()).onClick(() => this.submitXuexitong())
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -229,7 +278,7 @@ export struct TeachingLoginScreen {
             if (this.saved) this.importedContent()
             else {
               if (this.firstRun) this.entryIntro()
-              if (this.firstRun && this.learningSelected) this.xuexitongForm()
+              if ((this.firstRun && this.learningSelected) || this.learningOnly) this.xuexitongForm()
               else this.credentialContent()
               if (this.feedback !== '') {
                 Text(this.feedback).width('100%').fontSize(13).fontColor($r('app.color.nishi_ios_red'))

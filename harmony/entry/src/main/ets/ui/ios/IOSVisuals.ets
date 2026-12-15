@@ -1,15 +1,12 @@
-/** Top-level page title in the iOS inline navigation bar: centred 17pt title on its own 44pt row.
- * It stays in normal layout flow, so content always starts below it and is never covered. */
+/** Grouped SwiftUI surface equivalents. HarmonyOS supplies fonts and safe areas. */
 @Component
 export struct IOSLargeTitle {
   @Prop title: string = ''
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Text(this.title).fontSize(17).fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.nishi_ios_ink')).textAlign(TextAlign.Center)
-        .accessibilityText(this.title)
-    }.width('100%').height(44)
+    Text(this.title).fontSize(34).fontWeight(FontWeight.Bold)
+      .fontColor($r('app.color.nishi_ios_ink')).width('100%')
+      .accessibilityText(this.title)
   }
 }
 

@@ -13,3 +13,15 @@
 - **用户截图**：`docs/harmony/evidence/user-requirements/2026-12-15-login-logo.png`
 - **状态**：待实现（未改代码）。实现时同步确认另一个「课表已导入」成功页的同款 `nishi_ios_calendar` badge（TeachingLoginScreen.ets:182-183）是否也需要同改——用户只指了登录页主图标，先只按截图位置做，勿扩大。
 - **验收**：重截「登录泥石」首屏，标题上方为 Nishi logo，其余布局不变；回归 297 测试。
+
+## 2026-12-15 20:30–21:00 追加反馈（用户逐条截图）
+
+| 编号 | 用户反馈 | 处理 |
+| --- | --- | --- |
+| R-002 | 顶部状态栏与内容区颜色割裂（状态栏白、canvas 灰） | 已修：`EntryAbility.syncSystemBarColors`，浅 #F2F2F7 / 深 #000000，随外观切换；图 harmony-77、70 |
+| R-003 | 深色模式配色不适配、丑蓝 | 第一批：dark sched_more/add/export/pencil/qr 修复 + 逐页深色图 70–76/80–83；第二批（21:00）：`dark/nishi_ui.json`、`nishi_service.json`、`nishi_welcome_colors.json`、`schedule_color.json`、`color.json` 由蓝灰旧调色板换成 iOS system dark 中性色（#000/#1C1C1E/#2C2C2E/#F5F5FA/#6CB3FF…）；已跑 palette 对比度测试通过 |
+| R-004 | 导航标题要像 iOS 居中，不是左对齐大标题；修后「我的」卡片被标题栏压住 | 已修：IOSInlineNavigationBar 覆盖 16 Profile+3 学习二级+2 AcademicPortal+4 SchedulePreferences；IOSLargeTitle 独立占位；图 90–95 |
+| R-005 | PU 口袋还显示「当前版本暂不可用」 | 已改为可点入口 + iOS 登录页/第二课堂我的骨架（仍提示尚未接通，因 protocol 未接）；协议层 PocketProtocol.ts 已合成单测；待接 UI |
+| R-006 | 服务（喝水/洗衣/电费）、学习通 UI、后台同步等其他服务还没开通 | 学习通 UI 接线（task-12）、电费+饮水洗衣协议层（task-10/11 已交付）、后台同步/学期作息（task-13）已排入 |
+| R-007 | 液态玻璃做不了就算了，做成用户发的简单平铺 tab bar 那样 | 用户已放宽液态玻璃要求；底部 dock 要改为 iOS 真实截图里的平铺整条栏（非浮动胶囊），首页按 `2026-12-15-ios-home-real.jpeg` 对齐；待做 |
+| R-008 | 要求按用户 iOS 真实首页截图从头到尾复刻 | 截图归档 `docs/harmony/evidence/user-requirements/2026-12-15-ios-home-real.jpeg`；平铺 tab bar + 首页数据态布局列入下一项 |
