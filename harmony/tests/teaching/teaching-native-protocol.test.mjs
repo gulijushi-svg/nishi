@@ -5,7 +5,7 @@ const installed = new URL('../../entry/src/main/ets/features/teaching/TeachingPr
 const source = installed;
 const {
   LOGIN, KEY, MENU, ORIGIN, IDENTITY, SCHEDULE, SCHEDULE_PAGE, MAX_SCHOOL_BODY,
-  TeachingConnection, TeachingReply, TeachingRequest, SchoolCookieJar, checkTeachingRequest
+  TeachingConnection, TeachingReply, TeachingRequest, SchoolCookieJar, checkTeachingRequest, teachingDiagnosticHelp
 } = await import(source);
 
 // Every path is consumed by this synthetic wire; no real connection, login or service access.
@@ -14,8 +14,14 @@ const ACCOUNT = 'STUDENT_A';
 const OTHER = 'STUDENT_B';
 const SECRET = 'test&mock=only+';
 const SESSION = 'JSESSIONID=MOCK_A; Path=/jwglxt; HttpOnly; Secure';
-const FAKE_LOGIN = `<html><input type="hidden" name="mmsfjm" value= 0><input name='csrftoken' value='synthetic-token'><input type='password' name='mm' id='hidMm'></html>`;
-const ENCRYPTED_LOGIN = `<html><input type="hidden" name="mmsfjm" value="1"><input name='csrftoken' value='synthetic-token'></html>`;
+const FORM_START = '<form method="post" action="/jwglxt/xtgl/login_slogin.html">';
+const YHM = '<input name="yhm" type="text">';
+const FAKE_LOGIN = "<html><input type='hidden' name='mmsfjm' value= 0>" + FORM_START +
+  "<input name='csrftoken' type='hidden' value='synthetic-token'>" + YHM +
+  "<input type='password' name='mm' id='hidMm' style='display:none'><input type='text' name='mm'></form></html>";
+const ENCRYPTED_LOGIN = "<html><input type='hidden' name='mmsfjm' value='1'>" + FORM_START +
+  "<input name='csrftoken' type='hidden' value='synthetic-token'>" + YHM +
+  "<input type='password' name='mm'></form></html>";
 const COURSE = { kcmc: '合成高数', xqj: '1', jc: '1-2', zcd: '1-16周' };
 const GRADE = '/jwglxt/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005';
 const validGrade = () => new TeachingReply(200, '{"items":[]}');
@@ -90,14 +96,14 @@ test('RSA branch posts only mock RSA result; injected clock fixes exact request 
 
 test('Visible challenge is handed off without requesting a key or posting credentials', async () => {
   const mock = queue([ok(FAKE_LOGIN + '<input id="captcha" name="captcha" type="text">')]);
-  await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'USER_CHALLENGE');
+  await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'NISHI-PAGE-CAPTCHA');
   assert.equal(mock.seen.length, 1);
   mock.exhausted();
 });
 
 test('Nested challenge message in official login response remains an explicit user challenge', async () => {
   const mock = queue([ok(FAKE_LOGIN), ok('<html><p id="tips"><span>验证码不正确</span></p></html>', '')]);
-  await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'USER_CHALLENGE');
+  await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'NISHI-LOGIN-CAPTCHA');
   mock.exhausted();
 });
 
@@ -143,10 +149,97 @@ test('Public-key parse and platform crypto failures expose only a stage and neve
   }
 });
 
+test('Inert comments, templates, script localization strings and optional hidden ancestors do not shadow trusted form', async () => {
+  const inactive = [
+    '<!-- <input name="csrftoken" value="comment-secret"><input name="captcha">请输入验证码 -->',
+    '<script>const prompt = "请完成验证码"; const decoration = "<input name=csrftoken value=script-token>";</script>',
+    '<script type="text/html"><input name="captcha"><p>captchaRequired = true</p></script>',
+    '<template><form method="post" action="/authserver/login"><input name="mmsfjm" value="1"><input name="captcha">',
+    '<input name="csrftoken" value="template-token"><script>const captchaRequired = true;</script></form></template>',
+    '<div hidden><section><input name="captcha"><p id="tips">验证码不正确</p>',
+    '<input name="csrftoken" value="hidden-token"><input name="mmsfjm" value="1"></section></div>',
+    '<div style="display: none !important"><input id="yzmPic" name="yzm">请完成验证码</div>',
+    '<footer>统一身份认证平台 · 教务服务</footer>'
+  ].join('');
+  const mock = queue([ok(inactive + FAKE_LOGIN), ok('<html>首页</html>', '')]);
+  await mock.connection.authenticate(ACCOUNT, SECRET, NOW);
+  assert.equal(mock.seen.length, 2);
+  const form = new URLSearchParams(mock.seen[1].form);
+  assert.equal(form.get('csrftoken'), 'synthetic-token');
+  assert.deepEqual(form.getAll('mm'), [SECRET, SECRET]);
+  mock.exhausted();
+});
+
+test('Visible, server-declared, or potentially required verification is never submitted', async () => {
+  for (const [addition, code] of [
+    ['<div aria-hidden="true"><input name="captcha" type="text"></div>', 'CAPTCHA'],
+    ['<p id="tips"><span>请完成</span><span>安全验证</span></p>', 'CAPTCHA'],
+    ['<div hidden><input name="captcha" required></div>', 'VERIFY'],
+    ['<script>var needCaptcha = true;</script>', 'VERIFY'],
+    ['<div hidden data-captcha-required="true"></div>', 'VERIFY'],
+    ['<input name="captcha_required" type="hidden" value="1">', 'VERIFY'],
+    ['<script src="/assets/turnstile.js"></script>', 'VERIFY'],
+    ['<form action="/authserver/login" method="post"><input type="password" name="password"></form>', 'SSO'],
+    ['<meta http-equiv="refresh" content="0;URL=/other">', 'REDIRECT']
+  ]) {
+    const mock = queue([ok(FAKE_LOGIN + addition)]);
+    await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'NISHI-PAGE-' + code);
+    assert.equal(mock.seen.length, 1);
+    mock.exhausted();
+  }
+});
+
+test('Unsupported forms fail closed and branding alone is not labeled single sign-on', async () => {
+  for (const html of [
+    FAKE_LOGIN.replace('method="post"', 'method="get"'),
+    FAKE_LOGIN.replace(YHM, '<input name="yhm" disabled>'),
+    FAKE_LOGIN.replace(YHM, ''),
+    FAKE_LOGIN.replace('action="/jwglxt/xtgl/login_slogin.html"', 'action="https://example.invalid/"'),
+    FAKE_LOGIN.replace('<input type=\'text\' name=\'mm\'>', '<input type="text" name="mm" disabled>'),
+    FAKE_LOGIN.replace('</form>', '<input name="custom" required></form>'),
+    '<html><h5>统一身份认证平台</h5><input type="hidden" name="csrftoken" value="template-only"></html>'
+  ]) {
+    const mock = queue([ok(html)]);
+    await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'NISHI-PAGE-FORM');
+    assert.equal(mock.seen.length, 1);
+    mock.exhausted();
+  }
+});
+
+test('Unapproved preflight, key, submit and menu redirects are separately identified and are never followed', async () => {
+  const redirect = new TeachingReply(302, 'SECRET_BODY', 'https://example.invalid/MUST_NOT_SHOW?account=NO', [SESSION]);
+  for (const [replies, stage] of [
+    [[redirect], 'PAGE'],
+    [[ok(ENCRYPTED_LOGIN), redirect], 'KEY'],
+    [[ok(FAKE_LOGIN), redirect], 'LOGIN'],
+    [[ok(FAKE_LOGIN), new TeachingReply(302, '', MENU, [SESSION]), redirect], 'MENU']
+  ]) {
+    const mock = queue(replies);
+    const code = 'NISHI-' + stage + '-REDIRECT';
+    await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), code);
+    assert.match(teachingDiagnosticHelp(code), /已停止未经确认的网页跳转/);
+    assert.doesNotMatch(teachingDiagnosticHelp(code), /example|account|SECRET_BODY|https:/);
+    mock.exhausted();
+  }
+});
+
+test('After submit, original rejection, explicit invalid password and a confirmed challenge remain different', async () => {
+  for (const [body, code] of [
+    [FAKE_LOGIN, 'NISHI-LOGIN-REJECTED'],
+    ['<p id="tips"><span>用户名或密码不正确</span></p>', 'BAD_CREDENTIALS'],
+    ['<p id="tips"><span>验证码</span><span>不正确</span></p>', 'NISHI-LOGIN-CAPTCHA']
+  ]) {
+    const mock = queue([ok(FAKE_LOGIN), ok(body)]);
+    await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), code);
+    assert.equal(mock.seen.length, 2);
+    mock.exhausted();
+  }
+});
+
 test('Cross-origin/ambiguous redirects do not issue a replay or ingest response cookie', async () => {
   for (const location of [`https://example.invalid${MENU}`, `//example.invalid${MENU}`, `http://jwgl.zznu.edu.cn${MENU}`, `${ORIGIN}${MENU}%2F`, `${ORIGIN}${MENU}#fragment`, 'data:text/html,TEST']) {
     const mock = queue([ok(FAKE_LOGIN), new TeachingReply(302, '', location, ['SHOULD_NOT_SAVE=MOCK; Path=/jwglxt'])]);
-    await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'USER_CHALLENGE');
+    await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'NISHI-LOGIN-REDIRECT');
     assert.doesNotMatch(mock.connection.cookies(), /SHOULD_NOT_SAVE/);
     assert.equal(mock.seen.length, 2);
     mock.exhausted();

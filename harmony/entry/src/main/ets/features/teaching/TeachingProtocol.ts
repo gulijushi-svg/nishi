@@ -287,7 +287,8 @@ export function teachingDiagnosticHelp(code: string): string {
     } else if (stage === 'WEB' ? webTeachingFailure(numeric) !== code : rcpTeachingFailure(stage, numeric) !== code) {
       return '';
     }
-  } else if (!['TRANSPORT', 'RESPONSE', 'TLS', 'REDIRECT', 'SIZE', 'CRYPTO'].includes(cause)) return '';
+  } else if (!['TRANSPORT', 'RESPONSE', 'TLS', 'REDIRECT', 'SIZE', 'CRYPTO', 'CAPTCHA', 'SSO', 'VERIFY', 'FORM',
+    'REJECTED'].includes(cause)) return '';
   switch (cause) {
     case 'DNS': detail = '当前设备无法解析郑州师范学院教务的域名'; break;
     case 'PROXY': detail = '系统代理无法连接教务'; break;
@@ -297,7 +298,12 @@ export function teachingDiagnosticHelp(code: string): string {
     case 'PERMISSION': detail = '系统拒绝了应用联网权限'; break;
     case 'SDK': detail = '系统网络组件无法完成请求'; break;
     case 'RESPONSE': detail = '学校返回了无法读取的数据'; break;
-    case 'REDIRECT': detail = '未继续打开无法确认的目标'; break;
+    case 'REDIRECT': detail = '已停止未经确认的网页跳转。请由你在学校官网继续'; break;
+    case 'CAPTCHA': detail = '学校页面要求额外验证。请由你在学校官网完成'; break;
+    case 'SSO': detail = '学校要求统一身份认证。请由你在学校官网完成'; break;
+    case 'VERIFY': detail = '无法确认该页面的验证要求，已停止直连。请使用学校官网'; break;
+    case 'FORM': detail = '未确认是受支持的学校登录表单，没有提交账号或密码'; break;
+    case 'REJECTED': detail = '学校返回了登录页，未确认登录成功'; break;
     case 'SIZE': detail = '学校响应超出安全大小限制'; break;
     case 'CANCELLED': detail = '系统中止了请求'; break;
     case 'CRYPTO': detail = '系统无法处理学校提供的登录公钥，未提交密码'; break;
@@ -324,19 +330,238 @@ function field(html: string, name: string): string {
   }
   return '';
 }
-function hasChallenge(markup: string): boolean {
-  if (/统一身份认证平台|请完成(?:安全|人机)验证|滑动滑块|请输入图形验证码|请完成验证码|captcha required/i.test(markup)) return true;
-  const rx = /<input\b[^>]{0,1800}>/gi;
-  for (let m = rx.exec(markup); m; m = rx.exec(markup)) {
-    const a = attrs(m[0]), name = a.get('name') || a.get('id') || '';
-    if (/^(?:yzm|captcha|verifyCode|randcode)$/i.test(name) &&
-      a.get('type') !== 'hidden' && !/display\s*:\s*none/i.test(a.get('style') || '')) return true;
-  }
-  return false;
+class LoginFormEvidence {
+  canonical: boolean = false;
+  csrf: string = '';
+  csrfControls: number = 0;
+  visibleUser: boolean = false;
+  passwordControl: boolean = false;
+  visiblePassword: boolean = false;
+  duplicatePassword: boolean = false;
+  extraRequired: boolean = false;
+  closed: boolean = false;
 }
-function loginDocument(body: string): boolean {
-  return /统一身份认证平台|<h5>\s*用户登录\s*<\/h5>/i.test(body) ||
-    (body.includes('login_slogin') && /\bcsrftoken\b/.test(body));
+
+class LoginMarkupEvidence {
+  csrf: string = '';
+  encryption: string = '';
+  duplicatePassword: boolean = false;
+  cause: string = '';
+  tip: string = '';
+  normalForm: boolean = false;
+  loginPage: boolean = false;
+}
+
+class LoginMarkupFrame {
+  tag: string = '';
+  hidden: boolean = false;
+  disableControls: boolean = false;
+  statusText: boolean = false;
+  form: LoginFormEvidence | undefined = undefined;
+}
+
+const HTML_VOID = ['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'];
+const NORMAL_FIELDS = ['yhm','mm','csrftoken','mmsfjm','language','ydtype'];
+
+function loginAttributes(raw: string): Map<string,string> {
+  const result = new Map<string,string>();
+  const pattern = /([A-Za-z_:][A-Za-z0-9_:.-]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+  for (let m = pattern.exec(raw); m; m = pattern.exec(raw)) {
+    const name = m[1].toLowerCase();
+    // Standard HTML keeps the first occurrence of a duplicated attribute.
+    if (!result.has(name)) result.set(name, fold(m[2] ?? m[3] ?? m[4] ?? ''));
+  }
+  return result;
+}
+
+function knownLoginAction(action: string): boolean {
+  const a = action.trim();
+  return a === '' || [LOGIN, ORIGIN + LOGIN, 'login_slogin.html', './login_slogin.html'].includes(a);
+}
+
+function challengeControl(name: string): boolean {
+  return /^(?:yzm(?:input|pic|image)?|randcode|verifycode|verificationcode|validcode|kaptcha|checkcode|captcha(?:code|input|image|token)?|g-recaptcha-response|h-captcha-response|cf-turnstile-response)$/i.test(name);
+}
+
+function explicitChallenge(text: string): boolean {
+  const value = fold(text).replace(/\s+/g, ' ').trim();
+  if (/^(?:无需|不需要|不必)/.test(value)) return false;
+  return /(?:请(?:先)?(?:完成|输入|填写)|(?:需要|必须)(?:完成|输入|填写))[^。；：]{0,16}(?:验证码|安全验证|人机验证)|验证码[^。；]{0,12}(?:错误|不正确|无效|不能为空|已过期)|(?:滑动滑块|captcha required)/i.test(value);
+}
+
+/** Minimal bounded HTML inspection; no JS is executed. The normal protocol may
+ * proceed only if the active, original POST form is present and unambiguous.
+ * Comments, inert templates and invisible optional controls cannot supply it. */
+function inspectLoginMarkup(markup: string): LoginMarkupEvidence {
+  const out = new LoginMarkupEvidence();
+  if (markup.length > MAX_SCHOOL_BODY || !markup.trimStart().startsWith('<')) return out;
+
+  const frames: LoginMarkupFrame[] = [];
+  const forms: LoginFormEvidence[] = [];
+  const tags = /<(\/?)([a-z][a-z0-9:-]*)(?=[\s/>])/ig;
+  let cursor = 0, count = 0, encryptions = 0;
+  let comment = markup.indexOf('<!--');
+  let incomplete = false, ambiguous = false, visibleControl = false, sso = false, redirected = false;
+  let visible = '';
+  let loginHeading = false;
+  for (; cursor < markup.length && count < 12000; count++) {
+    const parent = frames.length ? frames[frames.length - 1] : undefined;
+    tags.lastIndex = cursor;
+    const token = tags.exec(markup);
+    const start = token ? token.index : markup.length;
+    const next = comment >= 0 && comment < start ? comment : start;
+    if (!parent?.hidden && next > cursor) {
+      const text = markup.substring(cursor, next).slice(0, 1600);
+      visible = (visible + ' ' + text).slice(-32000);
+      if (explicitChallenge(text)) visibleControl = true;
+      if (parent?.tag === 'h5' && fold(text).trim() === '用户登录') loginHeading = true;
+      if (parent?.statusText) out.tip = (out.tip + ' ' + text).slice(0, 2000);
+    }
+    if (comment >= 0 && comment < start) {
+      const end = markup.indexOf('-->', comment + 4);
+      if (end < 0) { incomplete = true; break; }
+      cursor = end + 3;
+      comment = markup.indexOf('<!--', cursor);
+      continue;
+    }
+    if (!token) { cursor = markup.length; break; }
+    let quote = '', end = tags.lastIndex;
+    for (; end < markup.length && end - start <= 4096; end++) {
+      const ch = markup.charAt(end);
+      if (quote !== '') {
+        if (ch === quote) quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') break;
+    }
+    if (end >= markup.length || end - start > 4096) { incomplete = true; break; }
+    cursor = end + 1;
+    if (comment >= 0 && comment < cursor) comment = markup.indexOf('<!--', cursor);
+    const tag = token[2].toLowerCase();
+    if (token[1] === '/') {
+      let matching = frames.length - 1;
+      while (matching >= 0 && frames[matching].tag !== tag) matching--;
+      if (matching >= 0) {
+        if (tag === 'form') {
+          const form = frames[matching].form;
+          if (form) form.closed = true;
+        }
+        frames.length = matching;
+      }
+      continue;
+    }
+
+    const at = loginAttributes(markup.substring(tags.lastIndex, end));
+    const frame = new LoginMarkupFrame();
+    frame.tag = tag;
+    frame.hidden = (parent?.hidden ?? false) || at.has('hidden') ||
+      /(?:^|;)\s*display\s*:\s*none(?:\s*!important)?\s*(?:;|$)/i.test(at.get('style') || '') ||
+      ['template','head'].includes(tag);
+    frame.disableControls = (parent?.disableControls ?? false) || (tag === 'fieldset' && at.has('disabled'));
+    frame.statusText = (parent?.statusText ?? false) || at.get('id') === 'tips' || at.get('role') === 'alert';
+    frame.form = parent?.form;
+    const name = (at.get('name') || '').toLowerCase();
+    const id = (at.get('id') || '').toLowerCase();
+    const type = (at.get('type') || '').toLowerCase();
+    const action = at.get('action') || '';
+    const disabled = frame.disableControls || at.has('disabled');
+    const required = at.has('required') || at.get('aria-required') === 'true';
+    const hints = at.get('data-captcha-required') || at.get('data-require-captcha') || '';
+    const inTemplate = frames.some(item => item.tag === 'template');
+    if (!inTemplate && /^(?:true|1)$/i.test(hints)) ambiguous = true;
+    if (tag === 'textarea' && !frame.hidden && !disabled && required && frame.form) frame.form.extraRequired = true;
+
+    if (tag === 'script' || tag === 'style' || tag === 'textarea' || tag === 'noscript') {
+      const rawEnd = new RegExp('</' + tag + '(?=[\\s/>])', 'ig');
+      rawEnd.lastIndex = cursor;
+      const closing = rawEnd.exec(markup);
+      if (closing === null) { incomplete = true; break; }
+      const rawClose = closing.index;
+      const closeEnd = markup.indexOf('>', rawEnd.lastIndex);
+      if (closeEnd < 0) { incomplete = true; break; }
+      // Mere script strings are not controls. Explicit inline "required" config
+      // and known verification script integrations are not proven inactive.
+      if (tag === 'script' && !inTemplate && !['text/html','text/template','text/x-template'].includes(type)) {
+        const block = markup.substring(cursor, rawClose);
+        if (/\b(?:captchaRequired|requireCaptcha|needCaptcha|needsCaptcha|isCaptchaRequired)\s*["']?\s*[:=]\s*(?:true|1)\b/i.test(block) ||
+          /(?:recaptcha|hcaptcha|geetest|turnstile)/i.test(at.get('src') || '')) ambiguous = true;
+      }
+      cursor = closeEnd + 1;
+      if (comment >= 0 && comment < cursor) comment = markup.indexOf('<!--', cursor);
+      continue;
+    }
+
+    if (tag === 'meta' && at.get('http-equiv')?.toLowerCase() === 'refresh' &&
+      !inTemplate) redirected = true;
+    if (tag === 'base' && at.has('href') && !inTemplate) ambiguous = true;
+
+    if (tag === 'form' && !frame.hidden) {
+      if (frame.form) ambiguous = true;
+      const form = new LoginFormEvidence();
+      form.canonical = (at.get('method') || '').toLowerCase() === 'post' && knownLoginAction(action);
+      forms.push(form);
+      frame.form = form;
+      if (/(?:^|\/)(?:authserver|cas|sso)(?:\/|$)/i.test(action)) sso = true;
+    } else if (tag === 'input') {
+      if (!frame.hidden && !disabled && type !== 'hidden' && (challengeControl(name) || challengeControl(id))) {
+        visibleControl = true;
+      }
+      if (!inTemplate && !disabled && required && (challengeControl(name) || challengeControl(id))) ambiguous = true;
+      if (!inTemplate && /^(?:captcharequired|captcha_required|needcaptcha|need_captcha|yzmrequired)$/.test(name || id) &&
+        /^(?:true|1)$/i.test(at.get('value') || '')) ambiguous = true;
+      const form = frame.form;
+      if (form && !(parent?.hidden ?? false) && !disabled && name === 'mm' && id === 'hidmm') form.duplicatePassword = true;
+      if (!frame.hidden && !disabled) {
+        if (form && name === 'csrftoken') { form.csrf = at.get('value') || ''; form.csrfControls++; }
+        if (name === 'mmsfjm' && (!form || form.canonical)) { out.encryption = (at.get('value') || '').trim(); encryptions++; }
+        if (form && type !== 'hidden') {
+          if (type === 'password') form.passwordControl = true;
+          if (name === 'yhm' && ['', 'text', 'email', 'tel'].includes(type)) form.visibleUser = true;
+          if (name === 'mm' && ['', 'password', 'text'].includes(type)) form.visiblePassword = true;
+          if (required && !NORMAL_FIELDS.includes(name)) form.extraRequired = true;
+          if (at.has('form') || at.has('formaction')) ambiguous = true;
+        }
+      }
+    } else if (!frame.hidden && (tag === 'iframe' || tag === 'object' || tag === 'embed')) {
+      if (/(?:captcha|geetest|turnstile|验证)/i.test((at.get('src') || '') + ' ' + (at.get('title') || ''))) visibleControl = true;
+      else ambiguous = true;
+    } else if (!frame.hidden && tag === 'img' &&
+      (challengeControl(id) || /(?:图形|图片)验证码/.test(at.get('alt') || ''))) {
+      visibleControl = true;
+    } else if (!frame.hidden && tag === 'button' && frame.form &&
+      (at.has('formaction') || at.has('formmethod'))) {
+      ambiguous = true;
+    } else if (!frame.hidden && !disabled && tag === 'select' && frame.form && required) {
+      frame.form.extraRequired = true;
+    }
+
+    if (!HTML_VOID.includes(tag)) {
+      if (frames.length >= 128) { incomplete = true; break; }
+      frames.push(frame);
+    }
+  }
+  if (count >= 12000 || frames.some(item => item.tag === 'form' || item.tag === 'template')) incomplete = true;
+  out.tip = fold(out.tip.replace(/\s+/g, ' ')).trim();
+  const normal = forms.filter(f => f.canonical && f.closed && f.csrfControls === 1 && f.visiblePassword &&
+    f.visibleUser && !f.extraRequired && /^[\x21-\x7E]{1,512}$/.test(f.csrf));
+  out.loginPage = sso || loginHeading ||
+    forms.some(f => f.visiblePassword || f.passwordControl || (f.canonical && f.csrfControls > 0));
+  if (redirected) out.cause = 'REDIRECT';
+  else if (sso || /请(?:通过|使用|完成|前往)[^。；]{0,16}(?:统一身份认证|单点登录)/.test(out.tip)) out.cause = 'SSO';
+  else if (visibleControl || explicitChallenge(out.tip) || (normal.length === 0 && explicitChallenge(visible))) out.cause = 'CAPTCHA';
+  else if (ambiguous || incomplete || encryptions > 1 ||
+    forms.filter(f => f.visiblePassword || f.passwordControl || f.visibleUser || f.csrfControls > 0).length > 1) out.cause = 'VERIFY';
+  else if (normal.length === 1) {
+    out.normalForm = true;
+    out.csrf = normal[0].csrf;
+    out.duplicatePassword = normal[0].duplicatePassword;
+  }
+  return out;
+}
+
+function requiresManualLogin(body: string): boolean {
+  const value = inspectLoginMarkup(body);
+  return value.loginPage || value.cause !== '';
 }
 
 function safeStudentId(value: string): string {
@@ -439,7 +664,7 @@ export class TeachingConnection {
         this.jar.absorb(r.cookies, req.path);
         return r;
       }
-      if (req.path === LOGIN || finalPath(req)) throw new Error('USER_CHALLENGE');
+      if (['PAGE', 'KEY', 'LOGIN', 'MENU'].includes(stage)) throw new Error(diagnostic(stage, 'REDIRECT'));
       throw new Error('SESSION_EXPIRED');
     }
     if ([401,403,901,902,910].includes(r.status) && !['PAGE','KEY','LOGIN'].includes(stage)) {
@@ -454,13 +679,15 @@ export class TeachingConnection {
   async authenticate(account: string, password: string, now: number = Date.now()): Promise<void> {
     if (safeStudentId(account) !== account || password.length < 1 || password.length > 192) throw new Error('INVALID_INPUT');
     const pre = await this.send(new TeachingRequest(LOGIN, 'GET'));
-    if (hasChallenge(pre.body)) throw new Error('USER_CHALLENGE');
-    const csrf = field(pre.body, 'csrftoken');
-    if (!/^[\x21-\x7E]{1,512}$/.test(csrf)) throw new Error('LOGIN_PAGE_UNSUPPORTED');
+    const evidence = inspectLoginMarkup(pre.body);
+    if (evidence.cause !== '') throw new Error(diagnostic('PAGE', evidence.cause));
+    if (!evidence.normalForm) throw new Error(diagnostic('PAGE', 'FORM'));
     let value = password;
-    if (field(pre.body, 'mmsfjm').trim() !== '0') {
+    if (evidence.encryption !== '0') {
       const raw = await this.send(new TeachingRequest(KEY + '?time=' + now, 'GET', '', LOGIN));
-      if (hasChallenge(raw.body) || loginDocument(raw.body)) throw new Error('USER_CHALLENGE');
+      const keyPage = inspectLoginMarkup(raw.body);
+      if (keyPage.cause !== '') throw new Error(diagnostic('KEY', keyPage.cause));
+      if (keyPage.loginPage) throw new Error(diagnostic('KEY', 'REJECTED'));
       let parsed: Record<string,unknown> | undefined;
       try { parsed = obj(JSON.parse(raw.body)); } catch { throw new Error(diagnostic('KEY', 'RESPONSE')); }
       const m = parsed ? stringFieldKey(parsed, 'modulus') : '';
@@ -473,23 +700,22 @@ export class TeachingConnection {
         throw new Error(diagnostic('KEY', 'CRYPTO'));
       }
     }
-    let form = 'csrftoken=' + encodeURIComponent(csrf) + '&language=zh_CN&ydType=&yhm=' +
+    let form = 'csrftoken=' + encodeURIComponent(evidence.csrf) + '&language=zh_CN&ydType=&yhm=' +
       encodeURIComponent(account) + '&mm=' + encodeURIComponent(value);
-    if (/<input\b[^>]{0,1200}\bid=["']hidMm["']/i.test(pre.body)) form += '&mm=' + encodeURIComponent(value);
+    if (evidence.duplicatePassword) form += '&mm=' + encodeURIComponent(value);
     const response = await this.send(new TeachingRequest(LOGIN + '?time=' + now, 'POST', form, LOGIN));
     if (response.status >= 300) {
       const menu = await this.send(new TeachingRequest(MENU, 'GET', '', LOGIN));
-      if (hasChallenge(menu.body)) throw new Error('USER_CHALLENGE');
-      if (loginDocument(menu.body)) throw new Error('SESSION_EXPIRED');
+      const result = inspectLoginMarkup(menu.body);
+      if (result.cause !== '') throw new Error(diagnostic('MENU', result.cause));
+      if (result.loginPage) throw new Error(diagnostic('MENU', 'REJECTED'));
       return;
     }
-    if (hasChallenge(response.body) || /<p[^>]*id=["']tips["'][^>]*>[^<]*验证码/i.test(response.body)) throw new Error('USER_CHALLENGE');
-    const rawTip = /<p[^>]*id=["']tips["'][^>]*>([\s\S]*?)<\/p>/i.exec(response.body)?.[1] || '';
-    const tip = fold(rawTip.replace(/<[^>]{1,1200}>/g, ' ')).trim();
-    if (/验证码|captcha|安全验证/i.test(tip)) throw new Error('USER_CHALLENGE');
-    if (/锁定|最大登录失败次数/.test(tip)) throw new Error('ACCOUNT_LOCKED');
-    if (/用户名或密码|密码|不存在/.test(tip)) throw new Error('BAD_CREDENTIALS');
-    if (loginDocument(response.body) && !response.body.includes('index_initMenu')) throw new Error('BAD_CREDENTIALS');
+    const result = inspectLoginMarkup(response.body);
+    if (result.cause !== '') throw new Error(diagnostic('LOGIN', result.cause));
+    if (/锁定|最大登录失败次数/.test(result.tip)) throw new Error('ACCOUNT_LOCKED');
+    if (/用户名或密码|密码|不存在/.test(result.tip)) throw new Error('BAD_CREDENTIALS');
+    if (result.loginPage) throw new Error(diagnostic('LOGIN', 'REJECTED'));
   }
 
   async ownedSchedule(account: string, year: number, semester: number): Promise<NativeTimetable> {
@@ -497,7 +723,7 @@ export class TeachingConnection {
     if (this.jar.header(SCHEDULE) === '') throw new Error('SESSION_EXPIRED');
     const code = termCode(semester);
     const r = await this.send(new TeachingRequest(SCHEDULE, 'POST', 'xnm=' + year + '&xqm=' + code, SCHEDULE_PAGE));
-    if (loginDocument(r.body) || hasChallenge(r.body)) throw new Error('SESSION_EXPIRED');
+    if (requiresManualLogin(r.body)) throw new Error('SESSION_EXPIRED');
     let payload: Record<string, unknown> | undefined;
     let nested: Record<string, unknown> | undefined;
     try {
@@ -517,7 +743,7 @@ export class TeachingConnection {
     let student = p ? studentFields(p) : new TeachingStudent();
     if (student.id === '') {
       const own = await this.send(new TeachingRequest(IDENTITY, 'GET', '', MENU));
-      if (loginDocument(own.body) || hasChallenge(own.body)) throw new Error('SESSION_EXPIRED');
+      if (requiresManualLogin(own.body)) throw new Error('SESSION_EXPIRED');
       student = firstIdentity(own.body);
     }
     if (student.id === '' || student.id !== account) throw new Error('OWNER_MISMATCH');
@@ -533,7 +759,7 @@ export class TeachingConnection {
       throw new Error('SESSION_EXPIRED');
     }
     const result = await this.send(new TeachingRequest(path, method, form, MENU));
-    if (loginDocument(result.body) || hasChallenge(result.body)) throw new Error('SESSION_EXPIRED');
+    if (requiresManualLogin(result.body)) throw new Error('SESSION_EXPIRED');
     return result.body;
   }
 }

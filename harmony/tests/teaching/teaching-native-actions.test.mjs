@@ -16,7 +16,9 @@ const ACCOUNT = 'STUDENT_A', OTHER = 'STUDENT_B', SECRET = 'synthetic-only';
 const GRADE = { year: 2025, semester: 1, kind: 'grades', syntheticMarker: 'grade-mock' };
 const SESSION = 'JSESSIONID=MOCK_A; Path=/jwglxt';
 const courseResponse = () => new TeachingReply(200, JSON.stringify({ kbList: [{ kcmc: '合成课' }], xsxx: { XH_ID: ACCOUNT } }));
-const LOGIN_FORM = `<input name='mmsfjm' value='0'><input name='csrftoken' value='synthetic-token'>`;
+const LOGIN_FORM = "<input type='hidden' name='mmsfjm' value='0'>" +
+  "<form method='post' action='/jwglxt/xtgl/login_slogin.html'><input type='hidden' name='csrftoken' value='synthetic-token'>" +
+  "<input name='yhm'><input type='password' name='mm'></form>";
 let state;
 let generation = 0;
 
