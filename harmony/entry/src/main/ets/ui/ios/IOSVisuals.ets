@@ -52,7 +52,9 @@ export struct IOSIconBadge {
 
   build() {
     Stack() {
-      Image(this.icon).width(this.badgeSize * 0.52).height(this.badgeSize * 0.52).fillColor(this.tint)
+      // These glyphs are stroke outlines. Image.fillColor fills every closed outline into a
+      // solid block; colorFilter recolours the existing stroke instead (applies to SVG strokes).
+      Image(this.icon).width(this.badgeSize * 0.52).height(this.badgeSize * 0.52).colorFilter(this.tint)
     }
     .width(this.badgeSize).height(this.badgeSize).borderRadius(this.badgeSize * 0.28)
     .backgroundColor(this.back).accessibilityLevel('no')

@@ -301,7 +301,7 @@ export struct SchedulePage {
   private openSearch(): void {
     this.query = ''
     this.searchRows = matchingCourses(this.book, '')
-    this.showDialog('search')
+    this.showSheet('search')
   }
 
   private openAdd(): void {
@@ -323,7 +323,8 @@ export struct SchedulePage {
     this.formLast = '2'
     this.formFrom = '1'
     this.formThrough = this.book.termWeeks.toString()
-    this.showDialog('add')
+    // bindContentCover was not presented on this device; the add form uses the proven bindSheet path.
+    this.showSheet('add')
   }
 
   private endArrange(): void {
@@ -403,6 +404,7 @@ export struct SchedulePage {
       if (action === 'add') {
         this.goList(target)
         this.closeDialog()
+        this.closeSheet()
       } else if (action === 'arrange') {
         this.endArrange()
         this.setWeek(this.week)
@@ -1078,6 +1080,10 @@ export struct SchedulePage {
       })
     } else if (this.sheetKind === 'hidden') {
       this.hiddenCoursesSheet()
+    } else if (this.sheetKind === 'add') {
+      this.addCourseSheet()
+    } else if (this.sheetKind === 'search') {
+      this.searchCourseSheet()
     } else {
       Scroll() {
         Column() {
@@ -1174,15 +1180,17 @@ export struct SchedulePage {
   private addDialog() {
     Scroll() {
       Column({ space: 8 }) {
-        Column() {
+        // formField's layoutWeight is horizontal: use Row wrappers for the single-field rows.
+        // A Column wrapper made the first field swallow the whole scroll height (only 课程名 showed).
+        Row() {
           this.formField('课程名', () => this.formName, 40, false, (s: string) => { this.formName = s })
         }
         .width('100%')
-        Column() {
+        Row() {
           this.formField('教室', () => this.formPlace, 50, false, (s: string) => { this.formPlace = s })
         }
         .width('100%')
-        Column() {
+        Row() {
           this.formField('教师', () => this.formTeacher, 30, false, (s: string) => { this.formTeacher = s })
         }
         .width('100%')
@@ -1208,6 +1216,46 @@ export struct SchedulePage {
     .width('100%')
     .constraintSize({ maxHeight: '58%' })
     .scrollBar(BarState.Auto)
+  }
+
+  @Builder
+  private addCourseSheet() {
+    // bindContentCover never presented on this device; reuse the proven bindSheet path.
+    Column({ space: 10 }) {
+      Text('添加课程')
+        .fontSize(22)
+        .lineHeight(28)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.nishi_ios_sched_ink'))
+        .width('100%')
+      this.addDialog()
+      if (this.problem) {
+        Text(this.problem).fontSize(12).fontColor($r('app.color.nishi_ios_sched_red_ink')).width('100%')
+      }
+      Row() {
+        Blank().layoutWeight(1)
+        this.textButton(() => '取消', () => this.closeSheet(), () => !this.busy)
+        this.textButton(() => '保存', () => this.saveForm(), () => !this.busy && this.formName.trim().length > 0)
+      }
+      .width('100%')
+    }
+    .width('100%').padding({ left: 20, right: 20, top: 12, bottom: 24 }).alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  private searchCourseSheet() {
+    // Same bindContentCover → bindSheet workaround as addCourseSheet.
+    Column({ space: 10 }) {
+      Text('搜索课程').fontSize(22).lineHeight(28).fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.nishi_ios_sched_ink')).width('100%')
+      this.searchDialog()
+      Row() {
+        Blank().layoutWeight(1)
+        this.textButton(() => '关闭', () => this.closeSheet(), () => !this.busy)
+      }
+      .width('100%')
+    }
+    .width('100%').padding({ left: 20, right: 20, top: 12, bottom: 24 }).alignItems(HorizontalAlign.Start)
   }
 
   @Builder
@@ -1266,7 +1314,8 @@ export struct SchedulePage {
       this.syncTextScale()
     })
     .bindSheet(this.sheetOpen, this.sheetContents(), {
-      height: this.sheetKind === 'notices' || this.sheetKind === 'detail' ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
+      height: this.sheetKind === 'notices' || this.sheetKind === 'detail' || this.sheetKind === 'add' ||
+        this.sheetKind === 'search' ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
       backgroundColor: $r('app.color.nishi_ios_sched_surface'),
       maskColor: '#52000000',
       showClose: false,

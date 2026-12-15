@@ -30,3 +30,14 @@
 
 iOS 参考截图在 `../ios-screenshots/`（ios-01…07，1260×2736，来自 run 49466141799 artifact，见 manifest.json）。
 `../work/` 为修前放大 crop、坐标 grid 等过程图，非交付截图。
+
+## 第2轮（task-5）新增
+
+| 文件 | 内容 |
+| --- | --- |
+| harmony-01-home-r2.jpeg … harmony-07-profile-r2.jpeg | 7 主屏，IOSIconBadge colorFilter 修复后（含 profile 周末图标） |
+| harmony-30-learning-exams-r2.jpeg / -31-learning-notices-r2 / -32-learning-selected-r2 | 学习二级空态（iOS 文案） |
+| harmony-44-add-course-sheet-agenda.jpeg | 日程 → ＋ → 添加课程 sheet（8 字段全） |
+| harmony-45-add-course-sheet-month.jpeg | 月历 → ＋ → 添加课程 sheet |
+| harmony-46-search-sheet.jpeg | ⋯ → 搜索课程 → 搜索 sheet |
+

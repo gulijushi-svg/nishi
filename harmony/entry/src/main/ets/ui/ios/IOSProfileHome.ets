@@ -158,7 +158,7 @@ export struct IOSProfileHome {
       this.footerDivider()
       Row({ space: 12 }) {
         Image($r('app.media.nishi_ios_calendar')).width(22).height(22).margin({ left: 4, right: 4 })
-          .fillColor($r('app.color.nishi_ios_teal')).accessibilityLevel('no')
+          .colorFilter($r('app.color.nishi_ios_teal')).accessibilityLevel('no')
         Text('周表显示周末').fontSize(17).fontColor($r('app.color.nishi_ios_ink')).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.book.showWeekends }).selectedColor($r('app.color.nishi_ios_green'))
           .enabled(this.loaded && !this.switching).accessibilityText('周表显示周末')

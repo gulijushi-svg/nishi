@@ -33,3 +33,32 @@ test('stroke-only SVG glyphs are never flooded by fillColor into solid discs', (
   assert.match(resource('base/media/nishi_ios_refresh.svg'), /<path fill="none" d="M19\.6 8\.8/)
   assert.match(resource('dark/media/nishi_ios_refresh.svg'), /<path fill="none" d="M19\.6 8\.8/)
 })
+
+test('learning exams/bulletins/selected empty states use the iOS section wording', () => {
+  const panel = read('features/study/AcademicPanel.ets')
+  for (const text of ['没有考试安排', '切换学期或登录教务后可以重新同步。', '没有教务公告',
+    '教务通知、调课和考场安排会出现在这里。', '没有已选课程', '登录教务后可以查看这一学期的选课结果。']) {
+    assert.ok(panel.includes(text), text)
+  }
+  assert.match(panel, /else if \(this\.iosToolEmpty\(\)\)[\s\S]{0,240}this\.iosToolEmptyState\(\)/)
+})
+
+test('schedule + and search open through bindSheet and show every add field', () => {
+  const page = read('features/schedule/SchedulePage.ets')
+  const openAdd = page.slice(page.indexOf('private openAdd('), page.indexOf('private endArrange('))
+  assert.match(openAdd, /this\.showSheet\('add'\)/)
+  assert.doesNotMatch(openAdd, /showDialog\('add'\)/)
+  const openSearch = page.slice(page.indexOf('private openSearch('), page.indexOf('private openAdd('))
+  assert.match(openSearch, /this\.showSheet\('search'\)/)
+  assert.match(page, /this\.sheetKind === 'add'\)[\s\S]{0,80}this\.addCourseSheet\(\)/)
+  assert.match(page, /this\.sheetKind === 'search'\)[\s\S]{0,80}this\.searchCourseSheet\(\)/)
+  // bindContentCover never presented here; the add/search sheets must request the large height.
+  assert.match(page, /sheetKind === 'add'[\s\S]{0,120}this\.sheetKind === 'search' \? SheetSize\.LARGE : SheetSize\.FIT_CONTENT/)
+  // formField uses layoutWeight horizontally: all three single-field rows must be Row wrappers,
+  // otherwise the first field consumes the whole Column and the other fields disappear.
+  const addDialog = page.slice(page.indexOf('private addDialog('), page.indexOf('private addCourseSheet('))
+  for (const label of ['课程名', '教室', '教师']) {
+    assert.match(addDialog, new RegExp("Row\\(\\) \\{\\s*this\\.formField\\('" + label + "'"))
+  }
+  assert.doesNotMatch(addDialog, /Column\(\) \{\s*this\.formField\('课程名'/)
+})

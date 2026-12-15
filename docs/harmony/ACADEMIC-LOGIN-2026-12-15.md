@@ -124,5 +124,14 @@ frame.hidden = (parent?.hidden ?? false) || (!documentRoot && at.has('hidden')) 
 
 - 问题：efdb857 `WelcomeScreen.ets:196-211` 的首次引导 step1「教务」仍是 disabled 的 inactiveLoginField，文案「当前鸿蒙预览未接通教务账号登录。」；`Index.ets:512` 的 WelcomeScreen 调用没传 `academicAvailable/academicBusy/academicFailed/onAcademic`。与已恢复的「我的→教务系统」登录不一致。
 - 修复（`harmony/entry/src/main/ets/features/welcome/WelcomeScreen.ets`）：删除 `inactiveLoginField` 与未接通文案；`teaching()` 的 `!academicReady` 分支改为内嵌 `NativeTeachingForm`（`onActivity` → 本地 `@State loginBusy`；`onSuccess` → `this.onStepChange(2)`），与 `TeachingLoginScreen.firstRun` 共用同一个真表单 / 真 `loginTeaching` 通路；`academicWorking() = academicBusy || loginBusy`，用于 topBar / `advance()` / footer 的 busy guard。没有改 `Index.ets`（无需）；不写 `nishiTeachingConnected`，成功只由 `loginTeaching` 的 `archiveFields` 驱动 `@StorageProp academicReady` 回传。
-- 回归：新增 `harmony/tests/welcome/login-binding.test.mjs` 两条静态契约（嵌入 NativeTeachingForm、无 inactive 文案/无假登录态、busy guard 两处、onSuccess→onStepChange(2)）。welcome tests 7/7。需等 Lead 构建后模拟器复核（验证时 ui-parity 占用）。
+- 回归：新增 `harmony/tests/welcome/login-binding.test.mjs` 两条静态契约（嵌入 NativeTeachingForm、无 inactive 文案/无假登录态、busy guard 两处、onSuccess→onStepChange(2)）。welcome tests 7/7。
+- 模拟器复核（HAP SHA-256 `8F5EE9A2...7346CA67`）：我的→外观模式→「欢迎与初次设置」→ step0 →「开始设置」→ step1 显示真实 `NativeTeachingForm`（`nishi-teaching-account`/`nishi-teaching-secret` enabled=true，无「未接通」）；虚构 `2026999999` + 虚构密码 → 1.2s 内红字「用户名或密码不正确」，hilog `NETSTACK_RCP` GET 200 size 20027 → POST 200。截图 `t4-welcome-step1.jpeg`、`t4-welcome-step1-afterlogin-6s.jpeg`；记录 `.qa/biz/task4-ui-verification.md`。验完已走完 step4 并「仅手动使用课表」回首页。
 - 证据索引（相对本文件）：`evidence/academic-login/report.md`（biz-verify 完整版）；`evidence/academic-login/win-login-analysis.txt`；`evidence/academic-login/hilog-ui-evidence.txt`；`evidence/academic-login/ui-step5-afterlogin-6s.jpeg`。
+
+## 11. task-4 模拟器验证结果（2026-12-15 19:18–19:24）
+
+- **已实测通过**：我的 → 上滑 → 外观模式 → 「欢迎与初次设置」→ step0 → 开始设置 → step1「连接教务账户」：layout 可见 `nishi-teaching-account`(学号, enabled=true)、`nishi-teaching-secret`(教务密码, enabled=true)、「教务账号登录」「登录教务并同步课表与成绩」「在本机记住密码」「稍后登录，继续设置」，全部 layout 无「未接通」。
+- 填虚构学号 2026999999 + 虚构密码 → 点「登录教务并同步课表与成绩」→ 1.2s 内红字「用户名或密码不正确」；hilog 同期 `NETSTACK_RCP GET size=20027 statusCode=200` → `POST size=163 statusCode=200`（`sptIP6:0 proxyType:none securityLayerType:ssl-tls`）。截图：`evidence/academic-login/t4-welcome-step1.jpeg`、`t4-welcome-step1-afterlogin-6s.jpeg`；记录 `task4-ui-verification.md`；hilog `t4-hilog-after-ui.txt`。
+- 收尾：点「稍后登录，继续设置」→ step4 →「完成并去登录」→ 登录泥石页 →「仅手动使用课表」→ 首页；App 已回到 main 状态。
+- 插曲（记录在案）：安全键盘/屏幕自动熄灭时 `snapshot_display` 可能全黑（系统窗口遮罩，不是 App 崩溃）；按 BACK 收键盘、`power-shell timeout -o` 临时延长后复测 OK，已恢复 timeout。
+- 结论：首次引导 step1 的登录断链已修复并实机验证（错误凭据分支）。正确账号成功仍未验证（需用户）。

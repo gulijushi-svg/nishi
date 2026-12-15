@@ -606,6 +606,39 @@ export struct AcademicPanel {
     }.width('100%').padding({ left: 16, right: 16, top: 11, bottom: 11 }).alignItems(HorizontalAlign.Start)
   }
 
+  private iosToolEmpty(): boolean {
+    return this.iosEmbedded && this.snapshot.rows.length === 0 && !this.busy && !this.failed &&
+      (this.destination === 'exams' || this.destination === 'news' || this.destination === 'selected')
+  }
+
+  private iosToolEmptyTitle(): string {
+    if (this.destination === 'exams') return '没有考试安排'
+    if (this.destination === 'news') return '没有教务公告'
+    return '没有已选课程'
+  }
+
+  private iosToolEmptyMessage(): string {
+    if (this.destination === 'exams') return '切换学期或登录教务后可以重新同步。'
+    if (this.destination === 'news') return '教务通知、调课和考场安排会出现在这里。'
+    return '登录教务后可以查看这一学期的选课结果。'
+  }
+
+  private iosToolEmptyIcon(): Resource {
+    if (this.destination === 'exams') return $r('app.media.nishi_ios_file')
+    if (this.destination === 'news') return $r('app.media.nishi_ios_notice')
+    return $r('app.media.nishi_ios_learning')
+  }
+
+  @Builder
+  private iosToolEmptyState() {
+    Column({ space: 10 }) {
+      Image(this.iosToolEmptyIcon()).width(36).height(36).opacity(0.55).accessibilityLevel('no')
+      Text(this.iosToolEmptyTitle()).fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+      Text(this.iosToolEmptyMessage()).fontSize(14).fontColor($r('app.color.nishi_ios_secondary')).textAlign(TextAlign.Center)
+    }.width('100%').padding({ top: 24, bottom: 24, left: 20, right: 20 }).borderRadius(16)
+      .backgroundColor($r('app.color.nishi_ios_card')).alignItems(HorizontalAlign.Center)
+  }
+
   @Builder
   private academicToolsContent() {
     this.panelStatus()
@@ -650,6 +683,10 @@ export struct AcademicPanel {
           }
         }.width('100%').padding(15).borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
       }
+    } else if (this.iosToolEmpty()) {
+      // SwiftUI LearningEntryView's exams/bulletins/courses sections show a NishiEmptyState
+      // (doc.text / megaphone / books.vertical) with a section-specific message, not a login prompt.
+      this.iosToolEmptyState()
     } else if (!this.connected && this.snapshot.rows.length === 0) {
       this.panelText('请先在“我的 → 校园服务账户 → 教务系统账户”登录教务系统。')
       Button('前往教务登录').height(45).fontSize(14)
