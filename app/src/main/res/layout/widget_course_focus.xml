@@ -18,11 +18,11 @@
 
         <TextView
             android:id="@+id/status_label"
+            style="@style/WidgetSemibold"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:paddingHorizontal="7dp"
             android:paddingVertical="2dp"
-            android:fontFamily="sans-serif-medium"
             android:includeFontPadding="false"
             android:background="@drawable/w_badge_blue"
             android:maxLines="1"
@@ -58,13 +58,11 @@
 
         <TextView
             android:id="@+id/widget_clock"
+            style="@style/WidgetTime"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:gravity="center_vertical"
-            android:fontFamily="sans-serif"
-            android:fontFeatureSettings="tnum"
-            android:textStyle="bold"
-            android:letterSpacing="-0.035"
+            android:letterSpacing="-0.012"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:textColor="@color/w_ink"
@@ -80,13 +78,12 @@
 
     <TextView
         android:id="@+id/course_name"
+        style="@style/WidgetSemibold"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="21"
         android:gravity="center_vertical"
         android:includeFontPadding="false"
-        android:fontFamily="sans-serif-medium"
-        android:textStyle="bold"
         android:textColor="@color/w_text"
         android:textSize="17sp"
         android:maxLines="1"
@@ -95,6 +92,7 @@
 
     <TextView
         android:id="@+id/room_line"
+        style="@style/WidgetMedium"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="18"

@@ -113,7 +113,7 @@ internal object WidgetRenderer {
         setTextViewText(R.id.time_suffix, suffix)
         font(R.id.time_suffix, hintDp)
         setTextViewText(R.id.widget_clock, clock)
-        font(R.id.widget_clock, fit(clock, size(35f, innerHeight * .29f), available - hintWidth - 2, true))
+        font(R.id.widget_clock, fit(clock, size(32f, innerHeight * .27f), available - hintWidth - 2, true))
 
         val title = item?.displayName ?: when (s.status) {
             WidgetStatus.NO_DATA -> "同步课表"
@@ -125,14 +125,14 @@ internal object WidgetRenderer {
             noData -> "点击打开泥石"
             else -> "查看日程"
         }
-        val titleDp = size(18f, innerHeight * .133f)
+        val titleDp = size(17f, innerHeight * .133f)
         setTextViewText(R.id.course_name, title)
         font(R.id.course_name, fit(title, titleDp, available - 1f, true).coerceAtLeast(titleDp * .84f))
         setTextViewText(R.id.room_line, room)
         setTextViewCompoundDrawablesRelative(R.id.room_line,
             if (item == null) R.drawable.i_event_gray else R.drawable.i_pin_green, 0, 0, 0)
         val roomDp = size(14f, innerHeight * .114f)
-        font(R.id.room_line, fit(room, roomDp, available - 16f).coerceAtLeast(roomDp * .85f))
+        font(R.id.room_line, fit(room, roomDp, available - 16f, true).coerceAtLeast(roomDp * .85f))
     }
 
     /** 上课中将小钟替换为真实进度环；白色蒙版由主题 tint 着色。 */
@@ -207,9 +207,9 @@ internal object WidgetRenderer {
             row.color(context, R.id.row_time, color)
             row.color(context, R.id.row_name, color)
             val room = WidgetText.abbrRoom(course.place)
-            val roomDp = rowDp * .9f
+            val roomDp = rowDp * .92f
             val space = width - 27f - rowDp * 3 - min(8, course.displayName.length) * rowDp
-            val showRoom = room.isNotEmpty() && m.fit(room, roomDp, space) == roomDp
+            val showRoom = room.isNotEmpty() && m.fit(room, roomDp, space, true) == roomDp
             row.visible(R.id.row_room, showRoom)
             if (showRoom) {
                 row.setTextViewText(R.id.row_room, room)
