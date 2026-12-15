@@ -105,3 +105,46 @@ export struct IOSSettingRow {
     .onClick(() => { if (this.interactive) this.action() })
   }
 }
+
+/** Fixed compact SwiftUI-style navigation, separate from the scrolling page body. */
+@Component
+export struct IOSInlineNavigationBar {
+  @Prop title: string = ''
+  @Prop backLabel: string = '返回'
+  @Prop showRefresh: boolean = false
+  @Prop refreshing: boolean = false
+  @Prop refreshReady: boolean = false
+  @Prop refreshLabel: string = '刷新'
+  onBack: () => void = () => {}
+  onRefresh: () => void = () => {}
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      Text(this.title).fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+        .textAlign(TextAlign.Center).constraintSize({ maxWidth: '66%' })
+        .padding({ top: 8, bottom: 8 }).accessibilityText(this.title)
+      Row() {
+        Button({ type: ButtonType.Circle }) {
+          Image($r('app.media.nishi_ios_back')).width(21).height(21)
+            .fillColor($r('app.color.nishi_ios_accent_ink')).accessibilityLevel('no')
+        }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+          .accessibilityText(this.backLabel).onClick(() => this.onBack())
+        Blank().layoutWeight(1)
+        if (this.showRefresh) {
+          if (this.refreshing) {
+            Stack() {
+              LoadingProgress().width(21).height(21).color($r('app.color.nishi_ios_accent_ink'))
+            }.width(44).height(44).accessibilityText('正在' + this.refreshLabel)
+          } else {
+            Button({ type: ButtonType.Circle }) {
+              Image($r('app.media.nishi_ios_refresh')).width(20).height(20)
+                .fillColor(this.refreshReady ? $r('app.color.nishi_ios_accent_ink') : $r('app.color.nishi_ios_tertiary'))
+                .accessibilityLevel('no')
+            }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+              .accessibilityText(this.refreshLabel).enabled(this.refreshReady).onClick(() => this.onRefresh())
+          }
+        }
+      }.width('100%').padding({ left: 5, right: 5 })
+    }.width('100%').constraintSize({ minHeight: 44 }).backgroundColor($r('app.color.nishi_ios_canvas'))
+  }
+}

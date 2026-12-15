@@ -4,7 +4,7 @@ import { ElectricityParity } from './ElectricityParity'
 import { WashParity } from './WashParity'
 import { WaterParity } from './WaterParity'
 import { WaterDevice, loadWaterDevices } from './WaterParityRead'
-import { IOSIconBadge, IOSLargeTitle, IOSStatusPill } from '../../ui/ios/IOSVisuals'
+import { IOSIconBadge, IOSInlineNavigationBar, IOSLargeTitle, IOSStatusPill } from '../../ui/ios/IOSVisuals'
 
 /** SwiftUI ServicesEntryView order and visual structure. Detail components own all real service actions. */
 @Component
@@ -228,20 +228,19 @@ export struct ServicesPage {
     }.width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
   }
 
+  /** The pushed screen uses the original iOS destination, not the longer hub card name. */
+  private detailTitle(): string {
+    if (this.tab === 'water') return '喝水'
+    if (this.tab === 'wash') return '洗衣'
+    return '宿舍电费'
+  }
+
   @Builder
   private detail() {
     Column() {
       if (!this.embedded) {
-        Stack({ alignContent: Alignment.Center }) {
-          Text(this.title(this.tab)).fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
-          Row() {
-            Stack() {
-              Image($r('app.media.nishi_ios_back')).width(21).height(21).accessibilityLevel('no')
-            }.width(48).height(48).focusable(true).accessibilityText('返回校园服务')
-              .onClick(() => this.backTapped())
-            Blank().layoutWeight(1)
-          }.width('100%')
-        }.width('100%').padding({ left: 8, right: 8 })
+        IOSInlineNavigationBar({ title: this.detailTitle(), backLabel: '返回校园服务',
+          onBack: () => this.backTapped() })
       }
       Scroll() {
         Column() {

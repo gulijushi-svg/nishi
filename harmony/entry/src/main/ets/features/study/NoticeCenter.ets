@@ -4,13 +4,15 @@ import { AcademicBook, findSet, markCoursework, markNotice, replaceSet } from '.
 import { readAcademics, saveAcademics } from './AcademicStore'
 import { CourseChange, Coursework, courseChanges, coursework } from './LearningParser'
 import { matchesNotice } from './ParityRoutes'
+import { IOSIconBadge, IOSInlineNavigationBar, IOSStatusPill } from '../../ui/ios/IOSVisuals'
 
-/** Android NoticeCenterSheet, not 教务「通知消息」 and not a standalone task app. */
+/** SwiftUI NoticesEntryView structure over the existing local, account-scoped notice model. */
 @Component
 export struct NoticeCenter {
   @StorageProp('nishiXuexitongIdentity') @Watch('reload') owner: string = ''
   @StorageProp('nishiXuexitongConnected') @Watch('reload') connected: boolean = false
   @StorageProp('nishiAcademicRevision') @Watch('revisionChanged') revision: number = 0
+  @StorageProp('nishiFontScale') private textScale: number = 1
   onClose: () => void = () => {}
   onConnect: () => void = () => {}
   onOpenLearning: (() => void) | undefined = undefined
@@ -215,51 +217,65 @@ export struct NoticeCenter {
 
   @Builder
   private smallAction(label: string, action: () => void) {
-    Button(label).height(43).fontSize(12).borderRadius(22).fontWeight(FontWeight.Medium)
-      .backgroundColor($r('app.color.nishi_accent_soft')).fontColor($r('app.color.nishi_accent'))
+    Button(label).constraintSize({ minHeight: 44 }).fontSize(13).borderRadius(12).fontWeight(600)
+      .backgroundColor($r('app.color.nishi_ios_accent_soft')).fontColor($r('app.color.nishi_ios_accent_ink'))
       .enabled(!this.refreshing).onClick(action)
   }
 
   @Builder
-  private noticeTab(label: string) {
-    Button(label + (label === '通知原文' && this.activeRows.length > 0 ? ' ' + this.activeRows.length :
-      label === '课表异动' && this.changeRows.length > 0 ? ' ' + this.changeRows.length : ''))
-      .height(42).layoutWeight(1).fontSize(12).borderRadius(10)
-      .backgroundColor(this.tab === label ? $r('app.color.nishi_accent_soft') : Color.Transparent)
-      .fontColor(this.tab === label ? $r('app.color.nishi_accent') : $r('app.color.nishi_muted'))
-      .onClick(() => { this.tab = label; this.shown = 40; this.project() })
+  private noticeTab(state: string, label: string) {
+    Button({ type: ButtonType.Normal }) {
+      Text(label).width('100%').constraintSize({ minHeight: this.textScale >= 1.4 ? 38 : 28 }).borderRadius(8).fontSize(13)
+        .fontWeight(this.tab === state ? 600 : 400).fontColor($r('app.color.nishi_ios_ink')).textAlign(TextAlign.Center)
+        .backgroundColor(this.tab === state ? $r('app.color.nishi_ios_card') : Color.Transparent)
+    }.layoutWeight(1).constraintSize({ minHeight: this.textScale >= 1.4 ? 52 : 44 }).backgroundColor(Color.Transparent).padding(0)
+      .accessibilityText(label + (this.tab === state ? '，已选中' : ''))
+      .onClick(() => { this.tab = state; this.shown = 40; this.project() })
+  }
+
+  @Builder
+  private noticeSegments() {
+    Stack({ alignContent: Alignment.Center }) {
+      Row().width('100%').height(this.textScale >= 1.4 ? 42 : 32).borderRadius(10)
+        .backgroundColor($r('app.color.nishi_ios_surface')).accessibilityLevel('no')
+      Row({ space: 2 }) {
+        this.noticeTab('待办', '待办')
+        this.noticeTab('课表异动', '异动')
+        this.noticeTab('通知原文', '通知')
+      }.width('100%').padding({ left: 2, right: 2 })
+    }.width('100%')
   }
 
   @Builder
   private taskCard(row: Coursework) {
     Column({ space: 6 }) {
       Row() {
-        Text('●  ' + row.course).fontSize(12).fontColor($r('app.color.nishi_muted')).layoutWeight(1)
-        Text(this.done(row.key) ? '已完成' : row.status).fontSize(12).fontColor($r('app.color.nishi_accent'))
+        Text('●  ' + row.course).fontSize(12).fontColor($r('app.color.nishi_ios_secondary')).layoutWeight(1)
+        Text(this.done(row.key) ? '已完成' : row.status).fontSize(12).fontColor($r('app.color.nishi_ios_accent_ink'))
       }.width('100%')
-      Text(row.title).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
+      Text(row.title).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
       Row() {
         Text(row.deadline > 0 ? (row.estimated ? '约 ' : '') + schoolClock(row.deadline).slice(5) : '未注明截止')
-          .fontSize(12).fontColor($r('app.color.nishi_muted')).layoutWeight(1)
+          .fontSize(12).fontColor($r('app.color.nishi_ios_secondary')).layoutWeight(1)
         this.smallAction(this.done(row.key) ? '取消完成' : '标记完成',
           () => this.updateLocal(row.key, this.done(row.key) ? 'reopen' : 'complete'))
       }.width('100%')
     }.width('100%').padding({ left: 13, right: 13, top: 10, bottom: 7 }).alignItems(HorizontalAlign.Start)
-      .backgroundColor($r('app.color.nishi_surface')).borderRadius(15)
-      .border({ width: 1, color: $r('app.color.nishi_line') }).onClick(() => this.openRaw(row.latest.key))
+      .backgroundColor($r('app.color.nishi_ios_card')).borderRadius(15)
+      .border({ width: 1, color: $r('app.color.nishi_ios_line') }).onClick(() => this.openRaw(row.latest.key))
   }
 
   @Builder
   private noticeChangeCard(row: CourseChange) {
     Column({ space: 7 }) {
-      Text(row.kind).fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.nishi_accent'))
-      Text(row.course).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
+      Text(row.kind).fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.nishi_ios_accent_ink'))
+      Text(row.course).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
       if (row.date !== '' && row.start > 0) {
         Text(row.date + '  第' + row.start + '-' + row.end + '节  ' + row.place)
-          .fontSize(13).fontColor($r('app.color.nishi_muted'))
+          .fontSize(13).fontColor($r('app.color.nishi_ios_secondary'))
       }
       Text(row.original.detail).fontSize(13).lineHeight(19).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .fontColor($r('app.color.nishi_muted'))
+        .fontColor($r('app.color.nishi_ios_secondary'))
       Row({ space: 8 }) {
         this.smallAction('查看原文', () => this.openRaw(row.original.key))
         if (this.onApplyChange !== undefined && row.date !== '' && row.start > 0 && row.end >= row.start) {
@@ -267,8 +283,8 @@ export struct NoticeCenter {
         }
       }
     }.width('100%').padding(13).alignItems(HorizontalAlign.Start)
-      .backgroundColor($r('app.color.nishi_surface')).borderRadius(15)
-      .border({ width: 1, color: $r('app.color.nishi_line') })
+      .backgroundColor($r('app.color.nishi_ios_card')).borderRadius(15)
+      .border({ width: 1, color: $r('app.color.nishi_ios_line') })
   }
 
   @Builder
@@ -276,14 +292,14 @@ export struct NoticeCenter {
     Column({ space: 7 }) {
       Row({ space: 8 }) {
         Text((row.unread ? '● ' : '') + (row.course || row.category)).fontSize(12)
-          .fontColor(row.unread ? $r('app.color.nishi_accent') : $r('app.color.nishi_muted')).layoutWeight(1)
-        Text(row.time || schoolClock(row.publishedAt)).fontSize(11).fontColor($r('app.color.nishi_muted'))
+          .fontColor(row.unread ? $r('app.color.nishi_ios_accent_ink') : $r('app.color.nishi_ios_secondary')).layoutWeight(1)
+        Text(row.time || schoolClock(row.publishedAt)).fontSize(11).fontColor($r('app.color.nishi_ios_secondary'))
       }.width('100%')
-      Text(row.title).fontSize(15).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
+      Text(row.title).fontSize(15).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
       if (this.expanded === row.key) {
-        Text(row.detail).fontSize(14).lineHeight(20).fontColor($r('app.color.nishi_text')).copyOption(CopyOptions.InApp)
+        Text(row.detail).fontSize(14).lineHeight(20).fontColor($r('app.color.nishi_ios_ink')).copyOption(CopyOptions.InApp)
         if (row.attachment !== '') {
-          Text(row.attachment).fontSize(12).fontColor($r('app.color.nishi_muted'))
+          Text(row.attachment).fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
         }
         Row({ space: 8 }) {
           if (row.unread) { this.smallAction('已读', () => this.updateLocal(row.key, 'read')) }
@@ -292,11 +308,11 @@ export struct NoticeCenter {
         }
       } else if (row.detail !== '') {
         Text(row.detail).fontSize(13).lineHeight(18).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor($r('app.color.nishi_muted'))
+          .fontColor($r('app.color.nishi_ios_secondary'))
       }
     }.width('100%').padding(13).alignItems(HorizontalAlign.Start)
-      .backgroundColor($r('app.color.nishi_surface')).borderRadius(15)
-      .border({ width: 1, color: $r('app.color.nishi_line') })
+      .backgroundColor($r('app.color.nishi_ios_card')).borderRadius(15)
+      .border({ width: 1, color: $r('app.color.nishi_ios_line') })
       .onClick(() => {
         if (this.expanded === row.key) { this.expanded = ''; return }
         this.expanded = row.key
@@ -305,31 +321,37 @@ export struct NoticeCenter {
   }
 
   @Builder
-  private empty(title: string, hint: string) {
-    Column({ space: 7 }) {
-      Text(title).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
-      Text(hint).fontSize(13).lineHeight(20).fontColor($r('app.color.nishi_muted')).textAlign(TextAlign.Center)
-    }.width('100%').padding({ left: 16, right: 16, top: 28, bottom: 22 })
+  private empty(title: string, hint: string, icon: Resource) {
+    Column({ space: 8 }) {
+      IOSIconBadge({ icon: icon, tint: $r('app.color.nishi_ios_accent_ink'),
+        back: $r('app.color.nishi_ios_accent_soft'), badgeSize: 42 })
+      Text(title).fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+        .textAlign(TextAlign.Center)
+      Text(hint).fontSize(14).fontColor($r('app.color.nishi_ios_secondary')).textAlign(TextAlign.Center)
+    }.width('100%').padding({ left: 16, right: 16, top: 18, bottom: 18 })
+      .borderRadius(16).backgroundColor($r('app.color.nishi_ios_card')).accessibilityGroup(true)
   }
 
   @Builder
   private noticeContent() {
     if (!this.connected && this.copied.kind === '') {
-      this.empty('还没有连接学习通', '连接后在这里查看待办、课表异动与通知原文。')
-      Button('连接学习通').width('100%').height(46).fontSize(14).borderRadius(15)
-        .fontColor($r('app.color.nishi_on_action')).backgroundColor($r('app.color.nishi_action'))
+      this.empty('还没有连接学习通', this.loadNotices === undefined ? '当前版本暂未接通学习通通知。' :
+        '连接后可查看待办、课表异动与通知。', $r('app.media.nishi_ios_notice'))
+      Button(this.loadNotices === undefined ? '查看学习通账户' : '连接学习通').width('100%')
+        .constraintSize({ minHeight: 44 }).fontSize(15).borderRadius(10)
+        .fontColor($r('app.color.nishi_ios_accent_ink')).backgroundColor($r('app.color.nishi_ios_accent_soft'))
         .onClick(() => this.onConnect())
     } else if (this.tab === '待办') {
-      if (this.todoRows.length === 0) { this.empty('没有待办', '作业和测验会按课程归并在这里。') }
+      if (this.todoRows.length === 0) { this.empty('没有待办', '作业和考试提醒会从学习通通知里整理到这里。', $r('app.media.nishi_ios_tasks')) }
       ForEach(this.todoRows.slice(0, this.shown), (row: Coursework) => {
         this.taskCard(row)
       }, (row: Coursework): string => row.key + ':' + this.book.revision + ':' + this.tick)
       if (this.todoRows.length > 0) {
         Text('已合并同一份作业的多条提醒 · 截止时间来自学习通原文')
-          .fontSize(11).lineHeight(17).fontColor($r('app.color.nishi_muted'))
+          .fontSize(11).lineHeight(17).fontColor($r('app.color.nishi_ios_secondary'))
       }
     } else if (this.tab === '课表异动') {
-      if (this.changeRows.length === 0) { this.empty('没有课表异动', '调课、停课、补课类公告会汇总到这里。') }
+      if (this.changeRows.length === 0) { this.empty('没有课表异动', '调课、停课和补课通知会整理成卡片。', $r('app.media.nishi_ios_change')) }
       ForEach(this.changeRows.slice(0, this.shown), (row: CourseChange) => {
         this.noticeChangeCard(row)
       }, (row: CourseChange): string => row.original.key)
@@ -338,13 +360,13 @@ export struct NoticeCenter {
         Row({ space: 6 }) {
           ForEach(['全部', '未读', '作业/测验', '签到', '课程公告', '归档'], (label: string) => {
             Button(label).height(40).fontSize(12).borderRadius(20)
-              .backgroundColor(this.filter === label ? $r('app.color.nishi_accent_soft') : $r('app.color.nishi_surface'))
-              .fontColor(this.filter === label ? $r('app.color.nishi_accent') : $r('app.color.nishi_muted'))
+              .backgroundColor(this.filter === label ? $r('app.color.nishi_ios_accent_soft') : $r('app.color.nishi_ios_card'))
+              .fontColor(this.filter === label ? $r('app.color.nishi_ios_accent_ink') : $r('app.color.nishi_ios_secondary'))
               .onClick(() => { this.filter = label; this.shown = 40; this.expanded = ''; this.project() })
           }, (label: string): string => label)
         }
       }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
-      if (this.noticeRows.length === 0) { this.empty('没有匹配的通知', '试试切换筛选或搜索课程、作业和关键字。') }
+      if (this.noticeRows.length === 0) { this.empty('没有匹配的通知', '试试切换筛选或搜索课程、作业和关键字。', $r('app.media.nishi_ios_notice')) }
       ForEach(this.noticeRows.slice(0, this.shown), (row: AcademicRecord) => {
         this.rawNotice(row)
       }, (row: AcademicRecord): string => row.key + ':' + this.book.revision)
@@ -352,7 +374,7 @@ export struct NoticeCenter {
         this.smallAction('归档全部已读', () => this.updateLocal('', 'archiveRead'))
       }
       Text('已读与归档仅保存在本机 · 通知内容来自学习通通知中心')
-        .fontSize(11).lineHeight(17).fontColor($r('app.color.nishi_muted'))
+        .fontSize(11).lineHeight(17).fontColor($r('app.color.nishi_ios_secondary'))
     }
     if ((this.tab === '待办' ? this.todoRows.length : this.tab === '课表异动' ? this.changeRows.length :
       this.noticeRows.length) > this.shown) {
@@ -360,43 +382,45 @@ export struct NoticeCenter {
     }
   }
 
-  build() {
-    Column({ space: 8 }) {
-      Row({ space: 5 }) {
-        Text('通知中心').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text')).layoutWeight(1)
+  @Builder
+  private inboxTools() {
+    if (this.numberUnread > 0 || this.copied.received > 0) {
+      Row({ space: 8 }) {
         if (this.numberUnread > 0) {
-          Text(this.numberUnread.toString()).fontSize(11).fontWeight(FontWeight.Bold)
-            .padding({ left: 5, right: 5, top: 3, bottom: 3 }).borderRadius(12)
-            .backgroundColor($r('app.color.nishi_action')).fontColor($r('app.color.nishi_on_action'))
+          IOSStatusPill({ text: this.numberUnread + ' 未读', tint: $r('app.color.nishi_ios_red'),
+            back: $r('app.color.nishi_ios_red_soft') })
         }
-        if (this.connected) {
-          Button(this.refreshing ? '抓取中…' : this.age() + ' ↻').height(40).fontSize(11).borderRadius(10)
-            .backgroundColor(Color.Transparent).fontColor($r('app.color.nishi_muted'))
-            .enabled(!this.refreshing && this.loadNotices !== undefined).onClick(() => this.refreshNotices())
-        }
-        if (this.numberUnread > 0) { this.smallAction('全部已读', () => this.updateLocal('', 'readAll')) }
-        Button('×').height(40).width(42).fontSize(20).borderRadius(20).accessibilityText('关闭通知中心')
-          .backgroundColor(Color.Transparent).fontColor($r('app.color.nishi_muted')).onClick(() => this.onClose())
+        if (this.copied.received > 0) Text(this.age()).fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+        Blank().layoutWeight(1)
+        if (this.numberUnread > 0) this.smallAction('全部已读', () => this.updateLocal('', 'readAll'))
       }.width('100%')
-      TextInput({ text: this.query, placeholder: '搜索课程、作业或关键字' }).height(43).fontSize(13)
-        .backgroundColor($r('app.color.nishi_surface')).fontColor($r('app.color.nishi_text'))
-        .placeholderColor($r('app.color.nishi_muted')).onChange((query: string) => {
-          this.query = query; this.shown = 40; this.project()
-        })
-      Row() {
-        this.noticeTab('待办')
-        this.noticeTab('课表异动')
-        this.noticeTab('通知原文')
-      }.width('100%').padding(3).borderRadius(12).backgroundColor($r('app.color.nishi_surface'))
-      if (this.message !== '') {
-        Text(this.message).fontSize(12).lineHeight(18).fontColor($r('app.color.nishi_warning'))
-      }
+    }
+  }
+
+  build() {
+    Column() {
+      IOSInlineNavigationBar({ title: '学习通通知', backLabel: '返回上一页',
+        showRefresh: true, refreshing: this.refreshing, refreshReady: this.connected && this.loadNotices !== undefined,
+        refreshLabel: '刷新通知', onBack: () => this.onClose(), onRefresh: () => this.refreshNotices() })
       Scroll() {
-        Column({ space: 9 }) {
+        Column({ space: 12 }) {
+          this.noticeSegments()
+          this.inboxTools()
+          if (this.connected || this.copied.kind !== '') {
+            TextInput({ text: this.query, placeholder: '搜索课程、作业或关键字' })
+              .width('100%').constraintSize({ minHeight: 44 }).fontSize(14).borderRadius(12)
+              .backgroundColor($r('app.color.nishi_ios_card')).fontColor($r('app.color.nishi_ios_ink'))
+              .placeholderColor($r('app.color.nishi_ios_secondary')).accessibilityText('搜索学习通通知')
+              .onChange((query: string) => { this.query = query; this.shown = 40; this.project() })
+          }
+          if (this.message !== '') {
+            Text(this.message).fontSize(13).fontColor($r('app.color.nishi_ios_orange'))
+              .width('100%').padding(10).borderRadius(12).backgroundColor($r('app.color.nishi_ios_orange_soft'))
+          }
           this.noticeContent()
-        }.width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 12 })
-      }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
-    }.width('100%').height('100%').padding({ left: 15, right: 15, top: 9, bottom: 8 })
-      .backgroundColor($r('app.color.nishi_bg'))
+        }.width('100%').constraintSize({ maxWidth: 650 }).alignItems(HorizontalAlign.Start)
+          .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+      }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
+    }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
   }
 }
