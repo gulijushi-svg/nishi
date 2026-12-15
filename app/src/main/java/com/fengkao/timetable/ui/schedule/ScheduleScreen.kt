@@ -65,6 +65,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import com.fengkao.timetable.ui.profile.LearningImportDialog
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -163,6 +166,8 @@ fun ScheduleScreen(
     var showWeekSheet by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showPlusSheet by remember { mutableStateOf(false) }
+    var confirmLearningImport by remember { mutableStateOf(false) }
+    val refreshScope = rememberCoroutineScope()
     // 画布排课模式：复用主课表本身做编辑器（不是再弹一个填表抽屉）
     var arrange by remember { mutableStateOf<ArrangeState?>(null) }
     // 排课模式下让底栏让位，否则液态玻璃底栏会压住底部表单
@@ -454,6 +459,15 @@ fun ScheduleScreen(
     }
 
     // ---- 学习通登录 ----
+    if (confirmLearningImport) {
+        LearningImportDialog(
+            busy = state.syncing || state.loginBusy || state.firstFetchActive || state.backgroundSyncing || xuexitong.busy,
+            onDismiss = { confirmLearningImport = false },
+            onImport = viewModel::importXuexitongSchedule,
+            onReauthenticate = if (xuexitong.loggedIn && !xuexitong.sessionExpired) null else ({ showXuexitongLogin = true }),
+        )
+    }
+
     if (showXuexitongLogin) {
         ModalBottomSheet(
             onDismissRequest = { showXuexitongLogin = false },
@@ -488,7 +502,15 @@ fun ScheduleScreen(
                 }
                 PlusAction(Icons.Filled.Search, "搜索课程") { showPlusSheet = false; showSearch = true }
                 PlusAction(Icons.Outlined.CalendarMonth, "切换学期 / 周次") { showPlusSheet = false; showWeekSheet = true }
-                PlusAction(Icons.Filled.Refresh, "立即刷新") { showPlusSheet = false; viewModel.refresh() }
+                PlusAction(Icons.Filled.Refresh, "立即刷新") {
+                    showPlusSheet = false
+                    refreshScope.launch {
+                        if (!viewModel.tryAcademicRefresh()) {
+                            if (xuexitong.loggedIn && !xuexitong.sessionExpired) confirmLearningImport = true
+                            else showXuexitongLogin = true
+                        }
+                    }
+                }
                 PlusAction(Icons.Filled.Today, "回到本周") { showPlusSheet = false; viewModel.jumpToday() }
                 HorizontalDivider(color = Color(0xFFE0E0E0))
                 PlusAction(Icons.AutoMirrored.Outlined.Logout, "退出登录", tint = Color(0xFFD64541)) {

@@ -9,6 +9,9 @@ struct WashServiceView: View {
     @State private var smsCode = ""
     @State private var smsSeconds = 0
     @State private var token = ""
+    @State private var accountScope: WashSessionScope?
+    @State private var accountRefreshID = UUID()
+    @State private var selectionRequestID = UUID()
     @State private var user: WashUserInfo?
     @State private var devices: [WashDevice] = []
     @State private var selectedID: Int?
@@ -18,7 +21,8 @@ struct WashServiceView: View {
     @State private var orders: [WashOrderItem] = []
     @State private var orderPage = 1
     @State private var orderHasMore = false
-    @State private var ordersLoading = false
+    @State private var orderRequests = WashOrderRequests()
+    private var ordersLoading: Bool { orderRequests.loading }
     @State private var running: [Int: WashRunningClock] = [:]
     @State private var openedOrder: OpenedWashOrder?
     @State private var orderDetail: WashOrderDetail?
@@ -35,6 +39,7 @@ struct WashServiceView: View {
     @State private var detailLoading = false
     @State private var detailError: String?
     @State private var payingSkuID: Int?
+    @State private var paymentRecovery: WashPaymentRecovery?
     @State private var addonCounts: [String: Int] = [:]
 
     var body: some View {
@@ -67,17 +72,30 @@ struct WashServiceView: View {
         .navigationTitle("洗衣")
         .navigationBarTitleDisplayMode(.inline)
         .task { await restore() }
+        .onChange(of: env.washScope) { _, scope in
+            // Another tab can sign out or replace the account while this view lives.
+            guard accountScope != scope else { return }
+            resetAccountPresentation()
+            accountScope = scope
+            phone = ""
+            Task { await restore() }
+        }
         .task(id: selectedID) { await loadSelection() }
         .sheet(isPresented: $showScanner) {
             DeviceQrScanSheet(
-                onCode: { code in Task { await scan(code) } },
-                onFailure: { text in show(text, error: true) }
+                onCode: { [session = washSession] code in
+                    Task { if isCurrent(session) { await scan(code) } }
+                },
+                onFailure: { [session = washSession] text in
+                    if isCurrent(session) { show(text, error: true) }
+                }
             )
         }
         .sheet(isPresented: $showManual, onDismiss: {
             guard let code = submittedManualCode else { return }
             submittedManualCode = nil
-            Task { await scan(code, manual: true) }
+            let session = washSession
+            Task { if isCurrent(session) { await scan(code, manual: true) } }
         }) {
             WashManualSheet(text: $manualCode, isBusy: isBusy) {
                 submittedManualCode = manualCode
@@ -85,7 +103,9 @@ struct WashServiceView: View {
                 showManual = false
             }
         }
-        .sheet(isPresented: $showDetail, onDismiss: { selectedID = nil }) {
+        .sheet(isPresented: $showDetail, onDismiss: { [session = washSession] in
+            if isCurrent(session) { selectedID = nil }
+        }) {
             WashDetailSheet(
                 detail: detail,
                 skus: skus.filter { !$0.isAddon },
@@ -97,9 +117,9 @@ struct WashServiceView: View {
                 isBusy: isBusy || payingSkuID != nil,
                 payingSkuID: payingSkuID,
                 onRetry: { Task { await loadSelection() } },
-                onPay: { sku, minutes in
+                onPay: { [session = washSession] sku, minutes in
                     nishiLightHaptic()
-                    Task { await pay(sku, minutes: minutes) }
+                    Task { if isCurrent(session) { await pay(sku, minutes: minutes) } }
                 }
             )
         }
@@ -276,13 +296,39 @@ struct WashServiceView: View {
 
     private var ordersPage: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("历史订单")
-                .font(.title3.weight(.bold))
-            if orders.isEmpty {
+            HStack {
+                Text("历史订单")
+                    .font(.title3.weight(.bold))
+                Spacer()
+                if ordersLoading {
+                    ProgressView().accessibilityLabel("正在更新历史订单")
+                } else {
+                    Button("刷新") {
+                        let session = washSession
+                        Task {
+                            guard isCurrent(session), !ordersLoading else { return }
+                            if let paymentRecovery {
+                                await recoverPayment(paymentRecovery, session: session)
+                            } else {
+                                await loadOrders(reset: true)
+                            }
+                        }
+                    }
+                    .disabled(payingSkuID != nil)
+                }
+            }
+            if paymentRecovery != nil {
+                // Don't present a cached page or allow pagination until page one is verified.
+                Text(ordersLoading ? "正在核对最新订单…" : "暂时无法核对最新订单。请先刷新，勿重复下单。")
+                    .foregroundStyle(NishiTheme.inkSecondary)
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .nishiCard(cornerRadius: 20)
+            } else if orders.isEmpty && !ordersLoading {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("暂无洗衣订单")
+                    Text("暂未查到洗衣订单")
                         .font(.body.weight(.semibold))
-                    Text("完成一次扫码洗衣后，订单会出现在这里。")
+                    Text("订单可能延迟显示。刚提交过订单时，请先刷新核对，勿重复下单。")
                         .font(.subheadline)
                         .foregroundStyle(NishiTheme.inkSecondary)
                 }
@@ -292,7 +338,8 @@ struct WashServiceView: View {
             } else {
                 ForEach(orders, id: \.stableId) { order in
                     Button {
-                        Task { await open(order) }
+                        let session = washSession
+                        Task { if isCurrent(session) { await open(order) } }
                     } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
@@ -347,11 +394,25 @@ struct WashServiceView: View {
             .background(NishiTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
+    private var washSession: WashSessionIdentity {
+        WashSessionIdentity(scope: accountScope ?? env.washScope, token: token)
+    }
+
+    private func isCurrent(_ session: WashSessionIdentity) -> Bool {
+        session.matches(env.washScope, token: token)
+    }
+
     private var phoneOK: Bool {
         phone.count == 11 && phone.hasPrefix("1") && phone.allSatisfy(\.isNumber)
     }
 
     private func restore() async {
+        guard !Task.isCancelled else { return }
+        if accountScope != env.washScope {
+            resetAccountPresentation()
+            accountScope = env.washScope
+            phone = ""
+        }
         if phone.isEmpty {
             phone = env.keychain.loadString(forKey: KeychainKey.washPhone) ?? ""
         }
@@ -374,34 +435,46 @@ struct WashServiceView: View {
             show("请输入 11 位手机号", error: true)
             return
         }
+        let session = washSession
+        guard isCurrent(session), token.isEmpty, !isBusy else { return }
+        let target = phone
         isBusy = true
         do {
-            try await env.washService.sendSmsCode(phone: phone)
+            try await env.washService.sendSmsCode(phone: target)
         } catch {
+            guard isCurrent(session) else { return }
             isBusy = false
+            guard !nishiIsCancellation(error), !Task.isCancelled, phone == target else { return }
             show(error.localizedDescription, error: true)
             return
         }
+        guard isCurrent(session) else { return }
         isBusy = false
+        guard !Task.isCancelled, phone == target else { return }
         show("短信已发送", error: false)
         smsSeconds = 60
         for remaining in stride(from: 59, through: 0, by: -1) {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
-            if Task.isCancelled { return }
+            guard isCurrent(session), !Task.isCancelled else { return }
             smsSeconds = remaining
         }
     }
 
     private func login() async {
-        guard phoneOK, !smsCode.isEmpty else { return }
+        let session = washSession
+        guard isCurrent(session), token.isEmpty, !isBusy, phoneOK, !smsCode.isEmpty else { return }
+        let target = phone
         isBusy = true
-        defer { isBusy = false }
+        defer { if isCurrent(session) { isBusy = false } }
         do {
-            let epoch = env.sessionEpoch
-            let target = phone
             let newToken = try await env.washService.login(phone: target, code: smsCode.trimmingCharacters(in: .whitespacesAndNewlines))
-            guard epoch == env.sessionEpoch else { return }
+            guard isCurrent(session), !Task.isCancelled, phone == target else { return }
+            if !env.isDemoMode { env.advanceWashSession() }
+            accountScope = env.washScope
             token = newToken
+            isBusy = false
+            smsCode = ""
+            smsSeconds = 0
             var warning: String?
             if !env.isDemoMode {
                 warning = NishiKeychainWrite.save(env, newToken, forKey: KeychainKey.washToken)
@@ -414,75 +487,98 @@ struct WashServiceView: View {
             }
             await loadAccountData()
         } catch {
-            if nishiIsCancellation(error) { return }
+            guard isCurrent(session), phone == target, !nishiIsCancellation(error), !Task.isCancelled else { return }
             if nishiIsSessionExpired(error) { expireWashSession() }
             show(error.localizedDescription, error: true)
         }
     }
 
     private func loadAccountData() async {
-        let epoch = env.sessionEpoch
-        guard !token.isEmpty else { return }
+        let session = washSession
+        guard isCurrent(session), !session.token.isEmpty, !Task.isCancelled else { return }
+        let request = UUID()
+        accountRefreshID = request
+        let orderRequestAtStart = orderRequests.latest
+        func active() -> Bool {
+            isCurrent(session) && request == accountRefreshID && !Task.isCancelled
+        }
         do {
-            let info = try await env.washService.validateSession(token: token)
-            guard epoch == env.sessionEpoch else { return }
+            let info = try await env.washService.validateSession(token: session.token)
+            guard active() else { return }
             user = info
         } catch {
-            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            guard active(), !nishiIsCancellation(error) else { return }
             if nishiIsSessionExpired(error) { expireWashSession() }
             show(error.localizedDescription, error: true)
             return
         }
         do {
-            let list = try await env.washService.latestUsed(token: token)
-            guard epoch == env.sessionEpoch else { return }
+            let list = try await env.washService.latestUsed(token: session.token)
+            guard active() else { return }
             devices = list
         } catch {
-            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            guard active(), !nishiIsCancellation(error) else { return }
             if nishiIsSessionExpired(error) { expireWashSession() }
             show(error.localizedDescription, error: true)
         }
-        await loadOrders(reset: true)
-        await loadRunningClocks(epoch: epoch)
+        guard active(), orderRequests.latest == orderRequestAtStart else { return }
+        guard await loadOrders(reset: true) == true, active() else { return }
+        await loadRunningClocks(session: session)
     }
 
-    private func loadOrders(reset: Bool) async {
-        let epoch = env.sessionEpoch
-        guard !token.isEmpty, !ordersLoading else { return }
+    /// nil means superseded, cancelled or signed out; the caller must not overwrite
+    /// a newer request's UI or replace a session-expired notice with a retry prompt.
+    @discardableResult
+    private func loadOrders(reset: Bool) async -> Bool? {
+        let session = washSession
+        guard isCurrent(session), !session.token.isEmpty, !Task.isCancelled,
+              let request = orderRequests.begin(reset: reset) else { return nil }
         let page = reset ? 1 : orderPage + 1
-        ordersLoading = true
-        defer { ordersLoading = false }
+        defer { if isCurrent(session) { orderRequests.finish(request) } }
+        func active() -> Bool {
+            isCurrent(session) && orderRequests.latest == request && !Task.isCancelled
+        }
         do {
-            let result = try await env.washService.orderList(token: token, page: page, pageSize: 20)
-            guard epoch == env.sessionEpoch else { return }
-            let items = result.items ?? []
+            let result = try await env.washService.orderList(token: session.token, page: page, pageSize: 20)
+            guard active() else { return nil }
+            guard let items = result.items else {
+                show("订单数据不完整，请刷新重试", error: true)
+                return false
+            }
             if reset {
                 orders = items
+                paymentRecovery = nil
             } else {
                 let seen = Set(orders.map(\.stableId))
                 orders.append(contentsOf: items.filter { !seen.contains($0.stableId) })
             }
             orderPage = page
             orderHasMore = items.count >= 20
+            return true
         } catch {
-            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
-            if nishiIsSessionExpired(error) { expireWashSession() }
+            guard active(), !nishiIsCancellation(error) else { return nil }
+            let expired = nishiIsSessionExpired(error)
+            if expired { expireWashSession() }
             show(error.localizedDescription, error: true)
+            return expired ? nil : false
         }
     }
 
-    private func loadRunningClocks(epoch: Int) async {
-        guard !token.isEmpty else { return }
+    private func loadRunningClocks(session: WashSessionIdentity) async {
+        let orderRequest = orderRequests.latest
+        func active() -> Bool {
+            isCurrent(session) && orderRequest == orderRequests.latest && !Task.isCancelled
+        }
+        guard active(), !session.token.isEmpty else { return }
         let heads = Array(orders.prefix(8))
         var clocks: [Int: WashRunningClock] = [:]
         var seen = Set<String>()
-        let account = token
         for order in heads {
-            guard epoch == env.sessionEpoch, account == token, !Task.isCancelled else { return }
+            guard active() else { return }
             let orderNo = order.orderNo ?? order.id ?? ""
             guard !orderNo.isEmpty, seen.insert(orderNo).inserted else { continue }
-            guard let detail = try? await env.washService.orderDetail(token: account, orderId: orderNo) else { continue }
-            guard epoch == env.sessionEpoch, account == token, !Task.isCancelled else { return }
+            guard let detail = try? await env.washService.orderDetail(token: session.token, orderId: orderNo) else { continue }
+            guard active() else { return }
             guard let finish = washDate(detail.completeTime), finish > Date() else { continue }
             guard let goodsId = detail.lineItems?.first?.goodsId, goodsId > 0 else { continue }
             if let existing = clocks[goodsId], existing.finishAt >= finish { continue }
@@ -492,13 +588,16 @@ struct WashServiceView: View {
                 totalSeconds: max(1, Int(finish.timeIntervalSince(start)))
             )
         }
-        guard epoch == env.sessionEpoch, account == token, !Task.isCancelled else { return }
+        guard active() else { return }
         running = clocks
     }
 
     private func loadSelection() async {
-        let epoch = env.sessionEpoch
-        guard let goodsID = selectedID, !token.isEmpty else {
+        let session = washSession
+        guard isCurrent(session), !Task.isCancelled else { return }
+        let request = UUID()
+        selectionRequestID = request
+        guard let goodsID = selectedID, !session.token.isEmpty else {
             detail = nil
             skus = []
             addons = []
@@ -511,13 +610,13 @@ struct WashServiceView: View {
         detailError = nil
         detailLoading = true
         defer {
-            if selectedID == goodsID && !Task.isCancelled { detailLoading = false }
+            if stillHere() { detailLoading = false }
         }
         func stillHere() -> Bool {
-            epoch == env.sessionEpoch && selectedID == goodsID && !Task.isCancelled
+            isCurrent(session) && selectionRequestID == request && selectedID == goodsID && !Task.isCancelled
         }
         do {
-            let fetchedDetail = try await env.washService.goodsDetails(token: token, goodsId: goodsID)
+            let fetchedDetail = try await env.washService.goodsDetails(token: session.token, goodsId: goodsID)
             guard stillHere() else { return }
             guard fetchedDetail.goodsId == goodsID else {
                 detailError = "设备编号不一致，请核对机身后重新选择"
@@ -530,7 +629,7 @@ struct WashServiceView: View {
             return
         }
         do {
-            let fetchedSkus = try await env.washService.goodsSkus(token: token, goodsId: goodsID)
+            let fetchedSkus = try await env.washService.goodsSkus(token: session.token, goodsId: goodsID)
             guard stillHere() else { return }
             skus = fetchedSkus
         } catch {
@@ -542,7 +641,7 @@ struct WashServiceView: View {
             return
         }
         do {
-            let fetchedAddons = try await env.washService.attachList(token: token, goodsId: goodsID)
+            let fetchedAddons = try await env.washService.attachList(token: session.token, goodsId: goodsID)
             guard stillHere() else { return }
             addons = fetchedAddons
         } catch {
@@ -552,18 +651,20 @@ struct WashServiceView: View {
     }
 
     private func open(_ order: WashOrderItem) async {
-        let epoch = env.sessionEpoch
+        let session = washSession
+        guard isCurrent(session), !session.token.isEmpty, !Task.isCancelled else { return }
         let selection = OpenedWashOrder(order: order)
         openedOrder = selection
         orderDetail = nil
         let identifier = order.orderNo ?? order.id ?? ""
         guard !identifier.isEmpty else { return }
-        let fetched = try? await env.washService.orderDetail(token: token, orderId: identifier)
-        guard epoch == env.sessionEpoch, openedOrder?.id == selection.id else { return }
+        let fetched = try? await env.washService.orderDetail(token: session.token, orderId: identifier)
+        guard isCurrent(session), !Task.isCancelled, openedOrder?.id == selection.id else { return }
         orderDetail = fetched
     }
 
     private func logout() {
+        guard isCurrent(washSession) else { return }
         phone = ""
         smsCode = ""
         expireWashSession()
@@ -574,7 +675,32 @@ struct WashServiceView: View {
     }
 
     private func expireWashSession() {
+        guard isCurrent(washSession) else { return }
+        env.advanceWashSession()
+        accountScope = env.washScope
+        resetAccountPresentation()
+        if !env.isDemoMode {
+            env.keychain.delete(forKey: KeychainKey.washToken)
+        }
+    }
+
+    private func resetAccountPresentation() {
         token = ""
+        smsCode = ""
+        smsSeconds = 0
+        isBusy = false
+        messageToken &+= 1
+        message = nil
+        page = .nearby
+        showScanner = false
+        showManual = false
+        manualCode = ""
+        submittedManualCode = nil
+        payingSkuID = nil
+        paymentRecovery = nil
+        detailLoading = false
+        detailError = nil
+        orderRequests = WashOrderRequests()
         user = nil
         devices = []
         orders = []
@@ -589,13 +715,10 @@ struct WashServiceView: View {
         skus = []
         addons = []
         addonCounts = [:]
-        if !env.isDemoMode {
-            env.keychain.delete(forKey: KeychainKey.washToken)
-        }
     }
 
     private func openDevice(_ goodsID: Int) {
-        guard goodsID > 0, !token.isEmpty, payingSkuID == nil else { return }
+        guard isCurrent(washSession), goodsID > 0, !token.isEmpty, payingSkuID == nil else { return }
         detail = nil
         skus = []
         addons = []
@@ -623,12 +746,13 @@ struct WashServiceView: View {
         case .scan(let code):
             nqt = code
         }
-        let epoch = env.sessionEpoch
+        let session = washSession
+        guard isCurrent(session), !Task.isCancelled else { return }
         isBusy = true
-        defer { isBusy = false }
+        defer { if isCurrent(session) { isBusy = false } }
         do {
-            let scanned = try await env.washService.goodsScan(token: token, code: nqt)
-            guard epoch == env.sessionEpoch else { return }
+            let scanned = try await env.washService.goodsScan(token: session.token, code: nqt)
+            guard isCurrent(session), !Task.isCancelled else { return }
             guard let goodsID = Int(scanned.id ?? ""), goodsID > 0 else {
                 show("无效设备二维码", error: true)
                 return
@@ -636,7 +760,7 @@ struct WashServiceView: View {
             message = nil
             openDevice(goodsID)
         } catch {
-            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            guard isCurrent(session), !Task.isCancelled, !nishiIsCancellation(error) else { return }
             if nishiIsSessionExpired(error) { expireWashSession() }
             show(error.localizedDescription, error: true)
         }
@@ -665,10 +789,10 @@ struct WashServiceView: View {
             show("演示模式已选中\(label)，不会发起真实支付", error: false)
             return
         }
-        let epoch = env.sessionEpoch
-        let account = token
+        let session = washSession
+        let account = session.token
         payingSkuID = sku.skuId
-        defer { payingSkuID = nil }
+        defer { if isCurrent(session) { payingSkuID = nil } }
         do {
             let promotions: [[String: String]] = timed ? [] : [[
                 "assetId": "0",
@@ -702,18 +826,19 @@ struct WashServiceView: View {
             let promotionsJSON = String(data: try JSONSerialization.data(withJSONObject: promotions), encoding: .utf8) ?? "[]"
             let itemsJSON = String(data: try JSONSerialization.data(withJSONObject: items), encoding: .utf8) ?? "[]"
             let trade = try await env.washService.createTrade(token: account, promotions: promotionsJSON, items: itemsJSON)
-            guard epoch == env.sessionEpoch, account == token, selectedID == detail.goodsId else { return }
-            let orderNo = trade.orderId.flatMap { $0.isEmpty ? nil : $0 } ?? trade.tradeNo.flatMap { $0.isEmpty ? nil : $0 }
-            guard let orderNo else {
-                showDetail = false
-                show("订单结果未确认，请先核对历史订单，勿重复下单", error: true)
+            guard isCurrent(session), !Task.isCancelled else { return }
+            let orderNo = [trade.orderId, trade.tradeNo]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            guard let orderNo, selectedID == detail.goodsId else {
+                await recoverPayment(.orderUnconfirmed, session: session)
                 return
             }
             let prepay = try await env.washService.prePay(token: account, orderNo: orderNo, payType: 13)
-            guard epoch == env.sessionEpoch, account == token, selectedID == detail.goodsId else { return }
-            guard let param = prepay.prepayParam, !param.isEmpty else {
-                showDetail = false
-                show("订单已创建，暂时无法付款，请查看历史订单", error: true)
+            guard isCurrent(session), !Task.isCancelled else { return }
+            guard selectedID == detail.goodsId, let param = prepay.prepayParam,
+                  !param.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                await recoverPayment(.paymentUnavailable, session: session)
                 return
             }
             let outcome = await withCheckedContinuation { continuation in
@@ -721,27 +846,36 @@ struct WashServiceView: View {
                     continuation.resume(returning: result)
                 }
             }
-            guard epoch == env.sessionEpoch, account == token else { return }
-            showDetail = false
-            switch outcome {
-            case .success:
+            guard isCurrent(session), !Task.isCancelled else { return }
+            if let recovery = WashPaymentRecovery(outcome: outcome) {
+                await recoverPayment(recovery, session: session)
+            } else {
+                showDetail = false
                 show(washPaidMessage(categoryCode: detail.categoryCode, portName: sku.name, minutes: timed ? minutes : nil), error: false)
                 await loadAccountData()
-            case .cancelled:
-                show("已取消支付，请在历史订单核对记录", error: true)
-            case .failed:
-                show("支付结果未确认，请先核对历史订单，勿重复下单", error: true)
             }
         } catch {
-            if nishiIsCancellation(error) || epoch != env.sessionEpoch || account != token { return }
-            showDetail = false
+            guard isCurrent(session), !Task.isCancelled, !nishiIsCancellation(error) else { return }
             if nishiIsSessionExpired(error) {
                 expireWashSession()
                 show(error.localizedDescription, error: true)
             } else {
-                show("下单或支付结果未确认，请先核对历史订单，勿重复下单", error: true)
+                await recoverPayment(.orderUnconfirmed, session: session)
             }
         }
+    }
+
+    private func recoverPayment(_ recovery: WashPaymentRecovery, session: WashSessionIdentity) async {
+        await recovery.reconcile(
+            isCurrent: { isCurrent(session) },
+            showHistory: {
+                paymentRecovery = recovery
+                showDetail = false
+                page = .orders
+            },
+            notify: { show($0, error: true) },
+            refreshFirstPage: { await loadOrders(reset: true) }
+        )
     }
 
     private func show(_ text: String, error: Bool) {

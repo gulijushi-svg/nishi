@@ -31,6 +31,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import com.fengkao.timetable.ui.profile.LearningImportDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +61,7 @@ fun FetchProgressScreen(
     onSkip: () -> Unit,
     onUseXuexitong: (() -> Unit)? = null,
     message: String? = null,
+    importing: Boolean = false,
 ) {
     // 日志区自动滚到最底部（最新一条始终可见）
     val logScroll = rememberScrollState()
@@ -167,6 +170,7 @@ fun FetchProgressScreen(
                 Row(Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = onSkip,
+                        enabled = !importing,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),
                     ) {
@@ -175,6 +179,7 @@ fun FetchProgressScreen(
                     Spacer(Modifier.size(12.dp))
                     Button(
                         onClick = onRetry,
+                        enabled = !importing,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -186,8 +191,16 @@ fun FetchProgressScreen(
                     }
                 }
                 if (onUseXuexitong != null) {
-                    TextButton(onClick = onUseXuexitong, modifier = Modifier.fillMaxWidth()) {
-                        Text("改用学习通课表导入", color = BrandInk, fontSize = 13.sp)
+                    val confirmImport = remember { mutableStateOf(false) }
+                    if (confirmImport.value) {
+                        LearningImportDialog(
+                            busy = importing,
+                            onDismiss = { confirmImport.value = false },
+                            onImport = onUseXuexitong,
+                        )
+                    }
+                    TextButton(onClick = { confirmImport.value = true }, enabled = !importing, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (importing) "课表同步中…" else "改用学习通课表导入", color = BrandInk, fontSize = 13.sp)
                     }
                 }
                 if (message != null) {

@@ -123,6 +123,7 @@ public struct CourseBlock: Codable, Sendable, Equatable, Hashable, Identifiable 
     public let weeksText: String
     public let className: String
     public let lessonId: String?
+    public let customCourseID: String?
 
     public init(
         name: String,
@@ -135,7 +136,8 @@ public struct CourseBlock: Codable, Sendable, Equatable, Hashable, Identifiable 
         weeks: [Int],
         weeksText: String = "",
         className: String = "",
-        lessonId: String? = nil
+        lessonId: String? = nil,
+        customCourseID: String? = nil
     ) {
         self.name = name
         self.place = place
@@ -148,6 +150,7 @@ public struct CourseBlock: Codable, Sendable, Equatable, Hashable, Identifiable 
         self.weeksText = weeksText
         self.className = className
         self.lessonId = lessonId
+        self.customCourseID = customCourseID
     }
 
     public var id: String {
@@ -160,6 +163,12 @@ public struct CourseBlock: Codable, Sendable, Equatable, Hashable, Identifiable 
     }
 
     public var stableKey: String {
+        // 编辑自建课程不改变隐藏状态，同名同节次的教务课也不能被连带隐藏。
+        if let customCourseID { return "custom:\(customCourseID)" }
+        return importedKey
+    }
+
+    fileprivate var importedKey: String {
         "\(name)|\(dayOfWeek)|\(startPeriod)|\(endPeriod)|\(teacher)|\(className)"
     }
 }
@@ -334,8 +343,52 @@ public struct CustomCourse: Codable, Sendable, Equatable, Identifiable {
             startPeriod: startPeriod,
             endPeriod: endPeriod,
             weeks: weeks,
-            weeksText: ""
+            weeksText: "",
+            customCourseID: id
         )
+    }
+}
+
+/// 先合并原始数据，最后再按可见性分流。恢复列表绝不能从已过滤的课表二次筛选。
+public struct CourseVisibility: Sendable {
+    public let visible: [CourseBlock]
+    public let hidden: [CourseBlock]
+
+    public init(imported: [CourseBlock], custom: [CustomCourse], hiddenKeys: [String]) {
+        let keys = Set(hiddenKeys)
+        let courses = imported + custom.map { $0.toCourseBlock() }
+        var visible: [CourseBlock] = []
+        visible.reserveCapacity(courses.count)
+        var hidden: [CourseBlock] = []
+        var listed = Set<String>()
+        for course in courses {
+            if !keys.isEmpty && keys.contains(course.stableKey) {
+                // 同一教务课在多个周次或地点可能有多条记录，但恢复操作以隐藏键为单位。
+                if listed.insert(course.stableKey).inserted { hidden.append(course) }
+            } else {
+                visible.append(course)
+            }
+        }
+        self.visible = visible.sorted {
+            if $0.dayOfWeek != $1.dayOfWeek { return $0.dayOfWeek < $1.dayOfWeek }
+            return $0.startPeriod < $1.startPeriod
+        }
+        self.hidden = hidden
+    }
+
+    /// 旧键没有来源标识。优先保留已匹配的教务课及无法匹配的归档记录；
+    /// 仅在没有对应教务课时，将旧的自建课隐藏记录关联到持久 ID。
+    public static func migratedKeys(_ keys: [String], imported: [CourseBlock], custom: [CustomCourse]) -> [String] {
+        guard !keys.isEmpty else { return [] }
+        let importedKeys = Set(imported.map(\.stableKey))
+        let customByKey = Dictionary(grouping: custom.map { $0.toCourseBlock() }, by: \.importedKey)
+        var seen = Set<String>()
+        return keys.flatMap { key -> [String] in
+            if !importedKeys.contains(key), let matches = customByKey[key] {
+                return matches.map(\.stableKey)
+            }
+            return [key]
+        }.filter { seen.insert($0).inserted }
     }
 }
 

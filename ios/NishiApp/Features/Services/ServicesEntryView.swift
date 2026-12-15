@@ -7,6 +7,7 @@ public struct ServicesEntryView: View {
     @State private var waterDevices: [WaterDevice] = []
     @State private var washDevices: [WashDevice] = []
     @State private var washBalance: String?
+    @State private var washSummaryRequest = UUID()
     @State private var isRefreshing = false
     @State private var statusMessage: String?
 
@@ -55,6 +56,14 @@ public struct ServicesEntryView: View {
             }
             .task(id: env.sessionEpoch) {
                 await refreshSummaries()
+            }
+            .onChange(of: env.washScope) { previous, current in
+                washDevices = []
+                washBalance = nil
+                if statusMessage?.hasPrefix("洗衣：") == true { statusMessage = nil }
+                if previous.appEpoch == current.appEpoch {
+                    Task { await refreshWash() }
+                }
             }
         }
     }
@@ -194,28 +203,44 @@ public struct ServicesEntryView: View {
     }
 
     private func refreshWash() async {
-        let epoch = env.sessionEpoch
+        guard !Task.isCancelled else { return }
+        let scope = env.washScope
+        let request = UUID()
+        washSummaryRequest = request
+        func active() -> Bool {
+            scope == env.washScope && request == washSummaryRequest && !Task.isCancelled
+        }
         do {
             let token: String
             if env.isDemoMode {
                 token = try await env.washService.login(phone: "13800001234", code: "000000")
+                guard active() else { return }
             } else if let saved = env.keychain.loadString(forKey: KeychainKey.washToken), !saved.isEmpty {
                 token = saved
             } else {
                 washDevices = []
+                washBalance = nil
                 return
             }
-            if let user = try? await env.washService.validateSession(token: token) {
-                guard epoch == env.sessionEpoch else { return }
-                washBalance = user.balance
+            let info: WashUserInfo?
+            do {
+                info = try await env.washService.validateSession(token: token)
+            } catch {
+                // A transient balance error need not hide devices. An expired
+                // session, however, must not issue a second authenticated request.
+                if nishiIsCancellation(error) || nishiIsSessionExpired(error) { throw error }
+                info = nil
             }
+            guard active() else { return }
+            washBalance = info?.balance
             let devices = try await env.washService.latestUsed(token: token)
-            guard epoch == env.sessionEpoch else { return }
+            guard active() else { return }
             washDevices = devices
         } catch {
-            if nishiIsCancellation(error) || epoch != env.sessionEpoch { return }
+            guard active(), !nishiIsCancellation(error) else { return }
             if nishiIsSessionExpired(error), !env.isDemoMode {
                 env.keychain.delete(forKey: KeychainKey.washToken)
+                env.advanceWashSession()
                 washDevices = []
                 washBalance = nil
             }

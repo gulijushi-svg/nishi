@@ -52,6 +52,7 @@ data class WashUiState(
     val showOrders: Boolean = false,
     val orders: List<WashOrderItem> = emptyList(),
     val ordersLoading: Boolean = false,
+    val ordersOutdated: Boolean = false,
     val orderPage: Int = 1,
     val orderHasMore: Boolean = true,
     val detail: WashGoodsDetail? = null,
@@ -85,6 +86,13 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
     )
     val state = _state.asStateFlow()
 
+    private val history = WashOrderHistory(
+        scope = viewModelScope,
+        state = _state,
+        token = repository::token,
+        fetch = { page -> withContext(Dispatchers.IO) { repository.orderList(page) } },
+        onError = ::handleSessionOrError,
+    )
     private var smsJob: Job? = null
     private var detailJob: Job? = null
 
@@ -107,15 +115,15 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(message = text, error = true) }
     }
 
-    fun clearMessage() {
-        _state.update { it.copy(message = null, error = false) }
-    }
-
     fun enter() {
         if (_state.value.busy || _state.value.payingSkuId != null || _state.value.detail != null) return
         // 没有本地 token 时保持当前状态：正式环境初始即为未登录；
         // Demo 构建会注入 loggedIn=true 的虚构状态，不能在这里被清掉。
         if (!repository.isLoggedIn()) return
+        if (_state.value.showOrders) {
+            if (_state.value.ordersOutdated) refreshOrders()
+            return
+        }
         refreshDevices(showLoading = _state.value.devices.isEmpty())
     }
 
@@ -195,6 +203,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         if (_state.value.payingSkuId != null) return message("请先完成当前支付")
         detailJob?.cancel()
         smsJob?.cancel()
+        history.cancel()
         repository.logout()
         _state.value = WashUiState(phone = "")
     }
@@ -202,6 +211,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshDevices(showLoading: Boolean = true) {
         if (!repository.isLoggedIn()) return
         if (_state.value.busy || _state.value.loadingDevices) return
+        val account = repository.token()
         _state.update { it.copy(loadingDevices = showLoading, message = null, error = false) }
         viewModelScope.launch {
             try {
@@ -209,9 +219,11 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                handleSessionOrError(e)
+                if (account == repository.token() && (e is WashSessionExpired || !_state.value.showOrders)) {
+                    handleSessionOrError(e)
+                }
             } finally {
-                _state.update { it.copy(loadingDevices = false) }
+                if (account == repository.token()) _state.update { it.copy(loadingDevices = false) }
             }
         }
     }
@@ -267,39 +279,14 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectService(showOrders: Boolean) {
+        if (_state.value.showOrders == showOrders) return
         _state.update { it.copy(showOrders = showOrders, message = null, error = false) }
-        if (showOrders && _state.value.orders.isEmpty() && !_state.value.ordersLoading) {
+        if (showOrders && (_state.value.orders.isEmpty() || _state.value.ordersOutdated)) {
             refreshOrders(reset = true)
         }
     }
 
-    fun refreshOrders(reset: Boolean = true) {
-        if (!repository.isLoggedIn()) return
-        if (_state.value.ordersLoading) return
-        val account = repository.token()
-        val page = if (reset) 1 else _state.value.orderPage + 1
-        _state.update { it.copy(ordersLoading = true, message = null, error = false) }
-        viewModelScope.launch {
-            try {
-                val data = withContext(Dispatchers.IO) { repository.orderList(page) }
-                if (account != repository.token()) return@launch
-                val items = data.items.orEmpty()
-                _state.update {
-                    it.copy(
-                        ordersLoading = false,
-                        orders = if (reset) items else it.orders + items,
-                        orderPage = page,
-                        orderHasMore = items.size >= 20,
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _state.update { it.copy(ordersLoading = false) }
-                handleSessionOrError(e)
-            }
-        }
-    }
+    fun refreshOrders(reset: Boolean = true) = history.refresh(reset)
 
     fun loadMoreOrders() {
         if (_state.value.orderHasMore && !_state.value.ordersLoading) refreshOrders(reset = false)
@@ -545,47 +532,31 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                 if (account != repository.token()) return@launch
                 val status = result["resultStatus"]
                     ?: runCatching { JSONObject(result["result"].orEmpty()).optString("resultStatus") }.getOrNull()
-                if (status == "9000") {
-                    _state.update {
-                        it.copy(
-                            payingSkuId = null,
-                            message = washPaidMessage(
-                                categoryCode = detail.categoryCode,
-                                portName = sku.name,
-                                minutes = if (timed) minutes else null,
-                            ),
-                            error = false,
-                        )
-                    }
-                    val receipt = _state.value.message
-                    closeDetail()
-                    refreshDevices(showLoading = false)
-                    refreshOrders(reset = true)
-                    _state.update { it.copy(message = receipt, error = false) }
-                } else {
-                    _state.update {
-                        it.copy(
-                            payingSkuId = null,
-                            message = if (status == "6001") "已取消支付，请在历史订单核对记录" else "支付结果未确认，请先核对历史订单，勿重复下单",
-                            error = true,
-                        )
-                    }
-                }
+                val receipt = washPaidMessage(detail.categoryCode, sku.name, if (timed) minutes else null)
+                finishPayment(status, receipt)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(payingSkuId = null) }
+                if (account != repository.token()) return@launch
                 if (e is WashSessionExpired) handleSessionOrError(e)
-                else message("下单或支付结果未确认，请先核对历史订单，勿重复下单")
+                else finishPayment(null, null)
             } finally {
-                _state.update { it.copy(payingSkuId = null) }
+                if (account == repository.token()) _state.update { it.copy(payingSkuId = null) }
             }
         }
+    }
+
+    private fun finishPayment(status: String?, receipt: String?) {
+        _state.update { it.copy(payingSkuId = null) }
+        closeDetail()
+        if (status == "9000") refreshDevices(showLoading = false)
+        history.afterPayment(status, receipt)
     }
 
     private fun handleSessionOrError(e: Exception) {
         if (e is WashSessionExpired) {
             detailJob?.cancel()
+            history.cancel()
             repository.logout()
             _state.value = WashUiState(
                 phone = _state.value.phone,

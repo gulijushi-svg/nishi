@@ -105,6 +105,7 @@ private fun AppRoot(viewModel: MainViewModel) {
             onSkip = viewModel::skipFirstFetch,
             onUseXuexitong = viewModel::importXuexitongSchedule,
             message = state.loginError,
+            importing = state.syncing || state.backgroundSyncing,
         )
 
         else -> MainScaffold(viewModel)
