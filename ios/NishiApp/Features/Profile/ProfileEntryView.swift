@@ -709,7 +709,7 @@ private struct CourseManageView: View {
 
     var body: some View {
         let hiddenKeys = Set(env.settings.hiddenCourseKeys)
-        let hiddenBlocks = env.allMergedCourses.filter { hiddenKeys.contains($0.stableKey) }
+        let hiddenBlocks = env.hiddenCourses
 
         List {
             Section {
@@ -756,7 +756,7 @@ private struct CourseManageView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(block.name)
                                     .font(.body.weight(.medium))
-                                Text("周\(block.dayOfWeek) 第 \(block.startPeriod)–\(block.endPeriod) 节")
+                                Text("\(block.customCourseID == nil ? "" : "自建 · ")周\(block.dayOfWeek) 第 \(block.startPeriod)–\(block.endPeriod) 节")
                                     .font(.caption)
                                     .foregroundStyle(NishiTheme.inkSecondary)
                             }
@@ -767,6 +767,11 @@ private struct CourseManageView: View {
                             }
                             .buttonStyle(.bordered)
                         }
+                    }
+                    if hiddenKeys.count > hiddenBlocks.count {
+                        Text("另有 \(hiddenKeys.count - hiddenBlocks.count) 条已归档的隐藏记录。")
+                            .font(.caption)
+                            .foregroundStyle(NishiTheme.inkSecondary)
                     }
                     Button("全部恢复显示") {
                         env.restoreAllHiddenCourses()

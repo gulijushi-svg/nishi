@@ -231,8 +231,7 @@ private struct HiddenCoursesSheet: View {
 
     var body: some View {
         let hiddenKeys = Set(env.settings.hiddenCourseKeys)
-        // allMergedCourses 已排除隐藏课程；只能从原始课表恢复单项。
-        let hiddenBlocks = (env.schedule?.courses ?? []).filter { hiddenKeys.contains($0.stableKey) }
+        let hiddenBlocks = env.hiddenCourses
 
         NavigationStack {
             List {
@@ -249,7 +248,7 @@ private struct HiddenCoursesSheet: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(course.name)
                                         .font(.body.weight(.medium))
-                                    Text("周\(course.dayOfWeek) 第 \(course.startPeriod)–\(course.endPeriod) 节 · \(course.place)")
+                                    Text("\(course.customCourseID == nil ? "" : "自建 · ")周\(course.dayOfWeek) 第 \(course.startPeriod)–\(course.endPeriod) 节\(course.place.isEmpty ? "" : " · \(course.place)")")
                                         .font(.caption)
                                         .foregroundStyle(NishiTheme.inkSecondary)
                                 }
@@ -262,8 +261,8 @@ private struct HiddenCoursesSheet: View {
                             }
                         }
                     } footer: {
-                        if hiddenBlocks.isEmpty && !hiddenKeys.isEmpty {
-                            Text("存在 \(hiddenKeys.count) 条已归档的隐藏记录。")
+                        if hiddenKeys.count > hiddenBlocks.count {
+                            Text("另有 \(hiddenKeys.count - hiddenBlocks.count) 条已归档的隐藏记录。")
                         }
                     }
 

@@ -65,22 +65,16 @@ private fun WashMainPage(model: WashViewModel, state: WashUiState, embedded: Boo
             WashLogin(state, model, showHeading = true)
         } else {
             WashServiceSwitch(state, model)
-            if (state.showOrders) {
-                WashOrders(state, model)
-            } else {
-                WashHome(state, model)
-            }
+            if (!state.showOrders) WashHome(state, model)
         }
         ServiceMessage(
             message = state.message,
             error = state.error,
-            retry = state.loggedIn && state.error,
+            retry = state.loggedIn && !state.showOrders && state.error,
             busy = state.busy,
-            onRetry = {
-                model.clearMessage()
-                if (state.showOrders) model.refreshOrders() else model.refreshDevices()
-            },
+            onRetry = { model.refreshDevices() },
         )
+        if (state.loggedIn && state.showOrders) WashOrders(state, model)
     }
 }
 
@@ -311,16 +305,25 @@ private fun WashDeviceCard(
 
 @Composable
 private fun WashOrders(state: WashUiState, model: WashViewModel) {
-    Text("历史订单", color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-    if (state.ordersLoading && state.orders.isEmpty()) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("历史订单", color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        TextButton(onClick = { model.refreshOrders() }, enabled = !state.ordersLoading) {
+            Text(if (state.ordersLoading) "刷新中…" else "刷新订单")
+        }
+    }
+    if (state.ordersLoading && (state.ordersOutdated || state.orders.isEmpty())) {
         Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = ServiceKind.Laundry.action)
         }
+    } else if (state.ordersOutdated) {
+        LifeCard {
+            Text("暂时无法核对最新订单。请刷新订单，勿重复下单。", color = InkMid, fontSize = 14.sp)
+        }
     } else if (state.orders.isEmpty()) {
         LifeCard {
-            Text("暂无洗衣订单", color = InkDark, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text("暂未查到洗衣订单", color = InkDark, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
-            Text("完成一次扫码洗衣后，订单会出现在这里。", color = InkMid, fontSize = 13.sp)
+            Text("订单可能延迟显示。刚提交过订单时，请先刷新核对，勿重复下单。", color = InkMid, fontSize = 13.sp)
         }
     } else {
         state.orders.forEach { WashOrderCard(it) }

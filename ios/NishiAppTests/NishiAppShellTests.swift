@@ -309,6 +309,63 @@ final class NishiAppShellTests: XCTestCase {
         XCTAssertTrue(env.customCourses.isEmpty)
     }
 
+    func testHiddenCoursesPersistAcrossEditsAndRestoreOnlyTheChosenCourse() {
+        let store = makeTempStore()
+        let keychain = InMemoryKeychainStore()
+        let env = AppEnvironment(localStore: store, keychain: keychain)
+        let server = CourseBlock(name: "英语", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: [1])
+        var custom = CustomCourse(
+            id: "local", name: "英语", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, startWeek: 1, endWeek: 4
+        )
+        let schedule = CachedSchedule(courses: [server])
+        env.schedule = schedule
+        store.saveSchedule(schedule)
+        env.addCustomCourse(custom)
+        XCTAssertNil(env.customCourse(matching: server))
+        env.setCourseHidden(server, hidden: true)
+        env.setCourseHidden(custom.toCourseBlock(), hidden: true)
+        custom.name = "口语"
+        env.updateCustomCourse(custom)
+
+        let reloaded = AppEnvironment(localStore: store, keychain: keychain)
+        XCTAssertTrue(reloaded.allMergedCourses.isEmpty)
+        XCTAssertEqual(reloaded.hiddenCourses, [server, custom.toCourseBlock()])
+        reloaded.setCourseHidden(server, hidden: false)
+        XCTAssertEqual(reloaded.allMergedCourses, [server])
+        XCTAssertEqual(reloaded.hiddenCourses, [custom.toCourseBlock()])
+        XCTAssertEqual(store.loadSettings().hiddenCourseKeys, [custom.toCourseBlock().stableKey])
+        reloaded.setCourseHidden(custom.toCourseBlock(), hidden: false)
+        XCTAssertTrue(reloaded.hiddenCourses.isEmpty)
+        XCTAssertEqual(reloaded.allMergedCourses.count, 2)
+        reloaded.setCourseHidden(server, hidden: true)
+        reloaded.setCourseHidden(custom.toCourseBlock(), hidden: true)
+        reloaded.deleteCustomCourse(id: custom.id)
+        XCTAssertEqual(store.loadSettings().hiddenCourseKeys, [server.stableKey])
+    }
+
+    func testLegacyHiddenImportedCourseStaysArchivedAfterScheduleCleared() throws {
+        let store = makeTempStore()
+        let server = CourseBlock(name: "英语", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: [1])
+        let custom = CustomCourse(
+            id: "local", name: "英语", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, startWeek: 1, endWeek: 4
+        )
+        let encoded = try JSONEncoder().encode(AppSettings(hiddenCourseKeys: [server.stableKey]))
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacy.removeValue(forKey: "usesCustomCourseIDsForHiding")
+        let data = try JSONSerialization.data(withJSONObject: legacy)
+        store.saveSettings(try JSONDecoder().decode(AppSettings.self, from: data))
+        store.saveSchedule(CachedSchedule(courses: [server]))
+        store.saveCustomCourses([custom])
+        let env = AppEnvironment(localStore: store, keychain: InMemoryKeychainStore())
+        XCTAssertEqual(env.hiddenCourses, [server])
+        XCTAssertTrue(store.loadSettings().usesCustomCourseIDsForHiding)
+
+        store.saveSchedule(CachedSchedule())
+        let reloaded = AppEnvironment(localStore: store, keychain: InMemoryKeychainStore())
+        XCTAssertEqual(reloaded.allMergedCourses, [custom.toCourseBlock()])
+        XCTAssertEqual(reloaded.settings.hiddenCourseKeys, [server.stableKey])
+    }
+
     func testShowWeekendPersistsIntoAppSettings() {
         let store = makeTempStore()
         let keychain = InMemoryKeychainStore()
