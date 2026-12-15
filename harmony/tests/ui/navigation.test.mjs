@@ -66,8 +66,15 @@ test('course-note reminder decodes only a safe positive local identifier and no 
 
 test('first-run setup cannot bypass the dedicated original login or invent an authenticated state', () => {
   const source = readFileSync(new URL('../../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8')
-  assert.match(source, /this\.teachingConnected \|\| saved\.courses\.length > 0 \? 'main' : 'login'/)
-  assert.match(source, /await this\.persistSetup\(completeSetup\(this\.setup\)\)/)
+  assert.match(source, /resolveSetupEntry\(this.setup, this.teachingConnected, saved.courses.length\)/)
+  assert.match(source, /await this\.persistSetup\(completeSetup\(this\.setup, manualSchedule\)\)/)
   assert.match(source, /TeachingLoginScreen\(\{\s*onDone: \(\) => \{ this\.verifyEntry\(true\) \},\s*onSkip: \(\) => \{ this\.reopenWelcome\(\) \}/)
   assert.doesNotMatch(source, /AppStorage\.setOrCreate<boolean>\('nishiTeachingConnected', true\)/)
+})
+
+test('a failed course-cache check still exposes the durable manual path and retains retry', () => {
+  const source = readFileSync(new URL('../../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8')
+  assert.match(source, /this\.setup\.manualSchedule \? 'main' : 'failed'/)
+  assert.match(source, /if \(this\.entryStage === 'failed'\) this\.manualScheduleChoice\(\)/)
+  assert.match(source, /if \(entry\) this\.verifyEntry\(true\)/)
 })

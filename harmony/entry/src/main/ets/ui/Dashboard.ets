@@ -10,8 +10,6 @@ import { HomeDay, greeting, homeDate, homeDay, homeShortcutColumns } from './Hom
 @Component
 export struct Dashboard {
   @Prop @Watch('activeChanged') active: boolean = false
-  @Prop pocketEnabled: boolean = false
-  @Prop pocketSubtitle: string = '郑州师范学院 · 进入后填写 PU 口袋账号和密码'
   open: (section: string, date: string) => void = () => {}
   @StorageProp('nishiFontScale') deviceFontScale: number = 1
   @StorageProp('nishiHomeReset') @Watch('scrollToStart') reset: number = 0
@@ -254,20 +252,17 @@ export struct Dashboard {
       .width(40).height(40).borderRadius(12).backgroundColor($r('app.color.nishi_shell_pocket_tile'))
       Column({ space: 2 }) {
         Text('PU 口袋').fontSize(16).fontWeight(600).fontColor($r('app.color.nishi_shell_ink'))
-        Text(this.pocketSubtitle).fontSize(13).fontColor($r('app.color.nishi_shell_muted'))
+        Text('当前版本暂不可用').fontSize(13).fontColor($r('app.color.nishi_shell_muted'))
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Image($r('app.media.nishi_shell_arrow')).width(24).height(24).accessibilityLevel('no')
     }
     .width('100%').constraintSize({ minHeight: 72 })
     .padding({ left: 14, right: 14, top: 14, bottom: 14 })
     .borderRadius(18).border({ width: 1, color: $r('app.color.nishi_shell_edge') })
     .backgroundColor($r('app.color.nishi_shell_card'))
-    .focusable(this.pocketEnabled).accessibilityGroup(true)
-    .accessibilityText('PU 口袋，' + (this.pocketEnabled ? this.pocketSubtitle : '此版本尚不可用'))
-    .enabled(this.pocketEnabled)
-    .onClick(() => { if (this.pocketEnabled) this.open('pocket', '') })
+    .accessibilityGroup(true)
+    .accessibilityText('PU 口袋，当前版本暂不可用')
   }
 
   build() {

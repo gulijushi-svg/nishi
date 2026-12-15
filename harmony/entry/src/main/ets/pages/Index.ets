@@ -7,7 +7,7 @@ import { refreshCards } from '../widget/WidgetStore'
 import { ROOT_TABS, TabGuard, editorKey, tabAt } from '../ui/TabGuard'
 import { Dashboard } from '../ui/Dashboard'
 import { WelcomeScreen } from '../features/welcome/WelcomeScreen'
-import { WelcomeState, changeSetupStep, completeSetup } from '../features/welcome/WelcomeState'
+import { WelcomeState, changeSetupStep, completeSetup, resolveSetupEntry } from '../features/welcome/WelcomeState'
 import { readSetup, saveSetup } from '../features/welcome/WelcomeStore'
 import { ScheduleData, initialSchedule, setPreferences } from '../features/schedule/ScheduleModel'
 import { commitSchedule, readSchedule } from '../features/schedule/ScheduleStore'
@@ -45,6 +45,7 @@ struct Index {
   @State private setupReady: boolean = false
   @State private setupBusy: boolean = false
   @State private entryStage: string = 'checking'
+  @StorageProp('nishiTeachingLoginPortal') teachingPortal: boolean = false
   @State private setupProblem: string = ''
   @State private preferenceEditor: string = ''
   @State private setupBook: ScheduleData = initialSchedule()
@@ -128,7 +129,7 @@ struct Index {
       return true
     }
     if (this.entryStage === 'login') {
-      if (AppStorage.get<boolean>('nishiTeachingLoginPortal') === true) {
+      if (this.teachingPortal) {
         const previous = AppStorage.get<number>('nishiTeachingLoginBack') ?? 0
         AppStorage.setOrCreate<number>('nishiTeachingLoginBack', previous + 1)
         return true
@@ -280,7 +281,7 @@ struct Index {
 
   private hiddenDock(): boolean {
     return (this.tab === 1 && this.arranging) ||
-      (this.tab === 0 && (this.home === 'grades' || this.home === 'pocket'))
+      (this.tab === 0 && this.home === 'grades')
   }
 
   private dockHighlight(): number {
@@ -441,15 +442,16 @@ struct Index {
       if (ticket !== this.entryTicket || !this.setup.completed) return
       this.setupBook = saved
       this.setupBookAvailable = true
-      this.entryStage = this.teachingConnected || saved.courses.length > 0 ? 'main' : 'login'
+      this.entryStage = resolveSetupEntry(this.setup, this.teachingConnected, saved.courses.length)
       if (this.entryStage === 'main') {
         this.syncCards()
         this.openLaunchRoute()
       }
     } catch {
       if (ticket !== this.entryTicket || !this.setup.completed) return
-      this.entryStage = 'failed'
-      this.setupProblem = '无法读取本机课表，请重试'
+      this.entryStage = this.setup.manualSchedule ? 'main' : 'failed'
+      if (this.entryStage === 'main') this.openLaunchRoute()
+      else this.setupProblem = '无法读取本机课表，请重试'
     }
   }
 
@@ -491,10 +493,10 @@ struct Index {
     }
   }
 
-  private async finishWelcome(): Promise<void> {
-    if (this.setupBusy || !this.setupReady || this.setup.completed) return
+  private async finishWelcome(manualSchedule: boolean = false): Promise<void> {
+    if (this.setupBusy || !this.setupReady || (this.setup.completed && !manualSchedule)) return
     try {
-      if (!await this.persistSetup(completeSetup(this.setup))) return
+      if (!await this.persistSetup(completeSetup(this.setup, manualSchedule))) return
       this.home = ''
       this.commitTab(0, false)
       this.verifyEntry(true)
@@ -618,20 +620,53 @@ struct Index {
     .backgroundColor($r('app.color.nishi_shell_page'))
   }
 
+  @Builder
+  private manualScheduleChoice() {
+    Column({ space: 3 }) {
+      if (this.setup.completed && this.setupProblem.length > 0) {
+        Text(this.setupProblem).fontSize(13).fontColor($r('app.color.nishi_danger'))
+      }
+      Button('仅手动使用课表').type(ButtonType.Normal)
+        .fontSize(15).fontWeight(600).constraintSize({ minHeight: 48 })
+        .width('100%').borderRadius(12).backgroundColor(Color.Transparent)
+        .fontColor($r('app.color.nishi_shell_selected_ink')).enabled(!this.setupBusy && (!this.setup.completed || this.entryStage === 'login' || this.entryStage === 'failed'))
+        .accessibilityText('仅手动使用课表，稍后在我的页面登录教务')
+        .onClick(() => { this.finishWelcome(true) })
+      Text('无需登录即可手动加课，之后可在「我的」登录教务。')
+        .fontSize(12).textAlign(TextAlign.Center).fontColor($r('app.color.nishi_shell_muted'))
+    }
+    .width('100%').padding({ left: 16, right: 16, bottom: 9 }).backgroundColor($r('app.color.nishi_shell_page'))
+  }
+
   build() {
     if (!this.setupReady) {
       this.initialWait(false)
     } else if (!this.setup.completed) {
-      this.welcomeView()
+      Column() {
+        Column() {
+          this.welcomeView()
+        }.width('100%').layoutWeight(1)
+        if (this.setup.step === 4 && !this.teachingConnected) this.manualScheduleChoice()
+      }.width('100%').height('100%').backgroundColor($r('app.color.nishi_shell_page'))
     } else if (this.entryStage === 'login') {
-      TeachingLoginScreen({
-        onDone: () => { this.verifyEntry(true) },
-        onSkip: () => { this.reopenWelcome() }
-      })
+      Column() {
+        Column() {
+          TeachingLoginScreen({
+            onDone: () => { this.verifyEntry(true) },
+            onSkip: () => { this.reopenWelcome() }
+          })
+        }.width('100%').layoutWeight(1)
+        if (!this.teachingPortal) this.manualScheduleChoice()
+      }.width('100%').height('100%').backgroundColor($r('app.color.nishi_shell_page'))
     } else if (this.entryStage === 'main') {
       this.shell()
     } else {
-      this.initialWait(true)
+      Column() {
+        Column() {
+          this.initialWait(true)
+        }.width('100%').layoutWeight(1)
+        if (this.entryStage === 'failed') this.manualScheduleChoice()
+      }.width('100%').height('100%').backgroundColor($r('app.color.nishi_shell_page'))
     }
   }
 }
