@@ -27,6 +27,10 @@ __pycache__/
 
 .verify-build/
 
+# Local IDE metadata and agent QA working files (not deliverables)
+.idea/
+.qa/
+
 /design/
 /INTEGRATION_NOTES.md
 /docs/RELEASE_NOTES-*.md

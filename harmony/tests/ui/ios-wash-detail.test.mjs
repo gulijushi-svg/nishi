@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { stripTypeScriptTypes } from 'node:module'
 const root = new URL('../../entry/src/main/ets/features/services/', import.meta.url)
-const source = name => readFileSync(new URL(name, root), 'utf8')
+const source = name => readFileSync(new URL(name, root), 'utf8').replaceAll('\r\n', '\n')
 const wash = source('WashParity.ets')
 const swift = readFileSync(new URL('../../../ios/NishiApp/Features/Services/WashServiceView.swift', import.meta.url), 'utf8')
 const model = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(source('ServiceParityModel.ts'))).toString('base64'))

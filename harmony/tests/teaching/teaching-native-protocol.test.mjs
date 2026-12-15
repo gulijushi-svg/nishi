@@ -170,6 +170,31 @@ test('Inert comments, templates, script localization strings and optional hidden
   mock.exhausted();
 });
 
+test('Real school page shape: document-root display:none does not hide the active login form; nested tips reads as bad credentials', async () => {
+  // Captured from https://jwgl.zznu.edu.cn/jwglxt/xtgl/login_slogin.html on 2026-12-15: the real page
+  // wraps everything in <body style="background:#fafafa; display: none;"> and a page script reveals it.
+  const realShape = '<!doctype html><html><head><title>教学管理信息服务平台</title></head>' +
+    '<body style="background:#fafafa; display: none;">' +
+    '<input type="hidden" name="mmsfjm" id="mmsfjm" value= 0>' +
+    '<form class="form-horizontal" role="form" action="/jwglxt/xtgl/login_slogin.html" method="post">' +
+    '<input type="hidden" id="csrftoken" name="csrftoken" value="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,aaaabbbbccccddddeeeeeeeeeeee"/>' +
+    '<h5>用户登录</h5>' +
+    '<p style="display: none;" id="tips" class="bg_danger sl_danger"> </p>' +
+    '<input type="text" class="form-control" name="yhm" id="yhm" value="" placeholder="用户名">' +
+    '<input type="password" name="mm" id="hidMm" style="display:none">' +
+    '<input type="text" class="form-control" name="mm" id="mm" value="" placeholder="密码">' +
+    '<button type="button" id="dl">登 录</button></form></body></html>';
+  const rejected = '<html><body style="background:#fafafa; display: none;">' +
+    '<p id="tips" class="bg_danger sl_danger"><span class="glyphicon glyphicon-minus-sign"></span>用户名或密码不正确，请重新输入！</p></body></html>';
+  const mock = queue([ok(realShape), ok(rejected)]);
+  await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'BAD_CREDENTIALS');
+  assert.equal(mock.seen.length, 2);
+  const form = new URLSearchParams(mock.seen[1].form);
+  assert.equal(form.get('csrftoken'), 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,aaaabbbbccccddddeeeeeeeeeeee');
+  assert.deepEqual(form.getAll('mm'), [SECRET, SECRET]);
+  mock.exhausted();
+});
+
 test('Visible, server-declared, or potentially required verification is never submitted', async () => {
   for (const [addition, code] of [
     ['<div aria-hidden="true"><input name="captcha" type="text"></div>', 'CAPTCHA'],

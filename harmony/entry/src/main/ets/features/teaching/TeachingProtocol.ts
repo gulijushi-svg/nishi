@@ -454,8 +454,12 @@ function inspectLoginMarkup(markup: string): LoginMarkupEvidence {
     const at = loginAttributes(markup.substring(tags.lastIndex, end));
     const frame = new LoginMarkupFrame();
     frame.tag = tag;
-    frame.hidden = (parent?.hidden ?? false) || at.has('hidden') ||
-      /(?:^|;)\s*display\s*:\s*none(?:\s*!important)?\s*(?:;|$)/i.test(at.get('style') || '') ||
+    // The real school login page ships <body style="...display:none"> and a page
+    // script reveals it after load. A document-root style is not an inactive
+    // ancestor: treating it as hidden would reject every real login page.
+    const documentRoot = tag === 'html' || tag === 'body';
+    frame.hidden = (parent?.hidden ?? false) || (!documentRoot && at.has('hidden')) ||
+      (!documentRoot && /(?:^|;)\s*display\s*:\s*none(?:\s*!important)?\s*(?:;|$)/i.test(at.get('style') || '')) ||
       ['template','head'].includes(tag);
     frame.disableControls = (parent?.disableControls ?? false) || (tag === 'fieldset' && at.has('disabled'));
     frame.statusText = (parent?.statusText ?? false) || at.get('id') === 'tips' || at.get('role') === 'alert';

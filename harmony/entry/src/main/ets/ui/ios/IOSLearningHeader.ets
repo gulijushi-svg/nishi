@@ -61,8 +61,8 @@ export struct IOSLearningHeader {
   @Builder
   private actionIcon(icon: Resource, label: string, available: boolean, back: ResourceColor, action: () => void) {
     Button({ type: ButtonType.Circle }) {
-      Image(icon).width(23).height(23).fillColor(available ?
-        $r('app.color.nishi_ios_ink') : $r('app.color.nishi_ios_tertiary')).accessibilityLevel('no')
+      // Do not fillColor a stroke-only glyph: it floods the closed arc (refresh became a black disc).
+      Image(icon).width(23).height(23).opacity(available ? 1 : 0.45).accessibilityLevel('no')
     }
     .width(44).height(44).backgroundColor(back).enabled(available).padding(0)
     .accessibilityText(label).onClick(() => action())

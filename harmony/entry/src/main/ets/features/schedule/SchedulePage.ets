@@ -656,7 +656,6 @@ export struct SchedulePage {
             Image($r('app.media.nishi_ios_sched_more'))
               .width(23)
               .height(23)
-              .fillColor($r('app.color.nishi_ios_sched_ink'))
           }
           .width(this.metrics().compactToolbar ? 42 : 50)
           .height(44)
@@ -669,7 +668,6 @@ export struct SchedulePage {
             Image($r('app.media.nishi_ios_sched_add'))
               .width(23)
               .height(23)
-              .fillColor($r('app.color.nishi_ios_sched_ink'))
           }
           .width(this.metrics().compactToolbar ? 42 : 50)
           .height(44)

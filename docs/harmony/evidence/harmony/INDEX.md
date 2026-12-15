@@ -1,0 +1,32 @@
+# .qa/ui/screens 索引
+
+全部 1280×2832（HarmonyOS Emulator）。hash 为 sha256 前 16 位。详见 `../screen-ledger.md`。
+
+| 文件 | 内容 | sha256/16 |
+| --- | --- | --- |
+| harmony-01-home.jpeg / harmony-01-home-after.jpeg | 首页 空态 / F1 修复后 | 5fde1494266ce99b / baf4151a94511e9c |
+| harmony-02-schedule-week.jpeg / -after | 课表-周表 / F2 修复后 | c14301ff19bc3730 / c85f7224a71a52b7 |
+| harmony-03-schedule-agenda.jpeg / -after | 课表-日程 / after | 837b0c3f01b37d1d / 18f3f41d395861b0 |
+| harmony-04-schedule-month.jpeg / -after | 课表-月历 / after | 71daf0676eb355ae / eb81912a9101ad55 |
+| harmony-05-learning.jpeg / -after | 学习 空态 / F2 修复后 | 21ec8280cc011f31 / 04be6f7f2e1729c4 |
+| harmony-06-services.jpeg / -after | 服务 / after | 5a91dad4697bfd9e / d2d68c3ca5878426 |
+| harmony-07-profile.jpeg / -after | 我的 首屏 / after | fec26cad608d8c8e / a23c16e699ababc8 |
+| harmony-07b-profile-scroll.jpeg | 我的 滚动后 | daa27146a11d2ce1 |
+| harmony-20-schedule-prefs-term.jpeg | 学期设置 | 76ea5171e4971e40 |
+| harmony-21-schedule-prefs-period.jpeg | 上课时间 | c6bd1be07a7534e0 |
+| harmony-22-course-manage.jpeg | 管理已添加课程 | 25c1537e75075705 |
+| harmony-23-teaching-account.jpeg | 教务系统账户 | 4b36380cdb8297d9 |
+| harmony-30-learning-exams.jpeg | 学习→考试 | 70124d204b935af3 |
+| harmony-31-learning-notices.jpeg | 学习→公告 | 1bd1d1b49c4b4e6e |
+| harmony-32-learning-selected.jpeg | 学习→已选 | 41ae8f51c04308bf |
+| harmony-33-notice-center.jpeg | 学习通通知 | f0e10152dbb5b181 |
+| harmony-34-services-water.jpeg | 喝水 | 4f07b5b58986cfdd |
+| harmony-35-services-wash.jpeg | 洗衣 | 2f532cfc22f91057 |
+| harmony-36-electricity-bind.jpeg | 宿舍电费 | 27488019520cd1bd |
+| harmony-40-schedule-menu.jpeg | 课表 ⋯ 菜单 | 641803dd3c9b6273 |
+| harmony-41-week-sheet.jpeg | 周次/学期 sheet | 00e3060242176dd9 |
+| harmony-42-arrange-mode.jpeg | 画布排课 | d01866a9c196791e |
+| harmony-43-add-course-attempt-no-dialog.jpeg | 日程 + 点击后（弹层未出现） | 684532480b3d6076 |
+
+iOS 参考截图在 `../ios-screenshots/`（ios-01…07，1260×2736，来自 run 49466141799 artifact，见 manifest.json）。
+`../work/` 为修前放大 crop、坐标 grid 等过程图，非交付截图。

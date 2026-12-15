@@ -1,6 +1,9 @@
 /** Port of Android v1.3.2 WelcomeScreen and shared SettingsComponents. State and verified
  * feature callbacks are injected; this screen never opens a connection or stores credentials.
  */
+import { ScheduleData } from '../schedule/ScheduleModel'
+import { NativeTeachingForm } from '../teaching/NativeTeachingForm'
+
 @Component
 export struct WelcomeScreen {
   @Prop step: number = 0
@@ -25,6 +28,7 @@ export struct WelcomeScreen {
   @Prop termWeeks: number = 18
   @Prop saving: boolean = false
   @Prop error: string = ''
+  @State private loginBusy: boolean = false
   onStepChange: (step: number) => void = (_step: number) => {}
   onFinish: () => void = () => {}
   onAcademic: () => void = () => {}
@@ -47,10 +51,16 @@ export struct WelcomeScreen {
     return Number.isInteger(this.step) && this.step >= 0 && this.step <= 4 ? this.step : 0
   }
 
+  /** NativeTeachingForm reports activity itself; academicBusy stays for callers that
+   * integrate it explicitly. Both must block wizard navigation while a request is in flight. */
+  private academicWorking(): boolean {
+    return this.academicBusy || this.loginBusy
+  }
+
   private footerLabel(): string {
     if (this.safeStep() === 0) return '开始设置'
     if (this.safeStep() === 1 && !this.academicReady) {
-      return this.academicBusy ? '正在同步课表…' :
+      return this.academicWorking() ? '正在同步课表…' :
         (this.academicFailed ? '稍后同步，继续设置' : '稍后登录，继续设置')
     }
     if (this.safeStep() === 4) return this.academicReady ? '开始使用' : '完成并去登录'
@@ -58,7 +68,7 @@ export struct WelcomeScreen {
   }
 
   private advance(): void {
-    if (this.saving || this.academicBusy) return
+    if (this.saving || this.academicWorking()) return
     const index: number = this.safeStep()
     if (index === 4) this.onFinish()
     else this.onStepChange(index + 1)
@@ -78,7 +88,7 @@ export struct WelcomeScreen {
         }
         .width(44).height(44).backgroundColor(Color.Transparent)
         .accessibilityText('上一步')
-        .enabled(!this.saving && !this.academicBusy)
+        .enabled(!this.saving && !this.academicWorking())
         .onClick((): void => this.onStepChange(this.safeStep() - 1))
       } else {
         Blank().width(44).height(44)
@@ -159,23 +169,6 @@ export struct WelcomeScreen {
   }
 
   @Builder
-  private inactiveLoginField(label: string, placeholder: string, password: boolean) {
-    Stack({ alignContent: Alignment.End }) {
-      TextInput({ placeholder })
-        .enabled(false).height(52).width('100%').fontSize(15)
-        .type(password ? InputType.Password : InputType.Number)
-        .backgroundColor(Color.Transparent).placeholderColor($r('app.color.nishi_welcome_hint'))
-        .border({ width: 1, color: $r('app.color.nishi_welcome_line') }).borderRadius(6)
-        .accessibilityText(label)
-      if (password) {
-        Image($r('app.media.nishi_welcome_eye')).width(20).height(20).margin({ right: 14 })
-          .accessibilityLevel('no')
-      }
-    }
-    .width('100%')
-  }
-
-  @Builder
   private teaching() {
     if (this.academicReady) {
       Column({ space: 10 }) {
@@ -193,23 +186,10 @@ export struct WelcomeScreen {
     } else {
       Column({ space: 12 }) {
         Text('教务账号登录').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_welcome_ink'))
-        // These controls are read-only until the Android-equivalent login form is connected.
-        this.inactiveLoginField('学号', '请输入学号', false)
-        this.inactiveLoginField('密码', '请输入密码', true)
-        Row({ space: 8 }) {
-          Checkbox({ name: 'nishiRememberPassword', group: 'nishiTeaching' }).select(false).enabled(false)
-          Text('在本机记住密码').fontSize(13).fontColor($r('app.color.nishi_welcome_mid'))
-        }
-        .width('100%').height(48).accessibilityGroup(true)
-        Button(this.academicBusy ? '正在登录并同步…' :
-          (this.academicFailed ? '重试登录并同步' : '登录并导入课表与成绩'))
-          .width('100%').constraintSize({ minHeight: 48, maxHeight: 70 }).borderRadius(24)
-          .backgroundColor($r('app.color.nishi_welcome_brand')).fontColor(Color.White).fontSize(15)
-          .fontWeight(FontWeight.Medium).enabled(this.academicAvailable && !this.academicBusy)
-          .onClick((): void => this.onAcademic())
-        Text(this.academicAvailable ? '密码仅用于本次登录，不会保存。后台自动更新需要记住密码。' :
-          '当前鸿蒙预览未接通教务账号登录。')
-          .fontSize(12).lineHeight(18).fontColor($r('app.color.nishi_welcome_mid'))
+        NativeTeachingForm({
+          onActivity: (active: boolean) => { this.loginBusy = active },
+          onSuccess: (_schedule: ScheduleData) => { this.onStepChange(2) }
+        })
       }
       .width('100%').padding(20).alignItems(HorizontalAlign.Start).borderRadius(24)
       .backgroundColor($r('app.color.nishi_welcome_card'))
@@ -398,7 +378,7 @@ export struct WelcomeScreen {
       .width('100%').constraintSize({ minHeight: 52 }).borderRadius(16)
       .backgroundColor(this.safeStep() === 1 && !this.academicReady ? Color.Transparent : $r('app.color.nishi_welcome_brand'))
       .border({ width: this.safeStep() === 1 && !this.academicReady ? 1 : 0, color: $r('app.color.nishi_welcome_accent') })
-      .enabled(!this.saving && !this.academicBusy)
+      .enabled(!this.saving && !this.academicWorking())
       .onClick((): void => this.advance())
       if (this.safeStep() === 2 || this.safeStep() === 4) {
         Text(this.safeStep() === 2 ? '可跳过，之后也能添加' : '之后可在“我的”中修改设置')

@@ -317,7 +317,8 @@ export struct Dashboard {
   private metric(id: string, title: string, icon: Resource, tint: ResourceColor, back: ResourceColor) {
     Column({ space: 8 }) {
       Row({ space: 6 }) {
-        if (this.stacked() || this.viewWidth >= 340) IOSIconBadge({ icon: icon, tint: tint, back: back, badgeSize: 26 })
+        // NishiStatTile always shows its icon badge when the heading fits (it does at 360vp).
+        IOSIconBadge({ icon: icon, tint: tint, back: back, badgeSize: 26 })
         Text(title).fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.nishi_ios_secondary'))
           .layoutWeight(1)
       }.width('100%')
