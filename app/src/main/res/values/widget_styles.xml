@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 8 的兼容字族；较新系统在 values-v28 中直接选 500 / 600。 -->
+    <style name="WidgetMedium">
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+    <style name="WidgetSemibold">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="WidgetTime" parent="WidgetMedium">
+        <item name="android:fontFeatureSettings">"'tnum' 1"</item>
+    </style>
+    <style name="WidgetClockHint" parent="WidgetMedium">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:textColor">@color/w_ink</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+    <style name="WidgetPreviewRow" parent="WidgetSemibold">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingHorizontal">6dp</item>
+        <item name="android:textColor">@color/w_text</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+</resources>

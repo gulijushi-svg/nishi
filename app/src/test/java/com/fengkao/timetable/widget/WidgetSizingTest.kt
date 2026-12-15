@@ -29,4 +29,12 @@ class WidgetSizingTest {
         assertNull(WidgetSizing.cardHeight(360, 200, true))
         assertNull(WidgetSizing.cardHeight(360, 0, true))
     }
+    @Test fun narrowResizeUsesOneColumnAndLargeTextReducesRows() {
+        assertFalse(WidgetSizing.resolve(218, 400, 100, 145, false, true).medium)
+        assertTrue(WidgetSizing.resolve(250, 400, 100, 145, false, false).medium)
+        assertEquals(1, WidgetSizing.rowLimit(110, 2f))
+        assertEquals(2, WidgetSizing.rowLimit(180, 1.5f))
+        assertEquals(3, WidgetSizing.rowLimit(180, 1f))
+        assertEquals(4, WidgetSizing.rowLimit(230, 1f))
+    }
 }
