@@ -33,15 +33,15 @@ abstract class BaseWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == WidgetAlarm.ACTION_TICK) {
-            refreshInBackground(context)
-        } else {
-            super.onReceive(context, intent)
+        when (intent.action) {
+            WidgetAlarm.ACTION_TICK, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> refreshInBackground(context)
+            else -> super.onReceive(context, intent)
         }
     }
 
     override fun onDisabled(context: Context) {
-        WidgetAlarm.cancel(context)
+        if (!anyBound(context)) WidgetAlarm.cancel(context)
     }
 
     private fun refreshInBackground(context: Context) {
@@ -50,7 +50,7 @@ abstract class BaseWidgetProvider : AppWidgetProvider() {
             try {
                 WidgetUpdater.updateAll(context.applicationContext)
             } finally {
-                result.finish()
+                result?.finish()
             }
         }
     }

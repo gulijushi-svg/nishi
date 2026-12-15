@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首次读取缓存前不显示系统组件库中的虚构课程。 -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/w_focus_bg"
+    android:gravity="center"
+    android:textColor="@color/w_ink"
+    android:textSize="14sp"
+    android:text="正在读取课表…" />

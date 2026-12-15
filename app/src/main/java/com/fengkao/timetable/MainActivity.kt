@@ -20,6 +20,7 @@ import com.fengkao.timetable.ui.MainScaffold
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.login.FetchProgressScreen
 import com.fengkao.timetable.ui.login.LoginScreen
+import com.fengkao.timetable.ui.schedule.AgendaNavigation
 import com.fengkao.timetable.ui.theme.SageBg
 import com.fengkao.timetable.ui.theme.TimetableTheme
 import com.fengkao.timetable.ui.welcome.WelcomeScreen
@@ -70,9 +71,14 @@ class MainActivity : ComponentActivity() {
             ?: PocketLinks.extractActivityId(sharedText)
         pocketId?.let(viewModel::openPocketActivity)
         when (intent?.action) {
-            WidgetClicks.ACTION_OPEN_COURSE -> {
+            WidgetClicks.ACTION_OPEN_COURSE, WidgetClicks.ACTION_OPEN_AGENDA -> {
+                val date = intent.getStringExtra(WidgetClicks.EXTRA_DATE)?.let {
+                    runCatching { java.time.LocalDate.parse(it) }.getOrNull()
+                }?.takeIf { it.year in 1900..2200 }
+                if (date != null) AgendaNavigation.open(date)
                 val key = intent.getStringExtra(WidgetClicks.EXTRA_COURSE_KEY)
                 if (!key.isNullOrBlank()) viewModel.openCourseFromWidget(key)
+                else if (date != null) viewModel.setTab(1)
             }
             com.fengkao.timetable.data.xuexitong.XuexitongNotifier.ACTION_OPEN_NOTICES ->
                 viewModel.requestOpenNotices()
