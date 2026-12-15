@@ -1,5 +1,7 @@
 # Nishi 鸿蒙版 · 最新交接文档（2026-12-15 接手轮）
 
+> **第二轮已追加（2026-12-15 20:15）**：代码提交 `98c4ab53da5bf2a2ade7edd80576e9d6fec37674`（首次启动 iOS AuthEntryView 3页引导+登录页重做；学习通协议层）；本轮记录提交 `ee5f26d…`；详见 §11。后续文档头部更新提交以 `git log -1` 为准。
+
 - 仓库：<https://github.com/gulijushi-svg/nishi>　分支：`dot/harmony-parity`　工程：`harmony/`
 - 对照：Nishi iOS v1.3.2（`41eb036`，SwiftUI 源码 + iPhone Air 模拟器 7 张实际截图）
 - **本轮起始提交**：`efdb857c0ad7251f08146b9872cee8bf4009b0ca`（用户指的最后已推送提交；本地工作树进场时为 `a4fc732`，`git fetch origin dot/harmony-parity` 后 fast-forward 4 个提交 `b294b03 → 76cb0bf → a524040 → efdb857`，到达它）
