@@ -49,7 +49,11 @@ export struct SchedulePreferences {
       this.book = book
       this.failed = false
       this.loading = false
-      if (!this.opened && ['date', 'weeks', 'periods'].includes(this.initialSection)) {
+      if (!this.opened && ['termSettings', 'periodSettings', 'courseList'].includes(this.initialSection)) {
+        this.opened = true
+        this.section = this.initialSection === 'termSettings' ? 'term' :
+          this.initialSection === 'periodSettings' ? 'periods' : 'courses'
+      } else if (!this.opened && ['date', 'weeks', 'periods'].includes(this.initialSection)) {
         this.opened = true
         this.section = this.initialSection === 'periods' ? 'periods' : 'term'
         // Wait for the host node of the API12 dialog to be attached.

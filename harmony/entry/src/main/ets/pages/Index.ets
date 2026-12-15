@@ -1,25 +1,25 @@
 import { common } from '@kit.AbilityKit'
-import { i18n } from '@kit.LocalizationKit'
 import { noteIdFromRoute } from '../widget/LaunchModel'
 import { StudyBook, StudyEntry } from '../features/study/StudyModel'
 import { readStudyBook } from '../features/study/StudyStore'
 import { refreshCards } from '../widget/WidgetStore'
-import { ROOT_TABS, TabGuard, editorKey, tabAt } from '../ui/TabGuard'
+import { ROOT_TABS, TabGuard, editorKey } from '../ui/TabGuard'
 import { Dashboard } from '../ui/Dashboard'
 import { WelcomeScreen } from '../features/welcome/WelcomeScreen'
-import { WelcomeState, changeSetupStep, completeSetup, resolveSetupEntry } from '../features/welcome/WelcomeState'
+import { WelcomeState, changeSetupStep, completeSetup, resolveSetupEntry, shouldRefreshSetupEntry } from '../features/welcome/WelcomeState'
 import { readSetup, saveSetup } from '../features/welcome/WelcomeStore'
 import { ScheduleData, initialSchedule, setPreferences } from '../features/schedule/ScheduleModel'
 import { commitSchedule, readSchedule } from '../features/schedule/ScheduleStore'
 import { SchedulePreferences } from '../features/schedule/SchedulePreferences'
 import { SchedulePage } from '../features/schedule/SchedulePage'
 import { StudyPage } from '../features/study/StudyPage'
-import { AcademicPanel } from '../features/study/AcademicPanel'
 import { NoticeCenter } from '../features/study/NoticeCenter'
 import { CourseChange } from '../features/study/LearningParser'
 import { ServicesPage } from '../features/services/ServicesPage'
 import { ProfilePage } from '../features/profile/ProfilePage'
 import { TeachingLoginScreen } from '../features/profile/TeachingLoginScreen'
+import { restoreTeaching } from '../features/teaching/TeachingActions'
+import { checkHarmonyUpdate } from '../features/update/HarmonyUpdate'
 
 class ArrangeIntent {
   course: string
@@ -37,7 +37,7 @@ class ArrangeIntent {
   }
 }
 
-/** MainScaffold.kt at 41eb0368: four lazy, retained tabs and one suspended navigation pill. */
+/** MainTabView.swift at 41eb0368: five retained tabs and a grouped, translucent bottom bar. */
 @Entry
 @Component
 struct Index {
@@ -54,14 +54,18 @@ struct Index {
   @State private inForeground: boolean = false
   @State private hasSchedule: boolean = false
   @State private hasStudy: boolean = false
+  @State private hasServices: boolean = false
   @State private hasProfile: boolean = false
   @State private home: string = ''
   @State private profileDestination: string = ''
+  @State private serviceDestination: string = ''
   @State private scheduleVersion: number = 0
   @State private studyVersion: number = 0
   @State private profileVersion: number = 0
-  @State private showNotices: boolean = false
-  @State private dragged: number = -1
+  @State private serviceVersion: number = 0
+  @State private unreadStudy: number = 0
+  @State private studyNotice: boolean = false
+  @StorageProp('nishiStudyNested') studyNested: boolean = false
   @StorageProp('nishiTeachingConnected') @Watch('teachingChanged') teachingConnected: boolean = false
   @StorageProp('nishiScheduleRevision') @Watch('scheduleChanged') scheduleRevision: number = 0
   @StorageProp('nishiScheduleArranging') arranging: boolean = false
@@ -69,12 +73,11 @@ struct Index {
   @StorageProp('nishiContinueTab') @Watch('continueTabSwitch') continueRevision: number = 0
   private guard: TabGuard = new TabGuard()
   private entryTicket: number = 0
-  private dockWidth: number = 0
-  private dockLeft: number = 0
-  private rtl: boolean = i18n.isRTL(i18n.System.getSystemLanguage())
 
   onPageShow(): void {
     this.inForeground = true
+    const context: common.Context | undefined = this.getUIContext().getHostContext()
+    if (context) restoreTeaching(context)
     if (!this.setupReady) this.loadSetup()
     else if (this.setup.completed) {
       if (this.entryStage === 'main') {
@@ -86,7 +89,6 @@ struct Index {
 
   onPageHide(): void {
     this.inForeground = false
-    this.dragged = -1
   }
 
   private scheduleChanged(): void {
@@ -102,7 +104,7 @@ struct Index {
   }
 
   private currentKey(): string {
-    return editorKey(this.tab, this.showNotices && this.tab === 0 ? 'notices' : this.home)
+    return editorKey(this.tab, AppStorage.get<boolean>('nishiHomeCourseSheet') === true)
   }
 
   private isEditing(): boolean {
@@ -113,7 +115,8 @@ struct Index {
   private requestClose(): void {
     const key = this.currentKey()
     if (key.length === 0) return
-    AppStorage.setOrCreate<number>(key + 'Back', (AppStorage.get<number>(key + 'Back') ?? 0) + 1)
+    const signal: string = key === 'nishiCourseNote' ? 'nishiHomeCourseBack' : key + 'Back'
+    AppStorage.setOrCreate<number>(signal, (AppStorage.get<number>(signal) ?? 0) + 1)
   }
 
   onBackPress(): boolean {
@@ -138,14 +141,19 @@ struct Index {
     }
     if (this.entryStage !== 'main') return true
     this.guard.clear()
-    if (this.isEditing() ||
-      (this.tab === 2 && AppStorage.get<boolean>('nishiStudyNested') === true) ||
-      (this.tab === 3 && AppStorage.get<boolean>('nishiProfileNested') === true)) {
-      this.requestClose()
+    if (this.tab === 2 && this.studyNotice) {
+      this.studyNotice = false
       return true
     }
-    if (this.showNotices && this.tab === 0) {
-      this.showNotices = false
+    if (this.tab === 2 && AppStorage.get<boolean>('nishiStudyNested') === true) {
+      AppStorage.setOrCreate<number>('nishiStudyBack', (AppStorage.get<number>('nishiStudyBack') ?? 0) + 1)
+      return true
+    }
+    if (this.isEditing() ||
+      (this.tab === 0 && AppStorage.get<boolean>('nishiHomeCourseSheet') === true) ||
+      (this.tab === 3 && AppStorage.get<boolean>('nishiServiceNested') === true) ||
+      (this.tab === 4 && AppStorage.get<boolean>('nishiProfileNested') === true)) {
+      this.requestClose()
       return true
     }
     if (this.tab === 0 && this.home.length > 0) {
@@ -169,25 +177,28 @@ struct Index {
 
   private commitTab(next: number, resetCurrent: boolean): void {
     this.guard.clear()
-    this.dragged = -1
     if (resetCurrent && this.tab === next) {
       if (next === 0) {
         this.home = ''
-        this.showNotices = false
         const revision = AppStorage.get<number>('nishiHomeReset') ?? 0
         AppStorage.setOrCreate<number>('nishiHomeReset', revision + 1)
       } else if (next === 1) {
         this.scheduleVersion++
       } else if (next === 2) {
+        this.studyNotice = false
         this.studyVersion++
       } else if (next === 3) {
+        this.serviceDestination = ''
+        this.serviceVersion++
+      } else if (next === 4) {
         this.profileDestination = ''
         this.profileVersion++
       }
     }
     if (next === 1) this.hasSchedule = true
     if (next === 2) this.hasStudy = true
-    if (next === 3) this.hasProfile = true
+    if (next === 3) this.hasServices = true
+    if (next === 4) this.hasProfile = true
     this.tab = next
   }
 
@@ -200,28 +211,23 @@ struct Index {
     }, 0)
   }
 
-  private openHome(section: string, date: string): void {
+  private openHome(section: string): void {
     if (!this.inForeground || this.tab !== 0 || this.isEditing()) return
-    if (section === 'agenda') {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-        AppStorage.setOrCreate<string>('nishiScheduleHomeDate', date)
-        this.commitTab(1, false)
-      }
-      return
-    }
-    if (section === 'notices') {
-      this.showNotices = true
-    } else if (['grades', 'exams', 'water', 'wash', 'electricity'].includes(section)) {
-      this.home = section
-    }
+    if (section === 'learning') this.commitTab(2, false)
+    else if (section === 'services') {
+      this.serviceDestination = ''
+      this.serviceVersion++
+      this.commitTab(3, false)
+    } else if (section === 'notices') this.home = 'notices'
   }
 
   private openProfile(section: string): void {
     if (this.isEditing()) return
-    this.showNotices = false
+    this.studyNotice = false
+    this.home = ''
     this.profileDestination = section
     this.profileVersion++
-    this.commitTab(3, false)
+    this.commitTab(4, false)
   }
 
   private applyNoticeChange(change: CourseChange): void {
@@ -229,7 +235,8 @@ struct Index {
       change.start < 1 || change.end < change.start) return
     // Pass only a proposed slot, never original message text or an automatic save.
     AppStorage.setOrCreate<string>('nishiScheduleNoticeChange', JSON.stringify(new ArrangeIntent(change)))
-    this.showNotices = false
+    this.studyNotice = false
+    this.home = ''
     this.commitTab(1, false)
   }
 
@@ -247,14 +254,14 @@ struct Index {
         AppStorage.setOrCreate<number>('nishiScheduleToday', now + 1)
         this.commitTab(1, false)
       } else if (route === 'laundry') {
-        this.home = 'wash'
-        this.commitTab(0, false)
+        this.serviceDestination = 'wash'
+        this.serviceVersion++
+        this.commitTab(3, false)
       } else if (route.startsWith('courseNote:')) {
         this.openCourseNote(noteIdFromRoute(route))
       } else if (route === 'notices') {
-        this.home = ''
+        this.home = 'notices'
         this.commitTab(0, false)
-        this.showNotices = true
       }
     }, 0)
   }
@@ -280,69 +287,48 @@ struct Index {
   }
 
   private hiddenDock(): boolean {
-    return (this.tab === 1 && this.arranging) ||
-      (this.tab === 0 && this.home === 'grades')
-  }
-
-  private dockHighlight(): number {
-    return this.dragged >= 0 ? this.dragged : this.tab
-  }
-
-  private updateDrag(event: GestureEvent): void {
-    if (event.fingerList.length === 0) return
-    this.dragged = tabAt(event.fingerList[0].globalX - this.dockLeft - 4, this.dockWidth - 8, this.rtl)
-  }
-
-  private serviceTitle(): string {
-    return this.home === 'water' ? '喝水' : (this.home === 'wash' ? '洗衣' : '电费')
+    return (this.tab === 1 && this.arranging) || (this.tab === 0 && this.home !== '') ||
+      (this.tab === 2 && (this.studyNotice || this.studyNested))
   }
 
   @Builder
-  private dockTab(index: number, normal: Resource, selected: Resource) {
-    Column({ space: 3 }) {
-      Image(this.dockHighlight() === index ? selected : normal)
-        .width(22).height(22).accessibilityLevel('no')
-      Text(ROOT_TABS[index])
-        .fontSize(12).fontWeight(FontWeight.Medium)
-        .fontColor(this.dockHighlight() === index ? $r('app.color.nishi_shell_selected_ink') : $r('app.color.nishi_shell_muted'))
-        .maxLines(1)
-    }
-    .layoutWeight(1).constraintSize({ minHeight: 56 }).justifyContent(FlexAlign.Center)
-    .padding({ top: 7, bottom: 7 }).borderRadius(100)
-    .backgroundColor(this.dockHighlight() === index ? $r('app.color.nishi_shell_selected') : Color.Transparent)
-    .focusable(true).accessibilityGroup(true)
-    .accessibilityText(ROOT_TABS[index] + (this.tab === index ? '，已选中' : ''))
-    .onClick(() => this.selectTab(index))
+  private dockTab(index: number, normal: Resource, active: Resource) {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      Column({ space: 2 }) {
+        Image(this.tab === index ? active : normal).width(24).height(24).accessibilityLevel('no')
+        Text(ROOT_TABS[index]).fontSize(10).fontWeight(600)
+          .fontColor(this.tab === index ? $r('app.color.nishi_ios_accent_ink') : $r('app.color.nishi_ios_nav_inactive'))
+          .maxLines(1)
+      }
+      .width('100%').constraintSize({ minHeight: 50 }).justifyContent(FlexAlign.Center)
+      .borderRadius(25)
+      .backgroundColor(this.tab === index ? $r('app.color.nishi_ios_nav_selected') : Color.Transparent)
+      if (index === 2 && this.unreadStudy > 0) {
+        Text(this.unreadStudy > 99 ? '99+' : this.unreadStudy.toString())
+          .fontSize(10).fontWeight(600).fontColor($r('app.color.nishi_ios_nav_badge_ink'))
+          .textAlign(TextAlign.Center).constraintSize({ minWidth: 17, minHeight: 17 })
+          .padding({ left: 2, right: 2 }).borderRadius(12)
+          .backgroundColor($r('app.color.nishi_ios_notice'))
+          .margin({ right: '17%', top: 1 }).accessibilityLevel('no')
+      }
+    }.layoutWeight(1).focusable(true).accessibilityGroup(true)
+      .accessibilityText(ROOT_TABS[index] + (this.tab === index ? '，已选中' : '') +
+        (index === 2 && this.unreadStudy > 0 ? '，' + this.unreadStudy.toString() + ' 条未读' : ''))
+      .onClick(() => this.selectTab(index))
   }
 
   @Builder
   private dock() {
-    Column() {
-      Row() {
-        this.dockTab(0, $r('app.media.nishi_shell_home'), $r('app.media.nishi_shell_home_selected'))
-        this.dockTab(1, $r('app.media.nishi_shell_calendar'), $r('app.media.nishi_shell_calendar_selected'))
-        this.dockTab(2, $r('app.media.nishi_shell_study'), $r('app.media.nishi_shell_study_selected'))
-        this.dockTab(3, $r('app.media.nishi_shell_profile'), $r('app.media.nishi_shell_profile_selected'))
-      }
-      .direction(this.rtl ? Direction.Rtl : Direction.Ltr)
-      .width('100%').padding(4).borderRadius(100)
-      .backgroundColor($r('app.color.nishi_shell_card'))
-      .border({ width: 1, color: $r('app.color.nishi_shell_edge') })
-      .onAreaChange((_old: Area, value: Area) => {
-        this.dockWidth = Number(value.width)
-        this.dockLeft = Number(value.globalPosition.x)
-      })
-      .gesture(PanGesture({ direction: PanDirection.Horizontal, distance: 5, fingers: 1 })
-        .onActionStart((event: GestureEvent) => this.updateDrag(event))
-        .onActionUpdate((event: GestureEvent) => this.updateDrag(event))
-        .onActionEnd(() => {
-          const next = this.dragged
-          this.dragged = -1
-          if (next >= 0) this.selectTab(next)
-        })
-        .onActionCancel(() => { this.dragged = -1 }))
+    Row() {
+      this.dockTab(0, $r('app.media.nishi_ios_home'), $r('app.media.nishi_ios_home_selected'))
+      this.dockTab(1, $r('app.media.nishi_ios_calendar'), $r('app.media.nishi_ios_calendar_selected'))
+      this.dockTab(2, $r('app.media.nishi_ios_learning'), $r('app.media.nishi_ios_learning_selected'))
+      this.dockTab(3, $r('app.media.nishi_ios_services'), $r('app.media.nishi_ios_services_selected'))
+      this.dockTab(4, $r('app.media.nishi_ios_person'), $r('app.media.nishi_ios_person_selected'))
     }
-    .width('100%').padding({ left: 20, right: 20, bottom: 10 })
+    .width('100%').constraintSize({ maxWidth: 650 }).padding(4).borderRadius(34).backdropBlur(18)
+    .backgroundColor($r('app.color.nishi_ios_nav')).border({ width: 1, color: $r('app.color.nishi_ios_nav_edge') })
+    .shadow({ radius: 19, offsetY: 7, color: $r('app.color.nishi_ios_nav_shadow') })
   }
 
   private async openOfficialLearning(): Promise<void> {
@@ -358,49 +344,19 @@ struct Index {
   }
 
   @Builder
-  private noticeSheet() {
-    NoticeCenter({
-      onClose: () => { this.showNotices = false },
-      onConnect: () => this.openProfile('xuexitong'),
-      onOpenLearning: () => { this.openOfficialLearning() },
-      onApplyChange: (change: CourseChange) => this.applyNoticeChange(change)
-    })
-  }
-
-  @Builder
   private homeView() {
     Stack() {
       Dashboard({ active: this.tab === 0 && this.inForeground && this.home === '',
-        open: (section: string, date: string) => this.openHome(section, date) })
+        open: (section: string) => this.openHome(section),
+        onUnread: (count: number) => { this.unreadStudy = count } })
         .visibility(this.home === '' ? Visibility.Visible : Visibility.None)
-      if (this.home === 'water' || this.home === 'wash' || this.home === 'electricity') {
-        Column() {
-          Row() {
-            Stack() {
-              Image($r('app.media.nishi_shell_back')).width(24).height(24).accessibilityLevel('no')
-            }
-            .width(48).height(48).focusable(true).accessibilityText('返回首页')
-            .onClick(() => this.onBackPress())
-            Text(this.serviceTitle()).fontSize(25).fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.nishi_shell_ink'))
-          }
-          .width('100%').padding({ left: 8, top: 6, right: 20 })
-          Column() {
-            ServicesPage({ destination: this.home, embedded: true })
-          }.layoutWeight(1).width('100%')
-        }
-        .width('100%').height('100%').padding({ bottom: 80 })
-        .linearGradient({ direction: GradientDirection.Bottom, colors: [
-          [this.home === 'water' ? $r('app.color.nishi_shell_campus_top') : $r('app.color.nishi_shell_page'), 0],
-          [this.home === 'water' ? $r('app.color.nishi_shell_campus_tail') : $r('app.color.nishi_shell_page'), 0.42],
-          [this.home === 'water' ? $r('app.color.nishi_shell_campus_tail') : $r('app.color.nishi_shell_page'), 1]
-        ] })
-      } else if (this.home === 'grades' || this.home === 'exams') {
-        Column() {
-          AcademicPanel({ destination: this.home, onClose: () => { this.home = '' },
-            onTeachingLogin: () => this.openProfile('teaching') })
-        }
-        .width('100%').height('100%').padding({ bottom: this.home === 'exams' ? 80 : 0 })
+      if (this.home === 'notices') {
+        NoticeCenter({
+          onClose: () => { this.home = '' },
+          onConnect: () => this.openProfile('xuexitong'),
+          onOpenLearning: () => { this.openOfficialLearning() },
+          onApplyChange: (change: CourseChange) => this.applyNoticeChange(change)
+        })
       }
     }
     .width('100%').height('100%')
@@ -426,10 +382,12 @@ struct Index {
   }
 
   private teachingChanged(): void {
-    if (this.setupReady && this.setup.completed && this.entryStage === 'main') this.verifyEntry(false)
+    if (shouldRefreshSetupEntry(this.setupReady, this.setup.completed, this.entryStage, this.teachingConnected)) {
+      this.verifyEntry(false)
+    }
   }
 
-  /** MainActivity.kt root gating: only an authenticated session or a real cache can enter. */
+  /** Welcome completion admits a verified session, a real cache, or explicit manual use. */
   private async verifyEntry(wait: boolean): Promise<void> {
     if (!this.setup.completed) return
     const ticket = ++this.entryTicket
@@ -510,7 +468,6 @@ struct Index {
     if (await this.persistSetup(new WelcomeState())) {
       this.entryTicket++
       this.entryStage = 'checking'
-      this.showNotices = false
       this.home = ''
       this.loadSetupBook()
     } else if (this.setupProblem.length > 0) {
@@ -576,40 +533,60 @@ struct Index {
         .visibility(this.tab === 1 ? Visibility.Visible : Visibility.None)
       }
       if (this.hasStudy) {
+        Stack() {
+          Column() {
+            ForEach([this.studyVersion], (_value: number) => {
+              StudyPage({ unread: this.unreadStudy, onTeachingLogin: () => this.openProfile('teaching'),
+                onNotices: () => { this.studyNotice = true } })
+            }, (version: number): string => version.toString())
+          }.width('100%').height('100%').padding({ bottom: this.studyNested ? 0 : 80 })
+            .visibility(this.studyNotice ? Visibility.None : Visibility.Visible)
+          if (this.studyNotice) {
+            NoticeCenter({
+              onClose: () => { this.studyNotice = false },
+              onConnect: () => this.openProfile('xuexitong'),
+              onOpenLearning: () => { this.openOfficialLearning() },
+              onApplyChange: (change: CourseChange) => this.applyNoticeChange(change)
+            })
+          }
+        }.width('100%').height('100%')
+        .visibility(this.tab === 2 ? Visibility.Visible : Visibility.None)
+      }
+      if (this.hasServices) {
         Column() {
-          ForEach([this.studyVersion], (_value: number) => {
-            StudyPage({ onTeachingLogin: () => this.openProfile('teaching') })
+          ForEach([this.serviceVersion], (_value: number) => {
+            ServicesPage({ destination: this.serviceDestination, active: this.tab === 3 && this.inForeground })
           }, (version: number): string => version.toString())
         }
-        .width('100%').height('100%').padding({ bottom: 80 })
-        .visibility(this.tab === 2 ? Visibility.Visible : Visibility.None)
+        .width('100%').height('100%').padding({ bottom: 76 })
+        .visibility(this.tab === 3 ? Visibility.Visible : Visibility.None)
       }
       if (this.hasProfile) {
         Column() {
           ForEach([this.profileVersion], (_value: number) => {
-            ProfilePage({ destination: this.profileDestination, onWelcome: () => { this.reopenWelcome() } })
+            ProfilePage({ destination: this.profileDestination, onWelcome: () => { this.reopenWelcome() },
+              onUpdateCheck: () => checkHarmonyUpdate(AppStorage.get<string>('nishiVersionName') ?? '') })
           }, (version: number): string => version.toString())
         }
         .width('100%').height('100%').padding({ bottom: 80 })
-        .visibility(this.tab === 3 ? Visibility.Visible : Visibility.None)
+        .visibility(this.tab === 4 ? Visibility.Visible : Visibility.None)
       }
-      if (!this.hiddenDock()) this.dock()
+      if (!this.hiddenDock()) {
+        Column() { this.dock() }
+          .width('100%').padding({ left: 17, right: 17, bottom: 9 })
+      }
     }
     .width('100%').height('100%')
-    .backgroundColor($r('app.color.nishi_shell_page'))
-    .bindSheet(this.showNotices, this.noticeSheet(), {
-      backgroundColor: $r('app.color.nishi_shell_sheet'), height: SheetSize.LARGE, dragBar: true, showClose: false,
-      onDisappear: () => { this.showNotices = false }
-    })
+    .backgroundColor($r('app.color.nishi_ios_canvas'))
   }
 
   @Builder
   private initialWait(entry: boolean) {
     Column({ space: 16 }) {
       if (this.setupBusy || this.setupProblem.length === 0) {
-        LoadingProgress().width(38).height(38).color($r('app.color.nishi_shell_selected_ink'))
+        LoadingProgress().width(38).height(38).color($r('app.color.nishi_ios_accent_ink'))
       } else {
-        Text(this.setupProblem).fontSize(15).fontColor($r('app.color.nishi_shell_ink'))
+        Text(this.setupProblem).fontSize(15).fontColor($r('app.color.nishi_ios_ink'))
         Button('重试').constraintSize({ minHeight: 48 }).onClick(() => {
           if (entry) this.verifyEntry(true)
           else this.loadSetup()
@@ -617,7 +594,7 @@ struct Index {
       }
     }
     .width('100%').height('100%').justifyContent(FlexAlign.Center)
-    .backgroundColor($r('app.color.nishi_shell_page'))
+    .backgroundColor($r('app.color.nishi_ios_canvas'))
   }
 
   @Builder
@@ -629,13 +606,13 @@ struct Index {
       Button('仅手动使用课表').type(ButtonType.Normal)
         .fontSize(15).fontWeight(600).constraintSize({ minHeight: 48 })
         .width('100%').borderRadius(12).backgroundColor(Color.Transparent)
-        .fontColor($r('app.color.nishi_shell_selected_ink')).enabled(!this.setupBusy && (!this.setup.completed || this.entryStage === 'login' || this.entryStage === 'failed'))
+        .fontColor($r('app.color.nishi_ios_accent_ink')).enabled(!this.setupBusy && (!this.setup.completed || this.entryStage === 'login' || this.entryStage === 'failed'))
         .accessibilityText('仅手动使用课表，稍后在我的页面登录教务')
         .onClick(() => { this.finishWelcome(true) })
       Text('无需登录即可手动加课，之后可在「我的」登录教务。')
-        .fontSize(12).textAlign(TextAlign.Center).fontColor($r('app.color.nishi_shell_muted'))
+        .fontSize(12).textAlign(TextAlign.Center).fontColor($r('app.color.nishi_ios_secondary'))
     }
-    .width('100%').padding({ left: 16, right: 16, bottom: 9 }).backgroundColor($r('app.color.nishi_shell_page'))
+    .width('100%').padding({ left: 16, right: 16, bottom: 9 }).backgroundColor($r('app.color.nishi_ios_canvas'))
   }
 
   build() {
@@ -647,7 +624,7 @@ struct Index {
           this.welcomeView()
         }.width('100%').layoutWeight(1)
         if (this.setup.step === 4 && !this.teachingConnected) this.manualScheduleChoice()
-      }.width('100%').height('100%').backgroundColor($r('app.color.nishi_shell_page'))
+      }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
     } else if (this.entryStage === 'login') {
       Column() {
         Column() {
@@ -657,7 +634,7 @@ struct Index {
           })
         }.width('100%').layoutWeight(1)
         if (!this.teachingPortal) this.manualScheduleChoice()
-      }.width('100%').height('100%').backgroundColor($r('app.color.nishi_shell_page'))
+      }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
     } else if (this.entryStage === 'main') {
       this.shell()
     } else {
@@ -666,7 +643,7 @@ struct Index {
           this.initialWait(true)
         }.width('100%').layoutWeight(1)
         if (this.entryStage === 'failed') this.manualScheduleChoice()
-      }.width('100%').height('100%').backgroundColor($r('app.color.nishi_shell_page'))
+      }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
     }
   }
 }

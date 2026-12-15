@@ -1,9 +1,10 @@
 import { common } from '@kit.AbilityKit'
+import { importTeachingWebSchedule, teachingHelp } from '../teaching/TeachingActions'
+import { NativeTeachingForm } from '../teaching/NativeTeachingForm'
 import { AcademicPortal } from '../schedule/AcademicPortal'
 import { ScheduleData } from '../schedule/ScheduleModel'
 import { YearTerm, termLabel, termOf } from '../schedule/ScheduleParity'
 import { readSchedule } from '../schedule/ScheduleStore'
-import { replaceAcademicSchedule } from '../schedule/ScheduleTermStore'
 
 /** Same standalone Android LoginScreen route after the setup wizard. */
 @Component
@@ -11,6 +12,7 @@ export struct TeachingLoginScreen {
   onDone: () => void = () => {}
   // The original screen offers this via 欢迎与初次设置, not a new skip button.
   onSkip: () => void = () => {}
+  @StorageProp('nishiTeachingLogoutPending') private logoutPending: boolean = false
   @StorageProp('nishiTeachingLoginBack') @Watch('closeWeb') backSignal: number = 0
   @State @Watch('portalChanged') private web: boolean = false
   @State private busy: boolean = false
@@ -38,7 +40,7 @@ export struct TeachingLoginScreen {
 
   private async beginWeb(): Promise<void> {
     const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    if (ctx === undefined || this.busy) return
+    if (ctx === undefined || this.busy || this.logoutPending) return
     const ticket: number = ++this.serial
     this.busy = true
     this.feedback = ''
@@ -69,12 +71,13 @@ export struct TeachingLoginScreen {
     this.busy = true
     this.feedback = ''
     try {
-      const next: ScheduleData = await replaceAcademicSchedule(ctx, payload, year, term, 'teaching')
+      const next: ScheduleData = await importTeachingWebSchedule(ctx, payload, year, term)
       if (!this.live || this.serial !== ticket) return
       this.saved = true
-      this.feedback = '已识别 ' + next.courses.length + ' 个课程格子，学期：' + termLabel(termOf(next), false) + '。'
-    } catch {
-      if (this.live && this.serial === ticket) this.feedback = '未能读取课表，请确认教务已登录，已有数据未改动'
+      this.feedback = '已从网页导入 ' + next.courses.length + ' 个课程格子，学期：' + termLabel(termOf(next), false) + '。这不会登录原生教务账户。'
+    } catch (error) {
+      if (this.live && this.serial === ticket) this.feedback = error instanceof Error && error.message === 'WEB_OWNER_MISMATCH' ?
+        teachingHelp(error.message) : '未能读取课表，请确认教务已登录，已有数据未改动'
     } finally {
       if (this.live && this.serial === ticket) {
         this.web = false
@@ -117,23 +120,10 @@ export struct TeachingLoginScreen {
       Text('登录郑州师范学院教务系统，自动同步课表和成绩')
         .fontSize(13).lineHeight(19).fontColor($r('app.color.nishi_muted'))
     }.width('100%').alignItems(HorizontalAlign.Start).margin({ bottom: 8 })
-    Column({ space: 12 }) {
-      Text('教务账号登录').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
-      this.loginField('学号', '请输入学号', InputType.Number)
-      this.loginField('密码', '请输入密码', InputType.Password)
-      Row({ space: 7 }) {
-        Toggle({ type: ToggleType.Checkbox, isOn: true }).enabled(false)
-        Text('在本机记住密码').fontSize(13).fontColor($r('app.color.nishi_muted'))
-      }.width('100%')
-      Button('登录并同步课表').height(49).width('100%').fontSize(15).borderRadius(15)
-        .backgroundColor($r('app.color.nishi_surface_alt')).fontColor($r('app.color.nishi_muted')).enabled(false)
-      Text('当前版本暂未接通教务直连，请使用下方教务网页。')
-        .fontSize(12).lineHeight(18).fontColor($r('app.color.nishi_muted'))
-    }.width('100%').padding(15).alignItems(HorizontalAlign.Start).borderRadius(19)
-      .backgroundColor($r('app.color.nishi_surface'))
+    NativeTeachingForm({ onSuccess: (_schedule: ScheduleData) => this.onDone() })
     Button('使用教务网页登录导入').width('100%').height(49).fontSize(14).borderRadius(16)
       .fontColor($r('app.color.nishi_accent')).backgroundColor($r('app.color.nishi_surface'))
-      .border({ width: 1, color: $r('app.color.nishi_line') }).enabled(!this.busy).onClick(() => this.beginWeb())
+      .border({ width: 1, color: $r('app.color.nishi_line') }).enabled(!this.busy && !this.logoutPending).onClick(() => this.beginWeb())
     Text('其他登录方式').width('100%').fontSize(12).textAlign(TextAlign.Center)
       .fontColor($r('app.color.nishi_muted')).padding({ top: 6 })
     this.offlineLearningForm()

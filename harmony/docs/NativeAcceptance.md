@@ -18,7 +18,26 @@ Android 唯一基线：[`v1.3.2` / `41eb036`](https://github.com/gulijushi-svg/n
 - **偏好**：显示周末、自动更新、第一周第一天、学期周数、上课时间。显示周末、日历和课时编辑确认后回跳同一步；自动更新必须说明缺真实认证/后台接入，请勿当作已运行。
 - **完成**：核对真实账户状态与已保存偏好，验证关闭重开能恢复未完成步骤且完成后不回到第一步。不能进入未实现的仿制登录页或标记已登录。
 
-## 3. 原课表卡片
+## 3. 冷启动外观、字号和版本
+
+在完成引导的独立 QA 安装上设置外观，再结束该进程；不要清除应用数据或只从后台切回。可用 DevEco Studio 执行冷重启，或在确认连接的是 QA 设备后使用[官方 aa 调试命令](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/aa-tool/)：
+
+```sh
+hdc shell "aa force-stop com.fengkao.timetable.harmony"
+hdc shell "aa start -a EntryAbility -b com.fengkao.timetable.harmony"
+```
+
+| 步骤 | 从首次可交互的应用页面核对 |
+| --- | --- |
+| 系统浅色 → 应用选择「深色」 → 冷启动 | 先看首页、课表，**不先打开「我的」**；两页直接使用深色资源，不能出现浅色页面再切换 |
+| 系统深色 → 应用选择「浅色」 → 冷启动 | 首页直接用浅色资源，随后打开「我的」，「浅色」仍为唯一选中项 |
+| 选择「跟随系统」，分别在系统浅、深色下冷启动，再热切系统外观 | 冷启动和运行时均采用系统配色，「跟随系统」保持选中；不会被固定成白色或黑色 |
+| 系统把字号调至大号（例如 1.5 倍），应用保持「深色」冷启动 | 首屏文字/控件保持大号，首页校园快捷入口单列；切换外观时不降回默认大小，正常字号恢复原布局 |
+| 打开「我的 → 关于」，再在隔离 QA 构建里仅更换 `AppScope/app.json5` 的 `versionName` 后安装新包 | 页面读的是新包的实际显示版本，不显示旧缓存或猜测的数字；真实包信息无法读取时报告版本不可用 |
+
+用录屏区别系统启动预览与应用第一个渲染帧，不能用重新进入「我的」后的单张截图代替。宿主套件覆盖不可读偏好、非法值、保存失败回滚、系统色回退和包信息异常；不要人为篡改真实设备的应用存储。早期设置失败但窗口仍能打开的环境，会在 `loadContent` 成功之后尝试一次恢复；应单独记录该环境首次画面的情况。
+
+## 4. 原课表卡片
 
 在鸿蒙真机桌面添加「下一节课」(2×2) 和「下一节课 · 今日概览」(2 行 × 4 列)。这是 Form Kit 显示，Previewer 单独跑应用并不能验证系统传入数据：
 
@@ -36,7 +55,7 @@ Android 唯一基线：[`v1.3.2` / `41eb036`](https://github.com/gulijushi-svg/n
 
 记录打开卡片时应用已运行和未运行两种情况。目标至少能进课表，不触发任何支付、报名、设备控制或授权弹窗。原 Android 卡内课程行可点进课程详情；直达精确详情未经真机验证时不能标记完成。第三张 Android「喝水 · 2×2」需要真实绑定及受确认的启动接口；预览不注册伪卡，不发实际启动请求。
 
-## 4. 可安全记录的设备证据
+## 5. 可安全记录的设备证据
 
 连接的 QA 设备在 DevEco Studio 用截屏按钮，也可按[华为官方方法](https://developer.huawei.com/consumer/cn/doc/doccenter-deveco-studio/ide-hmos-screenshot)在干净画面运行：
 
@@ -47,4 +66,4 @@ hdc file recv /data/local/tmp/nishi-qa-cards.jpeg ./nishi-qa-cards.jpeg
 
 保留本次构建号、图片名（如 welcome-1-dark、preferences-large、compact-soon、wide-active）和未通过项。ArkTS 公开 API 的宿主检查、Hvigor schema、离线业务测试以及本地模型截图都不等于真实 HarmonyOS SDK 编译、设备安装或系统渲染。
 
-云端官方 npm Hvigor 6.26.22 曾进入构建前检查，但停于 `00303217 Invalid value of 'DEVECO_SDK_HOME'`；此现象不意味着用户电脑上同样缺 SDK。无完整官方 SDK 的运行不产出或签名 HAP。
+只安装 npm Hvigor 而缺少完整 SDK 时，构建会在 `00303217 Invalid value of 'DEVECO_SDK_HOME'` 停止。含完整 SDK 的云端使用华为命令行工具 6.0.1.251（HarmonyOS 6.0.1 SDK 6.0.1.112 / API 21）构建；这与签名、模拟器或真机验收是分开的记录。

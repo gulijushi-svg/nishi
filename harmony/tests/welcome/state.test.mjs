@@ -49,3 +49,16 @@ test('existing completed state can leave optional login in manual mode without r
   assert.equal(resolveSetupEntry(completeSetup(upgrading, true), false, 0), 'main')
   assert.throws(() => readWelcomeState('{"version":1,"step":3,"completed":false,"manualSchedule":true}'), /INVALID/)
 })
+
+test('late verified session can unlock the completed welcome flow without a course cache', async () => {
+  const { shouldRefreshSetupEntry, resolveSetupEntry } = await import('../../entry/src/main/ets/features/welcome/WelcomeState.ts')
+  const setup = readWelcomeState('{"version":1,"step":4,"completed":true}')
+  assert.equal(resolveSetupEntry(setup, false, 0), 'login')
+  assert.equal(shouldRefreshSetupEntry(true, true, 'login', false), false)
+  assert.equal(shouldRefreshSetupEntry(true, false, 'login', true), false)
+  assert.equal(shouldRefreshSetupEntry(false, true, 'login', true), false)
+  assert.equal(shouldRefreshSetupEntry(true, true, 'login', true), true)
+  assert.equal(shouldRefreshSetupEntry(true, true, 'checking', true), true)
+  assert.equal(shouldRefreshSetupEntry(true, true, 'main', false), true)
+  assert.equal(resolveSetupEntry(setup, true, 0), 'main')
+})

@@ -1,0 +1,244 @@
+{
+  "color": [
+    {
+      "name": "nishi_ios_sched_pal_box_0",
+      "value": "#f5bfbf"
+    },
+    {
+      "name": "nishi_ios_sched_pal_box_1",
+      "value": "#f5d5bf"
+    },
+    {
+      "name": "nishi_ios_sched_pal_box_2",
+      "value": "#f5ecbf"
+    },
+    {
+      "name": "nishi_ios_sched_pal_box_3",
+      "value": "#def5bf"
+    },
+    {
+      "name": "nishi_ios_sched_pal_box_4",
+      "value": "#bff5c8"
+    },
+    {
+      "name": "nishi_ios_sched_pal_box_5",
+      "value": "#bff5e7"
+    },
+    {
+      "name": "nishi_ios_sched_pal_box_6",
+      "value": "#bfe7f5"
+    },
+    {
+      "name": "nishi_ios_sched_pal_box_7",
+      "value": "#bfccf5"
+    },
+    {
+      "name": "nishi_ios_sched_pal_box_8",
+      "value": "#d5bff5"
+    },
+    {
+      "name": "nishi_ios_sched_pal_box_9",
+      "value": "#f5bff5"
+    },
+    {
+      "name": "nishi_ios_sched_pal_box_10",
+      "value": "#f5bfda"
+    },
+    {
+      "name": "nishi_ios_sched_pal_box_11",
+      "value": "#f5bfc3"
+    },
+    {
+      "name": "nishi_ios_sched_pal_title_0",
+      "value": "#571c1c"
+    },
+    {
+      "name": "nishi_ios_sched_pal_title_1",
+      "value": "#57341c"
+    },
+    {
+      "name": "nishi_ios_sched_pal_title_2",
+      "value": "#574d1c"
+    },
+    {
+      "name": "nishi_ios_sched_pal_title_3",
+      "value": "#3e571c"
+    },
+    {
+      "name": "nishi_ios_sched_pal_title_4",
+      "value": "#1c5726"
+    },
+    {
+      "name": "nishi_ios_sched_pal_title_5",
+      "value": "#1c5748"
+    },
+    {
+      "name": "nishi_ios_sched_pal_title_6",
+      "value": "#1c4857"
+    },
+    {
+      "name": "nishi_ios_sched_pal_title_7",
+      "value": "#1c2a57"
+    },
+    {
+      "name": "nishi_ios_sched_pal_title_8",
+      "value": "#341c57"
+    },
+    {
+      "name": "nishi_ios_sched_pal_title_9",
+      "value": "#571c57"
+    },
+    {
+      "name": "nishi_ios_sched_pal_title_10",
+      "value": "#571c39"
+    },
+    {
+      "name": "nishi_ios_sched_pal_title_11",
+      "value": "#571c21"
+    },
+    {
+      "name": "nishi_ios_sched_pal_body_0",
+      "value": "#662d2d"
+    },
+    {
+      "name": "nishi_ios_sched_pal_body_1",
+      "value": "#66452d"
+    },
+    {
+      "name": "nishi_ios_sched_pal_body_2",
+      "value": "#665c2d"
+    },
+    {
+      "name": "nishi_ios_sched_pal_body_3",
+      "value": "#4e662d"
+    },
+    {
+      "name": "nishi_ios_sched_pal_body_4",
+      "value": "#2d6636"
+    },
+    {
+      "name": "nishi_ios_sched_pal_body_5",
+      "value": "#2d6658"
+    },
+    {
+      "name": "nishi_ios_sched_pal_body_6",
+      "value": "#2d5866"
+    },
+    {
+      "name": "nishi_ios_sched_pal_body_7",
+      "value": "#2d3b66"
+    },
+    {
+      "name": "nishi_ios_sched_pal_body_8",
+      "value": "#452d66"
+    },
+    {
+      "name": "nishi_ios_sched_pal_body_9",
+      "value": "#662d66"
+    },
+    {
+      "name": "nishi_ios_sched_pal_body_10",
+      "value": "#662d49"
+    },
+    {
+      "name": "nishi_ios_sched_pal_body_11",
+      "value": "#662d32"
+    },
+    {
+      "name": "nishi_ios_sched_pal_dot_0",
+      "value": "#852e2e"
+    },
+    {
+      "name": "nishi_ios_sched_pal_dot_1",
+      "value": "#85522e"
+    },
+    {
+      "name": "nishi_ios_sched_pal_dot_2",
+      "value": "#85762e"
+    },
+    {
+      "name": "nishi_ios_sched_pal_dot_3",
+      "value": "#61852e"
+    },
+    {
+      "name": "nishi_ios_sched_pal_dot_4",
+      "value": "#2e853d"
+    },
+    {
+      "name": "nishi_ios_sched_pal_dot_5",
+      "value": "#2e856f"
+    },
+    {
+      "name": "nishi_ios_sched_pal_dot_6",
+      "value": "#2e6f85"
+    },
+    {
+      "name": "nishi_ios_sched_pal_dot_7",
+      "value": "#2e4485"
+    },
+    {
+      "name": "nishi_ios_sched_pal_dot_8",
+      "value": "#522e85"
+    },
+    {
+      "name": "nishi_ios_sched_pal_dot_9",
+      "value": "#852e85"
+    },
+    {
+      "name": "nishi_ios_sched_pal_dot_10",
+      "value": "#852e5a"
+    },
+    {
+      "name": "nishi_ios_sched_pal_dot_11",
+      "value": "#852e36"
+    },
+    {
+      "name": "nishi_ios_sched_pal_border_0",
+      "value": "#4D852e2e"
+    },
+    {
+      "name": "nishi_ios_sched_pal_border_1",
+      "value": "#4D85522e"
+    },
+    {
+      "name": "nishi_ios_sched_pal_border_2",
+      "value": "#4D85762e"
+    },
+    {
+      "name": "nishi_ios_sched_pal_border_3",
+      "value": "#4D61852e"
+    },
+    {
+      "name": "nishi_ios_sched_pal_border_4",
+      "value": "#4D2e853d"
+    },
+    {
+      "name": "nishi_ios_sched_pal_border_5",
+      "value": "#4D2e856f"
+    },
+    {
+      "name": "nishi_ios_sched_pal_border_6",
+      "value": "#4D2e6f85"
+    },
+    {
+      "name": "nishi_ios_sched_pal_border_7",
+      "value": "#4D2e4485"
+    },
+    {
+      "name": "nishi_ios_sched_pal_border_8",
+      "value": "#4D522e85"
+    },
+    {
+      "name": "nishi_ios_sched_pal_border_9",
+      "value": "#4D852e85"
+    },
+    {
+      "name": "nishi_ios_sched_pal_border_10",
+      "value": "#4D852e5a"
+    },
+    {
+      "name": "nishi_ios_sched_pal_border_11",
+      "value": "#4D852e36"
+    }
+  ]
+}

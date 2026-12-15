@@ -1,21 +1,25 @@
 import { common } from '@kit.AbilityKit'
 import { LengthMetrics } from '@kit.ArkUI'
-import { CourseNotes } from '../study/CourseNotes'
+import { IOSCourseDetail } from './IOSCourseDetail'
+import { saveStudyPdf } from '../study/StudyPdf'
+import {
+  IOS_MODE_LABELS, IOS_SCHEDULE_MODES, IOSTimetableMetrics, currentMinutes, displayWeekFilename,
+  iosScheduleMetrics, weekCaption
+} from './IOSScheduleVisual'
 import { NoticeCenter } from '../study/NoticeCenter'
 import { CourseChange } from '../study/LearningParser'
 import {
   Course, DayPlan, ScheduleData, initialSchedule, browseWeek, teachingWeek, teachingDay, monthShift,
-  weeklyPlan, saveCourse, copyCourse, formatWeeks, periodStart, periodEnd, todayISO
+  weeklyPlan, weeklyReport, setPreferences, saveCourse, copyCourse, formatWeeks, todayISO
 } from './ScheduleModel'
 import {
-  MODES, CN_MONTHS, CN_DAYS, ArrangeDraft, ArrangeSlot, NoticeSlot, YearTerm, agendaDays, alignWeekday,
-  borderLabel, buildCourses, choiceWeeks, cleanCourseName, copyArrange, decodeNoticeSlot, firstArrangeSlot, isoAfter, longWeekday,
-  matchingCourses, paletteForAgenda, searchDate, shortDate, slot, draftConflicts, termChoices, termLabel, termOf, validDate, weekDateRange
+  ArrangeDraft, ArrangeSlot, NoticeSlot, YearTerm, agendaDays, alignWeekday,
+  borderLabel, buildCourses, choiceWeeks, copyArrange, decodeNoticeSlot, firstArrangeSlot, isoAfter,
+  matchingCourses, searchDate, shortDate, slot, draftConflicts, termChoices, termLabel, termOf, validDate
 } from './ScheduleParity'
-import { ScheduleAgenda, ScheduleAgendaCourse, ScheduleCalendarMonth } from './ScheduleAgenda'
+import { ScheduleAgenda, ScheduleCalendarMonth } from './ScheduleAgenda'
 import { ScheduleWeek } from './ScheduleWeek'
 import { ScheduleArrangePanel } from './ScheduleArrangePanel'
-import { lunar } from './ScheduleLunar'
 import { readSchedule, commitSchedule } from './ScheduleStore'
 import { selectScheduleTerm } from './ScheduleTermStore'
 
@@ -30,12 +34,13 @@ export struct SchedulePage {
   @StorageProp('nishiScheduleNoteCourse') @Watch('noteIntent') noteCourse: string = ''
   @StorageProp('nishiScheduleToday') @Watch('todayIntent') todayEvent: number = 0
   @StorageProp('nishiScheduleRevision') @Watch('revisionChanged') revision: number = 0
+  @StorageProp('nishiCourseNoteEditing') notesEditing: boolean = false
   @State private book: ScheduleData = initialSchedule()
   @State private loading: boolean = true
   @State private failed: boolean = false
   @State private busy: boolean = false
   @State private today: string = todayISO()
-  @State private mode: string = '日程'
+  @State private mode: string = '周课表'
   @State private selected: string = todayISO()
   @State private viewMonth: string = todayISO()
   @State private listRows: DayPlan[] = []
@@ -46,8 +51,6 @@ export struct SchedulePage {
   @State private dialogOpen: boolean = false
   @State private dialogKind: string = ''
   @State private detail: Course = new Course()
-  @State private dayShown: string = ''
-  @State private dayRows: Course[] = []
   @State private query: string = ''
   @State private searchRows: Course[] = []
   @State private draft: ArrangeDraft = new ArrangeDraft()
@@ -61,16 +64,27 @@ export struct SchedulePage {
   @State private formFrom: string = '1'
   @State private formThrough: string = '18'
   @State private problem: string = ''
+  @State private parentWidth: number = 420
+  @State private fontScale: number = 1
+  @State private minute: number = currentMinutes(Date.now())
+  @State private feedback: string = ''
+  @State private canUndo: boolean = false
+  private undoCourse: Course = new Course()
+  private undoRevision: number = -1
+  private feedbackTimer: number = -1
   private live: boolean = false
   private ticket: number = 0
   private timer: number = -1
 
   aboutToAppear(): void {
     this.live = true
+    this.syncTextScale()
     this.load()
     this.timer = setInterval(() => {
       const day: string = todayISO()
       if (day !== this.today) this.today = day
+      this.minute = currentMinutes(Date.now())
+      this.syncTextScale()
     }, 60000)
   }
 
@@ -79,6 +93,8 @@ export struct SchedulePage {
     this.ticket++
     if (this.timer >= 0) clearInterval(this.timer)
     this.timer = -1
+    if (this.feedbackTimer >= 0) clearTimeout(this.feedbackTimer)
+    this.feedbackTimer = -1
     AppStorage.setOrCreate<boolean>('nishiScheduleEditing', false)
     AppStorage.setOrCreate<boolean>('nishiScheduleArranging', false)
   }
@@ -97,7 +113,7 @@ export struct SchedulePage {
         this.goList(target)
         AppStorage.setOrCreate<string>('nishiScheduleHomeDate', '')
       } else if (this.listRows.length === 0) {
-        this.goList(this.selected)
+        this.listRows = agendaDays(this.book, this.selected)
       } else if (this.mode === '日程') {
         this.listRows = agendaDays(this.book, this.listRows[0]?.date ?? this.selected)
       }
@@ -114,7 +130,10 @@ export struct SchedulePage {
   }
 
   private revisionChanged(): void {
-    if (this.live && !this.busy && this.book.revision !== this.revision) this.load()
+    if (this.live && !this.busy && this.book.revision !== this.revision) {
+      this.canUndo = false
+      this.load()
+    }
   }
 
   private homeIntent(): void {
@@ -213,8 +232,31 @@ export struct SchedulePage {
     AppStorage.setOrCreate<boolean>('nishiScheduleArranging', this.arranging)
   }
 
+  private courseNoteOpen(): boolean {
+    return this.sheetOpen && this.sheetKind === 'detail' && this.notesEditing
+  }
+
+  private relayCourseNotesBack(): boolean {
+    if (!this.courseNoteOpen()) return false
+    const prior: number = AppStorage.get<number>('nishiCourseNoteBack') ?? 0
+    AppStorage.setOrCreate<number>('nishiCourseNoteBack', prior + 1)
+    return true
+  }
+
+  private requestDetailsDismiss(): void {
+    if (this.busy || this.relayCourseNotesBack()) return
+    this.closeSheet()
+  }
+
+  private handleOverlayDismiss(action: DismissSheetAction): void {
+    if (this.busy || this.relayCourseNotesBack()) return
+    action.dismiss()
+  }
+
   private requestBack(): void {
-    if (!this.live || this.busy) return
+    // When a detail owns the note editor, only that child may resolve the draft.
+    // Keep the detail/tab in place even after the user discards the child draft.
+    if (!this.live || this.busy || this.relayCourseNotesBack()) return
     if (this.arranging) this.endArrange()
     else if (this.dialogOpen) this.closeDialog()
     else if (this.sheetOpen) this.closeSheet()
@@ -252,11 +294,8 @@ export struct SchedulePage {
   }
 
   private openDay(date: string): void {
-    this.selected = date
-    this.dayShown = date
-    const number: number = teachingWeek(this.book, date)
-    this.dayRows = number > 0 ? weeklyPlan(this.book, number, this.today)[teachingDay(this.book, date) - 1].courses : []
-    this.showSheet('day')
+    // Month selection is rendered inline as in MonthCalendarView.
+    if (validDate(date)) this.selected = date
   }
 
   private openSearch(): void {
@@ -339,7 +378,9 @@ export struct SchedulePage {
       const next: ScheduleData = await selectScheduleTerm(ctx, this.book, year, term)
       if (!this.live) return
       this.book = next
-      this.resetToday()
+      this.canUndo = false
+      if (this.mode === '周课表') this.setWeek(this.week)
+      else this.resetToday()
       this.closeSheet()
     } catch (error) {
       if ((error as Error).message === 'TERM_NOT_CACHED') this.syncSelectedTerm(year, term)
@@ -377,15 +418,107 @@ export struct SchedulePage {
     }
   }
 
-  private hideCurrent(): void {
-    const id: number = this.detail.id
-    if (id < 1) return
+  private syncTextScale(): void {
+    const ctx: common.UIAbilityContext | undefined = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
+    const value: number = ctx?.config?.fontSizeScale ?? 1
+    this.fontScale = Number.isFinite(value) ? Math.max(1, Math.min(3, value)) : 1
+  }
+
+  private metrics(): IOSTimetableMetrics {
+    return iosScheduleMetrics(this.parentWidth, this.fontScale)
+  }
+
+  private actualCurrentWeek(): boolean {
+    return this.week === teachingWeek(this.book, this.today)
+  }
+
+  private abbreviatedMode(mode: string): string {
+    const index: number = IOS_SCHEDULE_MODES.indexOf(mode)
+    return index >= 0 ? IOS_MODE_LABELS[index] : mode
+  }
+
+  private setFeedback(message: string, undo: boolean): void {
+    this.feedback = message
+    this.canUndo = undo
+    if (this.feedbackTimer >= 0) clearTimeout(this.feedbackTimer)
+    this.feedbackTimer = setTimeout(() => {
+      if (this.live) {
+        this.feedback = ''
+        this.canUndo = false
+      }
+    }, undo ? 10000 : 3600)
+  }
+
+  private applyLocalSnapshot(next: ScheduleData): void {
+    this.book = next
+    const start: string = this.listRows[0]?.date ?? this.selected
+    this.listRows = agendaDays(next, start)
+    this.weekRows = weeklyPlan(next, this.week, this.today)
+  }
+
+  private async toggleCourseVisibility(proposal: Course, reverting: boolean = false): Promise<void> {
+    if (this.busy || proposal.id <= 0 || this.courseNoteOpen()) return
+    const match: Course | undefined = this.book.courses.find((c: Course) => c.id === proposal.id && c.name === proposal.name &&
+      c.day === proposal.day && c.first === proposal.first && c.last === proposal.last && c.hidden === proposal.hidden)
+    if (!match || (reverting && this.book.revision !== this.undoRevision)) {
+      this.setFeedback('课表已更新，请在「已隐藏课程」核对。', false)
+      return
+    }
+    const context: common.Context | undefined = this.getUIContext().getHostContext()
+    if (!context) return
+    this.busy = true
     try {
-      const c: Course = copyCourse(this.detail)
-      c.hidden = true
-      this.persist(saveCourse(this.book, c), 'hide')
-    } catch (error) {
-      this.problem = (error as Error).message
+      const row: Course = copyCourse(match)
+      row.hidden = !match.hidden
+      const saved: ScheduleData = await commitSchedule(context, saveCourse(this.book, row))
+      if (!this.live) return
+      this.applyLocalSnapshot(saved)
+      this.undoCourse = row
+      this.undoRevision = saved.revision
+      if (this.sheetKind === 'detail') this.closeSheet()
+      this.setFeedback(row.hidden ? '已隐藏「' + row.name + '」' : '已恢复「' + row.name + '」', !reverting)
+    } catch {
+      if (this.live) {
+        this.problem = '未能更新课程，原课表未修改。'
+        this.setFeedback(this.problem, false)
+      }
+    } finally {
+      if (this.live) this.busy = false
+    }
+  }
+
+  private async setWeekends(): Promise<void> {
+    if (this.busy) return
+    const context: common.Context | undefined = this.getUIContext().getHostContext()
+    if (!context) return
+    this.busy = true
+    try {
+      const next: ScheduleData = setPreferences(this.book, this.book.starts, this.book.ends,
+        !this.book.showWeekends, this.book.reminderLead)
+      const saved: ScheduleData = await commitSchedule(context, next)
+      if (this.live) this.applyLocalSnapshot(saved)
+    } catch {
+      if (this.live) this.setFeedback('未能更新周末显示', false)
+    } finally {
+      if (this.live) this.busy = false
+    }
+  }
+
+  private async exportWeek(): Promise<void> {
+    if (this.busy || this.loading || this.failed || this.weekRows.length !== 7) return
+    const context: common.Context | undefined = this.getUIContext().getHostContext()
+    if (!context) return
+    this.busy = true
+    try {
+      const days: DayPlan[] = this.book.showWeekends ? this.weekRows : this.weekRows.slice(0, 5)
+      const saved: boolean = await saveStudyPdf(context, displayWeekFilename(this.week),
+        termLabel(termOf(this.book), false) + ' · ' + weekCaption(this.weekRows, this.book.showWeekends),
+        weeklyReport(this.book, days))
+      if (this.live && saved) this.setFeedback('已保存本周课表 PDF', false)
+    } catch {
+      if (this.live) this.setFeedback('导出未完成，请重试', false)
+    } finally {
+      if (this.live) this.busy = false
     }
   }
 
@@ -413,7 +546,7 @@ export struct SchedulePage {
   }
 
   private draftSlot(index: number, change: ArrangeSlot): void {
-    if (!this.arranging || index < 0 || index >= this.draft.slots.length) return
+    if (!this.arranging || this.busy || index < 0 || index >= this.draft.slots.length) return
     const next: ArrangeDraft = copyArrange(this.draft)
     next.slots[index] = change
     next.active = index
@@ -467,7 +600,7 @@ export struct SchedulePage {
     Button(content(), { type: ButtonType.Normal })
       .fontSize(13)
       .fontWeight(FontWeight.Medium)
-      .fontColor($r('app.color.nishi_sched_on_soft'))
+      .fontColor($r('app.color.nishi_ios_sched_blue_ink'))
       .height(42)
       .padding({ left: 16, right: 16 })
       .borderRadius(12)
@@ -478,92 +611,234 @@ export struct SchedulePage {
   }
 
   @Builder
-  private top() {
-    if (this.mode === '周课表') {
-      Row() {
-        this.iconButton($r('app.media.nishi_sched_left'), '上一周', $r('app.color.nishi_sched_ink'),
-          () => this.shift(-1), () => this.week > 1 && !this.busy)
-        Text('第 ' + this.week.toString() + ' 周')
-          .fontSize(22)
-          .lineHeight(28)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.nishi_sched_ink'))
-          .layoutWeight(1)
-          .padding({ top: 4, bottom: 4 })
-          .textAlign(TextAlign.Center)
-          .maxLines(1)
-          .accessibilityText('第 ' + this.week.toString() + ' 周，选择周次')
-          .onClick(() => { if (!this.arranging) this.showSheet('week') })
-        this.iconButton($r('app.media.nishi_sched_right'), '下一周', $r('app.color.nishi_sched_ink'),
-          () => this.shift(1), () => this.week < this.book.termWeeks && !this.busy)
+  private actionMenu() {
+    Menu() {
+      MenuItem({ content: '通知' })
+        .onClick(() => this.showSheet('notices'))
+      MenuItem({ content: '搜索课程' })
+        .onClick(() => this.openSearch())
+      MenuItem({ content: '学期与周次' })
+        .onClick(() => this.showSheet('week'))
+      if (this.mode !== '周课表' || !this.actualCurrentWeek()) {
+        MenuItem({ content: this.mode === '周课表' ? '回到本周' : '今天' })
+          .onClick(() => this.resetToday())
       }
-      .width('100%')
-      .padding({ left: 4, right: 4 })
-      Text(weekDateRange(this.book, this.week))
-        .width('100%')
-        .fontSize(15)
-        .lineHeight(22)
-        .fontColor($r('app.color.nishi_sched_gray'))
-        .textAlign(TextAlign.Center)
-        .padding({ bottom: 2 })
-    } else {
-      Row() {
-        this.iconButton($r('app.media.nishi_sched_left'), '上个月', $r('app.color.nishi_sched_ink'), () => this.shift(-1), () => true)
-        Column({ space: 1 }) {
-          Text(this.viewMonth.slice(0, 4) + '年')
-            .fontSize(12)
-            .lineHeight(18)
-            .fontColor($r('app.color.nishi_sched_gray'))
-          Text(CN_MONTHS[Number(this.viewMonth.slice(5, 7)) - 1])
-            .fontSize(28)
-            .lineHeight(34)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.nishi_sched_ink'))
-        }
-        .alignItems(HorizontalAlign.Start)
-        .padding({ left: 2, right: 2 })
-        this.iconButton($r('app.media.nishi_sched_right'), '下个月', $r('app.color.nishi_sched_ink'), () => this.shift(1), () => true)
-        Blank().layoutWeight(1)
-        this.iconButton($r('app.media.nishi_sched_search'), '搜索课程', $r('app.color.nishi_sched_brand_ink'),
-          () => this.openSearch(), () => !this.loading && !this.failed)
-        this.iconButton($r('app.media.nishi_sched_add'), '添加课程', $r('app.color.nishi_sched_brand_ink'),
-          () => this.openAdd(), () => !this.loading && !this.failed)
-      }
-      .width('100%')
-      .padding({ left: 4, right: 8, top: 5 })
+      MenuItem({ content: this.book.showWeekends ? '隐藏周末列' : '显示周末列' })
+        .onClick(() => this.setWeekends())
+      MenuItem({ content: this.book.courses.some((c: Course) => c.hidden) ?
+        '已隐藏课程（' + this.book.courses.filter((c: Course) => c.hidden).length.toString() + '）' : '已隐藏课程' })
+        .onClick(() => this.showSheet('hidden'))
+      MenuItem({ content: '导出本周课表 PDF' })
+        .onClick(() => this.exportWeek())
     }
-    Row() {
-      this.textButton(() => this.mode === '周课表' ? '本周' : '今天', () => this.resetToday(), () => !this.busy)
-      if (this.mode === '周课表') {
-        this.iconButton($r('app.media.nishi_sched_bell'), '通知', $r('app.color.nishi_sched_brand_ink'),
-          () => this.showSheet('notices'), () => !this.arranging)
-        this.iconButton($r('app.media.nishi_sched_add'), '新增', $r('app.color.nishi_sched_brand_ink'),
-          () => this.openAdd(), () => !this.arranging && !this.loading && !this.failed)
+  }
+
+  @Builder
+  private titleToolbar() {
+    Stack({ alignContent: Alignment.Center }) {
+      Text('课表')
+        .fontSize(17)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.nishi_ios_sched_ink'))
+        .textAlign(TextAlign.Center)
+      Row() {
+        if (this.mode === '周课表' && !this.actualCurrentWeek() && !this.metrics().compactToolbar && !this.loading) {
+          Text('回到本周')
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.nishi_ios_sched_blue_ink'))
+            .padding({ top: 12, bottom: 12 })
+            .onClick(() => this.resetToday())
+        }
+        Blank().layoutWeight(1)
+        Row() {
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.nishi_ios_sched_more'))
+              .width(23)
+              .height(23)
+              .fillColor($r('app.color.nishi_ios_sched_ink'))
+          }
+          .width(this.metrics().compactToolbar ? 42 : 50)
+          .height(44)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .accessibilityText('课表选项')
+          .enabled(!this.busy && !this.loading && !this.failed && !this.arranging)
+          .bindMenu(this.actionMenu())
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.nishi_ios_sched_add'))
+              .width(23)
+              .height(23)
+              .fillColor($r('app.color.nishi_ios_sched_ink'))
+          }
+          .width(this.metrics().compactToolbar ? 42 : 50)
+          .height(44)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .accessibilityText('添加课程')
+          .enabled(!this.busy && !this.loading && !this.failed && !this.arranging)
+          .onClick(() => this.openAdd())
+        }
+        .backgroundColor($r('app.color.nishi_ios_sched_control'))
+        .border({ width: 0.5, color: $r('app.color.nishi_ios_sched_control_rim') })
+        .borderRadius(24)
+        .shadow({ radius: 14, color: $r('app.color.nishi_ios_sched_shadow'), offsetX: 0, offsetY: 5 })
       }
-      Blank().layoutWeight(1)
-      ForEach(MODES, (title: string) => {
-        Text(title)
-          .fontSize(13)
-          .lineHeight(24)
-          .fontWeight(title === this.mode ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(title === this.mode ? $r('app.color.nishi_sched_on_soft') : $r('app.color.nishi_sched_mid'))
-          .backgroundColor(title === this.mode ? $r('app.color.nishi_sched_brand_soft') : Color.Transparent)
-          .margin({ left: 4 })
-          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-          .borderRadius(12)
-          .maxLines(1)
-          .accessibilityText(title + (title === this.mode ? '，已选中' : ''))
-          .onClick(() => this.switchMode(title))
-      }, (title: string) => title)
+      .width('100%')
     }
     .width('100%')
-    .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+    .constraintSize({ minHeight: 44 })
+    .padding({ left: this.metrics().toolbarInset, right: this.metrics().toolbarInset })
+  }
+
+  @Builder
+  private segmentTabs() {
+    Column() {
+      Row() {
+        ForEach(IOS_SCHEDULE_MODES, (mode: string) => {
+          Text(this.abbreviatedMode(mode))
+            .layoutWeight(1)
+            .constraintSize({ minHeight: this.metrics().segment - 4 })
+            .padding({ top: 4, bottom: 4 })
+            .fontSize(13)
+            .fontWeight(mode === this.mode ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor($r('app.color.nishi_ios_sched_ink'))
+            .textAlign(TextAlign.Center)
+            .backgroundColor(mode === this.mode ? $r('app.color.nishi_ios_sched_selected') : Color.Transparent)
+            .borderRadius(this.metrics().segment / 2)
+            .accessibilityText(this.abbreviatedMode(mode) + (mode === this.mode ? '，已选中' : ''))
+            .onClick(() => this.switchMode(mode))
+        }, (mode: string) => mode)
+      }
+      .width('100%')
+      .padding(2)
+      .borderRadius(this.metrics().segment / 2)
+      .backgroundColor($r('app.color.nishi_ios_sched_segment'))
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16 })
+  }
+
+  @Builder
+  private arrow(delta: number) {
+    Button({ type: ButtonType.Circle }) {
+      Image(delta < 0 ? $r('app.media.nishi_ios_sched_left') : $r('app.media.nishi_ios_sched_right'))
+        .width(17).height(17).fillColor($r('app.color.nishi_ios_sched_blue'))
+    }
+    .width(32)
+    .height(36)
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .enabled(!this.busy && this.week + delta >= 1 && this.week + delta <= this.book.termWeeks)
+    .opacity(this.week + delta >= 1 && this.week + delta <= this.book.termWeeks ? 1 : 0.3)
+    .accessibilityText(delta < 0 ? '上一周' : '下一周')
+    .onClick(() => this.shift(delta))
+  }
+
+  @Builder
+  private weekTitleRow() {
+    Text('第 ' + this.week.toString() + ' 周')
+      .fontSize(15)
+      .fontWeight(FontWeight.Medium)
+      .fontColor($r('app.color.nishi_ios_sched_ink'))
+    if (this.actualCurrentWeek()) {
+      Text('本周')
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.nishi_ios_sched_blue_ink'))
+        .backgroundColor($r('app.color.nishi_ios_sched_blue_soft'))
+        .borderRadius(12)
+        .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+    }
+  }
+
+  @Builder
+  private weekDateText() {
+    Text(weekCaption(this.weekRows, this.book.showWeekends))
+      .fontSize(12)
+      .fontColor($r('app.color.nishi_ios_sched_secondary'))
+      .textAlign(TextAlign.Center)
+  }
+
+  @Builder
+  private weekHeader() {
+    Column() {
+      Row() {
+        this.arrow(-1)
+        Column({ space: 3 }) {
+          if (this.metrics().compactToolbar) {
+            Row({ space: 6 }) {
+              this.weekTitleRow()
+            }
+            .justifyContent(FlexAlign.Center)
+            this.weekDateText()
+          } else {
+            Row({ space: 6 }) {
+              this.weekTitleRow()
+              this.weekDateText()
+            }
+            .justifyContent(FlexAlign.Center)
+          }
+        }
+        .layoutWeight(1)
+        .padding({ top: 3, bottom: 3, left: 4, right: 4 })
+        .accessibilityText('第 ' + this.week.toString() + ' 周，选择学期与周次')
+        .onClick(() => { if (!this.arranging) this.showSheet('week') })
+        this.arrow(1)
+      }
+      .width('100%')
+      .constraintSize({ minHeight: 40 })
+      .padding({ left: 10, right: 10, top: 2, bottom: 2 })
+      .backgroundColor($r('app.color.nishi_ios_sched_surface'))
+      .borderRadius(12)
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16 })
+  }
+
+  @Builder
+  private top() {
+    Column({ space: 10 }) {
+      this.titleToolbar()
+      this.segmentTabs()
+      if (this.mode === '周课表' && !this.loading && !this.failed) {
+        this.weekHeader()
+      }
+    }
+    .width('100%')
+    .padding({ top: 4, bottom: this.mode === '周课表' ? 10 : 0 })
+  }
+
+  @Builder
+  private feedbackBanner() {
+    if (this.feedback) {
+      Row({ space: 8 }) {
+        Text(this.feedback)
+          .fontSize(13)
+          .fontColor($r('app.color.nishi_ios_sched_ink'))
+          .layoutWeight(1)
+        if (this.canUndo) {
+          Button('撤销', { type: ButtonType.Normal })
+            .constraintSize({ minHeight: 36 })
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.nishi_ios_sched_blue_ink'))
+            .backgroundColor(Color.Transparent)
+            .onClick(() => this.toggleCourseVisibility(this.undoCourse, true))
+        }
+      }
+      .width('100%')
+      .padding({ left: 14, right: 12, top: 4, bottom: 4 })
+      .margin({ bottom: 8 })
+      .borderRadius(12)
+      .backgroundColor($r('app.color.nishi_ios_sched_surface'))
+    }
   }
 
   @Builder
   private arrangeHeader() {
     Row({ space: 8 }) {
-      Circle().width(7).height(7).fill($r('app.color.nishi_sched_mark'))
+      Circle().width(7).height(7).fill($r('app.color.nishi_ios_sched_green'))
       Text('画布排课模式 · 点空白格或拖色块')
         .layoutWeight(1)
         .fontSize(12)
@@ -577,24 +852,27 @@ export struct SchedulePage {
         .lineHeight(15)
         .fontWeight(FontWeight.Medium)
         .fontColor(Color.White)
-        .backgroundColor('#33FFFFFF')
+        .backgroundColor('#26000000')
         .borderRadius(9)
         .padding({ left: 10, right: 10, top: 5, bottom: 5 })
         .onClick(() => { if (!this.busy) this.endArrange() })
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 9, bottom: 9 })
-    .backgroundColor($r('app.color.nishi_sched_brand'))
+    .backgroundColor($r('app.color.nishi_ios_sched_blue_filled'))
   }
 
   @Builder
   private pageContents() {
     this.top()
+    Column() { this.feedbackBanner() }
+      .width('100%')
+      .padding({ left: 16, right: 16 })
     if (this.loading || this.failed) {
       Column({ space: 6 }) {
         Text(this.loading ? '正在读取课表…' : '课表暂时无法读取')
           .fontSize(13)
-          .fontColor($r('app.color.nishi_sched_gray'))
+          .fontColor($r('app.color.nishi_ios_sched_secondary'))
         if (this.failed) {
           this.textButton(() => '重试', () => this.load(), () => !this.loading)
         }
@@ -611,16 +889,22 @@ export struct SchedulePage {
         if (this.mode === '日程') {
           ScheduleAgenda({
             days: this.listRows, book: this.book, today: this.today,
+            compact: this.metrics().compactToolbar && this.fontScale > 1.3,
             onCourse: (c: Course) => this.openDetails(c), onVisible: (d: string) => this.reportVisible(d)
           })
         } else if (this.mode === '月历') {
           ScheduleCalendarMonth({
             book: this.book, anchor: this.viewMonth, selected: this.selected, today: this.today,
-            onPick: (date: string) => this.openDay(date)
+            fontScale: this.fontScale, parentWidth: this.parentWidth,
+            onPick: (date: string) => this.openDay(date),
+            onShift: (delta: number) => this.shift(delta),
+            onCourse: (course: Course) => this.openDetails(course)
           })
         } else {
           ScheduleWeek({
             book: this.book, plan: this.weekRows, focus: this.selected, today: this.today,
+            parentWidth: this.parentWidth, fontScale: this.fontScale, nowMinutes: this.minute,
+            displayedCurrentWeek: this.actualCurrentWeek(),
             arranging: this.arranging, drafts: this.draft.slots, active: this.draft.active,
             clashing: this.clashes(), draftName: this.draft.name, draftPlace: this.draft.place,
             onCourse: (c: Course) => this.openDetails(c),
@@ -634,7 +918,7 @@ export struct SchedulePage {
       .layoutWeight(1)
       if (this.arranging) {
         ScheduleArrangePanel({
-          book: this.book, draft: this.draft, busy: this.busy, problem: this.problem,
+          book: this.book, draft: this.draft, busy: this.busy, problem: this.problem, fontScale: this.fontScale,
           onChange: (next: ArrangeDraft) => {
             this.draft = next
             this.problem = ''
@@ -652,8 +936,8 @@ export struct SchedulePage {
       .fontSize(14)
       .lineHeight(20)
       .fontWeight(FontWeight.Medium)
-      .fontColor(selected() ? $r('app.color.nishi_sched_chip_text_on') : $r('app.color.nishi_sched_chip_text'))
-      .backgroundColor(selected() ? $r('app.color.nishi_sched_chip_on') : $r('app.color.nishi_sched_chip'))
+      .fontColor(selected() ? $r('app.color.nishi_ios_sched_blue_ink') : $r('app.color.nishi_ios_sched_ink'))
+      .backgroundColor(selected() ? $r('app.color.nishi_ios_sched_blue_soft') : $r('app.color.nishi_ios_sched_segment'))
       .borderRadius(12)
       .constraintSize({ minWidth: minWidth, minHeight: 32 })
       .textAlign(TextAlign.Center)
@@ -668,12 +952,12 @@ export struct SchedulePage {
         .fontSize(18)
         .lineHeight(24)
         .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.nishi_sched_ink'))
+        .fontColor($r('app.color.nishi_ios_sched_ink'))
         .width('100%')
       Text('学期')
         .fontSize(14)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.nishi_sched_ink'))
+        .fontColor($r('app.color.nishi_ios_sched_ink'))
         .width('100%')
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         ForEach(termChoices(termOf(this.book)), (t: YearTerm) => {
@@ -686,7 +970,7 @@ export struct SchedulePage {
         Text('周次')
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.nishi_sched_ink'))
+          .fontColor($r('app.color.nishi_ios_sched_ink'))
           .layoutWeight(1)
         this.textButton(() => '回到本周', () => { this.resetToday(); this.closeSheet() }, () => !this.busy)
       }
@@ -695,10 +979,10 @@ export struct SchedulePage {
       if (teachingWeek(this.book, this.today) === 0) {
         Text(borderLabel(this.book, this.today, 0))
           .fontSize(12)
-          .fontColor($r('app.color.nishi_sched_gray'))
+          .fontColor($r('app.color.nishi_ios_sched_secondary'))
       }
       if (this.problem) {
-        Text(this.problem).fontSize(13).fontColor($r('app.color.nishi_sched_danger'))
+        Text(this.problem).fontSize(13).fontColor($r('app.color.nishi_ios_sched_red_ink'))
       }
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         ForEach(this.allWeeks(), (w: number) => {
@@ -714,139 +998,69 @@ export struct SchedulePage {
   }
 
   @Builder
-  private detailLine(image: Resource, title: string, value: string) {
-    Row({ space: 10 }) {
-      Image(image).width(17).height(17).fillColor($r('app.color.nishi_sched_gray')).accessibilityLevel('no')
-      Text(title).width(34).fontSize(13).fontColor($r('app.color.nishi_sched_gray'))
-      Text(value)
-        .layoutWeight(1)
-        .fontSize(13)
-        .lineHeight(18)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.nishi_sched_ink'))
-    }
-    .width('100%')
-    .padding({ top: 6, bottom: 6 })
-  }
-
-  private monogram(): string {
-    const first: string = this.detail.name.trim().charAt(0)
-    return /[\u4e00-\u9fa5a-zA-Z]/.test(first) ? first.toUpperCase() : '课'
-  }
-
-  private courseIcon(): Resource | undefined {
-    const name: string = cleanCourseName(this.detail.name).replace(/[《》〈〉<>\s]/g, '')
-    if (/数学|高数|微积分|代数|几何|微分方程/.test(name)) return $r('app.media.nishi_sched_calculate')
-    if (/统计|概率论|计量经济|数据分析/.test(name)) return $r('app.media.nishi_sched_stats')
-    if (/物理|生物|化学|药学/.test(name)) return $r('app.media.nishi_sched_science')
-    if (/程序设计|编程|数据结构|算法|软件|Python|Java|C语言|C\+\+|前端|后端/.test(name)) {
-      return $r('app.media.nishi_sched_code')
-    }
-    if (/计算机|嵌入式|单片机/.test(name)) return $r('app.media.nishi_sched_computer')
-    if (/思想政治|马克思|毛泽东|形势与政策|思想道德|法学|法律/.test(name)) return $r('app.media.nishi_sched_policy')
-    if (/英语|外语|日语|俄语|法语|翻译/.test(name)) return $r('app.media.nishi_sched_translate')
-    if (/音乐|声乐|乐理|钢琴/.test(name)) return $r('app.media.nishi_sched_music')
-    if (/体育|田径|篮球|足球|游泳|瑜伽|羽毛球/.test(name)) return $r('app.media.nishi_sched_fitness')
-    return undefined
-  }
-
-  @Builder
-  private courseSheet() {
+  private hiddenCoursesSheet() {
     Column() {
-      Row({ space: 14 }) {
-        Stack({ alignContent: Alignment.Center }) {
-          if (this.courseIcon() !== undefined) {
-            Image(this.courseIcon() ?? $r('app.media.nishi_sched_school'))
-              .width(30)
-              .height(30)
-              .fillColor(paletteForAgenda(this.detail.name).title)
-              .accessibilityLevel('no')
-          } else {
-            Text(this.monogram())
-              .fontSize(23)
-              .lineHeight(23)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(paletteForAgenda(this.detail.name).title)
-          }
+      Stack({ alignContent: Alignment.Center }) {
+        Text('已隐藏课程').fontSize(17).fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.nishi_ios_sched_ink'))
+        Row() {
+          Blank().layoutWeight(1)
+          this.textButton(() => '完成', () => this.closeSheet(), () => !this.busy)
         }
-        .width(58)
-        .height(58)
-        .backgroundColor(paletteForAgenda(this.detail.name).container)
-        .borderRadius(17)
-        .border({ width: 1, color: '#47' + paletteForAgenda(this.detail.name).title.slice(1) })
-        Column({ space: 3 }) {
-          Text(this.detail.name)
-            .width('100%')
-            .fontSize(19)
-            .lineHeight(25)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.nishi_sched_ink'))
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text((this.detail.teacher || '教师待定') + ' · ' + (this.detail.place || '教室待定'))
-            .fontSize(13)
-            .lineHeight(18)
-            .fontColor($r('app.color.nishi_sched_mid'))
-            .width('100%')
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+        .width('100%')
       }
       .width('100%')
-      .margin({ bottom: 16 })
-      this.detailLine($r('app.media.nishi_sched_clock'), '时间', '周' + CN_DAYS[this.detail.day - 1] + ' ' +
-        periodStart(this.detail.first, this.book) + ' – ' + periodEnd(this.detail.last, this.book) + '（' +
-        this.detail.first.toString() + '-' + this.detail.last.toString() + '节）')
-      this.detailLine($r('app.media.nishi_sched_note'), '周次', formatWeeks(this.detail.weeks) + '周')
-      this.detailLine($r('app.media.nishi_sched_location'), '地点', this.detail.place || '—')
-      this.detailLine($r('app.media.nishi_sched_person'), '教师', this.detail.teacher || '—')
-      this.detailLine($r('app.media.nishi_sched_campus'), '校区', this.detail.campus || '—')
-      this.detailLine($r('app.media.nishi_sched_school'), '教学班', this.detail.className || '—')
-      if (!this.detail.hidden && this.detail.id > 0) {
-        this.textButton(() => '隐藏这门课', () => this.hideCurrent(), () => !this.busy)
-      }
-      if (this.problem) {
-        Text(this.problem).fontSize(13).fontColor($r('app.color.nishi_sched_danger'))
-      }
-      Blank().height(18)
-      CourseNotes({ courseName: this.detail.name })
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-    .padding({ left: 20, right: 20, bottom: 28 })
-  }
-
-  @Builder
-  private daySheet() {
-    Column() {
-      Text(longWeekday(this.dayShown) + ' ' + shortDate(this.dayShown))
-        .fontSize(22)
-        .lineHeight(28)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.nishi_sched_ink'))
-      Text(lunar.text(this.dayShown, true))
-        .fontSize(14)
-        .fontColor($r('app.color.nishi_sched_gray'))
-      Blank().height(12)
-      if (this.dayRows.length === 0) {
-        Text('这一天没有课程')
-          .fontSize(14)
-          .fontColor($r('app.color.nishi_sched_gray'))
-          .padding({ top: 20, bottom: 20 })
-      } else {
-        ForEach(this.dayRows, (c: Course, i: number) => {
-          ScheduleAgendaCourse({ course: c, book: this.book, onPick: (course: Course) => this.openDetails(course) })
-          if (i < this.dayRows.length - 1) {
-            Divider().color($r('app.color.nishi_sched_line'))
+      .padding({ left: 16, right: 12 })
+      Scroll() {
+        Column() {
+          if (!this.book.courses.some((c: Course) => c.hidden)) {
+            Text('暂无隐藏课程')
+              .fontSize(15)
+              .width('100%')
+              .padding(16)
+              .backgroundColor($r('app.color.nishi_ios_sched_surface'))
+              .fontColor($r('app.color.nishi_ios_sched_secondary'))
+              .borderRadius(14)
+          } else {
+            Column() {
+              ForEach(this.book.courses.filter((c: Course) => c.hidden), (course: Course, i: number) => {
+                Row({ space: 10 }) {
+                  Column({ space: 3 }) {
+                    Text(course.name).fontSize(16).fontWeight(FontWeight.Medium)
+                      .fontColor($r('app.color.nishi_ios_sched_ink'))
+                    Text((course.place ? course.place + ' · ' : '') + '第 ' + course.first.toString() + '-' +
+                      course.last.toString() + ' 节 · ' + formatWeeks(course.weeks) + '周')
+                      .fontSize(12).fontColor($r('app.color.nishi_ios_sched_secondary'))
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                  this.textButton(() => '恢复', () => this.toggleCourseVisibility(course), () => !this.busy)
+                }
+                .width('100%')
+                .padding({ left: 14, right: 4, top: 5, bottom: 5 })
+                if (i < this.book.courses.filter((c: Course) => c.hidden).length - 1) {
+                  Divider().strokeWidth(0.5).color($r('app.color.nishi_ios_sched_line')).margin({ left: 14 })
+                }
+              }, (c: Course) => c.id.toString())
+            }
+            .width('100%')
+            .borderRadius(14)
+            .clip(true)
+            .backgroundColor($r('app.color.nishi_ios_sched_surface'))
           }
-        }, (c: Course) => c.id.toString())
+          if (this.feedback) {
+            this.feedbackBanner()
+          }
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 12, bottom: 24 })
       }
+      .width('100%')
+      .constraintSize({ maxHeight: '78%' })
+      .align(Alignment.Top)
     }
     .width('100%')
-    .alignItems(HorizontalAlign.Start)
-    .padding({ left: 20, right: 20, bottom: 28 })
+    .backgroundColor($r('app.color.nishi_ios_sched_canvas'))
   }
 
   @Builder
@@ -858,15 +1072,19 @@ export struct SchedulePage {
         onOpenLearning: this.onOpenLearning,
         onApplyChange: (change: CourseChange) => this.prefill(JSON.stringify(change))
       })
+    } else if (this.sheetKind === 'detail') {
+      IOSCourseDetail({
+        course: this.detail, book: this.book, busy: this.busy, errorText: this.problem,
+        onClose: () => this.requestDetailsDismiss(),
+        onHide: (course: Course) => this.toggleCourseVisibility(course)
+      })
+    } else if (this.sheetKind === 'hidden') {
+      this.hiddenCoursesSheet()
     } else {
       Scroll() {
         Column() {
           if (this.sheetKind === 'week') {
             this.weekSheet()
-          } else if (this.sheetKind === 'detail') {
-            this.courseSheet()
-          } else if (this.sheetKind === 'day') {
-            this.daySheet()
           }
         }
         .width('100%')
@@ -881,17 +1099,17 @@ export struct SchedulePage {
     Column({ space: 2 }) {
       Text(title)
         .fontSize(numeric ? 11 : 12)
-        .fontColor($r('app.color.nishi_sched_gray'))
+        .fontColor($r('app.color.nishi_ios_sched_secondary'))
         .width('100%')
       TextInput({ text: value(), placeholder: title })
         .fontSize(14)
-        .height(40)
+        .constraintSize({ minHeight: Math.ceil(40 + (this.fontScale - 1) * 18) })
         .type(numeric ? InputType.Number : InputType.Normal)
         .maxLength(max)
-        .fontColor($r('app.color.nishi_sched_ink'))
-        .placeholderColor($r('app.color.nishi_sched_gray'))
+        .fontColor($r('app.color.nishi_ios_sched_ink'))
+        .placeholderColor($r('app.color.nishi_ios_sched_secondary'))
         .backgroundColor(Color.Transparent)
-        .border({ width: 1, color: $r('app.color.nishi_sched_gray') })
+        .border({ width: 1, color: $r('app.color.nishi_ios_sched_secondary') })
         .borderRadius(5)
         .onChange((text: string) => update(numeric ? text.replace(/\D/g, '').slice(0, 2) : text))
     }
@@ -903,12 +1121,12 @@ export struct SchedulePage {
   private searchDialog() {
     TextInput({ text: this.query, placeholder: '课程、教师或教室' })
       .fontSize(14)
-      .height(52)
+      .constraintSize({ minHeight: Math.ceil(52 + (this.fontScale - 1) * 18) })
       .maxLength(40)
-      .fontColor($r('app.color.nishi_sched_ink'))
-      .placeholderColor($r('app.color.nishi_sched_gray'))
+      .fontColor($r('app.color.nishi_ios_sched_ink'))
+      .placeholderColor($r('app.color.nishi_ios_sched_secondary'))
       .backgroundColor(Color.Transparent)
-      .border({ width: 1, color: $r('app.color.nishi_sched_gray') })
+      .border({ width: 1, color: $r('app.color.nishi_ios_sched_secondary') })
       .borderRadius(5)
       .onChange((value: string) => {
         this.query = value
@@ -919,7 +1137,7 @@ export struct SchedulePage {
         ListItem() {
           Text('没有匹配的课程')
             .fontSize(14)
-            .fontColor($r('app.color.nishi_sched_gray'))
+            .fontColor($r('app.color.nishi_ios_sched_secondary'))
             .padding({ top: 12, bottom: 12 })
         }
       } else {
@@ -929,10 +1147,10 @@ export struct SchedulePage {
               Text(c.name)
                 .fontSize(14)
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.nishi_sched_ink'))
+                .fontColor($r('app.color.nishi_ios_sched_ink'))
               Text([c.teacher, c.place, formatWeeks(c.weeks) + '周'].filter((raw: string) => raw !== '').join(' · '))
                 .fontSize(12)
-                .fontColor($r('app.color.nishi_sched_gray'))
+                .fontColor($r('app.color.nishi_ios_sched_secondary'))
             }
             .width('100%')
             .alignItems(HorizontalAlign.Start)
@@ -984,7 +1202,7 @@ export struct SchedulePage {
         Text('星期用 1–7 表示周一至周日。')
           .width('100%')
           .fontSize(12)
-          .fontColor($r('app.color.nishi_sched_gray'))
+          .fontColor($r('app.color.nishi_ios_sched_secondary'))
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
@@ -1007,7 +1225,7 @@ export struct SchedulePage {
           .fontSize(22)
           .lineHeight(28)
           .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.nishi_sched_ink'))
+          .fontColor($r('app.color.nishi_ios_sched_ink'))
           .width('100%')
         if (this.dialogKind === 'search') {
           this.searchDialog()
@@ -1015,7 +1233,7 @@ export struct SchedulePage {
           this.addDialog()
         }
         if (this.problem) {
-          Text(this.problem).fontSize(12).fontColor($r('app.color.nishi_sched_danger')).width('100%')
+          Text(this.problem).fontSize(12).fontColor($r('app.color.nishi_ios_sched_red_ink')).width('100%')
         }
         Row() {
           Blank().layoutWeight(1)
@@ -1030,7 +1248,7 @@ export struct SchedulePage {
       .constraintSize({ maxWidth: 420 })
       .borderRadius(28)
       .padding(24)
-      .backgroundColor($r('app.color.nishi_sched_sheet'))
+      .backgroundColor($r('app.color.nishi_ios_sched_surface'))
     }
     .width('100%')
     .height('100%')
@@ -1043,20 +1261,19 @@ export struct SchedulePage {
     .width('100%')
     .height('100%')
     .alignItems(HorizontalAlign.Start)
-    .linearGradient({
-      angle: 180,
-      colors: [
-        [$r('app.color.nishi_sched_top'), 0],
-        [$r('app.color.nishi_sched_canvas'), 0.44],
-        [$r('app.color.nishi_sched_canvas'), 1]
-      ]
+    .backgroundColor($r('app.color.nishi_ios_sched_canvas'))
+    .onAreaChange((_old: Area, next: Area) => {
+      const width: number = Number(next.width)
+      if (width > 0 && Math.abs(width - this.parentWidth) > 0.5) this.parentWidth = width
+      this.syncTextScale()
     })
     .bindSheet(this.sheetOpen, this.sheetContents(), {
-      height: this.sheetKind === 'notices' ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
-      backgroundColor: $r('app.color.nishi_sched_sheet'),
+      height: this.sheetKind === 'notices' || this.sheetKind === 'detail' ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
+      backgroundColor: $r('app.color.nishi_ios_sched_surface'),
       maskColor: '#52000000',
       showClose: false,
       dragBar: true,
+      onWillDismiss: (action: DismissSheetAction) => this.handleOverlayDismiss(action),
       onDisappear: () => { this.sheetOpen = false; this.guard() }
     })
     .bindContentCover(this.dialogOpen, this.dialogContents(), {

@@ -49,6 +49,13 @@ test('Test build is separate, unsigned and uses only approved capabilities', () 
   assert.deepEqual(entry.definePermissions ?? [], [])
 })
 
+test('ArkUI text and layout can receive the system font scale on a fresh install', () => {
+  assert.equal(app.configuration, '$profile:configuration')
+  const settings = json('AppScope/resources/base/profile/configuration.json').configuration
+  assert.equal(settings.fontSizeScale, 'followSystem')
+  assert.equal(settings.fontSizeMaxScale, '2', 'Respect the standard UI font scales up to 200%.')
+})
+
 test('Launcher resolves to the registered @Entry page on phone and tablet', () => {
   assert.equal(entry.type, 'entry')
   assert.equal(entry.deliveryWithInstall, true)

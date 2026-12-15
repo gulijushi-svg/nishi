@@ -1,7 +1,7 @@
 import { webview } from '@kit.ArkWeb'
 import { SCHOOL_LOGIN_URL, isSchoolAuthenticatedCandidate, isSchoolPage } from '../../core/net/SchoolOrigin'
 import { AcademicData, AcademicTerm } from '../study/AcademicData'
-import { AcademicFeed, AcademicQuery, fetchWebGrades } from '../study/AcademicFeed'
+import { AcademicFeed, AcademicQuery, WebGradeResult, fetchWebGradeEvidence } from '../study/AcademicFeed'
 import { SCHOOL, WEB_TIMETABLE_URL, ScheduleFeed, ScheduleQuery, WebTimetableTerm, fetchCourses, parseWebTimetableTerm,
   readTimetableTermScript, scriptResult, startScript, takeScript } from './PortalProtocol'
 import { ParityPageTitle } from '../profile/ParitySettings'
@@ -53,6 +53,7 @@ export struct AcademicPortal {
   @Prop year: number = 2026
   @Prop semester: number = 1
   onAcademicResponse: ((data: AcademicData) => void) | undefined = undefined
+  onGradeResponse: ((data: AcademicData, student: string) => void) | undefined = undefined
   onScheduleResponse: ((text: string, year: number, term: number) => void) | undefined = undefined
   onResponse: (text: string) => void = (_text: string) => {}
   onClose: () => void = () => {}
@@ -168,8 +169,12 @@ export struct AcademicPortal {
           else this.onResponse(raw)
         }
       } else {
-        const result: AcademicData = await fetchWebGrades(new GradeDocument(feed), new AcademicTerm(this.year, this.semester))
-        if (this.current(token) && this.onAcademicResponse !== undefined) this.onAcademicResponse(result)
+        const result: WebGradeResult = await fetchWebGradeEvidence(new GradeDocument(feed),
+          new AcademicTerm(this.year, this.semester))
+        if (this.current(token)) {
+          if (this.onGradeResponse !== undefined) this.onGradeResponse(result.data, result.verifiedStudent)
+          else if (this.onAcademicResponse !== undefined) this.onAcademicResponse(result.data)
+        }
       }
     } catch (error) {
       if (!this.alive || token !== this.epoch) return

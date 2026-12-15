@@ -2,20 +2,22 @@ import {
   Course, DayPlan, ScheduleData, TimetableCell, dayColumn, initialSchedule, periodStart, periodEnd
 } from './ScheduleModel'
 import {
-  ArrangeSlot, CN_DAYS, PERIODS, CoursePaint, abbrWeekRoom, arrangementDrag, cleanCourseName,
-  paletteForAgenda, paletteForWeek, slot
+  ArrangeSlot, CN_DAYS, PERIODS, arrangementDrag, slot
 } from './ScheduleParity'
+import { IOSCoursePaint, IOSTimetableMetrics, indicatorOffset, iosPaletteMap, iosScheduleMetrics } from './IOSScheduleVisual'
+import { IOSCourseResources, iosCourseResources } from './IOSCourseResources'
 
-const ENGLISH: string[] = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
-
-/** WeekBrowse.kt (seven columns, vertical scroll, horizontal week swipe) and
- * ScheduleGrid.kt (same timetable, editing-specific time/teacher and ghosts). */
+/** SwiftUI WeekGridView presentation with the existing timetable/drag callbacks. */
 @Component
 export struct ScheduleWeek {
   @Prop @Watch('recolor') book: ScheduleData = initialSchedule()
   @Prop plan: DayPlan[] = []
   @Prop focus: string = ''
   @Prop today: string = ''
+  @Prop fontScale: number = 1
+  @Prop parentWidth: number = 420
+  @Prop nowMinutes: number = -1
+  @Prop displayedCurrentWeek: boolean = false
   @Prop arranging: boolean = false
   @Prop drafts: ArrangeSlot[] = []
   @Prop active: number = 0
@@ -26,9 +28,9 @@ export struct ScheduleWeek {
   onSwipe: (delta: number) => void = (_delta: number) => {}
   onDraft: (index: number, value: ArrangeSlot) => void = (_index: number, _value: ArrangeSlot) => {}
   onActive: (index: number) => void = (_index: number) => {}
-  @State private palette: Map<string, CoursePaint> = new Map<string, CoursePaint>()
+  @State private palette: Map<string, IOSCoursePaint> = new Map<string, IOSCoursePaint>()
   @State private gestureGhost: ArrangeSlot | undefined = undefined
-  private gridWidth: number = 320
+  @State private gridWidth: number = 320
   private startDay: number = 1
   private startPeriod: number = 1
   private dragIndex: number = 0
@@ -40,27 +42,49 @@ export struct ScheduleWeek {
   }
 
   private recolor(): void {
-    this.palette = paletteForWeek(this.book.courses)
+    this.palette = iosPaletteMap(this.book.courses, false)
   }
 
-  private ink(course: Course): CoursePaint {
-    return this.palette.get(course.name) ?? paletteForAgenda(course.name)
+  private ink(course: Course): IOSCourseResources {
+    return iosCourseResources(this.palette.get(course.name)?.index ?? 0)
+  }
+
+  private metrics(): IOSTimetableMetrics {
+    return iosScheduleMetrics(this.parentWidth, this.fontScale)
   }
 
   private rowHeight(): number {
-    return this.arranging ? 64 : 50
+    return this.arranging ? this.metrics().editingRow : this.metrics().row
   }
 
   private leftWidth(): number {
-    return this.arranging ? 58 : 36
+    return this.metrics().weekRail
   }
 
   private days(): DayPlan[] {
-    return this.arranging && !this.book.showWeekends ? this.plan.slice(0, 5) : this.plan
+    // An editable draft can target a weekend from an official change notice;
+    // keep that targeted column visible while leaving the browsing setting alone.
+    const weekendDraft: boolean = this.arranging && this.drafts.some((value: ArrangeSlot) => value.day > 5)
+    return this.book.showWeekends || weekendDraft ? this.plan : this.plan.slice(0, 5)
+  }
+
+  private markY(): number {
+    if (this.arranging || !this.displayedCurrentWeek || this.nowMinutes < 0) return -1
+    return indicatorOffset(this.book, this.nowMinutes, this.rowHeight())
+  }
+
+  private dotX(): number {
+    const index: number = this.days().findIndex((day: DayPlan) => day.date === this.today)
+    return index < 0 ? -8 : Math.max(0, index * this.gridWidth / this.days().length - 3.5)
+  }
+
+  private isActive(c: Course): boolean {
+    return !this.arranging && this.displayedCurrentWeek && this.plan[c.day - 1]?.date === this.today &&
+      this.nowMinutes >= this.book.starts[c.first - 1] && this.nowMinutes < this.book.ends[c.last - 1]
   }
 
   private periodCount(): number {
-    if (!this.arranging) return 13
+    if (!this.arranging) return Math.max(13, this.book.starts.length)
     let n: number = 8
     this.days().forEach((day: DayPlan) => {
       day.courses.forEach((c: Course) => { n = Math.max(n, c.last) })
@@ -128,93 +152,71 @@ export struct ScheduleWeek {
 
   @Builder
   private weekday(day: DayPlan) {
-    Column({ space: this.arranging ? 1 : 0 }) {
-      Text(day.date === this.today ? '今' : CN_DAYS[day.day - 1])
-        .fontSize(this.arranging ? 11.44 : 12)
-        .lineHeight(14)
-        .fontWeight(day.date === this.focus || day.date === this.today ? FontWeight.Bold : FontWeight.Medium)
-        .fontColor(!this.arranging && day.date === this.focus ? Color.White :
-          (this.arranging && day.date === this.today ? '#D95F5F' :
-            (day.date === this.today ? $r('app.color.nishi_sched_ink') : $r('app.color.nishi_sched_mid'))))
+    Column({ space: 2 }) {
+      Text(CN_DAYS[day.day - 1])
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(day.date === this.today && this.displayedCurrentWeek ?
+          $r('app.color.nishi_ios_sched_blue_ink') : $r('app.color.nishi_ios_sched_secondary'))
       Text(Number(day.date.slice(8)).toString())
-        .fontSize(this.arranging ? 8.32 : 12)
-        .lineHeight(this.arranging ? 10 : 14)
-        .fontWeight(day.date === this.focus || day.date === this.today ? FontWeight.Bold : FontWeight.Medium)
-        .fontColor(!this.arranging && day.date === this.focus ? Color.White :
-          $r('app.color.nishi_sched_mid'))
-      if (this.arranging) {
-        Circle()
-          .width(3)
-          .height(3)
-          .fill(day.date === this.today ? '#D95F5F' : $r('app.color.nishi_sched_gray'))
-          .opacity(day.date === this.today ? 1 : 0.35)
-      }
+        .fontSize(this.metrics().weekDateFont)
+        .fontWeight(day.date === this.today && this.displayedCurrentWeek ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(day.date === this.today && this.displayedCurrentWeek ?
+          Color.White : $r('app.color.nishi_ios_sched_secondary'))
+        .width(this.metrics().weekDateWidth)
+        .height(this.metrics().weekDate)
+        .borderRadius(this.metrics().weekDate / 2)
+        .textAlign(TextAlign.Center)
+        .backgroundColor(day.date === this.today && this.displayedCurrentWeek ?
+          $r('app.color.nishi_ios_sched_blue_filled') : Color.Transparent)
     }
     .layoutWeight(1)
+    .constraintSize({ minHeight: Math.max(38, this.metrics().dayHeader - 12) })
     .justifyContent(FlexAlign.Center)
-    .constraintSize({ minHeight: this.arranging ? 46 : 34 })
-    .margin({ left: 1, right: 1 })
-    .borderRadius(10)
-    .backgroundColor(!this.arranging && day.date === this.focus ? $r('app.color.nishi_sched_brand') :
-      (!this.arranging && day.date === this.today ? $r('app.color.nishi_sched_brand_soft') : Color.Transparent))
+    .accessibilityGroup(true)
     .accessibilityText(day.date + '，' + CN_DAYS[day.day - 1] + (day.date === this.today ? '，今天' : ''))
   }
 
   @Builder
   private courseText(course: Course) {
-    Text(this.arranging ? course.name : cleanCourseName(course.name))
-      .fontSize(this.arranging ? 10.4 : 12)
-      .lineHeight(this.arranging ? 12 : 14)
+    Text(course.name)
+      .fontSize(11)
       .fontColor(this.ink(course).title)
-      .fontWeight(FontWeight.Bold)
-      .textAlign(this.arranging ? TextAlign.Center : TextAlign.Start)
+      .fontWeight(FontWeight.Medium)
+      .textAlign(TextAlign.Start)
       .width('100%')
-      .maxLines(Math.min(5, course.last - course.first + (course.place && course.last > course.first ? 2 : 3)))
+      .maxLines(Math.max(3, Math.ceil(this.fontScale * 3)))
       .textOverflow({ overflow: TextOverflow.Ellipsis })
-    if (!this.arranging && course.place && course.last > course.first) {
-      Text(abbrWeekRoom(course.place))
-        .fontSize(9)
-        .lineHeight(11)
+    if (course.place) {
+      Text(course.place)
+        .fontSize(9.5)
         .fontColor(this.ink(course).body)
         .width('100%')
-        .maxLines(1)
+        .maxLines(Math.max(2, Math.ceil(this.fontScale * 2)))
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    if (this.arranging && (course.teacher || course.place)) {
-      Blank().layoutWeight(1)
-      Column({ space: 2 }) {
-        if (course.teacher) {
-          Text(course.teacher).fontSize(9).fontColor(this.ink(course).body).maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        if (course.place) {
-          Text(course.place).fontSize(8.5).fontColor(this.ink(course).body).maxLines(2)
-            .textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-      }
-      .width('100%')
-      .padding({ top: 2, bottom: 2 })
-      .backgroundColor('#63FFFFFF')
+    if (this.arranging && course.teacher) {
+      Text(course.teacher).fontSize(9).width('100%').fontColor(this.ink(course).body).maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
   }
 
   @Builder
   private block(group: TimetableCell) {
     if (group.courses.length > 0 && group.first <= this.periodCount()) {
-      Column({ space: 1 }) {
+      Column({ space: 2 }) {
         if (group.courses.length === 1) {
           this.courseText(group.courses[0])
         } else {
           Text('冲突')
             .fontSize(9)
             .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.nishi_sched_danger'))
+            .fontColor($r('app.color.nishi_ios_sched_red_ink'))
           ForEach(group.courses, (c: Course) => {
-            Text(cleanCourseName(c.name))
+            Text(c.name)
               .width('100%')
               .fontSize(11)
-              .fontWeight(FontWeight.Bold)
-              .lineHeight(13)
+              .fontWeight(FontWeight.Medium)
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontColor(this.ink(c).title)
@@ -222,17 +224,21 @@ export struct ScheduleWeek {
           }, (c: Course) => c.id.toString())
         }
       }
-      .position({ x: 0, y: (group.first - 1) * this.rowHeight() + (this.arranging ? 2 : 1) })
-      .height((Math.min(this.periodCount(), group.last) - group.first + 1) * this.rowHeight() - (this.arranging ? 4 : 2))
+      .position({ x: 0, y: (group.first - 1) * this.rowHeight() + 2 })
+      .height((Math.min(this.periodCount(), group.last) - group.first + 1) * this.rowHeight() - 4)
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .padding({ left: 3, right: 3, top: 2, bottom: 2 })
-      .borderRadius(this.arranging ? 6 : 6)
-      .border({ width: group.courses.length > 1 ? 1 : 0, color: $r('app.color.nishi_sched_danger') })
-      .backgroundColor(this.ink(group.courses[0]).container)
+      .padding(4)
+      .borderRadius(8)
+      .border({
+        width: group.courses.length > 1 ? 1 : (this.isActive(group.courses[0]) ? 1.5 : 0.5),
+        color: group.courses.length > 1 ? $r('app.color.nishi_ios_sched_red') :
+          (this.isActive(group.courses[0]) ? $r('app.color.nishi_ios_sched_blue') : this.ink(group.courses[0]).border)
+      })
+      .backgroundColor(this.ink(group.courses[0]).box)
       .clip(true)
-      .accessibilityText(group.courses.length === 1 ? group.courses[0].name : '冲突，' +
-        group.courses.map((c: Course) => c.name).join('、'))
+      .accessibilityText(group.courses.length === 1 ? group.courses[0].name + '，' + group.courses[0].place :
+        '冲突，' + group.courses.map((c: Course) => c.name).join('、'))
       .onClick(() => { if (!this.arranging && group.courses.length === 1) this.onCourse(group.courses[0]) })
       .hitTestBehavior(this.arranging ? HitTestMode.None : HitTestMode.Default)
     }
@@ -242,29 +248,29 @@ export struct ScheduleWeek {
   private draftCard(index: number) {
     Column({ space: 2 }) {
       Text(this.draftName.trim() || '新建课程')
-        .fontSize(10)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.clashing.includes(index) ? $r('app.color.nishi_sched_danger') : $r('app.color.nishi_sched_brand_ink'))
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.clashing.includes(index) ? $r('app.color.nishi_ios_sched_red_ink') : $r('app.color.nishi_ios_sched_blue_ink'))
         .width('100%')
-        .maxLines(3)
+        .maxLines(Math.max(3, Math.ceil(this.fontScale * 3)))
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       Text('周' + CN_DAYS[this.ghost(index).day - 1] + ' ' +
         this.ghost(index).first.toString() + '-' + this.ghost(index).last.toString())
-        .fontSize(8)
-        .fontColor($r('app.color.nishi_sched_brand_ink'))
+        .fontSize(9.5)
+        .fontColor($r('app.color.nishi_ios_sched_blue_ink'))
         .width('100%')
       if (this.draftPlace) {
-        Text(this.draftPlace).fontSize(8).fontColor($r('app.color.nishi_sched_brand_ink')).width('100%').maxLines(1)
+        Text(this.draftPlace).fontSize(9).fontColor($r('app.color.nishi_ios_sched_blue_ink')).width('100%').maxLines(2)
       }
     }
     .width('100%')
     .height((this.ghost(index).last - this.ghost(index).first + 1) * this.rowHeight() - 4)
     .position({ x: 0, y: (this.ghost(index).first - 1) * this.rowHeight() + 2 })
     .padding(4)
-    .borderRadius(6)
+    .borderRadius(8)
     .border({ width: this.active === index ? 2 : 1, color: this.clashing.includes(index) ?
-      $r('app.color.nishi_sched_danger') : $r('app.color.nishi_sched_brand') })
-    .backgroundColor($r('app.color.nishi_sched_ghost'))
+      $r('app.color.nishi_ios_sched_red') : $r('app.color.nishi_ios_sched_blue') })
+    .backgroundColor($r('app.color.nishi_ios_sched_blue_soft'))
     .hitTestBehavior(HitTestMode.None)
   }
 
@@ -273,18 +279,18 @@ export struct ScheduleWeek {
     Stack({ alignContent: Alignment.TopStart }) {
       Column() {
         ForEach(PERIODS.slice(0, this.periodCount()), (n: number) => {
-          Blank()
-            .height(this.rowHeight())
-            .width('100%')
-            .border({ width: { bottom: 1 }, color: $r('app.color.nishi_sched_line') })
-            .onClick(() => { if (this.arranging) this.picked(day.day, n) })
-            .accessibilityText('周' + CN_DAYS[day.day - 1] + '第 ' + n.toString() + ' 节')
-            .accessibilityLevel(this.arranging ? 'yes' : 'no')
+          Stack({ alignContent: Alignment.Center }) {
+            Row().height(0.5).width('100%').backgroundColor($r('app.color.nishi_ios_sched_thin_line'))
+          }
+          .height(this.rowHeight())
+          .width('100%')
+          .onClick(() => { if (this.arranging) this.picked(day.day, n) })
+          .accessibilityText('周' + CN_DAYS[day.day - 1] + '第 ' + n.toString() + ' 节')
+          .accessibilityLevel(this.arranging ? 'yes' : 'no')
         }, (n: number) => n.toString())
       }
       .width('100%')
-      .border({ width: { left: 1, top: 1 }, color: $r('app.color.nishi_sched_line') })
-      .backgroundColor(!this.arranging && day.date === this.focus ? $r('app.color.nishi_sched_week_focus') : Color.Transparent)
+      .border({ width: { left: day.day === 1 ? 0 : 0.5 }, color: $r('app.color.nishi_ios_sched_thin_line') })
       Stack({ alignContent: Alignment.TopStart }) {
         ForEach(dayColumn(day), (cell: TimetableCell) => {
           this.block(cell)
@@ -299,110 +305,135 @@ export struct ScheduleWeek {
       }
       .width('100%')
       .height(this.rowHeight() * this.periodCount())
-      .padding({ left: 1, right: 1 })
+      .padding({ left: 2, right: 2 })
       .hitTestBehavior(HitTestMode.Transparent)
     }
     .layoutWeight(1)
     .height(this.rowHeight() * this.periodCount())
   }
 
-  build() {
-    Scroll() {
+  @Builder
+  private header() {
+    Row() {
+      Text(Number(this.plan[0].date.slice(5, 7)).toString() + '月')
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.nishi_ios_sched_tertiary'))
+        .width(this.leftWidth())
+        .maxLines(1)
+        .textAlign(TextAlign.Center)
+      ForEach(this.days(), (day: DayPlan) => {
+        this.weekday(day)
+      }, (day: DayPlan) => day.date)
+    }
+    .width('100%')
+    .constraintSize({ minHeight: this.metrics().dayHeader })
+    .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+    .backgroundColor($r('app.color.nishi_ios_sched_surface'))
+    Divider().strokeWidth(0.5).color($r('app.color.nishi_ios_sched_line'))
+  }
+
+  @Builder
+  private currentLine() {
+    if (this.markY() >= 0) {
+      Row()
+        .width('100%')
+        .height(1.5)
+        .opacity(0.85)
+        .position({ x: 0, y: this.markY() })
+        .backgroundColor($r('app.color.nishi_ios_sched_red'))
+        .accessibilityLevel('no')
+        .hitTestBehavior(HitTestMode.None)
+      if (this.dotX() >= 0) {
+        Circle().width(7).height(7)
+          .fill($r('app.color.nishi_ios_sched_red'))
+          .position({ x: this.dotX(), y: this.markY() - 3.5 })
+          .accessibilityLevel('no')
+          .hitTestBehavior(HitTestMode.None)
+      }
+    }
+  }
+
+  @Builder
+  private periodRows() {
+    Row() {
       Column() {
-        if (this.plan.length === 7) {
+        ForEach(PERIODS.slice(0, this.periodCount()), (n: number) => {
+          Column({ space: 1 }) {
+            Text(n.toString()).fontSize(11).fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.nishi_ios_sched_secondary'))
+            Text(periodStart(n, this.book)).fontSize(8.5).fontColor($r('app.color.nishi_ios_sched_tertiary'))
+            Text(periodEnd(n, this.book)).fontSize(8).fontColor($r('app.color.nishi_ios_sched_tertiary')).opacity(0.75)
+          }
+          .height(this.rowHeight())
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+        }, (n: number) => n.toString())
+      }
+      .width(this.leftWidth())
+      Stack({ alignContent: Alignment.TopStart }) {
+        Row() {
+          ForEach(this.days(), (day: DayPlan) => {
+            this.column(day)
+          }, (day: DayPlan) => day.date + ':' + this.book.revision.toString())
+        }
+        .width('100%')
+        .height(this.rowHeight() * this.periodCount())
+        this.currentLine()
+      }
+      .height(this.rowHeight() * this.periodCount())
+      .layoutWeight(1)
+      .onAreaChange((_old: Area, area: Area) => {
+        const measured: number = Number(area.width)
+        if (Number.isFinite(measured) && measured > 0 && Math.abs(this.gridWidth - measured) > 0.5) this.gridWidth = measured
+      })
+      .onGestureJudgeBegin((_info: GestureInfo, _event: BaseGestureEvent) =>
+        this.arranging ? GestureJudgeResult.CONTINUE : GestureJudgeResult.REJECT)
+      .gesture(
+        PanGesture({ direction: PanDirection.All, distance: 6 })
+          .onActionStart((event: GestureEvent) => { if (this.arranging) this.pan(event, true) })
+          .onActionUpdate((event: GestureEvent) => { if (this.arranging) this.pan(event, false) })
+          .onActionEnd(() => {
+            const value: ArrangeSlot | undefined = this.gestureGhost
+            this.gestureGhost = undefined
+            if (this.arranging && value) this.onDraft(this.dragIndex, value)
+          })
+          .onActionCancel(() => { this.gestureGhost = undefined }),
+        GestureMask.IgnoreInternal
+      )
+    }
+    .width('100%')
+    .padding({ left: 8, right: 8 })
+  }
+
+  build() {
+    Column() {
+      if (this.plan.length === 7) {
+        this.header()
+        Scroll() {
           Column() {
-            Row() {
-              if (this.arranging) {
-                Column() {
-                  Text(Number(this.plan[0].date.slice(5, 7)).toString())
-                    .fontSize(20)
-                    .lineHeight(21)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor($r('app.color.nishi_sched_brand_ink'))
-                  Text(ENGLISH[Number(this.plan[0].date.slice(5, 7)) - 1])
-                    .fontSize(8)
-                    .lineHeight(10)
-                    .letterSpacing(1)
-                    .fontColor($r('app.color.nishi_sched_brand_ink'))
-                }
-                .width(this.leftWidth())
-              } else {
-                Blank().width(this.leftWidth()).height(36)
-              }
-              ForEach(this.days(), (day: DayPlan) => {
-                this.weekday(day)
-              }, (day: DayPlan) => day.date)
+            this.periodRows()
+            if (!this.arranging) {
+              Blank().height(112)
             }
-            .width('100%')
-            .padding({ bottom: this.arranging ? 0 : 4 })
-            Row() {
-              Column() {
-                ForEach(PERIODS.slice(0, this.periodCount()), (n: number) => {
-                  Column({ space: this.arranging ? 1 : 5 }) {
-                    Text(n.toString())
-                      .fontSize(this.arranging ? 15 : 13)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor($r('app.color.nishi_sched_ink'))
-                    Text(periodStart(n, this.book))
-                      .fontSize(this.arranging ? 9 : 8)
-                      .fontColor($r('app.color.nishi_sched_gray'))
-                    if (this.arranging) {
-                      Text(periodEnd(n, this.book)).fontSize(9).fontColor($r('app.color.nishi_sched_gray'))
-                    }
-                  }
-                  .height(this.rowHeight())
-                  .width('100%')
-                  .justifyContent(FlexAlign.Center)
-                }, (n: number) => n.toString())
-              }
-              .width(this.leftWidth())
-              Row() {
-                ForEach(this.days(), (day: DayPlan) => {
-                  this.column(day)
-                }, (day: DayPlan) => day.date + ':' + this.book.revision.toString())
-              }
-              .height(this.rowHeight() * this.periodCount())
-              .layoutWeight(1)
-              .onAreaChange((_old: Area, area: Area) => { this.gridWidth = Number(area.width) })
-              .onGestureJudgeBegin((_info: GestureInfo, _event: BaseGestureEvent) =>
-                this.arranging ? GestureJudgeResult.CONTINUE : GestureJudgeResult.REJECT)
-              .gesture(
-                PanGesture({ direction: PanDirection.All, distance: 6 })
-                  .onActionStart((event: GestureEvent) => { if (this.arranging) this.pan(event, true) })
-                  .onActionUpdate((event: GestureEvent) => { if (this.arranging) this.pan(event, false) })
-                  .onActionEnd(() => {
-                    const value: ArrangeSlot | undefined = this.gestureGhost
-                    this.gestureGhost = undefined
-                    if (this.arranging && value) this.onDraft(this.dragIndex, value)
-                  })
-                  .onActionCancel(() => { this.gestureGhost = undefined }),
-                GestureMask.IgnoreInternal
-              )
-            }
-            .width('100%')
           }
           .width('100%')
-          .borderRadius(this.arranging ? 18 : 0)
-          .border({ width: this.arranging ? 1 : 0, color: $r('app.color.nishi_sched_edge') })
-          .clip(true)
-          .backgroundColor($r('app.color.nishi_sched_card'))
-          .margin({ left: this.arranging ? 10 : 0, right: this.arranging ? 10 : 0 })
         }
-        if (!this.arranging) {
-          Blank().height(112)
-        }
+        .width('100%')
+        .layoutWeight(1)
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+        .parallelGesture(
+          PanGesture({ direction: PanDirection.Horizontal, distance: 36 })
+            .onActionEnd((event: GestureEvent) => {
+              const dx: number = Math.abs(event.offsetX)
+              if (!this.arranging && dx > 50 && dx > Math.abs(event.offsetY) * 1.4) this.onSwipe(event.offsetX < 0 ? 1 : -1)
+            })
+        )
       }
-      .width('100%')
     }
     .width('100%')
     .height('100%')
-    .align(Alignment.Top)
-    .scrollBar(BarState.Off)
-    .parallelGesture(
-      PanGesture({ direction: PanDirection.Horizontal, distance: 18 })
-        .onActionEnd((event: GestureEvent) => {
-          if (!this.arranging && Math.abs(event.offsetX) >= 36) this.onSwipe(event.offsetX < 0 ? 1 : -1)
-        })
-    )
+    .backgroundColor($r('app.color.nishi_ios_sched_canvas'))
   }
 }

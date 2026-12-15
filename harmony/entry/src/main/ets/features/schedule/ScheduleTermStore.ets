@@ -33,7 +33,7 @@ export async function selectScheduleTerm(context: common.Context, current: Sched
 
 // Used only by original user-authorized 同步与数据/教务账户 journeys, never scheduled by this page.
 export async function replaceAcademicSchedule(context: common.Context, rawBody: string, year: number, term: number,
-  source: string): Promise<ScheduleData> {
+  source: string, onlyIfActiveTerm: boolean = false): Promise<ScheduleData> {
   if (switching) throw new Error('请等待当前课表操作完成')
   switching = true
   try {
@@ -43,6 +43,7 @@ export async function replaceAcademicSchedule(context: common.Context, rawBody: 
     const oldCode: string = termCode(old.year, old.term)
     const chosen: YearTerm = providerTerm(rawBody, year, term, source)
     const target: string = termCode(chosen.year, chosen.term)
+    if (onlyIfActiveTerm && oldCode !== target) throw new Error('TERM_CHANGED')
     if (oldCode === target) return await commitSchedule(context,
       replaceFromProvider(current, rawBody, chosen.year, chosen.term, source))
     const archive: LocalScheduleDisk = new LocalScheduleDisk(context, 'nishi-term-' + target + '.json')

@@ -107,16 +107,20 @@ export function buildStudyPdf(title: string, subtitle: string, lines: string[]):
   return output + 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + startXref + '\n%%EOF\n'
 }
 
-export async function saveStudyPdf(context: common.Context, title: string, subtitle: string, lines: string[]): Promise<boolean> {
+export async function saveStudyPdf(context: common.Context, title: string, subtitle: string, lines: string[],
+  valid: () => boolean = (): boolean => true): Promise<boolean> {
+  if (!valid()) return false
   const content: string = buildStudyPdf(title, subtitle, lines)
   const options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions()
   const safe: string = title.replace(/[^A-Za-z0-9\u4e00-\u9fff-]/g, '')
   options.newFileNames = [safe + '-' + Date.now() + '.pdf']
   const destinations: string[] = await new picker.DocumentViewPicker(context).save(options)
-  if (destinations.length === 0) return false
+  if (!valid() || destinations.length === 0) return false
   const out: fileIo.File = await fileIo.open(destinations[0], fileIo.OpenMode.WRITE_ONLY)
   try {
-    if ((await fileIo.stat(out.fd)).size !== 0) throw new Error('FILE_EXISTS')
+    const size: number = (await fileIo.stat(out.fd)).size
+    if (!valid()) return false
+    if (size !== 0) throw new Error('FILE_EXISTS')
     const written: number = await fileIo.write(out.fd, content)
     if (written !== content.length) throw new Error('PARTIAL_FILE')
     await fileIo.fsync(out.fd)

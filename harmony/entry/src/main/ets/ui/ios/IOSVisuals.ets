@@ -1,0 +1,107 @@
+/** Grouped SwiftUI surface equivalents. HarmonyOS supplies fonts and safe areas. */
+@Component
+export struct IOSLargeTitle {
+  @Prop title: string = ''
+
+  build() {
+    Text(this.title).fontSize(34).fontWeight(FontWeight.Bold)
+      .fontColor($r('app.color.nishi_ios_ink')).width('100%')
+      .accessibilityText(this.title)
+  }
+}
+
+@Component
+export struct IOSSectionHeader {
+  @Prop title: string = ''
+  @Prop accessory: string = ''
+  @StorageProp('nishiFontScale') textScale: number = 1
+
+  @Builder
+  private start() {
+    Text(this.title).fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+      .accessibilityText(this.title)
+  }
+
+  @Builder
+  private trailing() {
+    Text(this.accessory).fontSize(15).fontColor($r('app.color.nishi_ios_secondary'))
+  }
+
+  build() {
+    if (this.textScale >= 1.45) {
+      Column({ space: 4 }) {
+        this.start()
+        if (this.accessory.length > 0) this.trailing()
+      }.width('100%').alignItems(HorizontalAlign.Start)
+    } else {
+      Row({ space: 6 }) {
+        this.start()
+        Blank()
+        if (this.accessory.length > 0) this.trailing()
+      }.width('100%')
+    }
+  }
+}
+
+@Component
+export struct IOSIconBadge {
+  @Prop icon: Resource = $r('app.media.nishi_ios_calendar')
+  @Prop back: ResourceColor = $r('app.color.nishi_ios_accent_soft')
+  @Prop tint: ResourceColor = $r('app.color.nishi_ios_accent')
+  @Prop badgeSize: number = 34
+
+  build() {
+    Stack() {
+      Image(this.icon).width(this.badgeSize * 0.52).height(this.badgeSize * 0.52).fillColor(this.tint)
+    }
+    .width(this.badgeSize).height(this.badgeSize).borderRadius(this.badgeSize * 0.28)
+    .backgroundColor(this.back).accessibilityLevel('no')
+  }
+}
+
+@Component
+export struct IOSStatusPill {
+  @Prop text: string = ''
+  @Prop back: ResourceColor = $r('app.color.nishi_ios_accent_soft')
+  @Prop tint: ResourceColor = $r('app.color.nishi_ios_accent_ink')
+
+  build() {
+    Text(this.text).fontSize(11).fontWeight(600).fontColor(this.tint)
+      .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+      .borderRadius(12).backgroundColor(this.back)
+  }
+}
+
+@Component
+export struct IOSSettingRow {
+  @Prop title: string = ''
+  @Prop caption: string = ''
+  @Prop status: string = ''
+  @Prop icon: Resource = $r('app.media.nishi_ios_calendar')
+  @Prop iconTint: ResourceColor = $r('app.color.nishi_ios_accent')
+  @Prop iconBack: ResourceColor = $r('app.color.nishi_ios_accent_soft')
+  @Prop chevron: boolean = true
+  @Prop interactive: boolean = true
+  action: () => void = () => {}
+
+  build() {
+    Row({ space: 12 }) {
+      IOSIconBadge({ icon: this.icon, tint: this.iconTint, back: this.iconBack, badgeSize: 30 })
+      Column({ space: 2 }) {
+        Text(this.title).fontSize(17).fontColor($r('app.color.nishi_ios_ink'))
+        if (this.caption.length > 0) {
+          Text(this.caption).fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+        }
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      if (this.status.length > 0) {
+        Text(this.status).fontSize(14).fontColor($r('app.color.nishi_ios_secondary'))
+      }
+      if (this.chevron) Image($r('app.media.nishi_ios_arrow')).width(13).height(13).accessibilityLevel('no')
+    }
+    .width('100%').constraintSize({ minHeight: 48 })
+    .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+    .focusable(this.interactive).accessibilityGroup(true)
+    .accessibilityText([this.title, this.caption, this.status].filter((label: string) => label.length > 0).join('，'))
+    .onClick(() => { if (this.interactive) this.action() })
+  }
+}

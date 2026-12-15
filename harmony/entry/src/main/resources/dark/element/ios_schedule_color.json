@@ -1,0 +1,96 @@
+{
+  "color": [
+    {
+      "name": "nishi_ios_sched_canvas",
+      "value": "#000000"
+    },
+    {
+      "name": "nishi_ios_sched_surface",
+      "value": "#1C1C1E"
+    },
+    {
+      "name": "nishi_ios_sched_surface_alt",
+      "value": "#2C2C2E"
+    },
+    {
+      "name": "nishi_ios_sched_ink",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "nishi_ios_sched_secondary",
+      "value": "#C4C4CA"
+    },
+    {
+      "name": "nishi_ios_sched_tertiary",
+      "value": "#A8A8AE"
+    },
+    {
+      "name": "nishi_ios_sched_segment",
+      "value": "#2C2C2E"
+    },
+    {
+      "name": "nishi_ios_sched_selected",
+      "value": "#636366"
+    },
+    {
+      "name": "nishi_ios_sched_selection_line",
+      "value": "#15FFFFFF"
+    },
+    {
+      "name": "nishi_ios_sched_blue",
+      "value": "#0A84FF"
+    },
+    {
+      "name": "nishi_ios_sched_blue_soft",
+      "value": "#203A57"
+    },
+    {
+      "name": "nishi_ios_sched_green",
+      "value": "#30D158"
+    },
+    {
+      "name": "nishi_ios_sched_red",
+      "value": "#FF453A"
+    },
+    {
+      "name": "nishi_ios_sched_line",
+      "value": "#5C545458"
+    },
+    {
+      "name": "nishi_ios_sched_thin_line",
+      "value": "#20FFFFFF"
+    },
+    {
+      "name": "nishi_ios_sched_control",
+      "value": "#2C2C2E"
+    },
+    {
+      "name": "nishi_ios_sched_control_rim",
+      "value": "#54FFFFFF"
+    },
+    {
+      "name": "nishi_ios_sched_shadow",
+      "value": "#50000000"
+    },
+    {
+      "name": "nishi_ios_sched_warning",
+      "value": "#FF9F0A"
+    },
+    {
+      "name": "nishi_ios_sched_blue_ink",
+      "value": "#70B7FF"
+    },
+    {
+      "name": "nishi_ios_sched_blue_filled",
+      "value": "#0061B8"
+    },
+    {
+      "name": "nishi_ios_sched_red_ink",
+      "value": "#FF7C82"
+    },
+    {
+      "name": "nishi_ios_sched_calendar_dot",
+      "value": "#30D158"
+    }
+  ]
+}

@@ -189,18 +189,11 @@ test('authorized feed replacement preserves local manual course and imported dis
   assert.throws(()=>terms.replaceFromProvider(synced,JSON.stringify(payload),2025,2,'teaching'))
 })
 
-test('parity route matrix excludes novel features from timetable and retains Android entry buttons', () => {
+test('retained Android course settings and shared routes do not add account actions', () => {
   const page=readFileSync(new URL('SchedulePage.ets',root),'utf8')
   const prefs=readFileSync(new URL('SchedulePreferences.ets',root),'utf8')
-  const agenda=readFileSync(new URL('ScheduleAgenda.ets',root),'utf8')
-  assert.match(page,/@State private mode: string = '日程'/)
-  assert.match(page,/this\.mode === '周课表'/)
-  assert.match(page,/ScheduleAgenda\(/)
-  assert.match(page,/ScheduleCalendarMonth\(/)
-  assert.match(page,/ScheduleWeek\(/)
-  assert.match(page,/CourseNotes\({ courseName: this\.detail\.name }\)/)
   assert.match(page,/NoticeCenter\(/)
-  assert.match(agenda,/padding\(\{ left: 48, right: 48, top: 11, bottom: 11 }\)/)
+  assert.match(page,/onSyncTerm/)
   assert.match(prefs,/学期设置[\s\S]+上课时间[\s\S]+显示周末[\s\S]+管理已添加课程/)
-  assert.doesNotMatch(page+prefs,/粘贴课程|导出这周|上课提醒|课表洞察|周末有课时仍会显示/)
+  assert.doesNotMatch(page+prefs,/粘贴课程|上课提醒|课表洞察|周末有课时仍会显示/)
 })

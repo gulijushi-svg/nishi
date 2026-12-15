@@ -250,15 +250,16 @@ test('school-session changes and invalid owners cannot create an authenticated d
   assert.equal(durable.size, 0)
 })
 
-test('Chaoxing unread count belongs only to the original six-tile dashboard, not the schedule card', async () => {
+test('Chaoxing unread count belongs to the iOS learning tab badge, not the course focus card', async () => {
   const timetable = await enroll()
   const term = new AcademicTerm(2026, 1)
   const original = homeDay(timetable, monday)
   const dashboard = readFileSync(new URL('ui/Dashboard.ets', root), 'utf8')
-  const agendaCard = dashboard.split('private calendarCard()')[1]?.split('@Builder')[0]
-  assert.ok(agendaCard)
-  assert.doesNotMatch(agendaCard, /this\.unread|通知|notice/i)
-  assert.match(dashboard, /this\.unread > 0[^\n]*条未读通知/)
+  const index = readFileSync(new URL('pages/Index.ets', root), 'utf8')
+  const focus = dashboard.split('private focus()')[1]?.split('@Builder')[0]
+  assert.ok(focus)
+  assert.doesNotMatch(focus, /this\.unread|通知|notice/i)
+  assert.match(index, /index === 2 && this\.unreadStudy > 0/)
   const feed = {
     active: () => true,
     async read(query) {

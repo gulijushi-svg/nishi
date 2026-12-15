@@ -1,11 +1,13 @@
 import { common } from '@kit.AbilityKit'
 import { AcademicPortal } from '../schedule/AcademicPortal'
-import { Course, ScheduleData, periodLabel } from '../schedule/ScheduleModel'
+import { Course, DAY_LABELS, ScheduleData, formatWeeks, periodLabel, slotRange } from '../schedule/ScheduleModel'
+import { YearTerm, termOf } from '../schedule/ScheduleParity'
+import { cacheVerifiedWebGrade, readTeachingAcademic, teachingHelp } from '../teaching/TeachingActions'
 import { readSchedule } from '../schedule/ScheduleStore'
 import { ParityPageTitle, ParitySettingsRow } from '../profile/ParitySettings'
 import { AcademicData, AcademicRecord, AcademicTerm, hasTerm, schoolClock, schoolTerm } from './AcademicData'
-import { AcademicBook, findSet, replaceSet } from './AcademicBook'
-import { readAcademics, saveAcademics } from './AcademicStore'
+import { AcademicBook, findSet } from './AcademicBook'
+import { readAcademics } from './AcademicStore'
 import { AcademicTotals, academicTotals } from './AcademicParser'
 import { academicTitle, recentTerms, schoolStatusMessage, termCaption, termChip } from './ParityRoutes'
 import { saveStudyPdf } from './StudyPdf'
@@ -14,7 +16,16 @@ import { saveStudyPdf } from './StudyPdf'
  * There is no pasted-data/import-preview, local grade editor or academic switching toolbar. */
 @Component
 export struct AcademicPanel {
-  @Prop destination: string = 'grades'
+  @Prop @Watch('hubScopeChanged') destination: string = 'grades'
+  @Prop iosEmbedded: boolean = false
+  @Prop @Watch('hubTermChanged') iosTerm: string = ''
+  @Prop @Watch('hubRefresh') iosRefresh: number = 0
+  @Prop @Watch('hubExport') iosExport: number = 0
+  @Prop @Watch('hubBack') iosBack: number = 0
+  @BuilderParam iosHeader: () => void = this.emptyHub
+  @BuilderParam iosFooter: () => void = this.emptyHub
+  onHubBusy: (busy: boolean) => void = () => {}
+  onHubPortal: (open: boolean) => void = () => {}
   @StorageProp('nishiTeachingConnected') @Watch('connectedChanged') connected: boolean = false
   @StorageProp('nishiTeachingIdentity') @Watch('connectedChanged') schoolAccount: string = ''
   onClose: () => void = () => {}
@@ -27,19 +38,67 @@ export struct AcademicPanel {
   @State private term: AcademicTerm = schoolTerm()
   @State private terms: AcademicTerm[] = []
   @State private snapshot: AcademicData = new AcademicData()
+  @State private temporary: boolean = false
+  @State private exporting: boolean = false
   @State private scheduleExists: boolean = false
   @State private status: string = ''
   @State private failed: boolean = false
-  @State private busy: boolean = false
-  @State private portal: boolean = false
+  @State @Watch('reportBusy') private busy: boolean = false
+  @State @Watch('reportPortal') private portal: boolean = false
   @State private selectedBlock: number = 0
   @State private pendingBlock: AcademicRecord | undefined = undefined
   private generation: number = 0
   private mounted: boolean = false
   private scrollController: Scroller = new Scroller()
 
+  @Builder
+  private emptyHub() { Blank().height(0) }
+
+  private decodedHubTerm(): AcademicTerm | undefined {
+    const parts: string[] = this.iosTerm.split(':')
+    if (parts.length !== 2 || !/^\d{4}$/.test(parts[0]) || !/^[123]$/.test(parts[1])) return undefined
+    const year: number = Number(parts[0])
+    if (year < 1900 || year > 2200) return undefined
+    return new AcademicTerm(year, Number(parts[1]))
+  }
+
+  private hubTermChanged(): void {
+    if (!this.iosEmbedded || !this.mounted) return
+    const next: AcademicTerm | undefined = this.decodedHubTerm()
+    if (next !== undefined) this.changeTerm(next)
+  }
+
+  private hubScopeChanged(): void {
+    if (!this.iosEmbedded || !this.mounted) return
+    this.connectedChanged()
+  }
+
+  private hubRefresh(): void {
+    if (this.iosEmbedded && this.mounted) this.refreshTerm()
+  }
+
+  private hubExport(): void {
+    if (this.iosEmbedded && this.mounted && this.destination === 'grades') this.saveVisibleGrades()
+  }
+
+  private hubBack(): void {
+    if (this.iosEmbedded && this.portal) this.portal = false
+  }
+
+  private reportBusy(): void {
+    if (this.iosEmbedded && this.mounted) this.onHubBusy(this.busy)
+  }
+
+  private reportPortal(): void {
+    if (this.iosEmbedded && this.mounted) this.onHubPortal(this.portal)
+  }
+
   aboutToAppear(): void {
     this.mounted = true
+    if (this.iosEmbedded) {
+      const next: AcademicTerm | undefined = this.decodedHubTerm()
+      if (next !== undefined) this.term = next
+    }
     this.initialize()
   }
 
@@ -51,6 +110,7 @@ export struct AcademicPanel {
   private connectedChanged(): void {
     if (!this.mounted) return
     this.snapshot = new AcademicData()
+    this.temporary = false
     this.portal = false
     this.pendingBlock = undefined
     this.busy = false
@@ -67,7 +127,7 @@ export struct AcademicPanel {
     try {
       if (this.destination === 'export') {
         const schedule: ScheduleData = await readSchedule(ctx)
-        if (this.mounted && this.generation === ticket) this.scheduleExists = schedule.courses.length > 0
+        if (this.mounted && this.generation === ticket) this.scheduleExists = schedule.courses.some((row: Course): boolean => !row.hidden)
         return
       }
       if (this.destination === 'blocks') return
@@ -82,7 +142,7 @@ export struct AcademicPanel {
       this.failed = true
       this.status = '无法读取本地缓存，未改动原有记录'
     }
-    if (this.mounted && ticket === this.generation && this.connected && this.loadAcademic !== undefined) this.refreshTerm()
+    if (this.mounted && ticket === this.generation && this.connected) this.refreshTerm()
   }
 
   private sameTerm(other: AcademicTerm): boolean {
@@ -92,6 +152,7 @@ export struct AcademicPanel {
   private changeTerm(next: AcademicTerm): void {
     if (this.sameTerm(next)) return
     this.term = next
+    this.temporary = false
     this.snapshot = new AcademicData()
     this.pendingBlock = undefined
     this.busy = false
@@ -101,9 +162,8 @@ export struct AcademicPanel {
 
   private async refreshTerm(): Promise<void> {
     if (this.busy) return
-    if (!this.connected || this.loadAcademic === undefined) {
-      this.status = this.loadAcademic === undefined ? '当前版本暂不支持教务直连，可使用教务网页登录读取' :
-        '请先登录教务系统'
+    if (!this.connected) {
+      this.status = '请先登录教务系统'
       this.failed = true
       return
     }
@@ -114,12 +174,15 @@ export struct AcademicPanel {
     this.failed = false
     this.status = ''
     try {
-      const result: AcademicData = await this.loadAcademic(scope, term)
+      const ctx: common.Context | undefined = this.getUIContext().getHostContext()
+      if (ctx === undefined) throw new Error('SESSION_REQUIRED')
+      const result: AcademicData = this.loadAcademic === undefined ? await readTeachingAcademic(ctx, scope, term) :
+        await this.loadAcademic(scope, term)
       await this.acceptResult(result, scope, term, ticket)
     } catch (error) {
       if (!this.mounted || this.generation !== ticket) return
       this.failed = true
-      this.status = error instanceof Error ? schoolStatusMessage(error) : '读取失败，请稍后重试'
+      this.status = error instanceof Error ? teachingHelp(error.message) : '读取失败，请稍后重试'
     } finally {
       if (this.mounted && this.generation === ticket) this.busy = false
     }
@@ -131,17 +194,10 @@ export struct AcademicPanel {
     }
     if (!this.mounted || this.generation !== ticket) return
     this.snapshot = data
-    // Until a verified account is supplied by the authorized provider, never
-    // make an unrelated login's grades appear under a previous user’s cache.
-    const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    if (!['grades', 'exams'].includes(scope) || this.schoolAccount === '' || ctx === undefined) return
-    const identity: string = this.schoolAccount
-    const existing: AcademicBook = await readAcademics(ctx, identity)
-    if (!this.mounted || this.generation !== ticket || identity !== this.schoolAccount) return
-    await saveAcademics(ctx, replaceSet(existing, data), identity)
+    this.temporary = false
   }
 
-  private portalResult(data: AcademicData): void {
+  private async portalResult(data: AcademicData, provenStudent: string): Promise<void> {
     this.portal = false
     this.busy = false
     const ticket: number = ++this.generation
@@ -152,11 +208,22 @@ export struct AcademicPanel {
       return
     }
     if (!this.mounted || this.generation !== ticket) return
-    // The ephemeral fallback itself cannot prove it used the shared native
-    // identity. Display the response for this visit without writing another account's cache.
     this.snapshot = data
+    this.temporary = true
     this.failed = false
     this.status = ''
+    const localStudent: string = AppStorage.get<string>('nishiStudentId') ?? ''
+    const owner: string = this.schoolAccount
+    const ctx: common.Context | undefined = this.getUIContext().getHostContext()
+    // Account proof must come from the same grade response, not from Web login
+    // titles or an identity entered in a separate local form.
+    if (provenStudent === '' || localStudent !== provenStudent || owner === '' || ctx === undefined) return
+    try {
+      const saved: boolean = await cacheVerifiedWebGrade(ctx, data, owner, provenStudent)
+      if (this.mounted && this.generation === ticket && saved) this.temporary = false
+    } catch {
+      if (this.mounted && this.generation === ticket) this.status = '成绩未能写入本地缓存，仍可在本页导出'
+    }
   }
 
   private async loadChosenBlock(block: number): Promise<void> {
@@ -200,6 +267,36 @@ export struct AcademicPanel {
     }
   }
 
+  private reportRows(snapshot: AcademicData): string[] {
+    const totals: AcademicTotals = academicTotals(snapshot.rows)
+    const rows: string[] = ['GPA ' + totals.gpa + '    学分 ' + totals.credits.toFixed(1)]
+    snapshot.rows.forEach((row: AcademicRecord) => {
+      rows.push(row.title + '    ' + (row.grade || '—') + '    绩点 ' + (row.point || '—'))
+      const details: string = [row.owner, row.credit === '' ? '' : row.credit + ' 学分']
+        .filter((part: string): boolean => part !== '').join('  ')
+      if (details !== '') rows.push('    ' + details)
+    })
+    return rows
+  }
+
+  private async saveVisibleGrades(): Promise<void> {
+    const ctx: common.Context | undefined = this.getUIContext().getHostContext()
+    if (ctx === undefined || this.exporting || this.snapshot.kind !== 'grades' || this.snapshot.rows.length === 0) return
+    this.exporting = true
+    const term: AcademicTerm = this.term
+    const owner: string = this.schoolAccount
+    const ticket: number = this.generation
+    try {
+      const okay: boolean = await saveStudyPdf(ctx, '泥石 · 学业成绩', termCaption(term), this.reportRows(this.snapshot),
+        (): boolean => this.mounted && this.generation === ticket && this.schoolAccount === owner && this.sameTerm(term))
+      if (this.mounted && this.generation === ticket && okay) this.status = '已保存 PDF'
+    } catch {
+      if (this.mounted) this.status = 'PDF 未保存，请稍后重试'
+    } finally {
+      if (this.mounted) this.exporting = false
+    }
+  }
+
   private async savePdf(scheduleReport: boolean): Promise<void> {
     const ctx: common.Context | undefined = this.getUIContext().getHostContext()
     if (ctx === undefined || this.busy) return
@@ -207,41 +304,48 @@ export struct AcademicPanel {
     this.failed = false
     this.status = ''
     const ticket: number = ++this.generation
+    const owner: string = this.schoolAccount
+    const scheduleRevision: number = AppStorage.get<number>('nishiScheduleRevision') ?? 0
     try {
-      const rows: string[] = []
-      let title: string = '泥石-课程表'
+      let rows: string[] = []
+      let title: string = '泥石 · 课程表'
+      let actual: AcademicTerm = this.term
       if (scheduleReport) {
         const schedule: ScheduleData = await readSchedule(ctx)
-        schedule.courses.forEach((course: Course) => {
-          rows.push('周' + course.day + '  ' + periodLabel(course) + '  ' + course.name)
-          rows.push('    ' + course.teacher + '  ' + course.place)
+        const shown: Course[] = schedule.courses.filter((course: Course): boolean => !course.hidden)
+        if (shown.length === 0) throw new Error('EMPTY_SCHEDULE')
+        const liveTerm: YearTerm = termOf(schedule)
+        actual = new AcademicTerm(liveTerm.year, liveTerm.term)
+        shown.sort((a: Course, b: Course): number => a.day - b.day || a.first - b.first)
+        shown.forEach((course: Course) => {
+          rows.push(DAY_LABELS[course.day - 1] + '  ' + periodLabel(course) + '  ' + slotRange(course, schedule) + '  ' + course.name)
+          const line: string = [course.teacher, course.place, '周次 ' + formatWeeks(course.weeks)]
+            .filter((part: string): boolean => part !== '').join('  ')
+          rows.push('    ' + line)
         })
-        if (rows.length === 0) throw new Error('EMPTY_SCHEDULE')
       } else {
-        title = '泥石-学业成绩'
+        title = '泥石 · 学业成绩'
         const existing: AcademicBook = await readAcademics(ctx, this.schoolAccount)
         let data: AcademicData | undefined = findSet(existing, 'grades', this.term)
-        if (data === undefined && this.connected && this.loadAcademic !== undefined) {
-          data = await this.loadAcademic('grades', this.term)
+        if (data === undefined && this.connected) {
+          data = this.loadAcademic === undefined ? await readTeachingAcademic(ctx, 'grades', this.term) :
+            await this.loadAcademic('grades', this.term)
         }
-        if (data === undefined || data.kind !== 'grades' || data.year !== this.term.year || data.semester !== this.term.semester) {
-          throw new Error('EMPTY_GRADES')
-        }
-        const totals: AcademicTotals = academicTotals(data.rows)
-        rows.push('GPA ' + totals.gpa + '    学分 ' + totals.credits.toFixed(1))
-        data.rows.forEach((row: AcademicRecord) => {
-          rows.push(row.title + '    ' + (row.grade || '—') + '    绩点 ' + (row.point || '—'))
-          rows.push('    ' + row.owner + '    ' + (row.credit === '' ? '' : row.credit + ' 学分'))
-        })
+        if (data === undefined || data.kind !== 'grades' || data.year !== this.term.year ||
+          data.semester !== this.term.semester || data.rows.length === 0) throw new Error('EMPTY_GRADES')
+        rows = this.reportRows(data)
       }
       if (!this.mounted || this.generation !== ticket) return
-      const ok: boolean = await saveStudyPdf(ctx, title, termCaption(this.term), rows)
+      const ok: boolean = await saveStudyPdf(ctx, title, termCaption(actual), rows,
+        (): boolean => this.mounted && this.generation === ticket && this.schoolAccount === owner &&
+          (!scheduleReport || (AppStorage.get<number>('nishiScheduleRevision') ?? 0) === scheduleRevision))
       if (this.mounted && this.generation === ticket && ok) this.status = '已保存 PDF'
     } catch (failure) {
       if (!this.mounted || this.generation !== ticket) return
       const code: string = failure instanceof Error ? failure.message : ''
       this.failed = true
-      this.status = code === 'EMPTY_GRADES' ? '尚未读取教务成绩，请先登录并获取成绩。' : 'PDF 未保存，请稍后重试。'
+      this.status = code === 'EMPTY_GRADES' ? '尚未读取可导出的教务成绩，请先获取成绩。' :
+        code === 'EMPTY_SCHEDULE' ? '当前学期没有可导出的课程。' : 'PDF 未保存，请稍后重试。'
     } finally {
       if (this.mounted && this.generation === ticket) this.busy = false
     }
@@ -290,7 +394,8 @@ export struct AcademicPanel {
       Column({ space: 5 }) {
         Text(termCaption(this.term)).fontSize(19).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
         Text(this.busy ? '正在读取教务成绩…' : this.snapshot.kind === '' ? '尚未读取这个学期' :
-          this.snapshot.rows.length + ' 门课 · ' + (this.connected ? '更新于 ' + schoolClock(this.snapshot.received) : '本学期记录'))
+          this.snapshot.rows.length + ' 门课 · ' + (this.temporary ? '本次网页记录' :
+            this.connected ? '更新于 ' + schoolClock(this.snapshot.received) : '本地缓存'))
           .fontSize(13).fontColor($r('app.color.nishi_muted'))
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
       Button('↻').width(44).height(46).fontSize(23).borderRadius(22)
@@ -338,13 +443,24 @@ export struct AcademicPanel {
 
   @Builder
   private gradesContent() {
-    this.gradeTermHeader()
+    if (!this.iosEmbedded) this.gradeTermHeader()
     this.panelStatus()
     if (this.snapshot.kind === 'grades') {
-      Column({ space: 8 }) {
-        Row({ space: 8 }) { this.gradeStat('加权均分'); this.gradeStat('平均绩点') }.width('100%')
-        Row({ space: 8 }) { this.gradeStat('总学分'); this.gradeStat('通过') }.width('100%')
-      }.width('100%').padding(14).borderRadius(22).backgroundColor($r('app.color.nishi_focus'))
+      if (this.temporary) {
+        Text('本次网页成绩无法确认属于当前教务账户。仅在本页展示，可以导出，离开后不保存。')
+          .fontSize(13).lineHeight(19).fontColor($r('app.color.nishi_muted'))
+      }
+      if (this.snapshot.rows.length > 0) {
+        Button(this.exporting ? '正在导出…' : '导出成绩 PDF').width('100%').height(45).fontSize(14)
+          .backgroundColor($r('app.color.nishi_accent_soft')).fontColor($r('app.color.nishi_accent'))
+          .enabled(!this.exporting && !this.busy).onClick(() => this.saveVisibleGrades())
+      }
+      if (!this.iosEmbedded) {
+        Column({ space: 8 }) {
+          Row({ space: 8 }) { this.gradeStat('加权均分'); this.gradeStat('平均绩点') }.width('100%')
+          Row({ space: 8 }) { this.gradeStat('总学分'); this.gradeStat('通过') }.width('100%')
+        }.width('100%').padding(14).borderRadius(22).backgroundColor($r('app.color.nishi_focus'))
+      }
     }
     if (this.snapshot.rows.length > 0) {
       Text('课程成绩').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text')).margin({ top: 5 })
@@ -357,7 +473,8 @@ export struct AcademicPanel {
         .fontSize(12).lineHeight(18).fontColor($r('app.color.nishi_muted'))
     } else if (!this.busy) {
       Column({ space: 10 }) {
-        Text(this.snapshot.kind === '' ? '暂无本地成绩缓存' : '本学期暂无成绩')
+        Text(this.iosEmbedded ? '这一学期还没有成绩' :
+          this.snapshot.kind === '' ? '暂无本地成绩缓存' : '本学期暂无成绩')
           .fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
         Text(this.snapshot.kind === '' ? '登录教务系统后可读取成绩，也可以通过网页登录导入。' :
           '成绩公布后，可以点右上角刷新。').fontSize(14).lineHeight(21).fontColor($r('app.color.nishi_muted'))
@@ -452,8 +569,6 @@ export struct AcademicPanel {
           }
         }.width('100%').padding(15).borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
       }
-    } else if (this.connected && this.loadAcademic === undefined && this.snapshot.rows.length === 0) {
-      this.panelText('当前版本暂不支持从已登录会话读取' + academicTitle(this.destination))
     } else if (!this.connected && this.snapshot.rows.length === 0) {
       this.panelText('请先在“我的 → 校园服务账户 → 教务系统账户”登录教务系统。')
       Button('前往教务登录').height(45).fontSize(14)
@@ -485,7 +600,20 @@ export struct AcademicPanel {
     Column() {
       if (this.portal) {
         AcademicPortal({ scope: 'grades', year: this.term.year, semester: this.term.semester,
-          onClose: () => { this.portal = false }, onAcademicResponse: (data: AcademicData) => this.portalResult(data) })
+          onClose: () => { this.portal = false },
+          onGradeResponse: (data: AcademicData, student: string) => this.portalResult(data, student) })
+      } else if (this.iosEmbedded) {
+        Refresh({ refreshing: this.busy }) {
+          Scroll(this.scrollController) {
+            Column({ space: 13 }) {
+              this.iosHeader()
+              if (this.destination === 'grades') this.gradesContent()
+              else this.academicToolsContent()
+              this.iosFooter()
+            }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start)
+              .padding({ left: 16, right: 16, top: 10, bottom: 28 })
+          }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
+        }.width('100%').layoutWeight(1).onRefreshing(() => this.refreshTerm())
       } else if (this.destination === 'grades') {
         Refresh({ refreshing: this.busy }) {
           Scroll(this.scrollController) {
@@ -505,6 +633,7 @@ export struct AcademicPanel {
             .padding({ left: 16, right: 16, top: 8, bottom: 20 })
         }.width('100%').layoutWeight(1)
       }
-    }.width('100%').height('100%').backgroundColor($r('app.color.nishi_bg'))
+    }.width('100%').height('100%')
+      .backgroundColor(this.iosEmbedded ? $r('app.color.nishi_ios_canvas') : $r('app.color.nishi_bg'))
   }
 }

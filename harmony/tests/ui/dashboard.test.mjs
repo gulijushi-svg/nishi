@@ -1,133 +1,134 @@
-// Behavior mirrors HomeSummaryTest + AgendaLogic; all classes are test-only fixtures.
+// Offline fixtures exercise SwiftUI HomeView behavior, not saved or live user data.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 
-const root = new URL('../../entry/src/main/', import.meta.url)
-const homeUrl = new URL('ets/ui/HomeModel.ts', root)
-const scheduleUrl = new URL('ets/features/schedule/ScheduleModel.ts', root)
+const root = new URL('../../entry/src/main/ets/', import.meta.url)
+const model = new URL('ui/ios/IOSHomeModel.ts', root)
 const hook = registerHooks({
-  resolve(specifier, ctx, next) {
-    if (ctx.parentURL === homeUrl.href && specifier === '../features/schedule/ScheduleModel') {
-      return { url: scheduleUrl.href, shortCircuit: true }
+  resolve(specifier, context, next) {
+    if (context.parentURL === model.href && specifier.startsWith('../../features/schedule/')) {
+      return { url: new URL(specifier + '.ts', model).href, shortCircuit: true }
     }
-    return next(specifier, ctx)
+    if (context.parentURL === new URL('features/schedule/ScheduleParity.ts', root).href && specifier === './ScheduleModel') {
+      return { url: new URL('features/schedule/ScheduleModel.ts', root).href, shortCircuit: true }
+    }
+    return next(specifier, context)
   }
 })
-const { Course, ScheduleData, applyChange, changeFor } = await import(scheduleUrl.href)
-const { greeting, homeDate, homeDayTitle, homeDay, homeShortcutColumns } = await import(homeUrl.href)
+const { Course, ScheduleData, applyChange, changeFor } = await import(new URL('features/schedule/ScheduleModel.ts', root))
+const { makeIOSHome, iosCourseHues, iosDormLabel, iosShortDeadline } = await import(model)
 hook.deregister()
 
 function sample() {
-  const data = new ScheduleData()
-  data.termStart = '2026-09-07'
-  data.termWeeks = 18
-  data.nextId = 7
-  return data
+  return Object.assign(new ScheduleData(), { termStart: '2026-09-07', termWeeks: 18, nextId: 8 })
 }
 function lesson(id, name, day, first, last, weeks, place = '明理楼 A-201') {
   return Object.assign(new Course(), { id, name, day, first, last, weeks, place })
 }
-const at = (time, date = '2026-09-07') => Date.parse(date + 'T' + time + '+08:00')
+const nowAt = (time, date = '2026-09-07') => Date.parse(date + 'T' + time + '+08:00')
+const read = path => readFileSync(new URL(path, root), 'utf8')
 
-test('pinned home copy distinguishes unsynced, syncing and a class-free day', () => {
-  assert.equal(homeDayTitle(0, false, false), '暂未添加课表')
-  assert.equal(homeDayTitle(0, false, true), '正在同步课表')
-  assert.equal(homeDayTitle(0, true, true), '今天没有课')
-  assert.equal(homeDayTitle(3, true, false), '今天有 3 堂课')
-  const view = homeDay(sample(), at('08:00'))
-  assert.equal(view.title, '暂未添加课表')
-  assert.equal(view.current, undefined)
-  assert.equal(view.next, undefined)
-})
-
-test('Home current class and next class coexist as separate route dates', () => {
-  const data = sample()
-  data.courses = [lesson(1, '高等数学（上）', 1, 1, 2, [1, 2]), lesson(2, '大学英语', 2, 3, 4, [1, 2])]
-  const now = homeDay(data, at('08:10'))
-  assert.equal(now.title, '今天有 1 堂课')
-  assert.equal(now.date, '2026-09-07')
-  assert.equal(now.current.name, '高等数学（上）')
-  assert.equal(now.current.detail, '今天 · 08:10–09:50 · 明理楼 A-201')
-  assert.equal(now.next.date, '2026-09-08')
-  assert.equal(now.next.detail, '明天 · 10:10–11:50 · 明理楼 A-201')
-  assert.equal(homeDay(data, at('09:50')).current, undefined)
-})
-
-test('start included, end excluded; an already-started course cannot be the next class', () => {
+test('home preserves course data while focus progresses, includes start and excludes end', () => {
   const data = sample()
   data.courses = [lesson(1, 'A', 1, 1, 1, [1]), lesson(2, 'B', 1, 2, 2, [1], '')]
-  assert.equal(homeDay(data, at('08:09:59')).next.name, 'A')
-  const running = homeDay(data, at('08:10:00'))
-  assert.equal(running.current.name, 'A')
-  assert.equal(running.next.name, 'B')
-  assert.equal(running.next.detail, '今天 · 09:05–09:50')
-  const gap = homeDay(data, at('08:55:00'))
-  assert.equal(gap.current, undefined)
-  assert.equal(gap.next.name, 'B')
-  const last = homeDay(data, at('09:05:00'))
-  assert.equal(last.current.name, 'B')
-  assert.equal(last.next, undefined)
+  const early = makeIOSHome(data, nowAt('08:09:59'))
+  assert.equal(early.focus.course.name, 'A')
+  assert.equal(early.focus.active, false)
+  assert.equal(early.focus.minutes, 1)
+  assert.equal(early.focus.start, '08:10')
+  const started = makeIOSHome(data, nowAt('08:10:00'))
+  assert.equal(started.focus.active, true)
+  assert.equal(started.focus.progress, 0)
+  assert.equal(started.focus.minutes, 45)
+  const progress = makeIOSHome(data, nowAt('08:40'))
+  assert.equal(progress.focus.progress, 2/3)
+  const end = makeIOSHome(data, nowAt('08:55'))
+  assert.equal(end.focus.course.name, 'B')
+  assert.equal(end.focus.minutes, 10)
+  assert.equal(end.today.length, 2)
+  assert.equal(makeIOSHome(data, nowAt('09:50')).focus, undefined)
 })
 
-test('actual next class scans the term beyond seven days; hidden courses do not count', () => {
+test('tomorrow is a fallback, never an upcoming class from the remainder of the term', () => {
   const data = sample()
-  data.courses = [
-    Object.assign(lesson(1, '隐藏', 1, 1, 1, [1, 2]), { hidden: true }),
-    lesson(2, '正常课程', 2, 1, 1, [5])
-  ]
-  const view = homeDay(data, at('08:00'))
-  assert.equal(view.title, '今天没有课')
-  assert.equal(view.next.date, '2026-10-06')
-  assert.equal(view.next.name, '正常课程')
-  assert.match(view.next.detail, /^10月6日 ·/)
-  assert.equal(homeDay(data, at('08:00', '2027-02-01')).next, undefined)
+  data.courses = [lesson(1, '明天', 2, 3, 4, [1]), lesson(2, '下个月', 2, 1, 1, [5])]
+  const view = makeIOSHome(data, nowAt('22:00'))
+  assert.equal(view.focus, undefined)
+  assert.equal(view.today.length, 0)
+  assert.equal(view.tomorrow.course.name, '明天')
+  assert.equal(view.tomorrow.start, '10:10')
+  data.courses[0].hidden = true
+  assert.equal(makeIOSHome(data, nowAt('22:00')).tomorrow, undefined)
+  assert.equal(makeIOSHome(data, nowAt('22:00', '2027-02-01')).tomorrow, undefined)
 })
 
-test('same slot uses pinned Compose ordering and actual marked exceptions', () => {
+test('no accounts or saved data cannot fabricate an imported class or a current teaching week', () => {
   const data = sample()
-  data.courses = [lesson(1, 'Z', 1, 1, 2, [1]), lesson(2, 'A', 1, 1, 2, [1])]
-  assert.equal(homeDay(data, at('08:00')).next.name, 'A')
-  assert.equal(homeDay(data, at('08:15')).current.name, 'A')
-  const change = changeFor(data.courses[1], 1)
-  change.day = 2
-  change.place = '新教室'
-  const moved = applyChange(data, change)
-  assert.equal(homeDay(moved, at('08:15')).current.name, 'Z')
-  assert.equal(homeDay(moved, at('08:15')).next.detail, '明天 · 08:10–09:50 · 新教室')
+  let view = makeIOSHome(data, nowAt('08:00', '2026-09-06'))
+  assert.match(view.term, /2026-2027学年 第1学期 · 尚未开学$/)
+  assert.deepEqual(view.today, [])
+  assert.equal(view.focus, undefined)
+  assert.equal(view.tomorrow, undefined)
+  view = makeIOSHome(data, nowAt('08:00', '2026-09-07'))
+  assert.match(view.term, /第 1 周$/)
+  assert.deepEqual(view.today, [])
+  assert.equal(view.focus, undefined)
 })
 
-test('source greeting/font breakpoints and week indicator are unchanged', () => {
-  assert.equal(greeting(at('04:59')), '晚上好')
-  assert.equal(greeting(at('05:00')), '早上好')
-  assert.equal(greeting(at('11:00')), '中午好')
-  assert.equal(greeting(at('14:00')), '下午好')
-  assert.equal(greeting(at('18:00')), '晚上好')
-  assert.equal(homeDate('2026-12-06', 7), '12月6日 · 周日 · 第 7 周')
-  assert.equal(homeDate('2026-12-07', 0), '12月7日 · 周一')
-  for (const [width, scale, expected] of [[281,1,1],[282,1,2],[500,1.5,1],[350,1.2,2],[295,1.2,1],[600,1.2,2]]) {
-    assert.equal(homeShortcutColumns(width, scale), expected)
-  }
-})
-
-test('home source keeps the original six shortcuts, no old preview flows, selected-date actions', () => {
-  const ui = readFileSync(new URL('ets/ui/Dashboard.ets', root), 'utf8')
-  assert.deepEqual([...ui.matchAll(/this\.shortcut\('([^']+)', '([^']+)'/g)].map(match => match[2]),
-    ['成绩', '考试', '喝水', '洗衣', '电费', '学习通'])
-  assert.match(ui, /this\.open\('agenda', this\.day\.date\)/)
-  assert.match(ui, /this\.open\('agenda', this\.day\.next\.date\)/)
-  assert.match(ui, /Text\('PU 口袋'\)/)
-  assert.doesNotMatch(ui, /本机计时|扫码收藏|余电手记|暂时读不到课表|PocketPage|正在读取课表|看课表|看通知|常用工具|郑师校园助手/)
-})
-
-test('a term anchored midweek uses actual planner dates, not a civil weekday index', () => {
+test('home uses configured periods, exceptions and midweek term anchors', () => {
   const data = sample()
   data.termStart = '2026-09-09'
-  data.courses = [lesson(1, '开学首日安排', 1, 1, 1, [1])]
-  const view = homeDay(data, at('08:00', '2026-09-09'))
-  assert.equal(view.title, '今天有 1 堂课')
-  assert.equal(view.next.date, '2026-09-09')
-  assert.equal(view.next.name, '开学首日安排')
-  assert.equal(homeDate(view.date, view.week), '9月9日 · 周三 · 第 1 周')
+  data.starts[0] = 8 * 60 + 5
+  data.ends[0] = 8 * 60 + 42
+  data.courses = [lesson(1, '开学首日', 1, 1, 1, [1]), lesson(2, '调课', 2, 3, 4, [1])]
+  const early = makeIOSHome(data, nowAt('08:04', '2026-09-09'))
+  assert.equal(early.focus.course.name, '开学首日')
+  assert.equal(early.focus.minutes, 1)
+  assert.equal(early.focus.start, '08:05')
+  assert.equal(early.focus.end, '08:42')
+  const change = changeFor(data.courses[1], 1)
+  change.day = 3
+  change.place = '新教室'
+  const moved = applyChange(data, change)
+  assert.equal(makeIOSHome(moved, nowAt('08:40', '2026-09-09')).tomorrow, undefined)
+  assert.equal(makeIOSHome(moved, nowAt('08:40', '2026-09-10')).tomorrow.course.place, '新教室')
+})
+
+test('iOS palette owns stable hues, reuses only non-overlapping colors, and excludes hidden courses', () => {
+  const records = [lesson(1, 'A', 1, 1, 1, [1]), lesson(2, 'B', 1, 1, 1, [1]), lesson(3, 'C', 1, 4, 5, [2])]
+  records.push(Object.assign(lesson(4, 'D', 1, 1, 1, [1]), { hidden: true }))
+  const colors = iosCourseHues(records)
+  assert.equal(colors.get('A'), 0)
+  assert.equal(colors.get('B'), 1)
+  assert.equal(colors.get('C'), 0)
+  assert.equal(colors.get('D'), undefined)
+  assert.deepEqual(iosCourseHues(records.slice().reverse()), colors)
+})
+
+test('iOS copy formats only real room names and shows a China local task deadline', () => {
+  assert.equal(iosDormLabel('东校区_12号楼_3层_301房间'), '12号楼 · 301')
+  assert.equal(iosDormLabel('301房间'), '301室')
+  assert.equal(iosDormLabel(''), '')
+  assert.equal(iosShortDeadline(Date.parse('2026-09-07T16:05:00Z')), '9月8日 00:05')
+})
+
+test('the root dashboard reproduces original group headlines, real metric routes, and truthful PU state', () => {
+  const ui = read('ui/Dashboard.ets')
+  const shell = read('pages/Index.ets')
+  assert.deepEqual([...ui.matchAll(/this\.metric\('([^']+)', '([^']+)'/g)].map(match => match.slice(1, 3)),
+    [['learning','平均绩点'],['services','宿舍余电'],['notices','待办提醒']])
+  for (const text of ['泥石','今日课程','动态与待办']) assert.ok(ui.includes(text), text)
+  assert.match(ui, /this\.openCourse\(this\.homeDay\.focus\)/)
+  assert.match(ui, /IOSCourseDetail\(/)
+  assert.match(ui, /this\.open\('notices'\)/)
+  assert.match(ui, /row\.unread && !row\.archived/)
+  assert.match(ui, /!done\.has\(task\.key\)/)
+  assert.match(shell, /index === 2 && this\.unreadStudy > 0/)
+  assert.doesNotMatch(shell, /index === (0|1|3|4) && this\.unreadStudy/)
+  const pocket = ui.slice(ui.indexOf('private pocket()'), ui.indexOf('private courseSheet()'))
+  assert.match(pocket, /PU 口袋，当前版本暂不可用/)
+  assert.doesNotMatch(pocket, /onClick|onTap|this\.open\(|nishi_ios_arrow|openLink/)
+  assert.doesNotMatch(ui, /本机计时|扫码收藏|余电手记|PocketPage|常用工具|郑师校园助手|this\.shortcut\(/)
 })

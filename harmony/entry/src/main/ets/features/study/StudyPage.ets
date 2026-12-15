@@ -1,141 +1,158 @@
 import { common } from '@kit.AbilityKit'
 import { AcademicPanel } from './AcademicPanel'
-import { AcademicData, AcademicTerm } from './AcademicData'
-import { ParityPageTitle, ParitySettingsRow } from '../profile/ParitySettings'
-import { learningDestination } from './ParityRoutes'
-import { readSchedule } from '../schedule/ScheduleStore'
-import { ScheduleData } from '../schedule/ScheduleModel'
+import { AcademicData, AcademicTerm, schoolTerm } from './AcademicData'
+import { AcademicBook, findSet } from './AcademicBook'
+import { readAcademics } from './AcademicStore'
+import { learningDestination, recentTerms } from './ParityRoutes'
+import { IOSSettingRow } from '../../ui/ios/IOSVisuals'
+import { IOSLearningHeader } from '../../ui/ios/IOSLearningHeader'
 
+/** Native SwiftUI-era Learning navigation, retaining AcademicPanel's exact data/export ownership. */
 @Component
 export struct StudyPage {
   @Prop @Watch('routeChanged') destination: string = ''
-  @StorageProp('nishiTeachingConnected') @Watch('loadSchedulePresence') connected: boolean = false
-  @StorageProp('nishiScheduleRevision') @Watch('loadSchedulePresence') revision: number = 0
+  @Prop unread: number = 0
+  @StorageProp('nishiTeachingIdentity') @Watch('ownerChanged') owner: string = ''
+  @StorageProp('nishiAcademicRevision') @Watch('readCachedGrades') revision: number = 0
   @StorageProp('nishiStudyBack') @Watch('backRoute') backSignal: number = 0
   onTeachingLogin: () => void = () => {}
+  onNotices: (() => void) | undefined = undefined
   loadAcademic: ((scope: string, term: AcademicTerm) => Promise<AcademicData>) | undefined = undefined
-  @State @Watch('pageChanged') private page: string = ''
-  @State private scheduleExists: boolean = false
-  private alive: boolean = false
+  @State private alternatePage: string = ''
+  @State private primary: string = 'grades'
+  @State private selectedTerm: AcademicTerm = schoolTerm()
+  @State private terms: AcademicTerm[] = recentTerms(schoolTerm(), schoolTerm(), [])
+  @State private grades: AcademicData = new AcademicData()
+  @State private syncing: boolean = false
+  @State private webOpen: boolean = false
+  @State private syncRequest: number = 0
+  @State private exportRequest: number = 0
+  @State private closeWeb: number = 0
+  private active: boolean = false
   private generation: number = 0
 
   aboutToAppear(): void {
-    this.alive = true
+    this.active = true
     this.routeChanged()
-    this.loadSchedulePresence()
+    this.readCachedGrades()
   }
 
   aboutToDisappear(): void {
-    this.alive = false
+    this.active = false
     this.generation++
     AppStorage.setOrCreate<boolean>('nishiStudyNested', false)
   }
 
   private routeChanged(): void {
-    this.page = learningDestination(this.destination)
+    const route: string = learningDestination(this.destination)
+    if (['grades', 'exams', 'news', 'selected'].includes(route)) {
+      this.alternatePage = ''
+      this.primary = route
+    } else this.alternatePage = route
+    this.publishNested()
   }
 
-  private pageChanged(): void {
-    if (this.alive) AppStorage.setOrCreate<boolean>('nishiStudyNested', this.page !== '')
+  private publishNested(): void {
+    if (this.active) AppStorage.setOrCreate<boolean>('nishiStudyNested', this.alternatePage !== '' || this.webOpen)
   }
 
   private backRoute(): void {
-    if (this.page !== '') this.page = ''
-  }
-
-  private async loadSchedulePresence(): Promise<void> {
-    const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    if (ctx === undefined) return
-    const ticket: number = ++this.generation
-    try {
-      const schedule: ScheduleData = await readSchedule(ctx)
-      if (this.alive && ticket === this.generation) this.scheduleExists = schedule.courses.length > 0
-    } catch {
-      if (this.alive && ticket === this.generation) this.scheduleExists = false
+    if (this.webOpen) this.closeWeb++
+    else {
+      this.alternatePage = ''
+      this.publishNested()
     }
   }
 
-  @Builder
-  private gradeEntry() {
-    Row({ space: 13 }) {
-      Row() {
-        Image($r('app.media.ni_grades')).width(24).height(24).fillColor($r('app.color.nishi_focus_text'))
-      }.justifyContent(FlexAlign.Center).width(45).height(45).borderRadius(23)
-        .backgroundColor($r('app.color.nishi_focus_line'))
-      Column({ space: 4 }) {
-        Text('成绩查询').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_focus_text'))
-        Text('绩点、学分与加权均分').fontSize(12).fontColor($r('app.color.nishi_focus_muted'))
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Text('›').fontSize(23).fontColor($r('app.color.nishi_focus_text'))
-    }.width('100%').constraintSize({ minHeight: 78 }).padding(16).borderRadius(22)
-      .backgroundColor($r('app.color.nishi_focus')).accessibilityGroup(true)
-      .accessibilityText('成绩查询，绩点、学分与加权均分')
-      .onClick(() => { this.page = 'grades' })
+  private ownerChanged(): void {
+    this.grades = new AcademicData()
+    this.readCachedGrades()
+  }
+
+  private chooseTerm(value: AcademicTerm): void {
+    if (this.selectedTerm.year === value.year && this.selectedTerm.semester === value.semester) return
+    this.selectedTerm = value
+    this.grades = new AcademicData()
+    this.readCachedGrades()
+  }
+
+  private async readCachedGrades(): Promise<void> {
+    if (!this.active) return
+    const request: number = ++this.generation
+    const owner: string = this.owner
+    const term: AcademicTerm = this.selectedTerm
+    const context: common.Context | undefined = this.getUIContext().getHostContext()
+    if (context === undefined || owner === '') {
+      this.grades = new AcademicData()
+      this.terms = recentTerms(schoolTerm(), term, [])
+      return
+    }
+    try {
+      const data: AcademicBook = await readAcademics(context, owner)
+      if (!this.active || request !== this.generation || owner !== this.owner) return
+      this.terms = recentTerms(schoolTerm(), term, data.sets.filter((entry: AcademicData): boolean => entry.kind === 'grades')
+        .map((entry: AcademicData): AcademicTerm => new AcademicTerm(entry.year, entry.semester)))
+      this.grades = findSet(data, 'grades', term) ?? new AcademicData()
+    } catch {
+      if (this.active && request === this.generation && owner === this.owner) {
+        this.grades = new AcademicData()
+        this.terms = recentTerms(schoolTerm(), term, [])
+      }
+    }
+  }
+
+  private switchSection(value: string): void {
+    if (!['grades', 'exams', 'news', 'selected'].includes(value)) return
+    this.primary = value
+  }
+
+  private showAlternate(value: string): void {
+    this.alternatePage = value
+    this.publishNested()
   }
 
   @Builder
-  private groupCaption(label: string) {
-    Text(label).fontSize(13).fontColor($r('app.color.nishi_muted'))
-      .padding({ left: 4, top: 4 }).width('100%')
+  private hubHeader() {
+    IOSLearningHeader({ term: this.selectedTerm, terms: this.terms, data: this.grades,
+      selection: this.primary, unread: this.unread, noticesActive: this.onNotices !== undefined,
+      syncing: this.syncing, hasGrades: this.grades.rows.length > 0,
+      onLogin: this.onTeachingLogin, onTerm: (term: AcademicTerm) => this.chooseTerm(term),
+      onSection: (value: string) => this.switchSection(value),
+      onNotices: () => { if (this.onNotices !== undefined) this.onNotices() },
+      onSync: () => { this.syncRequest++ },
+      onExport: () => { if (this.primary === 'grades') this.exportRequest++; else this.showAlternate('export') } })
   }
 
   @Builder
-  private academicGroups() {
-    this.groupCaption('学业信息')
-    Column() {
-      ParitySettingsRow({ title: '学业生涯', subtitle: 'GPA、学分与通过课程',
-        icon: $r('app.media.ni_study'), divider: true, action: () => { this.page = 'overview' } })
-      ParitySettingsRow({ title: '考试信息', subtitle: '考试时间、地点、座位号',
-        icon: $r('app.media.ni_calendar'), divider: true, action: () => { this.page = 'exams' } })
-      ParitySettingsRow({ title: '通知消息', subtitle: '停补换课与教务通知',
-        icon: $r('app.media.ni_bell'), action: () => { this.page = 'news' } })
-    }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-
-    this.groupCaption('选课')
-    Column() {
-      ParitySettingsRow({ title: '已选课程', subtitle: '查看已选课程',
-        icon: $r('app.media.ni_tasks'), divider: true, action: () => { this.page = 'selected' } })
-      ParitySettingsRow({ title: '板块课', subtitle: '板块 1 / 2 / 3 与选课',
-        icon: $r('app.media.ni_study'), action: () => { this.page = 'blocks' } })
-    }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-
-    this.groupCaption('导出')
-    Column() {
-      ParitySettingsRow({ title: '导出 PDF', subtitle: '课程表与学业成绩单',
-        icon: $r('app.media.ni_notes'), action: () => { this.page = 'export' } })
-    }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-    Text('所有页面共用当前教务登录会话；选课结果以教务系统为准。')
-      .fontSize(12).lineHeight(18).fontColor($r('app.color.nishi_muted')).padding({ left: 4, right: 4 })
-  }
-
-  @Builder
-  private teachingRequired() {
-    this.groupCaption('学习工具')
-    Column({ space: 8 }) {
-      Text('请先在“我的 → 校园服务账户 → 教务系统账户”登录教务系统。登录后课表、成绩、考试、通知和选课信息都使用同一个会话。')
-        .fontSize(13).lineHeight(20).fontColor($r('app.color.nishi_muted')).width('100%')
-      Button('前往教务登录').height(45).fontSize(14).fontColor($r('app.color.nishi_accent'))
-        .backgroundColor($r('app.color.nishi_accent_soft')).onClick(() => this.onTeachingLogin())
-    }.width('100%').padding(15).alignItems(HorizontalAlign.Start)
-      .borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
+  private retainedTools() {
+    if (this.primary === 'grades') {
+      Column() {
+        IOSSettingRow({ title: '学业生涯', icon: $r('app.media.nishi_ios_learning'), action: () => this.showAlternate('overview') })
+        Divider().strokeWidth(0.5).color($r('app.color.nishi_ios_line')).margin({ left: 52 })
+        IOSSettingRow({ title: '导出 PDF', icon: $r('app.media.nishi_ios_file'), action: () => this.showAlternate('export') })
+      }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
+    } else if (this.primary === 'selected') {
+      IOSSettingRow({ title: '板块课', icon: $r('app.media.nishi_ios_calendar'), action: () => this.showAlternate('blocks') })
+        .borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
+    }
   }
 
   build() {
     Column() {
-      if (this.page !== '') {
-        AcademicPanel({ destination: this.page, onClose: () => { this.page = '' },
+      if (this.alternatePage !== '') {
+        AcademicPanel({ destination: this.alternatePage, onClose: () => this.showAlternate(''),
           onTeachingLogin: this.onTeachingLogin, loadAcademic: this.loadAcademic })
       } else {
-        Scroll() {
-          Column({ space: 10 }) {
-            ParityPageTitle({ title: '学习' })
-            this.gradeEntry()
-            if (this.connected || this.scheduleExists) { this.academicGroups() }
-            else { this.teachingRequired() }
-          }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start)
-            .padding({ left: 16, right: 16, bottom: 20, top: 8 })
-        }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
+        AcademicPanel({ destination: this.primary, iosEmbedded: true,
+          iosTerm: this.selectedTerm.year + ':' + this.selectedTerm.semester,
+          iosRefresh: this.syncRequest, iosExport: this.exportRequest, iosBack: this.closeWeb,
+          iosHeader: (): void => { this.hubHeader() },
+          iosFooter: (): void => { this.retainedTools() },
+          onTeachingLogin: this.onTeachingLogin, loadAcademic: this.loadAcademic,
+          onHubBusy: (busy: boolean) => { this.syncing = busy },
+          onHubPortal: (open: boolean) => { this.webOpen = open; this.publishNested() },
+          onClose: () => this.showAlternate('') })
       }
-    }.width('100%').height('100%').backgroundColor($r('app.color.nishi_bg'))
+    }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
   }
 }

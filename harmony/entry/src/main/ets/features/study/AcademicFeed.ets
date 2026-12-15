@@ -1,4 +1,4 @@
-import { AcademicData, AcademicRecord, AcademicTerm, hasTerm } from './AcademicData'
+import { AcademicData, AcademicRecord, AcademicTerm, SchoolFields, hasTerm, schoolText } from './AcademicData'
 import { parseAcademic } from './AcademicParser'
 import { NoticePage, parseLearningPage } from './LearningParser'
 
@@ -94,19 +94,45 @@ export async function fetchAcademic(feed: AcademicFeed, kind: string, term: Acad
   return data
 }
 
+export class WebGradeResult {
+  data: AcademicData = new AcademicData()
+  verifiedStudent: string = ''
+}
+
+function gradeResponse(raw: string, term: AcademicTerm): WebGradeResult {
+  const result: WebGradeResult = new WebGradeResult()
+  result.data = parseAcademic(raw, 'grades', term)
+  if (result.data.year !== term.year || result.data.semester !== term.semester) throw new Error('TERM_MISMATCH')
+  try {
+    if (!raw.trim().startsWith('{')) return result
+    const root: SchoolFields = JSON.parse(raw) as SchoolFields
+    let nested: Object = root['data']
+    if (typeof nested === 'string') nested = JSON.parse(nested) as Object
+    let own: Object = root['xsxx']
+    if (!own && typeof nested === 'object' && nested !== null && !Array.isArray(nested)) own = (nested as SchoolFields)['xsxx']
+    if (!own || typeof own !== 'object' || Array.isArray(own)) return result
+    const number: string = schoolText(own as SchoolFields, ['XH_ID', 'XH', 'xh', 'xh_id'])
+    if (/^[A-Za-z0-9._-]{4,48}$/.test(number)) result.verifiedStudent = number
+  } catch {
+    // A verified grade response can lack a provable owner. It remains temporary.
+  }
+  return result
+}
+
 /** The original GradeWebImportActivity tries these two fixed paths, in order.
  * A changed/expired session and a mismatched term must never trigger a retry. */
-export async function fetchWebGrades(feed: AcademicFeed, term: AcademicTerm): Promise<AcademicData> {
+export async function fetchWebGradeEvidence(feed: AcademicFeed, term: AcademicTerm): Promise<WebGradeResult> {
   try {
-    return await fetchAcademic(feed, 'grades', term)
+    return gradeResponse(await readPage(feed, academicQuery('grades', term.year, term.semester)), term)
   } catch (failure) {
     const code: string = failure instanceof Error ? failure.message : 'GRADE_QUERY_FAILED'
-    if (!feed.active() || code === 'SESSION_CHANGED' || code === 'SESSION_REQUIRED' || code === 'TERM_MISMATCH') {
+    if (!feed.active() || ['SESSION_CHANGED', 'SESSION_REQUIRED', 'SESSION_EXPIRED', 'TERM_MISMATCH', 'RATE_LIMITED'].includes(code)) {
       throw new Error(code)
     }
   }
-  const raw: string = await readPage(feed, academicQuery('gradesBackup', term.year, term.semester))
-  const data: AcademicData = parseAcademic(raw, 'grades', term)
-  if (data.year !== term.year || data.semester !== term.semester) throw new Error('TERM_MISMATCH')
-  return data
+  return gradeResponse(await readPage(feed, academicQuery('gradesBackup', term.year, term.semester)), term)
+}
+
+export async function fetchWebGrades(feed: AcademicFeed, term: AcademicTerm): Promise<AcademicData> {
+  return (await fetchWebGradeEvidence(feed, term)).data
 }

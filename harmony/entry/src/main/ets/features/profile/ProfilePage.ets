@@ -1,15 +1,15 @@
 import { common } from '@kit.AbilityKit'
 import { AcademicPortal } from '../schedule/AcademicPortal'
+import { NativeTeachingForm } from '../teaching/NativeTeachingForm'
+import { importTeachingWebSchedule, signOutTeaching, syncTeaching, teachingHelp } from '../teaching/TeachingActions'
 import { ServiceLoginCard } from '../services/ServiceLoginCard'
 import { SchedulePreferences } from '../schedule/SchedulePreferences'
 import { Course, ScheduleData } from '../schedule/ScheduleModel'
 import { readSchedule } from '../schedule/ScheduleStore'
 import { YearTerm, termOf } from '../schedule/ScheduleParity'
-import { clearProviderSchedule, replaceAcademicSchedule } from '../schedule/ScheduleTermStore'
-import { AcademicBook, clearImports } from '../study/AcademicBook'
-import { readAcademics, saveAcademics } from '../study/AcademicStore'
 import { ParityPageTitle, ParitySettingsRow } from './ParitySettings'
-import { applyAppearance, readAppearance, saveAppearance } from './ProfilePreferences'
+import { saveAppearance } from './ProfilePreferences'
+import { IOSProfileHome } from '../../ui/ios/IOSProfileHome'
 
 /** Same hierarchy as Android ProfileScreen/ProfileNavigation; no custom profile
  * database, nickname, study dashboard, widget switch, or importer catalogue. */
@@ -36,6 +36,7 @@ export struct ProfilePage {
   onUpdateCheck: (() => Promise<string>) | undefined = undefined
   @State private pages: string[] = ['home']
   @State private page: string = 'home'
+  @State private scheduleSection: string = ''
   @State private status: string = ''
   @State private busy: boolean = false
   @State private hasProviderSchedule: boolean = false
@@ -43,7 +44,12 @@ export struct ProfilePage {
   @State private confirmLearning: boolean = false
   @State private confirmLeave: boolean = false
   @State private themeChoices: boolean = false
-  @State private theme: string = 'system'
+  @StorageProp('nishiAppAppearance') private theme: string = 'system'
+  @StorageProp('nishiVersionName') private versionName: string = ''
+  @StorageProp('nishiTeachingIdentity') private teachingOwner: string = ''
+  @StorageProp('nishiTeachingLogoutPending') private logoutPending: boolean = false
+  @StorageProp('nishiTeachingRemembered') private remembered: boolean = false
+  @State private nativeForm: boolean = false
   @State private year: number = 2026
   @State private term: number = 1
   private ticket: number = 0
@@ -54,7 +60,6 @@ export struct ProfilePage {
   aboutToAppear(): void {
     this.alive = true
     this.routeChanged()
-    this.loadPrefs()
     this.refreshProviderPresence()
   }
 
@@ -85,19 +90,6 @@ export struct ProfilePage {
     }
   }
 
-  private async loadPrefs(): Promise<void> {
-    const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    if (ctx === undefined) return
-    try {
-      const theme: string = await readAppearance(ctx)
-      if (!this.alive) return
-      this.theme = theme
-      applyAppearance(ctx, theme)
-    } catch {
-      if (this.alive) this.theme = 'system'
-    }
-  }
-
   private routeChanged(): void {
     const next: string = this.destination
     if (next === '' || next === 'home') {
@@ -114,6 +106,7 @@ export struct ProfilePage {
     this.pages = this.pages.concat([next])
     this.page = next
     this.status = ''
+    this.nativeForm = false
     this.confirmLearning = false
     this.confirmLeave = false
     this.themeChoices = false
@@ -124,6 +117,7 @@ export struct ProfilePage {
   private goBack(): void {
     if (this.busy && !this.showWeb) return
     if (this.showWeb) { this.closePortal(); return }
+    if (this.nativeForm) { this.nativeForm = false; return }
     if (this.page === 'schedule' && this.schedulePreferencesActive) {
       const previous: number = AppStorage.get<number>('nishiSchedulePreferenceBack') ?? 0
       AppStorage.setOrCreate<number>('nishiSchedulePreferenceBack', previous + 1)
@@ -177,7 +171,7 @@ export struct ProfilePage {
 
   private async openPortal(): Promise<void> {
     const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    if (ctx === undefined || this.busy) return
+    if (ctx === undefined || this.busy || this.logoutPending) return
     this.busy = true
     this.status = ''
     const ticket: number = ++this.ticket
@@ -208,14 +202,15 @@ export struct ProfilePage {
     this.busy = true
     const ticket: number = ++this.ticket
     try {
-      await replaceAcademicSchedule(ctx, raw, year, term, 'teaching')
+      await importTeachingWebSchedule(ctx, raw, year, term)
       if (!this.alive || this.ticket !== ticket) return
       this.showWeb = false
-      this.status = '教务课表已同步'
-    } catch {
+      this.status = '本机课表已从教务网页导入，不会登录原生教务账户'
+    } catch (error) {
       if (!this.alive || this.ticket !== ticket) return
       this.showWeb = false
-      this.status = '教务课表无法读取，原课表未改动'
+      this.status = error instanceof Error && error.message === 'WEB_OWNER_MISMATCH' ?
+        teachingHelp(error.message) : '教务课表无法读取，原课表未改动'
     } finally {
       if (this.alive && this.ticket === ticket) this.busy = false
     }
@@ -229,7 +224,6 @@ export struct ProfilePage {
     try {
       await saveAppearance(ctx, theme)
       if (!this.alive || ticket !== this.ticket) return
-      this.theme = theme
       this.themeChoices = false
     } catch {
       if (this.alive && ticket === this.ticket) this.status = '外观设置未保存'
@@ -244,21 +238,9 @@ export struct ProfilePage {
     const ticket: number = ++this.ticket
     this.confirmLeave = false
     this.busy = true
-    const school: string = AppStorage.get<string>('nishiTeachingIdentity') ?? ''
     try {
-      // MainViewModel.logout removes classroom caches and academic credentials,
-      // not the independently managed 学习通、喝水、洗衣、PU accounts.
-      await clearProviderSchedule(ctx, 'all')
-      if (school !== '') {
-        const old: AcademicBook = await readAcademics(ctx, school)
-        if (old.sets.length > 0) await saveAcademics(ctx, clearImports(old), school)
-      }
+      await signOutTeaching(ctx)
       if (this.onLogout !== undefined) await this.onLogout()
-      AppStorage.setOrCreate<string>('nishiTeachingIdentity', '')
-      AppStorage.setOrCreate<boolean>('nishiTeachingConnected', false)
-      const fields: string[] = ['nishiStudentId', 'nishiStudentName', 'nishiStudentMajor', 'nishiStudentGrade',
-        'nishiStudentDepartment', 'nishiStudentClass']
-      fields.forEach((key: string) => { AppStorage.setOrCreate<string>(key, '') })
       if (this.alive && ticket === this.ticket) {
         this.pop()
         this.status = '已退出当前用户'
@@ -272,19 +254,23 @@ export struct ProfilePage {
 
   private async execute(kind: string): Promise<void> {
     if (this.busy) return
-    const task: (() => Promise<void>) | undefined = kind === 'sync' ? this.onSync :
-      kind === 'learning' ? this.onLearningImport : undefined
-    if (task === undefined) return
+    const ctx: common.Context | undefined = this.getUIContext().getHostContext()
+    if (ctx === undefined) return
+    const task: (() => Promise<void>) | undefined = kind === 'sync' ?
+      this.onSync : kind === 'learning' ? this.onLearningImport : undefined
+    if (kind !== 'sync' && task === undefined) return
     const ticket: number = ++this.ticket
     this.confirmLearning = false
     this.confirmLeave = false
     this.busy = true
     try {
-      await task()
+      if (task !== undefined) await task()
+      else await syncTeaching(ctx)
       if (!this.alive || ticket !== this.ticket) return
       this.status = '课表已更新'
-    } catch {
-      if (this.alive && ticket === this.ticket) this.status = '同步失败，原课表未改动'
+    } catch (error) {
+      if (this.alive && ticket === this.ticket) this.status = error instanceof Error ?
+        teachingHelp(error.message) : '同步失败，原课表未改动'
     } finally {
       if (this.alive && ticket === this.ticket) this.busy = false
     }
@@ -330,36 +316,23 @@ export struct ProfilePage {
     }.width('100%').constraintSize({ minHeight: 47 }).padding({ left: 15, right: 15 })
   }
 
+  private openProfileHome(target: string): void {
+    if (target === 'schedule:term' || target === 'schedule:periods' || target === 'schedule:courses') {
+      this.scheduleSection = target === 'schedule:term' ? 'termSettings' :
+        target === 'schedule:periods' ? 'periodSettings' : 'courseList'
+      this.go('schedule')
+    } else {
+      this.scheduleSection = ''
+      this.go(target)
+    }
+  }
+
   @Builder
   private profileHome() {
-    Row({ space: 14 }) {
-      this.avatar(false)
-      Column({ space: 4 }) {
-        Text(this.name()).fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
-        Text('学号 ' + (this.studentId || '暂无信息')).fontSize(12).fontColor($r('app.color.nishi_muted'))
-      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-      Text('›').fontSize(22).fontColor($r('app.color.nishi_muted'))
-    }.width('100%').padding(15).borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-      .onClick(() => this.go('account')).accessibilityGroup(true)
-    this.section('课程与同步')
-    Column() {
-      ParitySettingsRow({ title: '课程表设置', subtitle: '学期、上课时间、显示设置',
-        icon: $r('app.media.ni_calendar'), divider: true, action: () => this.go('schedule') })
-      ParitySettingsRow({ title: '同步与数据', subtitle: '教务同步、自动更新',
-        icon: $r('app.media.ni_clock'), action: () => this.go('sync') })
-    }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-
-    this.section('校园服务')
-    Column() {
-      ParitySettingsRow({ title: '校园服务账户', subtitle: '教务 · 喝水 · 洗衣 · 学习通 · PU口袋',
-        icon: $r('app.media.ni_water'), action: () => this.go('services') })
-    }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-
-    this.section('其他')
-    Column() {
-      ParitySettingsRow({ title: '应用设置', icon: $r('app.media.ni_services'), divider: true, action: () => this.go('app') })
-      ParitySettingsRow({ title: '关于', icon: $r('app.media.ni_notes'), action: () => this.go('about') })
-    }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
+    IOSProfileHome({ studentName: this.studentName, studentId: this.studentId, className: this.studentClass,
+      teachingConnected: this.teachingConnected, learningConnected: this.learningConnected,
+      pocketReady: false, updateReady: this.onUpdateCheck !== undefined && !this.busy, theme: this.theme,
+      open: (target: string) => this.openProfileHome(target), checkUpdate: () => { this.checkUpdate() } })
   }
 
   @Builder
@@ -375,7 +348,8 @@ export struct ProfilePage {
     }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
     Button('退出当前用户').width('100%').height(47).fontSize(14).borderRadius(13)
       .backgroundColor($r('app.color.nishi_surface')).fontColor($r('app.color.nishi_danger'))
-      .enabled((this.onLogout !== undefined || this.hasProviderSchedule || this.teachingConnected || this.learningConnected) && !this.busy).onClick(() => { this.confirmLeave = true })
+      .enabled((this.logoutPending || this.onLogout !== undefined || this.hasProviderSchedule ||
+        this.teachingConnected || this.learningConnected) && !this.busy).onClick(() => { this.confirmLeave = true })
     if (this.confirmLeave) {
       this.hint('退出当前用户？')
       Row({ space: 8 }) {
@@ -407,7 +381,8 @@ export struct ProfilePage {
       ParitySettingsRow({ title: '洗衣账户', icon: $r('app.media.ni_wash'), divider: true, action: () => this.go('wash') })
       ParitySettingsRow({ title: '学习通账户', subtitle: this.learningConnected ? '已登录' : '未设置',
         icon: $r('app.media.ni_bell'), divider: true, action: () => this.go('xuexitong') })
-      ParitySettingsRow({ title: 'PU 口袋', icon: $r('app.media.ni_ticket'), action: () => this.go('pocket') })
+      ParitySettingsRow({ title: 'PU 口袋', icon: $r('app.media.ni_ticket'),
+        subtitle: '当前版本暂不可用', available: false })
     }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
     this.hint('分别管理教务、校园喝水、洗衣、学习通与 PU 口袋账户。')
   }
@@ -416,18 +391,25 @@ export struct ProfilePage {
   private teachingDetail() {
     Column() {
       this.profileRow('账号', this.masked(this.studentId))
-      this.profileRow('账户状态', this.teachingConnected ? '已设置' : '未设置')
-      this.profileRow('同步凭据', this.teachingConnected ? '已登录' : '未保存')
-      if (this.onTeachingLogin !== undefined) {
-        ParitySettingsRow({ title: '登录教务账户', icon: $r('app.media.ni_study'), divider: true, action: () => {
+      this.profileRow('账户状态', this.logoutPending ? '待完成退出' : this.teachingConnected ? '已登录' :
+        this.teachingOwner !== '' ? '需要重新登录' :
+        this.hasProviderSchedule ? '已有本机课表 · 未登录' : '未设置')
+      this.profileRow('同步凭据', this.remembered ? '已在本机安全保存' : '未保存密码')
+      ParitySettingsRow({ title: this.teachingConnected || this.teachingOwner !== '' ? '重新登录' : '登录教务账户',
+        icon: $r('app.media.ni_study'), divider: true, available: !this.logoutPending && !this.busy, action: () => {
           if (this.onTeachingLogin !== undefined) this.onTeachingLogin()
+          else { this.nativeForm = !this.nativeForm; this.status = '' }
+        } })
+      if (this.nativeForm) {
+        NativeTeachingForm({ onSuccess: (_schedule: ScheduleData) => {
+          this.nativeForm = false
+          this.status = '教务登录成功，课表已更新'
         } })
       }
       ParitySettingsRow({ title: '使用教务网页登录导入', icon: $r('app.media.ni_study'),
-        available: !this.busy, action: () => this.openPortal() })
+        available: !this.busy && !this.logoutPending, action: () => this.openPortal() })
     }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-    this.hint(this.onTeachingLogin === undefined ? '当前版本只支持原版的教务网页登录导入课表。' :
-      '课表、成绩、考试、通知和选课共用当前教务会话。')
+    this.hint('课表、成绩、考试和通知共用原生教务会话。网页导入只更新本机课表，不登录原生账户。')
   }
 
   @Builder
@@ -435,13 +417,13 @@ export struct ProfilePage {
     Column() {
       this.profileRow('当前状态', this.busy ? '正在同步' : (this.teachingConnected ? '已连接教务' : '未连接教务'))
       ParitySettingsRow({ title: '立即同步', icon: $r('app.media.ni_clock'), divider: true,
-        available: this.onSync !== undefined && !this.busy, action: () => this.execute('sync') })
-      ParitySettingsRow({ title: '自动更新课程表', subtitle: '需要已保存的教务密码',
+        available: (this.teachingConnected || this.onSync !== undefined) && !this.busy, action: () => this.execute('sync') })
+      ParitySettingsRow({ title: '自动更新课程表', subtitle: '当前版本尚未启用后台定时同步',
         icon: $r('app.media.ni_clock'), divider: true, available: false })
       ParitySettingsRow({ title: '从学习通导入课表', subtitle: '替换本地课表',
         icon: $r('app.media.ni_study'), divider: true, available: !this.busy && this.onLearningImport !== undefined,
         action: () => { this.confirmLearning = true } })
-      ParitySettingsRow({ title: '从教务网页导入课表', icon: $r('app.media.ni_study'), available: !this.busy,
+      ParitySettingsRow({ title: '从教务网页导入课表', icon: $r('app.media.ni_study'), available: !this.busy && !this.logoutPending,
         divider: true, action: () => this.openPortal() })
       ParitySettingsRow({ title: '课表同步设置', icon: $r('app.media.ni_calendar'), divider: true, action: () => this.go('teaching_sync') })
       ParitySettingsRow({ title: '课程表洞察', subtitle: '课程异动 · 课表统计',
@@ -457,15 +439,29 @@ export struct ProfilePage {
   }
 
   @Builder
+  private appearanceChoice(mode: string, label: string) {
+    Row({ space: 4 }) {
+      Radio({ value: mode, group: 'nishiAppearance' }).checked(this.theme === mode)
+        .width(46).height(46).enabled(!this.busy).accessibilityText(label)
+        .onChange((selected: boolean) => { if (selected && !this.busy) this.applyTheme(mode) })
+      Text(label).fontSize(14).fontWeight(this.theme === mode ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(this.theme === mode ? $r('app.color.nishi_accent') : $r('app.color.nishi_text'))
+        .layoutWeight(1).accessibilityLevel('no')
+    }.width('100%').constraintSize({ minHeight: 48 }).borderRadius(12).enabled(!this.busy)
+      .onClick(() => { if (!this.busy && this.theme !== mode) this.applyTheme(mode) })
+      .backgroundColor(this.theme === mode ? $r('app.color.nishi_accent_soft') : $r('app.color.nishi_surface'))
+  }
+
+  @Builder
   private appDetail() {
     Column() {
       ParitySettingsRow({ title: '外观', subtitle: this.theme === 'dark' ? '深色' : this.theme === 'light' ? '浅色' : '跟随系统',
         divider: true, icon: $r('app.media.ni_services'), action: () => { this.themeChoices = !this.themeChoices } })
       if (this.themeChoices) {
-        Row({ space: 8 }) {
-          Button('跟随系统').height(44).layoutWeight(1).fontSize(13).onClick(() => this.applyTheme('system'))
-          Button('浅色').height(44).layoutWeight(1).fontSize(13).onClick(() => this.applyTheme('light'))
-          Button('深色').height(44).layoutWeight(1).fontSize(13).onClick(() => this.applyTheme('dark'))
+        Column({ space: 6 }) {
+          this.appearanceChoice('system', '跟随系统')
+          this.appearanceChoice('light', '浅色')
+          this.appearanceChoice('dark', '深色')
         }.width('100%').padding(10)
       }
       ParitySettingsRow({ title: '欢迎与初次设置', subtitle: '账户连接、课表偏好', divider: true,
@@ -487,7 +483,8 @@ export struct ProfilePage {
     else if (this.page === 'teaching_sync') {
       Column() {
         this.profileRow('学习通账号', this.learningConnected ? '已连接' : '未设置')
-        this.profileRow('手动同步来源', '教务网页')
+        this.profileRow('手动同步来源', this.teachingConnected ? '教务直连' : '登录教务后使用直连')
+        this.profileRow('备用导入方式', '教务网页导入')
         this.profileRow('教务系统地址', 'jwgl.zznu.edu.cn')
       }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
       this.hint('当前学校适配引擎固定连接郑州师范学院教务系统。')
@@ -514,7 +511,7 @@ export struct ProfilePage {
         Image($r('app.media.app_icon')).width(70).height(70).borderRadius(18)
           .accessibilityText('泥石图标')
         Text('泥石').fontSize(22).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
-        Text('版本 1.3.2').fontSize(13).fontColor($r('app.color.nishi_muted'))
+        Text(this.versionName === '' ? '版本信息暂不可用' : '版本 ' + this.versionName).fontSize(13).fontColor($r('app.color.nishi_muted'))
       }.width('100%').padding(10)
       Column() {
         ParitySettingsRow({ title: '检查更新', icon: $r('app.media.ni_clock'), divider: true,
@@ -536,18 +533,21 @@ export struct ProfilePage {
         AcademicPortal({ scope: 'schedule', year: this.year, semester: this.term, onClose: () => this.closePortal(),
           onScheduleResponse: (raw: string, year: number, term: number) => this.inPortalResult(raw, year, term) })
       } else if (this.page === 'schedule') {
-        SchedulePreferences({ onBack: () => this.pop() })
+        SchedulePreferences({ initialSection: this.scheduleSection, onBack: () => this.pop() })
       } else {
         Scroll(this.scrollController) {
           Column({ space: 10 }) {
-            ParityPageTitle({ title: this.title(), canBack: this.page !== 'home', back: () => this.goBack() })
-            if (this.page === 'home') { this.profileHome() }
-            else { this.subdividedContent() }
+            if (this.page === 'home') {
+              this.profileHome()
+            } else {
+              ParityPageTitle({ title: this.title(), canBack: true, back: () => this.goBack() })
+              this.subdividedContent()
+            }
             if (this.status !== '') this.hint(this.status)
           }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start)
-            .padding({ left: 16, right: 16, top: 8, bottom: 22 })
+            .padding({ left: 16, right: 16, top: this.page === 'home' ? 44 : 8, bottom: 22 })
         }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
       }
-    }.width('100%').height('100%').backgroundColor($r('app.color.nishi_bg'))
+    }.width('100%').height('100%').backgroundColor(this.page === 'home' ? $r('app.color.nishi_ios_canvas') : $r('app.color.nishi_bg'))
   }
 }

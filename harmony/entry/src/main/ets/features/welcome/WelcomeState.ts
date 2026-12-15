@@ -56,3 +56,8 @@ export function resolveSetupEntry(state: WelcomeState, connected: boolean, cours
   if (!state.completed) return 'welcome'
   return state.manualSchedule || connected || courseCount > 0 ? 'main' : 'login'
 }
+
+export function shouldRefreshSetupEntry(ready: boolean, completed: boolean, stage: string, connected: boolean): boolean {
+  if (!ready || !completed) return false
+  return stage === 'main' || (connected && (stage === 'login' || stage === 'checking'))
+}
