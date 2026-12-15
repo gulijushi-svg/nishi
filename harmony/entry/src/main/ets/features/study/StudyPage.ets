@@ -5,6 +5,8 @@ import { AcademicBook, findSet } from './AcademicBook'
 import { readAcademics } from './AcademicStore'
 import { learningDestination, recentTerms } from './ParityRoutes'
 import { IOSSettingRow } from '../../ui/ios/IOSVisuals'
+import { academicTotals } from './AcademicParser'
+import { IOSGradeBar, IOSGradePoint, iosGradeBars } from '../../ui/ios/IOSGradeTrend'
 import { IOSLearningHeader } from '../../ui/ios/IOSLearningHeader'
 
 /** Native SwiftUI-era Learning navigation, retaining AcademicPanel's exact data/export ownership. */
@@ -23,6 +25,7 @@ export struct StudyPage {
   @State private selectedTerm: AcademicTerm = schoolTerm()
   @State private terms: AcademicTerm[] = recentTerms(schoolTerm(), schoolTerm(), [])
   @State private grades: AcademicData = new AcademicData()
+  @State private gradeHistory: IOSGradeBar[] = []
   @State private syncing: boolean = false
   @State private webOpen: boolean = false
   @State private syncRequest: number = 0
@@ -66,6 +69,7 @@ export struct StudyPage {
 
   private ownerChanged(): void {
     this.grades = new AcademicData()
+    this.gradeHistory = []
     this.readCachedGrades()
   }
 
@@ -84,6 +88,7 @@ export struct StudyPage {
     const context: common.Context | undefined = this.getUIContext().getHostContext()
     if (context === undefined || owner === '') {
       this.grades = new AcademicData()
+      this.gradeHistory = []
       this.terms = recentTerms(schoolTerm(), term, [])
       return
     }
@@ -93,9 +98,12 @@ export struct StudyPage {
       this.terms = recentTerms(schoolTerm(), term, data.sets.filter((entry: AcademicData): boolean => entry.kind === 'grades')
         .map((entry: AcademicData): AcademicTerm => new AcademicTerm(entry.year, entry.semester)))
       this.grades = findSet(data, 'grades', term) ?? new AcademicData()
+      this.gradeHistory = iosGradeBars(data.sets.filter((entry: AcademicData): boolean => entry.kind === 'grades' && entry.rows.length > 0)
+        .map((entry: AcademicData): IOSGradePoint => new IOSGradePoint(entry.year, entry.semester, Number(academicTotals(entry.rows).gpa))))
     } catch {
       if (this.active && request === this.generation && owner === this.owner) {
         this.grades = new AcademicData()
+        this.gradeHistory = []
         this.terms = recentTerms(schoolTerm(), term, [])
       }
     }
@@ -113,10 +121,10 @@ export struct StudyPage {
 
   @Builder
   private hubHeader() {
-    IOSLearningHeader({ term: this.selectedTerm, terms: this.terms, data: this.grades,
+    IOSLearningHeader({ term: this.selectedTerm, terms: this.terms, data: this.grades, history: this.gradeHistory,
       selection: this.primary, unread: this.unread, noticesActive: this.onNotices !== undefined,
       syncing: this.syncing, hasGrades: this.grades.rows.length > 0,
-      onLogin: this.onTeachingLogin, onTerm: (term: AcademicTerm) => this.chooseTerm(term),
+      onLogin: this.onTeachingLogin, onOverview: () => this.showAlternate('overview'), onTerm: (term: AcademicTerm) => this.chooseTerm(term),
       onSection: (value: string) => this.switchSection(value),
       onNotices: () => { if (this.onNotices !== undefined) this.onNotices() },
       onSync: () => { this.syncRequest++ },

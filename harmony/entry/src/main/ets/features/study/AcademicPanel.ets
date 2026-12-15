@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit'
+import { IOSIconBadge, IOSSectionHeader } from '../../ui/ios/IOSVisuals'
 import { AcademicPortal } from '../schedule/AcademicPortal'
 import { Course, DAY_LABELS, ScheduleData, formatWeeks, periodLabel, slotRange } from '../schedule/ScheduleModel'
 import { YearTerm, termOf } from '../schedule/ScheduleParity'
@@ -38,6 +39,7 @@ export struct AcademicPanel {
   @State private term: AcademicTerm = schoolTerm()
   @State private terms: AcademicTerm[] = []
   @State private snapshot: AcademicData = new AcademicData()
+  @State private gradeQuery: string = ''
   @State private temporary: boolean = false
   @State private exporting: boolean = false
   @State private scheduleExists: boolean = false
@@ -109,6 +111,7 @@ export struct AcademicPanel {
 
   private connectedChanged(): void {
     if (!this.mounted) return
+    this.gradeQuery = ''
     this.snapshot = new AcademicData()
     this.temporary = false
     this.portal = false
@@ -152,6 +155,7 @@ export struct AcademicPanel {
   private changeTerm(next: AcademicTerm): void {
     if (this.sameTerm(next)) return
     this.term = next
+    this.gradeQuery = ''
     this.temporary = false
     this.snapshot = new AcademicData()
     this.pendingBlock = undefined
@@ -441,6 +445,78 @@ export struct AcademicPanel {
       .border({ width: 1, color: $r('app.color.nishi_line') })
   }
 
+  private matchingGrades(): AcademicRecord[] {
+    if (this.gradeQuery.trim() === '') return this.snapshot.rows
+    const query: string = this.gradeQuery.trim().normalize('NFKC').toLowerCase()
+    return this.snapshot.rows.filter((row: AcademicRecord): boolean =>
+      [row.title, row.owner].some((value: string): boolean => value.normalize('NFKC').toLowerCase().includes(query)))
+  }
+
+  private iosGradeInk(row: AcademicRecord): ResourceColor {
+    if (/^\d+(?:\.\d+)?$/.test(row.grade)) {
+      const numeric: number = Number(row.grade)
+      if (numeric >= 90) return $r('app.color.nishi_ios_green')
+      if (numeric >= 80) return $r('app.color.nishi_ios_accent_ink')
+      if (numeric >= 60) return $r('app.color.nishi_ios_orange')
+      return $r('app.color.nishi_ios_red')
+    }
+    return /^(优秀|良好|通过|及格)$/.test(row.grade) ? $r('app.color.nishi_ios_green') : $r('app.color.nishi_ios_accent_ink')
+  }
+
+  @Builder
+  private iosGradeRow(row: AcademicRecord) {
+    Row({ space: 12 }) {
+      Column({ space: 4 }) {
+        Text(row.title).fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+        Text([row.category, row.credit === '' ? '' : Number(row.credit).toFixed(1) + ' 学分', row.owner]
+          .filter((item: string): boolean => item.length > 0).join(' · '))
+          .fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      Column({ space: 4 }) {
+        Text(row.grade || '未公布').fontSize(17).fontWeight(700).fontColor(this.iosGradeInk(row))
+        if (row.point !== '') Text('绩点 ' + Number(row.point).toFixed(2)).fontSize(11).fontColor($r('app.color.nishi_ios_secondary'))
+      }.alignItems(HorizontalAlign.End)
+    }.width('100%').padding({ left: 16, right: 16, top: 11, bottom: 11 }).accessibilityGroup(true)
+  }
+
+  @Builder
+  private iosGradeList(rows: AcademicRecord[]) {
+    IOSSectionHeader({ title: '成绩单', accessory: rows.length + ' 门' })
+    TextInput({ text: this.gradeQuery, placeholder: '搜索课程或老师' }).type(InputType.Normal).maxLength(100)
+      .fontSize(15).fontColor($r('app.color.nishi_ios_ink')).placeholderColor($r('app.color.nishi_ios_secondary'))
+      .width('100%').constraintSize({ minHeight: 44 }).borderRadius(12)
+      .backgroundColor($r('app.color.nishi_ios_surface')).accessibilityText('搜索课程或老师')
+      .onChange((text: string) => { this.gradeQuery = text })
+    if (rows.length === 0) {
+      Text('没有匹配「' + this.gradeQuery.trim() + '」的课程').width('100%').fontSize(14)
+        .fontColor($r('app.color.nishi_ios_secondary')).padding(14).borderRadius(16)
+        .backgroundColor($r('app.color.nishi_ios_card'))
+    } else {
+      Column() {
+        ForEach(rows, (row: AcademicRecord, index: number) => {
+          this.iosGradeRow(row)
+          if (index < rows.length - 1) Divider().color($r('app.color.nishi_ios_line')).strokeWidth(0.5).margin({ left: 16 })
+        }, (row: AcademicRecord): string => this.term.year + ':' + this.term.semester + ':' + this.snapshot.received + ':' + row.key)
+      }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
+    }
+  }
+
+  @Builder
+  private iosGradeEmpty() {
+    Column({ space: 10 }) {
+      IOSIconBadge({ icon: $r('app.media.nishi_ios_learning'), tint: $r('app.color.nishi_ios_indigo'),
+        back: $r('app.color.nishi_ios_indigo_soft'), badgeSize: 42 })
+      Text('这一学期还没有成绩').fontSize(18).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+      Text('登录教务系统后可以拉取成绩单、绩点和加权均分。')
+        .fontSize(14).fontColor($r('app.color.nishi_ios_secondary')).textAlign(TextAlign.Center)
+      Button('登录教务系统').width('100%').constraintSize({ minHeight: 44 }).fontSize(15).borderRadius(10)
+        .backgroundColor($r('app.color.nishi_ios_login_button')).fontColor(Color.White).onClick(() => this.onTeachingLogin())
+      Button('使用教务网页登录读取').width('100%').constraintSize({ minHeight: 44 }).fontSize(14).borderRadius(10)
+        .backgroundColor($r('app.color.nishi_ios_accent_soft')).fontColor($r('app.color.nishi_ios_accent_ink'))
+        .onClick(() => { this.portal = true; this.status = '' })
+    }.width('100%').padding(16).borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
+  }
+
   @Builder
   private gradesContent() {
     if (!this.iosEmbedded) this.gradeTermHeader()
@@ -450,7 +526,7 @@ export struct AcademicPanel {
         Text('本次网页成绩无法确认属于当前教务账户。仅在本页展示，可以导出，离开后不保存。')
           .fontSize(13).lineHeight(19).fontColor($r('app.color.nishi_muted'))
       }
-      if (this.snapshot.rows.length > 0) {
+      if (this.snapshot.rows.length > 0 && (!this.iosEmbedded || this.temporary)) {
         Button(this.exporting ? '正在导出…' : '导出成绩 PDF').width('100%').height(45).fontSize(14)
           .backgroundColor($r('app.color.nishi_accent_soft')).fontColor($r('app.color.nishi_accent'))
           .enabled(!this.exporting && !this.busy).onClick(() => this.saveVisibleGrades())
@@ -463,18 +539,23 @@ export struct AcademicPanel {
       }
     }
     if (this.snapshot.rows.length > 0) {
-      Text('课程成绩').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text')).margin({ top: 5 })
-      ForEach(this.snapshot.rows, (row: AcademicRecord) => {
-        this.schoolGrade(row)
-      }, (row: AcademicRecord): string => this.term.year + ':' + this.term.semester + ':' + this.snapshot.received + ':' + row.key)
+      if (this.iosEmbedded) {
+        this.iosGradeList(this.matchingGrades())
+      } else {
+        Text('课程成绩').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text')).margin({ top: 5 })
+        ForEach(this.snapshot.rows, (row: AcademicRecord) => {
+          this.schoolGrade(row)
+        }, (row: AcademicRecord): string => this.term.year + ':' + this.term.semester + ':' + this.snapshot.received + ':' + row.key)
+      }
       Text(this.snapshot.fallback ?
         '教务未提供完整绩点，当前按（百分制成绩 − 50）÷ 10 回算；60 分为 1.0，低于 60 分为 0。等级制成绩不回算。' :
         '均分按课程学分加权；绩点优先采用教务官方值，缺失值不参与统计。')
         .fontSize(12).lineHeight(18).fontColor($r('app.color.nishi_muted'))
+    } else if (!this.busy && this.iosEmbedded) {
+      this.iosGradeEmpty()
     } else if (!this.busy) {
       Column({ space: 10 }) {
-        Text(this.iosEmbedded ? '这一学期还没有成绩' :
-          this.snapshot.kind === '' ? '暂无本地成绩缓存' : '本学期暂无成绩')
+        Text(this.snapshot.kind === '' ? '暂无本地成绩缓存' : '本学期暂无成绩')
           .fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
         Text(this.snapshot.kind === '' ? '登录教务系统后可读取成绩，也可以通过网页登录导入。' :
           '成绩公布后，可以点右上角刷新。').fontSize(14).lineHeight(21).fontColor($r('app.color.nishi_muted'))
