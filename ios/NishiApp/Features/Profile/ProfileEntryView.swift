@@ -805,7 +805,7 @@ private struct CourseManageView: View {
 
 enum NishiAppVersion {
     static var short: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.2"
     }
 
     static var build: String {
