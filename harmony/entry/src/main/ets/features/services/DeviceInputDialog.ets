@@ -1,39 +1,46 @@
-/** Android WaterControlScreen / WashHome manual dialog. No session on this port
- * is authorized to submit or resolve the identifier. Disabled fields never
- * collect credentials, QR contents, or IDs in this state. */
+/** Native presentation of the iOS manual input sheet; this build cannot
+ * resolve or submit any device identifier, code or scanned content. */
 @CustomDialog
 export struct DeviceInputDialog {
   controller?: CustomDialogController
   kind: string = 'water'
   onClose: () => void = () => {}
 
-  build() {
-    Column({ space: 12 }) {
-      Text(this.kind === 'wash' ? '手动输入设备编号' : '输入设备编号')
-        .fontSize(24).fontWeight(FontWeight.Medium).fontColor($r('app.color.nishi_service_ink'))
-      if (this.kind === 'wash') {
-        Text('纯数字按设备编号查询。也可粘贴二维码链接或 NQT，纯数字令牌请加 NQT=。')
-          .fontSize(12).lineHeight(18).fontColor($r('app.color.nishi_service_gray'))
-      }
-      TextInput({ placeholder: this.kind === 'wash' ? '设备编号 / NQT' : '设备编号或二维码内容' })
-        .height(52).width('100%').padding({ left: 14, right: 14 }).fontSize(16).borderRadius(10)
-        .border({ width: 1, color: $r('app.color.nishi_service_line') })
-        .placeholderColor($r('app.color.nishi_service_gray'))
-        .backgroundColor($r('app.color.nishi_service_card')).enabled(false)
-      Text(this.kind === 'wash' ? '当前版本未接通设备识别。' : '当前版本未开放远程绑定。')
-        .fontSize(12).lineHeight(18).fontColor($r('app.color.nishi_service_gray'))
-      Row({ space: 6 }) {
-        Button('取消', { type: ButtonType.Normal }).constraintSize({ minWidth: 48, minHeight: 48 })
-          .padding({ left: 10, right: 10 }).borderRadius(16).fontSize(14)
-          .fontColor($r('app.color.nishi_service_accent')).backgroundColor(Color.Transparent)
+  @Builder
+  private header() {
+    Stack({ alignContent: Alignment.Center }) {
+      Text('手动输入').fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+        .constraintSize({ maxWidth: '65%' }).textAlign(TextAlign.Center).padding({ top: 8, bottom: 8 })
+      Row() {
+        Button('关闭', { type: ButtonType.Normal }).constraintSize({ minWidth: 52, minHeight: 44 })
+          .fontSize(15).backgroundColor(Color.Transparent).fontColor($r('app.color.nishi_ios_accent_ink'))
           .onClick(() => this.onClose())
-        Button(this.kind === 'wash' ? '确定' : '绑定设备', { type: ButtonType.Normal })
-          .constraintSize({ minWidth: 48, minHeight: 48 }).padding({ left: 10, right: 10 }).borderRadius(16)
-          .fontSize(14).fontColor($r('app.color.nishi_service_accent')).backgroundColor(Color.Transparent)
-          .enabled(false)
-      }.width('100%').justifyContent(FlexAlign.End)
-    }.width('calc(100% - 48vp)').constraintSize({ maxWidth: 420 }).alignItems(HorizontalAlign.Start)
-    .padding(20).borderRadius(24).border({ width: 1, color: $r('app.color.nishi_service_line') })
-    .backgroundColor($r('app.color.nishi_service_card'))
+        Blank().layoutWeight(1)
+      }.width('100%').padding({ left: 4, right: 4 })
+    }.width('100%').constraintSize({ minHeight: 44 })
+  }
+
+  build() {
+    Column({ space: 4 }) {
+      Blank().width(34).height(5).borderRadius(3).margin({ top: 8 })
+        .backgroundColor($r('app.color.nishi_ios_strong_line')).accessibilityLevel('no')
+      this.header()
+      Column({ space: 16 }) {
+        Text(this.kind === 'wash' ? '纯数字按设备编号查询。也可粘贴二维码链接或 NQT，纯数字令牌请加 NQT=。' :
+          '输入饮水机上的设备编号，或粘贴二维码里的内容。')
+          .fontSize(15).fontColor($r('app.color.nishi_ios_secondary')).width('100%')
+        TextInput({ placeholder: this.kind === 'wash' ? '设备编号 / NQT' : '设备编号或二维码内容' })
+          .width('100%').constraintSize({ minHeight: 52 }).padding({ left: 14, right: 14 }).fontSize(16).borderRadius(12)
+          .placeholderColor($r('app.color.nishi_ios_secondary')).backgroundColor($r('app.color.nishi_ios_surface'))
+          .accessibilityDescription('当前不可输入').enabled(false)
+        Button(this.kind === 'wash' ? '查看设备' : '绑定设备', { type: ButtonType.Normal })
+          .width('100%').constraintSize({ minHeight: 49 }).fontSize(16).fontWeight(600).borderRadius(12)
+          .fontColor($r('app.color.nishi_ios_secondary')).backgroundColor($r('app.color.nishi_ios_surface'))
+          .accessibilityDescription('当前不可提交').enabled(false)
+        Text(this.kind === 'wash' ? '当前版本未接通设备识别。' : '当前版本未开放远程绑定。')
+          .fontSize(12).fontColor($r('app.color.nishi_ios_secondary')).width('100%')
+      }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 20, right: 20, top: 12, bottom: 28 })
+    }.width('100%').constraintSize({ maxWidth: 540 }).borderRadius({ topLeft: 24, topRight: 24 })
+      .backgroundColor($r('app.color.nishi_ios_canvas'))
   }
 }

@@ -5,6 +5,7 @@ import {
 } from './ServiceParityModel'
 import { ServiceLoginCard } from './ServiceLoginCard'
 import { DeviceInputDialog } from './DeviceInputDialog'
+import { IOSIconBadge } from '../../ui/ios/IOSVisuals'
 
 @Component
 export struct WashParity {
@@ -80,7 +81,7 @@ export struct WashParity {
     this.serviceEditing = true
     this.manual = new CustomDialogController({
       builder: DeviceInputDialog({ kind: 'wash', onClose: (): void => this.closeManual() }),
-      alignment: DialogAlignment.Center, customStyle: true, autoCancel: true,
+      alignment: DialogAlignment.Bottom, customStyle: true, autoCancel: true,
       cancel: (): void => {
         this.manual = undefined
         this.serviceEditing = false
@@ -175,21 +176,24 @@ export struct WashParity {
   @Builder
   private switcher(label: string, orders: boolean) {
     Button({ type: ButtonType.Normal }) {
-      Text(label).fontSize(14).fontWeight(this.orders === orders ? FontWeight.Medium : FontWeight.Regular)
-        .fontColor(this.orders === orders ? $r('app.color.nishi_service_wash_ink') : $r('app.color.nishi_service_gray'))
-    }.layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(12)
-    .backgroundColor(this.orders === orders ? $r('app.color.nishi_service_wash_soft') : Color.Transparent)
-    .accessibilityText(label + (this.orders === orders ? '，已选择' : ''))
-    .onClick(() => { this.orders = orders })
+      Row({ space: 7 }) {
+        Image(orders ? $r('app.media.nishi_ios_file') : $r('app.media.nishi_ios_wash'))
+          .width(18).height(18).fillColor(this.orders === orders ? $r('app.color.nishi_ios_accent_ink') :
+            $r('app.color.nishi_ios_secondary')).accessibilityLevel('no')
+        Text(label).fontSize(15).fontWeight(this.orders === orders ? 600 : 400)
+          .fontColor(this.orders === orders ? $r('app.color.nishi_ios_accent_ink') : $r('app.color.nishi_ios_secondary'))
+          .textAlign(TextAlign.Center)
+      }.width('100%').justifyContent(FlexAlign.Center).padding({ left: 6, right: 6, top: 10, bottom: 10 })
+    }.layoutWeight(1).constraintSize({ minHeight: 46 }).padding(0).borderRadius(16)
+      .backgroundColor(this.orders === orders ? $r('app.color.nishi_ios_accent_soft') : $r('app.color.nishi_ios_card'))
+      .accessibilityText(label + (this.orders === orders ? '，已选择' : ''))
+      .onClick(() => { this.orders = orders })
   }
 
   @Builder
   private symbol(size: number) {
-    Stack() {
-      Image($r('app.media.nishi_shell_wash')).width(size * 0.54).height(size * 0.54)
-        .accessibilityLevel('no')
-    }.width(size).height(size).borderRadius(size > 50 ? 20 : 16)
-    .backgroundColor($r('app.color.nishi_service_wash_soft'))
+    IOSIconBadge({ icon: $r('app.media.nishi_ios_wash'), tint: $r('app.color.nishi_ios_accent_ink'),
+      back: $r('app.color.nishi_ios_accent_soft'), badgeSize: size })
   }
 
   @Builder
@@ -198,55 +202,62 @@ export struct WashParity {
       this.symbol(50)
       Column({ space: 3 }) {
         Text(row.goodsName || '洗衣机 ' + row.goodsId).fontSize(16).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.nishi_service_ink'))
+          .fontColor($r('app.color.nishi_ios_ink'))
         this.note(row.orgName || '校园洗衣房')
         if (row.runningUntil > this.now && row.totalSeconds > 0) {
           Progress({ value: Math.max(0, Math.min(row.totalSeconds, (row.runningUntil - this.now) / 1000)),
             total: row.totalSeconds, type: ProgressType.Linear }).width('100%').height(5)
-            .color($r('app.color.nishi_service_wash_action'))
+            .color($r('app.color.nishi_ios_accent_ink'))
         }
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
       Text(reportedWashUsage(row, this.now)).fontSize(14).fontWeight(FontWeight.Medium)
-        .fontColor(row.runningUntil > this.now || row.workStatus === 10 ? $r('app.color.nishi_service_wash_ink') :
-          $r('app.color.nishi_service_gray'))
-      Text('›').fontSize(18).fontColor($r('app.color.nishi_service_gray')).accessibilityLevel('no')
-    }.width('100%').constraintSize({ minHeight: 76 }).padding(18).borderRadius(20)
-    .backgroundColor($r('app.color.nishi_service_card')).accessibilityGroup(true)
+        .fontColor(row.runningUntil > this.now || row.workStatus === 10 ? $r('app.color.nishi_ios_accent_ink') :
+          $r('app.color.nishi_ios_secondary'))
+      if (this.snapshot?.detail?.goodsId === row.goodsId) {
+        Image($r('app.media.nishi_ios_arrow')).width(14).height(14).accessibilityLevel('no')
+      }
+    }.width('100%').constraintSize({ minHeight: 76 }).padding(16).borderRadius(20)
+    .backgroundColor($r('app.color.nishi_ios_card')).accessibilityGroup(true)
     .enabled(this.snapshot?.detail?.goodsId === row.goodsId).onClick(() => this.openDetail(row.goodsId))
   }
 
   @Builder
   private home() {
-    Column({ space: 12 }) {
-      Row({ space: 16 }) {
+    Column({ space: 16 }) {
+      Row({ space: 14 }) {
         this.symbol(64)
         Column({ space: 6 }) {
-          this.note('自助洗衣')
+          Text('自助洗衣').fontSize(15).fontColor($r('app.color.nishi_ios_secondary'))
           Text(this.snapshot?.devices[0]?.orgName || '扫码或选择常用洗衣机')
-            .fontSize(19).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_service_ink'))
+            .fontSize(19).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-      }.width('100%')
-      Button('扫码使用洗衣机', { type: ButtonType.Normal }).width('100%').height(54)
-        .borderRadius(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.nishi_service_on_action'))
-        .backgroundColor($r('app.color.nishi_service_wash_action')).enabled(false)
-      Button('手动输入设备编号或二维码', { type: ButtonType.Normal }).width('100%').height(44)
-        .fontSize(12).fontColor($r('app.color.nishi_service_gray')).backgroundColor(Color.Transparent)
+      }.width('100%').alignItems(VerticalAlign.Top)
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 8 }) {
+          Image($r('app.media.nishi_ios_qr')).width(19).height(19)
+            .fillColor($r('app.color.nishi_ios_secondary')).accessibilityLevel('no')
+          Text('扫码使用洗衣机').fontSize(16).fontWeight(600).fontColor($r('app.color.nishi_ios_secondary'))
+        }.width('100%').padding({ top: 8, bottom: 8 }).justifyContent(FlexAlign.Center)
+      }.width('100%').constraintSize({ minHeight: 49 }).borderRadius(12).padding(0)
+        .backgroundColor($r('app.color.nishi_ios_surface')).accessibilityDescription('当前不可扫码').enabled(false)
+      Button('手动输入设备编号或二维码', { type: ButtonType.Normal }).width('100%').constraintSize({ minHeight: 44 })
+        .fontSize(13).fontColor($r('app.color.nishi_ios_accent_ink')).backgroundColor(Color.Transparent)
         .onClick(() => this.openManual())
-      this.note('扫码后在设备详情里选择洗衣模式并支付；洗衣机由校园洗衣平台控制。')
-      this.note('当前版本未接通设备识别、下单和支付。')
+      Text('当前版本未接通设备识别、下单和支付。').fontSize(13).fontColor($r('app.color.nishi_ios_secondary'))
     }.width('100%').padding(20).borderRadius(24).alignItems(HorizontalAlign.Start)
-    .backgroundColor($r('app.color.nishi_service_card'))
+    .backgroundColor($r('app.color.nishi_ios_card'))
     Row() {
-      Text('最近使用').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_service_ink')).layoutWeight(1)
-      Button('刷新').height(48).fontSize(13).fontColor($r('app.color.nishi_service_wash_ink'))
+      Text('最近使用').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink')).layoutWeight(1)
+      Button('刷新').height(48).fontSize(13).fontColor($r('app.color.nishi_ios_accent_ink'))
         .backgroundColor(Color.Transparent).enabled(false)
     }.width('100%')
     if ((this.snapshot?.devices.length ?? 0) === 0) {
       Column({ space: 6 }) {
         this.title('还没有最近使用的洗衣机', 17)
-        this.note('扫描机身二维码即可查看设备并开始洗衣。')
-      }.width('100%').padding(20).borderRadius(24).alignItems(HorizontalAlign.Start)
-      .backgroundColor($r('app.color.nishi_service_card'))
+        Text('连接设备识别后，此处会显示最近使用的洗衣机。')
+          .fontSize(15).fontColor($r('app.color.nishi_ios_secondary'))
+      }.width('100%').padding(18).borderRadius(20).alignItems(HorizontalAlign.Start)
+      .backgroundColor($r('app.color.nishi_ios_card'))
     } else {
       ForEach(this.snapshot?.devices ?? [], (row: WashDevice) => {
         this.device(row)
@@ -257,8 +268,8 @@ export struct WashParity {
   @Builder
   private history() {
     Row() {
-      Text('历史订单').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_service_ink')).layoutWeight(1)
-      Button('刷新订单').height(48).fontSize(13).fontColor($r('app.color.nishi_service_wash_ink'))
+      Text('历史订单').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink')).layoutWeight(1)
+      Button('刷新订单').height(48).fontSize(13).fontColor($r('app.color.nishi_ios_accent_ink'))
         .backgroundColor(Color.Transparent).enabled(false)
     }.width('100%')
     if (this.snapshot?.ordersOutdated === true) {
@@ -268,23 +279,23 @@ export struct WashParity {
       Column({ space: 6 }) {
         this.title('暂未查到洗衣订单', 17)
         this.note('订单可能延迟显示。刚提交过订单时，请先刷新核对，勿重复下单。')
-      }.width('100%').padding(20).borderRadius(24).alignItems(HorizontalAlign.Start)
-      .backgroundColor($r('app.color.nishi_service_card'))
+      }.width('100%').padding(18).borderRadius(20).alignItems(HorizontalAlign.Start)
+      .backgroundColor($r('app.color.nishi_ios_card'))
     } else {
       ForEach(this.snapshot?.orders ?? [], (item: WashOrder) => {
         Column({ space: 8 }) {
           Row() {
-            Text(item.created).fontSize(12).fontColor($r('app.color.nishi_service_gray')).layoutWeight(1)
+            Text(item.created).fontSize(12).fontColor($r('app.color.nishi_ios_secondary')).layoutWeight(1)
             Text(orderState(item.state)).fontSize(12).fontWeight(FontWeight.Medium)
-              .fontColor(item.state === 0 ? $r('app.color.nishi_service_warning') : $r('app.color.nishi_service_wash_ink'))
+              .fontColor(item.state === 0 ? $r('app.color.nishi_ios_orange') : $r('app.color.nishi_ios_accent_ink'))
           }.width('100%')
           this.title(item.machine || '自助洗衣', 17)
           Row() {
-            Text(item.mode || '自助洗衣').fontSize(13).fontColor($r('app.color.nishi_service_gray')).layoutWeight(1)
-            Text('￥' + (item.payPrice || item.markPrice || '--')).fontSize(14).fontColor($r('app.color.nishi_service_ink'))
+            Text(item.mode || '自助洗衣').fontSize(13).fontColor($r('app.color.nishi_ios_secondary')).layoutWeight(1)
+            Text('￥' + (item.payPrice || item.markPrice || '--')).fontSize(14).fontColor($r('app.color.nishi_ios_ink'))
           }.width('100%')
         }.width('100%').padding(16).borderRadius(18).alignItems(HorizontalAlign.Start)
-        .backgroundColor($r('app.color.nishi_service_card'))
+        .backgroundColor($r('app.color.nishi_ios_card'))
       }, (item: WashOrder) => item.id + ':' + item.state.toString() + ':' + item.payPrice)
       if (this.snapshot?.orderHasMore === true) {
         Button('加载更多').width('100%').height(48).enabled(false)
@@ -495,10 +506,10 @@ export struct WashParity {
       } else if (this.detailId > 0 && this.snapshot.detail?.goodsId === this.detailId) {
         this.detail(this.snapshot.detail!)
       } else {
-        Row() {
+        Row({ space: 8 }) {
           this.switcher('附近设备', false)
           this.switcher('历史订单', true)
-        }.width('100%').padding(4).borderRadius(16).backgroundColor($r('app.color.nishi_service_card'))
+        }.width('100%')
         if (this.orders) {
           this.history()
         } else {
