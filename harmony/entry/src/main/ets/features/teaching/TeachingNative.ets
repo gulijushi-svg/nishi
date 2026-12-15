@@ -4,7 +4,8 @@ import { BusinessError } from '@kit.BasicServicesKit'
 import { cryptoFramework } from '@kit.CryptoArchitectureKit'
 import { rcp } from '@kit.RemoteCommunicationKit'
 import {
-  MAX_SCHOOL_BODY, ORIGIN, TeachingReply, TeachingRequest, TeachingRsa, TeachingStudent, TeachingWire, checkTeachingRequest
+  MAX_SCHOOL_BODY, ORIGIN, TeachingReply, TeachingRequest, TeachingRsa, TeachingStudent, TeachingWire, checkTeachingRequest,
+  rcpTeachingFailure, teachingRequestStage, teachingRequestUsesXhr
 } from './TeachingProtocol'
 
 const ALIAS: string = 'nishi.zznu.direct-session.v1'
@@ -14,30 +15,39 @@ const MISSING_ASSET: number = 24000002
 export class SchoolHttps implements TeachingWire {
   async send(request: TeachingRequest): Promise<TeachingReply> {
     checkTeachingRequest(request)
+    const stage: string = teachingRequestStage(request)
+    const xhr: boolean = teachingRequestUsesXhr(request)
     const headers: rcp.RequestHeaders = {
-      'Accept': 'application/json,text/html;q=0.9,*/*;q=0.5',
-      'Cache-Control': 'no-store',
-      'User-Agent': 'Nishi/1.3.2 (HarmonyOS)',
-      'X-Requested-With': 'XMLHttpRequest'
+      'accept': xhr ? 'application/json,text/javascript,*/*;q=0.01' :
+        'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'cache-control': 'no-store',
+      'user-agent': 'Nishi/1.3.2 (HarmonyOS)'
     }
-    if (request.form !== '') headers['Content-Type'] = 'application/x-www-form-urlencoded;charset=UTF-8'
-    if (request.cookie !== '') headers['Cookie'] = request.cookie
-    if (request.referer !== '') headers['Referer'] = ORIGIN + request.referer
+    if (xhr) headers['X-Requested-With'] = 'XMLHttpRequest'
+    if (request.form !== '') headers['content-type'] = 'application/x-www-form-urlencoded'
+    if (request.cookie !== '') headers['cookie'] = request.cookie
+    if (request.referer !== '') headers['referer'] = ORIGIN + request.referer
     const policy: rcp.Configuration = {
-      transfer: { autoRedirect: false, timeout: { connectMs: 8000, transferMs: 12000 } },
+      transfer: { autoRedirect: false, timeout: { connectMs: 15000, transferMs: 25000 } },
       security: { remoteValidation: 'system' }
     }
     const method: rcp.HttpMethod = request.method === 'POST' ? 'POST' : 'GET'
-    const session: rcp.Session = rcp.createSession({ requestConfiguration: policy })
+    let session: rcp.Session | undefined = undefined
     try {
+      session = rcp.createSession({ requestConfiguration: policy })
       const input: rcp.Request = method === 'POST' ?
         new rcp.Request(ORIGIN + request.path, method, headers, request.form) :
         new rcp.Request(ORIGIN + request.path, method, headers)
       const response: rcp.Response = await session.fetch(input)
-      if (response.body !== undefined && response.body.byteLength > MAX_SCHOOL_BODY) throw new Error('RESPONSE_TOO_LARGE')
+      if (response.body !== undefined && response.body.byteLength > MAX_SCHOOL_BODY) {
+        throw new Error('NISHI-' + stage + '-SIZE')
+      }
+      const decoded: string | null = response.toString()
+      if (decoded === null && response.body !== undefined && response.body.byteLength > 0 &&
+        response.statusCode >= 200 && response.statusCode < 300) throw new Error('NISHI-' + stage + '-RESPONSE')
       const all: rcp.ResponseHeaders | undefined = response.headers
       const out: string[] = []
-      let location: string = ''
+      const locations: string[] = []
       if (all !== undefined) {
         Object.keys(all).forEach((name: string) => {
           const value: string | string[] | undefined = all[name]
@@ -45,8 +55,9 @@ export class SchoolHttps implements TeachingWire {
           if (name.toLowerCase() === 'set-cookie') {
             if (Array.isArray(value)) value.forEach((part: string) => { out.push(part) })
             else out.push(value)
-          } else if (name.toLowerCase() === 'location' && typeof value === 'string') {
-            location = value
+          } else if (name.toLowerCase() === 'location') {
+            if (Array.isArray(value)) value.forEach((part: string) => { locations.push(part) })
+            else locations.push(value)
           }
         })
       }
@@ -62,13 +73,18 @@ export class SchoolHttps implements TeachingWire {
           out.push(header)
         })
       }
-      return new TeachingReply(response.statusCode, response.toString() ?? '', location, out)
+      return new TeachingReply(response.statusCode, decoded ?? '', locations.length === 1 ? locations[0] : '', out)
     } catch (error) {
-      if (error instanceof Error && error.message === 'RESPONSE_TOO_LARGE') throw new Error('RESPONSE_TOO_LARGE')
-      // SDK diagnostics may contain sensitive headers; never expose or retain them.
-      throw new Error('CONNECTION_FAILED')
+      if (error instanceof Error && (error.message === 'NISHI-' + stage + '-SIZE' ||
+        error.message === 'NISHI-' + stage + '-RESPONSE')) throw new Error(error.message)
+      // BusinessError.message may contain raw request data. Retain only classified SDK numbers.
+      const sdkError: BusinessError | undefined = error as BusinessError | undefined
+      const numeric: number = sdkError?.code ?? 0
+      throw new Error(rcpTeachingFailure(session === undefined ? 'CLIENT' : stage, numeric))
     } finally {
-      session.close()
+      if (session !== undefined) {
+        try { session.close() } catch { /* Never replace the classified outcome with a cleanup error. */ }
+      }
     }
   }
 }

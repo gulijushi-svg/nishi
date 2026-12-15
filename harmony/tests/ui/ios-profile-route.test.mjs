@@ -23,7 +23,8 @@ test('iOS Profile exposes the actual teaching form, guarded Web import, and orig
   assert.match(profileHome, /title:\s*'同步与数据'[\s\S]{0,180}this\.open\('sync'\)/);
   assert.match(profile, /IOSProfileHome\(\{/);
   assert.match(profile, /target:\s*string\)\s*=>\s*this\.openProfileHome\(target\)/);
-  assert.match(profile, /NativeTeachingForm\(\{/);
+  assert.match(profile, /TeachingLoginScreen\(\{ firstRun: false,/);
+  assert.match(profile, /\.bindSheet\(this\.nativeForm, this\.teachingSheet\(\),/);
   assert.match(profile, /await\s+importTeachingWebSchedule\(ctx,\s*raw,\s*year,\s*term\)/);
   assert.match(profile, /await\s+syncTeaching\(/);
   assert.match(login, /NativeTeachingForm\(\{/);
@@ -34,6 +35,8 @@ test('No-account users can choose an explicit durable manual schedule and add a 
   const state = await import(new URL('features/welcome/WelcomeState.ts', source));
   const manual = state.completeSetup(new state.WelcomeState(4, false), true);
   assert.equal(state.resolveSetupEntry(state.readWelcomeState(JSON.stringify(manual)), false, 0), 'main');
+  assert.match(login, /Text\('仅手动使用课表'\)[\s\S]{0,500}this\.onManual\(\)/);
+  assert.match(ui, /onManual: \(\) => \{ this\.finishWelcome\(true\) \}/);
   assert.match(ui, /Button\('仅手动使用课表'\)[\s\S]{0,710}this\.finishWelcome\(true\)/);
   assert.match(ui, /if \(this\.entryStage === 'failed'\) this\.manualScheduleChoice\(\)/);
   assert.doesNotMatch(ui, /setOrCreate<boolean>\('nishiTeachingConnected', true\)/);

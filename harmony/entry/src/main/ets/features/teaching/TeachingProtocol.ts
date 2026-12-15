@@ -160,6 +160,152 @@ export function checkTeachingRequest(r: TeachingRequest): void {
   if (!get && !post) throw new Error('INVALID_ORIGIN');
 }
 
+/** Static phases only. Request contents are never included in diagnostic codes. */
+export function teachingRequestStage(r: TeachingRequest): string {
+  if (r.path === LOGIN) return 'PAGE';
+  if (r.path.startsWith(KEY + '?')) return 'KEY';
+  if (r.path.startsWith(LOGIN + '?')) return 'LOGIN';
+  if (r.path === MENU) return 'MENU';
+  if (r.path === SCHEDULE) return 'SCHEDULE';
+  if (r.path === IDENTITY) return 'IDENTITY';
+  return 'ACADEMIC';
+}
+
+/** Original desktop-form navigation is not an AJAX login. */
+export function teachingRequestUsesXhr(r: TeachingRequest): boolean {
+  const stage = teachingRequestStage(r);
+  return stage === 'KEY' || (r.method === 'POST' && stage !== 'LOGIN');
+}
+
+function stageName(stage: string): string {
+  switch (stage) {
+    case 'PAGE': return '打开登录页';
+    case 'KEY': return '读取登录公钥';
+    case 'LOGIN': return '提交登录';
+    case 'MENU': return '确认登录结果';
+    case 'SCHEDULE': return '读取课表';
+    case 'IDENTITY': return '核对教务身份';
+    case 'ACADEMIC': return '读取学业数据';
+    case 'WEB': return '打开教务网页';
+    case 'CLIENT': return '初始化教务连接';
+    default: return '';
+  }
+}
+
+function diagnostic(stage: string, cause: string, suffix: string = ''): string {
+  return 'NISHI-' + (stageName(stage) === '' ? 'CLIENT' : stage) + '-' + cause + suffix;
+}
+
+/** Huawei Remote Communication Kit documented numeric errors; never use BusinessError.message. */
+export function rcpTeachingFailure(stage: string, numeric: number): string {
+  let cause = '';
+  switch (numeric) {
+    case 1007900006: cause = 'DNS'; break;
+    case 1007900005:
+    case 1007900097:
+    case 1007900995: cause = 'PROXY'; break;
+    case 1007900007:
+    case 1007900055:
+    case 1007900056: cause = 'CONNECT'; break;
+    case 1007900028: cause = 'TIMEOUT'; break;
+    case 1007900035:
+    case 1007900058:
+    case 1007900059:
+    case 1007900060:
+    case 1007900077:
+    case 1007900090: cause = 'TLS'; break;
+    case 201: cause = 'PERMISSION'; break;
+    case 401:
+    case 1007900002:
+    case 1007900049:
+    case 1007900994:
+    case 1007900997: cause = 'SDK'; break;
+    case 1007900008:
+    case 1007900016:
+    case 1007900018:
+    case 1007900052:
+    case 1007900061:
+    case 1007900092: cause = 'RESPONSE'; break;
+    case 1007900047: cause = 'REDIRECT'; break;
+    case 1007900063:
+    case 1007900100: cause = 'SIZE'; break;
+    case 1007900992:
+    case 1007900993: cause = 'CANCELLED'; break;
+  }
+  return cause === '' ? diagnostic(stage, 'TRANSPORT') : diagnostic(stage, cause, '-' + numeric);
+}
+
+export function httpTeachingFailure(stage: string, status: number): string {
+  return Number.isInteger(status) && status >= 400 && status <= 599 ?
+    diagnostic(stage, 'HTTP', '-' + status) : diagnostic(stage, 'RESPONSE');
+}
+
+export function webTeachingFailure(numeric: number): string {
+  // ArkWeb main-frame net errors. Never use the URL, description or page body.
+  let cause = '';
+  switch (numeric) {
+    case -105:
+    case -137: cause = 'DNS'; break;
+    case -111:
+    case -130: cause = 'PROXY'; break;
+    case -101:
+    case -102:
+    case -106:
+    case -109: cause = 'CONNECT'; break;
+    case -7:
+    case -118: cause = 'TIMEOUT'; break;
+    case -107:
+    case -113:
+    case -200:
+    case -201:
+    case -202:
+    case -206: cause = 'TLS'; break;
+    case -310: cause = 'REDIRECT'; break;
+  }
+  return cause === '' ? diagnostic('WEB', 'TRANSPORT') : diagnostic('WEB', cause, '-' + numeric);
+}
+
+export function teachingDiagnosticHelp(code: string): string {
+  const parts = /^NISHI-([A-Z]+)-([A-Z]+)(-(?:-)?[0-9]{1,10})?$/.exec(code);
+  if (!parts) return '';
+  const stage = parts[1];
+  const prefix = stageName(stage);
+  if (prefix === '') return '';
+  const cause = parts[2];
+  const suffix = parts[3] ?? '';
+  const numeric = suffix === '' ? 0 : Number(suffix.substring(1));
+  let detail = '';
+  if (suffix !== '') {
+    // Validate the complete code against its originating typed classifier.
+    if (cause === 'HTTP') {
+      if (httpTeachingFailure(stage, numeric) !== code) return '';
+      if (numeric === 401 || numeric === 403) detail = '学校未允许这次访问';
+      else if (numeric === 404) detail = '学校未提供此页面';
+      else if (numeric === 429) detail = '学校限制了请求频率，请稍后再试';
+      else if (numeric >= 500) detail = '学校服务器暂时不可用';
+      else detail = '学校返回 HTTP ' + numeric;
+    } else if (stage === 'WEB' ? webTeachingFailure(numeric) !== code : rcpTeachingFailure(stage, numeric) !== code) {
+      return '';
+    }
+  } else if (!['TRANSPORT', 'RESPONSE', 'TLS', 'REDIRECT', 'SIZE', 'CRYPTO'].includes(cause)) return '';
+  switch (cause) {
+    case 'DNS': detail = '当前设备无法解析郑州师范学院教务的域名'; break;
+    case 'PROXY': detail = '系统代理无法连接教务'; break;
+    case 'CONNECT': detail = '当前设备无法与学校服务器建立连接'; break;
+    case 'TIMEOUT': detail = '等待学校响应超时'; break;
+    case 'TLS': detail = '安全连接验证未通过，未放行'; break;
+    case 'PERMISSION': detail = '系统拒绝了应用联网权限'; break;
+    case 'SDK': detail = '系统网络组件无法完成请求'; break;
+    case 'RESPONSE': detail = '学校返回了无法读取的数据'; break;
+    case 'REDIRECT': detail = '未继续打开无法确认的目标'; break;
+    case 'SIZE': detail = '学校响应超出安全大小限制'; break;
+    case 'CANCELLED': detail = '系统中止了请求'; break;
+    case 'CRYPTO': detail = '系统无法处理学校提供的登录公钥，未提交密码'; break;
+    case 'TRANSPORT': detail = '系统未能完成这次连接'; break;
+  }
+  return detail === '' ? '' : prefix + '失败：' + detail + '（' + code + '）';
+}
+
 function fold(value: string): string {
   return value.replace(/&quot;|&#34;/gi, '"').replace(/&#39;|&apos;/gi, "'")
     .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&');
@@ -258,7 +404,11 @@ function termCode(semester: number): number {
 }
 
 function yesLoginRedirect(url: string): boolean {
-  return url === MENU || url.startsWith(MENU + '?') || url === ORIGIN + MENU || url.startsWith(ORIGIN + MENU + '?');
+  // Only the known menu route, including URL-relative forms of that same route.
+  // Any query is discarded; a Location header is never used as a request URL.
+  if (url.length > 1024 || /[^\x21-\x7E]/.test(url) || url.includes('#')) return false;
+  const target = url.split('?')[0];
+  return [MENU, ORIGIN + MENU, 'index_initMenu.html', './index_initMenu.html'].includes(target);
 }
 
 function finalPath(req: TeachingRequest): boolean { return req.method === 'POST' && req.path.startsWith(LOGIN + '?'); }
@@ -281,7 +431,9 @@ export class TeachingConnection {
     checkTeachingRequest(req);
     const r = await this.wire.send(req);
     if (!this.valid()) throw new Error('SESSION_CHANGED');
-    if (!Number.isInteger(r.status) || r.body.length > MAX_SCHOOL_BODY) throw new Error('INVALID_RESPONSE');
+    const stage = teachingRequestStage(req);
+    if (!Number.isInteger(r.status)) throw new Error(diagnostic(stage, 'RESPONSE'));
+    if (r.body.length > MAX_SCHOOL_BODY) throw new Error(diagnostic(stage, 'SIZE'));
     if (r.status >= 300 && r.status <= 399) {
       if (finalPath(req) && [301,302,303].includes(r.status) && yesLoginRedirect(r.location)) {
         this.jar.absorb(r.cookies, req.path);
@@ -290,9 +442,11 @@ export class TeachingConnection {
       if (req.path === LOGIN || finalPath(req)) throw new Error('USER_CHALLENGE');
       throw new Error('SESSION_EXPIRED');
     }
-    if ([401,403,901,902,910].includes(r.status)) throw new Error('SESSION_EXPIRED');
+    if ([401,403,901,902,910].includes(r.status) && !['PAGE','KEY','LOGIN'].includes(stage)) {
+      throw new Error('SESSION_EXPIRED');
+    }
     if (r.status === 429) throw new Error('RATE_LIMITED');
-    if (r.status < 200 || r.status > 299) throw new Error('UNAVAILABLE');
+    if (r.status < 200 || r.status > 299) throw new Error(httpTeachingFailure(stage, r.status));
     this.jar.absorb(r.cookies, req.path);
     return r;
   }
@@ -304,14 +458,20 @@ export class TeachingConnection {
     const csrf = field(pre.body, 'csrftoken');
     if (!/^[\x21-\x7E]{1,512}$/.test(csrf)) throw new Error('LOGIN_PAGE_UNSUPPORTED');
     let value = password;
-    if (field(pre.body, 'mmsfjm') !== '0') {
+    if (field(pre.body, 'mmsfjm').trim() !== '0') {
       const raw = await this.send(new TeachingRequest(KEY + '?time=' + now, 'GET', '', LOGIN));
       if (hasChallenge(raw.body) || loginDocument(raw.body)) throw new Error('USER_CHALLENGE');
-      const parsed = obj(JSON.parse(raw.body));
+      let parsed: Record<string,unknown> | undefined;
+      try { parsed = obj(JSON.parse(raw.body)); } catch { throw new Error(diagnostic('KEY', 'RESPONSE')); }
       const m = parsed ? stringFieldKey(parsed, 'modulus') : '';
       const e = parsed ? stringFieldKey(parsed, 'exponent') : '';
-      if (!m || !e) throw new Error('KEY_UNAVAILABLE');
-      value = await this.rsa.encrypt(password, m, e);
+      if (!m || !e) throw new Error(diagnostic('KEY', 'RESPONSE'));
+      try {
+        value = await this.rsa.encrypt(password, m, e);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'INVALID_INPUT') throw new Error('INVALID_INPUT');
+        throw new Error(diagnostic('KEY', 'CRYPTO'));
+      }
     }
     let form = 'csrftoken=' + encodeURIComponent(csrf) + '&language=zh_CN&ydType=&yhm=' +
       encodeURIComponent(account) + '&mm=' + encodeURIComponent(value);
@@ -338,8 +498,14 @@ export class TeachingConnection {
     const code = termCode(semester);
     const r = await this.send(new TeachingRequest(SCHEDULE, 'POST', 'xnm=' + year + '&xqm=' + code, SCHEDULE_PAGE));
     if (loginDocument(r.body) || hasChallenge(r.body)) throw new Error('SESSION_EXPIRED');
-    const payload = obj(JSON.parse(r.body));
-    const nested = payload && typeof payload.data === 'string' ? obj(JSON.parse(payload.data)) : obj(payload?.data);
+    let payload: Record<string, unknown> | undefined;
+    let nested: Record<string, unknown> | undefined;
+    try {
+      payload = obj(JSON.parse(r.body));
+      nested = payload && typeof payload.data === 'string' ? obj(JSON.parse(payload.data)) : obj(payload?.data);
+    } catch {
+      throw new Error('SCHEDULE_INVALID');
+    }
     const scheduleRows = Array.isArray(payload?.kbList) ? payload?.kbList : nested?.kbList;
     if (!payload || !Array.isArray(scheduleRows) || scheduleRows.length === 0 || scheduleRows.length > 300) {
       throw new Error('SCHEDULE_INVALID');

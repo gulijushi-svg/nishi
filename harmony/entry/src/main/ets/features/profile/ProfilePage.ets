@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit'
 import { AcademicPortal } from '../schedule/AcademicPortal'
-import { NativeTeachingForm } from '../teaching/NativeTeachingForm'
+import { TeachingLoginScreen } from './TeachingLoginScreen'
 import { importTeachingWebSchedule, signOutTeaching, syncTeaching, teachingHelp } from '../teaching/TeachingActions'
 import { ServiceLoginCard } from '../services/ServiceLoginCard'
 import { SchedulePreferences } from '../schedule/SchedulePreferences'
@@ -50,6 +50,9 @@ export struct ProfilePage {
   @StorageProp('nishiTeachingLogoutPending') private logoutPending: boolean = false
   @StorageProp('nishiTeachingRemembered') private remembered: boolean = false
   @State private nativeForm: boolean = false
+  @State private nativeFormBusy: boolean = false
+  @State private nativeFormPortal: boolean = false
+  @State private nativeFormBack: number = 0
   @State private year: number = 2026
   @State private term: number = 1
   private ticket: number = 0
@@ -117,7 +120,12 @@ export struct ProfilePage {
   private goBack(): void {
     if (this.busy && !this.showWeb) return
     if (this.showWeb) { this.closePortal(); return }
-    if (this.nativeForm) { this.nativeForm = false; return }
+    if (this.nativeForm) {
+      if (this.nativeFormBusy) return
+      if (this.nativeFormPortal) this.nativeFormBack++
+      else this.nativeForm = false
+      return
+    }
     if (this.page === 'schedule' && this.schedulePreferencesActive) {
       const previous: number = AppStorage.get<number>('nishiSchedulePreferenceBack') ?? 0
       AppStorage.setOrCreate<number>('nishiSchedulePreferenceBack', previous + 1)
@@ -398,14 +406,8 @@ export struct ProfilePage {
       ParitySettingsRow({ title: this.teachingConnected || this.teachingOwner !== '' ? '重新登录' : '登录教务账户',
         icon: $r('app.media.ni_study'), divider: true, available: !this.logoutPending && !this.busy, action: () => {
           if (this.onTeachingLogin !== undefined) this.onTeachingLogin()
-          else { this.nativeForm = !this.nativeForm; this.status = '' }
+          else { this.nativeForm = true; this.status = '' }
         } })
-      if (this.nativeForm) {
-        NativeTeachingForm({ onSuccess: (_schedule: ScheduleData) => {
-          this.nativeForm = false
-          this.status = '教务登录成功，课表已更新'
-        } })
-      }
       ParitySettingsRow({ title: '使用教务网页登录导入', icon: $r('app.media.ni_study'),
         available: !this.busy && !this.logoutPending, action: () => this.openPortal() })
     }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
@@ -527,6 +529,15 @@ export struct ProfilePage {
     }
   }
 
+  @Builder
+  private teachingSheet() {
+    TeachingLoginScreen({ firstRun: false, modalBack: this.nativeFormBack,
+      onDone: () => { this.nativeForm = false; this.status = '教务数据已更新' },
+      onClose: () => { if (!this.nativeFormBusy) this.nativeForm = false },
+      onPortal: (open: boolean) => { this.nativeFormPortal = open },
+      onActivity: (active: boolean) => { this.nativeFormBusy = active } })
+  }
+
   build() {
     Column() {
       if (this.showWeb) {
@@ -549,5 +560,14 @@ export struct ProfilePage {
         }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
       }
     }.width('100%').height('100%').backgroundColor(this.page === 'home' ? $r('app.color.nishi_ios_canvas') : $r('app.color.nishi_bg'))
+      .bindSheet(this.nativeForm, this.teachingSheet(), {
+        height: SheetSize.LARGE, backgroundColor: $r('app.color.nishi_ios_canvas'), dragBar: true, showClose: false,
+        shouldDismiss: (action: SheetDismiss) => {
+          if (this.nativeFormBusy) return
+          if (this.nativeFormPortal) this.nativeFormBack++
+          else action.dismiss()
+        },
+        onDisappear: () => { this.nativeForm = false; this.nativeFormPortal = false; this.nativeFormBusy = false }
+      })
   }
 }

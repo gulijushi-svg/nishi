@@ -5,6 +5,7 @@ import { AcademicFeed, AcademicQuery, WebGradeResult, fetchWebGradeEvidence } fr
 import { SCHOOL, WEB_TIMETABLE_URL, ScheduleFeed, ScheduleQuery, WebTimetableTerm, fetchCourses, parseWebTimetableTerm,
   readTimetableTermScript, scriptResult, startScript, takeScript } from './PortalProtocol'
 import { ParityPageTitle } from '../profile/ParitySettings'
+import { httpTeachingFailure, teachingDiagnosticHelp, webTeachingFailure } from '../teaching/TeachingProtocol'
 
 class DocumentFeed implements ScheduleFeed {
   private operation: (query: ScheduleQuery) => Promise<string>
@@ -202,10 +203,17 @@ export struct AcademicPortal {
           .onPageEnd((event: OnPageEndEvent) => this.changed(event.url, true))
           .onSslErrorEventReceive((event: OnSslErrorEventReceiveEvent) => {
             event.handler.handleCancel()
-            this.stop('安全连接验证未通过，已停止加载')
+            if (!this.blocked) this.stop(teachingDiagnosticHelp('NISHI-WEB-TLS'))
           })
           .onErrorReceive((event: OnErrorReceiveEvent) => {
-            if (event.request.isMainFrame()) this.stop('教务网页暂时无法打开，请检查网络后重试')
+            if (this.blocked || !event.request.isMainFrame()) return
+            const code: number = event.error.getErrorCode()
+            // Aborted navigations can occur during normal redirects or when reopening the Web view.
+            if (code !== -3) this.stop(teachingDiagnosticHelp(webTeachingFailure(code)))
+          })
+          .onHttpErrorReceive((event: OnHttpErrorReceiveEvent) => {
+            if (this.blocked || !event.request.isMainFrame()) return
+            this.stop(teachingDiagnosticHelp(httpTeachingFailure('WEB', event.response.getResponseCode())))
           })
           .enabled(!this.querying)
       } else { Blank() }

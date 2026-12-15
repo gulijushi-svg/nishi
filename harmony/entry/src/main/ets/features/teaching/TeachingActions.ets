@@ -11,7 +11,7 @@ import {
   SchoolHttps, SchoolRsa, SecureTeachingSession, forgetSecureTeaching, persistSecureTeaching,
   readSecureTeaching, teachingOwner
 } from './TeachingNative'
-import { NativeTimetable, ORIGIN, SchoolCookieJar, TeachingConnection, webScheduleStudent } from './TeachingProtocol'
+import { NativeTimetable, ORIGIN, SchoolCookieJar, TeachingConnection, teachingDiagnosticHelp, webScheduleStudent } from './TeachingProtocol'
 
 let epoch: number = 0
 let connection: TeachingConnection | undefined = undefined
@@ -374,6 +374,8 @@ export async function signOutTeaching(context: common.Context): Promise<void> {
 }
 
 export function teachingHelp(code: string): string {
+  const diagnostic: string = teachingDiagnosticHelp(code)
+  if (diagnostic !== '') return diagnostic
   switch (code) {
     case 'INVALID_INPUT': return '请输入学号和密码'
     case 'BAD_CREDENTIALS': return '用户名或密码不正确'
@@ -393,6 +395,6 @@ export function teachingHelp(code: string): string {
     case 'RATE_LIMITED': return '教务请求过多，请稍后重试'
     case 'BUSY': return '正在处理教务请求，请稍候'
     case 'SESSION_CHANGED': return '教务账户操作已取消或变更'
-    default: return '暂时无法连接教务系统，请检查网络后重试'
+    default: return '教务操作未完成，请稍后重试。'
   }
 }

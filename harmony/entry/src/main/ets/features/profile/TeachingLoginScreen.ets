@@ -5,17 +5,25 @@ import { AcademicPortal } from '../schedule/AcademicPortal'
 import { ScheduleData } from '../schedule/ScheduleModel'
 import { YearTerm, termLabel, termOf } from '../schedule/ScheduleParity'
 import { readSchedule } from '../schedule/ScheduleStore'
+import { IOSIconBadge } from '../../ui/ios/IOSVisuals'
 
-/** Same standalone Android LoginScreen route after the setup wizard. */
+/** SwiftUI AuthEntryView or its Profile/Learning credential sheet at v1.3.2. */
 @Component
 export struct TeachingLoginScreen {
+  @Prop firstRun: boolean = true
+  @Prop @Watch('closeWeb') modalBack: number = 0
   onDone: () => void = () => {}
-  // The original screen offers this via 欢迎与初次设置, not a new skip button.
   onSkip: () => void = () => {}
+  onClose: () => void = () => {}
+  onManual: (() => void) | undefined = undefined
+  onActivity: (busy: boolean) => void = () => {}
+  onPortal: (open: boolean) => void = () => {}
   @StorageProp('nishiTeachingLogoutPending') private logoutPending: boolean = false
   @StorageProp('nishiTeachingLoginBack') @Watch('closeWeb') backSignal: number = 0
   @State @Watch('portalChanged') private web: boolean = false
-  @State private busy: boolean = false
+  @State @Watch('publishActivity') private busy: boolean = false
+  @State @Watch('publishActivity') private nativeBusy: boolean = false
+  @State private learningSelected: boolean = false
   @State private feedback: string = ''
   @State private saved: boolean = false
   @State private year: number = 2026
@@ -31,16 +39,28 @@ export struct TeachingLoginScreen {
   aboutToDisappear(): void {
     this.live = false
     this.serial++
-    AppStorage.setOrCreate<boolean>('nishiTeachingLoginPortal', false)
+    if (this.firstRun) AppStorage.setOrCreate<boolean>('nishiTeachingLoginPortal', false)
+    this.onPortal(false)
+    this.onActivity(false)
   }
 
   private portalChanged(): void {
-    AppStorage.setOrCreate<boolean>('nishiTeachingLoginPortal', this.live && this.web)
+    const shown: boolean = this.live && this.web
+    if (this.firstRun) AppStorage.setOrCreate<boolean>('nishiTeachingLoginPortal', shown)
+    this.onPortal(shown)
+  }
+
+  private publishActivity(): void {
+    this.onActivity(this.live && this.working())
+  }
+
+  private working(): boolean {
+    return this.busy || this.nativeBusy
   }
 
   private async beginWeb(): Promise<void> {
     const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    if (ctx === undefined || this.busy || this.logoutPending) return
+    if (ctx === undefined || this.working() || this.logoutPending) return
     const ticket: number = ++this.serial
     this.busy = true
     this.feedback = ''
@@ -59,7 +79,7 @@ export struct TeachingLoginScreen {
   }
 
   private closeWeb(): void {
-    if (this.busy) return
+    if (this.working()) return
     this.serial++
     this.web = false
   }
@@ -87,72 +107,115 @@ export struct TeachingLoginScreen {
   }
 
   @Builder
-  private loginField(label: string, placeholder: string, type: InputType) {
-    Column({ space: 5 }) {
-      Text(label).fontSize(13).fontColor($r('app.color.nishi_muted'))
-      TextInput({ placeholder: placeholder })
-        .type(type).height(52).width('100%').fontSize(15).borderRadius(13)
-        .backgroundColor($r('app.color.nishi_surface_alt'))
-        .placeholderColor($r('app.color.nishi_muted')).enabled(false).accessibilityText(label)
-    }.width('100%').alignItems(HorizontalAlign.Start)
+  private navTitle() {
+    Row({ space: 4 }) {
+      if (!this.firstRun) {
+        Button({ type: ButtonType.Normal }) {
+          Text('关闭').fontSize(15).fontColor($r('app.color.nishi_ios_accent_ink')).textAlign(TextAlign.Start)
+        }.constraintSize({ minWidth: 58, minHeight: 44 }).backgroundColor(Color.Transparent).padding(5)
+          .enabled(!this.working()).onClick(() => this.onClose())
+      } else Blank().width(58)
+      Text(this.firstRun ? '登录泥石' : '教务登录').fontSize(17).fontWeight(600)
+        .fontColor($r('app.color.nishi_ios_ink')).textAlign(TextAlign.Center).layoutWeight(1)
+      Blank().width(58)
+    }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 11, right: 11 })
+      .backgroundColor($r('app.color.nishi_ios_canvas'))
   }
 
   @Builder
-  private offlineLearningForm() {
+  private loginMode(label: string, learning: boolean) {
+    Button({ type: ButtonType.Normal }) {
+      Text(label).fontSize(14).fontWeight(this.learningSelected === learning ? 600 : 400)
+        .fontColor($r('app.color.nishi_ios_ink')).textAlign(TextAlign.Center).width('100%').padding(6)
+    }.layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(8).padding(0)
+      .backgroundColor(this.learningSelected === learning ? $r('app.color.nishi_ios_card') : Color.Transparent)
+      .accessibilityText(label + (this.learningSelected === learning ? '，已选中' : '') +
+        (learning ? '，当前暂未开通' : ''))
+      .enabled(!this.working()).onClick(() => { this.learningSelected = learning })
+  }
+
+  @Builder
+  private entryIntro() {
+    Column({ space: 8 }) {
+      IOSIconBadge({ icon: $r('app.media.nishi_ios_calendar'), tint: $r('app.color.nishi_ios_accent'),
+        back: $r('app.color.nishi_ios_accent_soft'), badgeSize: 64 })
+      Text('泥石').fontSize(34).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
+        .textAlign(TextAlign.Center)
+      Text('郑州师范学院课程表与校园生活助手').fontSize(15)
+        .fontColor($r('app.color.nishi_ios_secondary')).textAlign(TextAlign.Center)
+    }.width('100%').padding({ top: 12 })
+    Row({ space: 2 }) {
+      this.loginMode('学习通', true)
+      this.loginMode('教务系统', false)
+    }.width('100%').padding(3).borderRadius(10).backgroundColor($r('app.color.nishi_ios_surface'))
+      .margin({ top: 10, bottom: 4 })
+  }
+
+  @Builder
+  private entryAlternatives() {
+    if (this.onManual !== undefined) {
+      Button({ type: ButtonType.Normal }) {
+        Text('仅手动使用课表').width('100%').textAlign(TextAlign.Center)
+          .fontSize(16).fontColor($r('app.color.nishi_ios_accent_ink')).padding(8)
+      }.width('100%').constraintSize({ minHeight: 44 }).borderRadius(10)
+        .backgroundColor($r('app.color.nishi_ios_accent_soft')).enabled(!this.working())
+        .onClick(() => { if (this.onManual !== undefined) this.onManual() })
+      Text('无需登录即可手动加课，之后可在「我的」登录教务。')
+        .width('100%').fontSize(12).textAlign(TextAlign.Center).fontColor($r('app.color.nishi_ios_secondary'))
+    }
+    Button({ type: ButtonType.Normal }) {
+      Text('再看一遍引导').fontSize(13).fontColor($r('app.color.nishi_ios_secondary')).textAlign(TextAlign.Center)
+    }.width('100%').constraintSize({ minHeight: 44 }).backgroundColor(Color.Transparent)
+      .enabled(!this.working()).onClick(() => this.onSkip())
+  }
+
+  @Builder
+  private credentialContent() {
+    NativeTeachingForm({ webBusy: this.busy, onWeb: () => this.beginWeb(),
+      onActivity: (active: boolean) => { this.nativeBusy = active },
+      onSuccess: (_schedule: ScheduleData) => this.onDone() })
+  }
+
+  @Builder
+  private importedContent() {
     Column({ space: 12 }) {
-      this.loginField('手机号', '请输入学习通手机号', InputType.PhoneNumber)
-      this.loginField('密码', '请输入学习通密码', InputType.Password)
-      Button('使用学习通登录').width('100%').height(47).fontSize(15).borderRadius(14)
-        .backgroundColor($r('app.color.nishi_surface_alt')).fontColor($r('app.color.nishi_muted')).enabled(false)
-      Text('当前版本暂未接通学习通登录。').fontSize(12).fontColor($r('app.color.nishi_muted'))
-    }.width('100%').padding(15).alignItems(HorizontalAlign.Start).borderRadius(18)
-      .backgroundColor($r('app.color.nishi_surface'))
-  }
-
-  @Builder
-  private loginContents() {
-    Column({ space: 7 }) {
-      Row() {
-        Image($r('app.media.ni_calendar')).width(30).height(30)
-      }.width(64).height(64).borderRadius(32).justifyContent(FlexAlign.Center)
-        .backgroundColor($r('app.color.nishi_accent_soft'))
-      Text('泥石').fontSize(28).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text')).margin({ top: 6 })
-      Text('登录郑州师范学院教务系统，自动同步课表和成绩')
-        .fontSize(13).lineHeight(19).fontColor($r('app.color.nishi_muted'))
-    }.width('100%').alignItems(HorizontalAlign.Start).margin({ bottom: 8 })
-    NativeTeachingForm({ onSuccess: (_schedule: ScheduleData) => this.onDone() })
-    Button('使用教务网页登录导入').width('100%').height(49).fontSize(14).borderRadius(16)
-      .fontColor($r('app.color.nishi_accent')).backgroundColor($r('app.color.nishi_surface'))
-      .border({ width: 1, color: $r('app.color.nishi_line') }).enabled(!this.busy && !this.logoutPending).onClick(() => this.beginWeb())
-    Text('其他登录方式').width('100%').fontSize(12).textAlign(TextAlign.Center)
-      .fontColor($r('app.color.nishi_muted')).padding({ top: 6 })
-    this.offlineLearningForm()
-    Button('欢迎与初次设置').width('100%').height(44).fontSize(13).backgroundColor(Color.Transparent)
-      .fontColor($r('app.color.nishi_muted')).enabled(!this.busy).onClick(() => this.onSkip())
+      IOSIconBadge({ icon: $r('app.media.nishi_ios_calendar'), tint: $r('app.color.nishi_ios_green'),
+        back: $r('app.color.nishi_ios_green_soft'), badgeSize: 54 })
+      Text('课表已导入').fontSize(22).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+      Text(this.feedback).width('100%').fontSize(14).textAlign(TextAlign.Center).fontColor($r('app.color.nishi_ios_secondary'))
+      Button('完成').width('100%').constraintSize({ minHeight: 44 }).fontSize(16).borderRadius(10)
+        .fontColor(Color.White).backgroundColor($r('app.color.nishi_ios_login_button')).onClick(() => this.onDone())
+    }.width('100%').padding(14).borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
   }
 
   build() {
     Column() {
       if (this.web) {
         AcademicPortal({ scope: 'schedule', year: this.year, semester: this.term,
-          onClose: () => this.closeWeb(), onScheduleResponse: (payload: string, year: number, term: number) => this.acceptSchedule(payload, year, term) })
+          onClose: () => this.closeWeb(),
+          onScheduleResponse: (payload: string, year: number, term: number) => this.acceptSchedule(payload, year, term) })
       } else {
+        this.navTitle()
         Scroll() {
-          Column({ space: 12 }) {
-            if (this.saved) {
-              Text('课表导入成功').fontSize(21).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
-              Text(this.feedback).width('100%').fontSize(14).lineHeight(20).fontColor($r('app.color.nishi_muted'))
-              Button('完成').height(48).width('100%').fontSize(15).onClick(() => this.onDone())
-            } else {
-              this.loginContents()
+          Column({ space: this.firstRun ? 15 : 12 }) {
+            if (this.saved) this.importedContent()
+            else {
+              if (this.firstRun) this.entryIntro()
+              if (this.firstRun && this.learningSelected) {
+                Text('当前鸿蒙版暂未接通学习通。请选择教务系统登录，或仅使用手动课表。')
+                  .fontSize(14).width('100%').fontColor($r('app.color.nishi_ios_secondary'))
+                  .padding(14).borderRadius(12).backgroundColor($r('app.color.nishi_ios_card'))
+              } else this.credentialContent()
               if (this.feedback !== '') {
-                Text(this.feedback).width('100%').fontSize(13).lineHeight(19).fontColor($r('app.color.nishi_danger'))
+                Text(this.feedback).width('100%').fontSize(13).fontColor($r('app.color.nishi_ios_red'))
+                  .padding(12).borderRadius(12).backgroundColor($r('app.color.nishi_ios_red_soft'))
               }
             }
-          }.width('100%').constraintSize({ maxWidth: 580 }).alignItems(HorizontalAlign.Start)
-            .padding({ left: 25, right: 25, top: 53, bottom: 18 })
-        }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
+            if (this.firstRun) this.entryAlternatives()
+          }.width('100%').constraintSize({ maxWidth: 500 }).alignItems(HorizontalAlign.Start)
+            .padding({ left: this.firstRun ? 24 : 20, right: this.firstRun ? 24 : 20, top: this.firstRun ? 6 : 20, bottom: 32 })
+        }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Auto)
       }
-    }.width('100%').height('100%').backgroundColor($r('app.color.nishi_bg'))
+    }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
   }
 }

@@ -5,6 +5,9 @@ import { loginTeaching, teachingHelp } from './TeachingActions'
 /** The standard native 教务账号登录 form. No background browser or synthetic success. */
 @Component
 export struct NativeTeachingForm {
+  @Prop webBusy: boolean = false
+  onWeb: (() => void) | undefined = undefined
+  onActivity: (active: boolean) => void = () => {}
   onSuccess: (schedule: ScheduleData) => void = (_schedule: ScheduleData): void => {}
   @StorageProp('nishiTeachingRemembered') remembered: boolean = false
   @StorageProp('nishiTeachingLogoutPending') @Watch('redactOnLogout') private logoutPending: boolean = false
@@ -24,6 +27,7 @@ export struct NativeTeachingForm {
   aboutToDisappear(): void {
     this.live = false
     this.secret = ''
+    this.onActivity(false)
   }
 
   private redactOnLogout(): void {
@@ -38,11 +42,12 @@ export struct NativeTeachingForm {
   }
 
   private async submitTeachingForm(): Promise<void> {
-    if (!this.usable() || this.busy) return
+    if (!this.usable() || this.busy || this.webBusy) return
     const ctx: common.Context | undefined = this.getUIContext().getHostContext()
     if (ctx === undefined) return
     this.feedback = ''
     this.busy = true
+    this.onActivity(true)
     try {
       const schedule: ScheduleData = await loginTeaching(ctx, this.account, this.secret, this.remember)
       if (this.live) this.onSuccess(schedule)
@@ -50,41 +55,82 @@ export struct NativeTeachingForm {
       if (this.live) this.feedback = teachingHelp(error instanceof Error ? error.message : 'UNAVAILABLE')
     } finally {
       this.secret = ''
-      if (this.live) this.busy = false
+      if (this.live) {
+        this.busy = false
+        this.onActivity(false)
+      }
+    }
+  }
+
+  private canEdit(): boolean { return !this.busy && !this.webBusy && !this.logoutPending }
+
+  @Builder
+  private fields() {
+    TextInput({ text: this.account, placeholder: '学号' }).type(InputType.Number).enterKeyType(EnterKeyType.Next)
+      .width('100%').constraintSize({ minHeight: 44 }).maxLength(48)
+      .fontSize(17).fontColor($r('app.color.nishi_ios_ink')).borderRadius(8).id('nishi-teaching-account')
+      .backgroundColor($r('app.color.nishi_ios_card')).border({ width: 0.5, color: $r('app.color.nishi_ios_strong_line') })
+      .placeholderColor($r('app.color.nishi_ios_secondary')).accessibilityText('学号').enabled(this.canEdit())
+      .onChange((value: string) => { this.account = value })
+      .onSubmit(() => { this.getUIContext().getFocusController().requestFocus('nishi-teaching-secret') })
+    TextInput({ text: this.secret,
+      placeholder: this.remembered && this.account.trim() === this.savedAccount ? '教务密码 · 已在本机保存' : '教务密码' })
+      .type(InputType.Password).showPasswordIcon(true).enterKeyType(EnterKeyType.Go)
+      .width('100%').constraintSize({ minHeight: 44 }).maxLength(192)
+      .fontSize(17).fontColor($r('app.color.nishi_ios_ink')).borderRadius(8).id('nishi-teaching-secret')
+      .backgroundColor($r('app.color.nishi_ios_card')).border({ width: 0.5, color: $r('app.color.nishi_ios_strong_line') })
+      .placeholderColor($r('app.color.nishi_ios_secondary')).accessibilityText('教务密码').enabled(this.canEdit())
+      .onChange((value: string) => { this.secret = value }).onSubmit(() => this.submitTeachingForm())
+  }
+
+  @Builder
+  private busyOrError() {
+    if (this.logoutPending || this.feedback !== '') {
+      Text(this.logoutPending ? '上次退出尚未完成，请先在个人账户完成退出。' : this.feedback)
+        .width('100%').fontSize(13).fontColor(this.logoutPending ?
+          $r('app.color.nishi_ios_secondary') : $r('app.color.nishi_ios_red'))
+        .backgroundColor(this.logoutPending ? $r('app.color.nishi_ios_card') : $r('app.color.nishi_ios_red_soft'))
+        .padding(12).borderRadius(12).accessibilityDescription('登录状态')
     }
   }
 
   build() {
-    Column({ space: 11 }) {
-      Text('教务账号登录').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
-      Text('学号').fontSize(13).fontColor($r('app.color.nishi_muted'))
-      TextInput({ text: this.account, placeholder: '请输入学号' }).type(InputType.Number).height(51).width('100%')
-        .maxLength(48).fontSize(15).borderRadius(13).backgroundColor($r('app.color.nishi_surface_alt'))
-        .placeholderColor($r('app.color.nishi_muted')).accessibilityText('学号').enabled(!this.busy && !this.logoutPending)
-        .onChange((value: string) => { this.account = value })
-      Text('密码').fontSize(13).fontColor($r('app.color.nishi_muted'))
-      TextInput({ text: this.secret,
-        placeholder: this.remembered && this.account.trim() === this.savedAccount ? '已保存密码，可直接登录' : '请输入密码' })
-        .type(InputType.Password).height(51).width('100%').maxLength(192).fontSize(15).borderRadius(13)
-        .backgroundColor($r('app.color.nishi_surface_alt')).placeholderColor($r('app.color.nishi_muted'))
-        .accessibilityText('教务密码').enabled(!this.busy && !this.logoutPending).onChange((value: string) => { this.secret = value })
-      Row({ space: 8 }) {
-        Toggle({ type: ToggleType.Checkbox, isOn: this.remember }).enabled(!this.busy && !this.logoutPending)
-          .accessibilityText('在本机记住密码').onChange((value: boolean) => { this.remember = value })
-        Text('在本机记住密码').fontSize(13).fontColor($r('app.color.nishi_muted'))
-      }.width('100%')
-      Button(this.busy ? '正在登录并同步…' : '登录并同步课表').height(49).width('100%').fontSize(15).borderRadius(15)
-        .backgroundColor($r('app.color.nishi_action')).fontColor($r('app.color.nishi_on_action'))
-        .enabled(this.usable() && !this.busy).onClick(() => this.submitTeachingForm())
-      if (this.logoutPending) {
-        Text('上次退出尚未完成，请先在个人账户完成退出。')
-          .width('100%').fontSize(13).lineHeight(19).fontColor($r('app.color.nishi_muted'))
-      } else if (this.feedback !== '') {
-        Text(this.feedback).width('100%').fontSize(13).lineHeight(19).fontColor($r('app.color.nishi_danger'))
+    Column({ space: 12 }) {
+      this.fields()
+      Text('需要验证码或密码登录失败时，改用网页登录并导入教务课表。网页导入不会登录原生教务账户。')
+        .width('100%').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+      this.busyOrError()
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 8 }) {
+          if (this.busy) {
+            LoadingProgress().width(18).height(18).color(Color.White).accessibilityLevel('no')
+          }
+          Text(this.busy ? '正在登录并同步…' : '登录教务并同步课表与成绩')
+            .fontSize(16).fontWeight(600).textAlign(TextAlign.Center).fontColor(this.canEdit() && !this.usable() ?
+              $r('app.color.nishi_ios_secondary') : Color.White)
+        }.width('100%').justifyContent(FlexAlign.Center).padding({ top: 9, bottom: 9 })
+      }.width('100%').constraintSize({ minHeight: 44 }).borderRadius(10)
+        .backgroundColor(this.usable() ? $r('app.color.nishi_ios_login_button') : $r('app.color.nishi_ios_surface'))
+        .enabled(this.usable() && this.canEdit()).onClick(() => this.submitTeachingForm())
+      if (this.onWeb !== undefined) {
+        Button({ type: ButtonType.Normal }) {
+          Text(this.webBusy ? '正在打开教务网页…' : '网页登录并导入课表')
+            .fontSize(16).fontWeight(600).textAlign(TextAlign.Center).fontColor($r('app.color.nishi_ios_accent_ink'))
+            .width('100%').padding({ top: 9, bottom: 9 })
+        }.width('100%').constraintSize({ minHeight: 44 }).borderRadius(10)
+          .backgroundColor($r('app.color.nishi_ios_accent_soft')).enabled(this.canEdit())
+          .onClick(() => { if (this.onWeb !== undefined) this.onWeb() })
       }
-      Text(this.remember ? '密码加密保存在本机系统安全存储，不会上传到其他服务。' : '本次不会记住密码。')
-        .fontSize(12).lineHeight(18).fontColor($r('app.color.nishi_muted'))
-    }.width('100%').padding(15).alignItems(HorizontalAlign.Start).borderRadius(19)
-      .backgroundColor($r('app.color.nishi_surface'))
+      Row({ space: 8 }) {
+        Column({ space: 2 }) {
+          Text('在本机记住密码').fontSize(14).fontColor($r('app.color.nishi_ios_ink'))
+          Text(this.remember ? '仅保存在系统安全存储中' : '本次不会记住密码')
+            .fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+        }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.remember }).selectedColor($r('app.color.nishi_ios_green'))
+          .constraintSize({ minWidth: 48, minHeight: 44 }).enabled(this.canEdit())
+          .accessibilityText('在本机记住密码').onChange((value: boolean) => { this.remember = value })
+      }.width('100%').constraintSize({ minHeight: 44 })
+    }.width('100%').alignItems(HorizontalAlign.Start)
   }
 }

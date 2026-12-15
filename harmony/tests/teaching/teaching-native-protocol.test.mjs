@@ -102,7 +102,7 @@ test('Nested challenge message in official login response remains an explicit us
 });
 
 test('Rounded 429, 503, 901 outcomes stay different and issue no silent retry', async () => {
-  for (const [status, why] of [[429, 'RATE_LIMITED'], [503, 'UNAVAILABLE'], [901, 'SESSION_EXPIRED']]) {
+  for (const [status, why] of [[429, 'RATE_LIMITED'], [503, 'NISHI-SCHEDULE-HTTP-503'], [901, 'SESSION_EXPIRED']]) {
     const mock = queue([new TeachingReply(status, '')], undefined, storedJar());
     await expectError(() => mock.connection.ownedSchedule(ACCOUNT, 2025, 1), why);
     assert.equal(mock.seen.length, 1);
@@ -110,8 +110,41 @@ test('Rounded 429, 503, 901 outcomes stay different and issue no silent retry', 
   }
 });
 
+test('Normal school HTTP rejection before login is not described as an expired session', async () => {
+  const mock = queue([new TeachingReply(403, 'untrusted content is not a diagnostic')]);
+  await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'NISHI-PAGE-HTTP-403');
+  assert.equal(mock.seen.length, 1);
+  mock.exhausted();
+});
+
+test('Whitespace-padded encryption flag and exact relative school menu preserve original form behavior', async () => {
+  const mock = queue([
+    ok(FAKE_LOGIN.replace('value= 0', 'value=" 0 "')),
+    new TeachingReply(302, '', './index_initMenu.html?discard=sensitive-parameter'),
+    ok('menu', '')
+  ]);
+  await mock.connection.authenticate(ACCOUNT, SECRET, NOW);
+  assert.deepEqual(mock.seen.map(request => request.path), [LOGIN, LOGIN + '?time=' + NOW, MENU]);
+  assert.equal(new URLSearchParams(mock.seen[1].form).get('mm'), SECRET);
+  mock.exhausted();
+});
+
+test('Public-key parse and platform crypto failures expose only a stage and never post', async () => {
+  for (const [reply, code] of [
+    [ok('raw response could include credentials', ''), 'NISHI-KEY-RESPONSE'],
+    [ok('{"modulus":"QUJD","exponent":"AQAB"}', ''), 'NISHI-KEY-CRYPTO']
+  ]) {
+    const mock = queue([ok(ENCRYPTED_LOGIN), reply], undefined, undefined, {
+      async encrypt() { throw Object.assign(new Error('sensitive SDK details'), { code: 84231 }); }
+    });
+    await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), code);
+    assert.equal(mock.seen.length, 2);
+    mock.exhausted();
+  }
+});
+
 test('Cross-origin/ambiguous redirects do not issue a replay or ingest response cookie', async () => {
-  for (const location of [`https://example.invalid${MENU}`, `//example.invalid${MENU}`, `http://jwgl.zznu.edu.cn${MENU}`, `${ORIGIN}${MENU}%2F`, 'data:text/html,TEST']) {
+  for (const location of [`https://example.invalid${MENU}`, `//example.invalid${MENU}`, `http://jwgl.zznu.edu.cn${MENU}`, `${ORIGIN}${MENU}%2F`, `${ORIGIN}${MENU}#fragment`, 'data:text/html,TEST']) {
     const mock = queue([ok(FAKE_LOGIN), new TeachingReply(302, '', location, ['SHOULD_NOT_SAVE=MOCK; Path=/jwglxt'])]);
     await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'USER_CHALLENGE');
     assert.doesNotMatch(mock.connection.cookies(), /SHOULD_NOT_SAVE/);
@@ -190,7 +223,7 @@ test('Cookie precedence, Max-Age deletion, exact path boundaries, and vault-load
 });
 
 test('Malformed or oversized course payload cannot yield data', async () => {
-  for (const [body, code] of [['{}', 'SCHEDULE_INVALID'], ['{"kbList":{}}', 'SCHEDULE_INVALID'], ['x'.repeat(MAX_SCHOOL_BODY + 1), 'INVALID_RESPONSE']]) {
+  for (const [body, code] of [['{}', 'SCHEDULE_INVALID'], ['{"kbList":{}}', 'SCHEDULE_INVALID'], ['x'.repeat(MAX_SCHOOL_BODY + 1), 'NISHI-SCHEDULE-SIZE']]) {
     const mock = queue([ok(body, '')], undefined, storedJar());
     await expectError(() => mock.connection.ownedSchedule(ACCOUNT, 2025, 1), code);
     mock.exhausted();

@@ -46,6 +46,7 @@ struct Index {
   @State private setupBusy: boolean = false
   @State private entryStage: string = 'checking'
   @StorageProp('nishiTeachingLoginPortal') teachingPortal: boolean = false
+  @State private teachingLoginWorking: boolean = false
   @State private setupProblem: string = ''
   @State private preferenceEditor: string = ''
   @State private setupBook: ScheduleData = initialSchedule()
@@ -132,6 +133,7 @@ struct Index {
       return true
     }
     if (this.entryStage === 'login') {
+      if (this.teachingLoginWorking) return true
       if (this.teachingPortal) {
         const previous = AppStorage.get<number>('nishiTeachingLoginBack') ?? 0
         AppStorage.setOrCreate<number>('nishiTeachingLoginBack', previous + 1)
@@ -626,15 +628,12 @@ struct Index {
         if (this.setup.step === 4 && !this.teachingConnected) this.manualScheduleChoice()
       }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
     } else if (this.entryStage === 'login') {
-      Column() {
-        Column() {
-          TeachingLoginScreen({
-            onDone: () => { this.verifyEntry(true) },
-            onSkip: () => { this.reopenWelcome() }
-          })
-        }.width('100%').layoutWeight(1)
-        if (!this.teachingPortal) this.manualScheduleChoice()
-      }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
+      TeachingLoginScreen({
+        onDone: () => { this.verifyEntry(true) },
+        onSkip: () => { this.reopenWelcome() },
+        onManual: () => { this.finishWelcome(true) },
+        onActivity: (active: boolean) => { this.teachingLoginWorking = active }
+      })
     } else if (this.entryStage === 'main') {
       this.shell()
     } else {
