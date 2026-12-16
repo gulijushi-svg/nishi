@@ -16,6 +16,9 @@ const ACCOUNT = 'STUDENT_A', OTHER = 'STUDENT_B', SECRET = 'synthetic-only';
 const GRADE = { year: 2025, semester: 1, kind: 'grades', syntheticMarker: 'grade-mock' };
 const SESSION = 'JSESSIONID=MOCK_A; Path=/jwglxt';
 const courseResponse = () => new TeachingReply(200, JSON.stringify({ kbList: [{ kcmc: '合成课' }], xsxx: { XH_ID: ACCOUNT } }));
+const selectedTermPage = () => new TeachingReply(200,
+  '<select id="xnm"><option value="2025" selected>2025</option></select>' +
+  '<select id="xqm"><option value="3" selected>1</option></select>');
 const LOGIN_FORM = "<input type='hidden' name='mmsfjm' value='0'>" +
   "<form method='post' action='/jwglxt/xtgl/login_slogin.html'><input type='hidden' name='csrftoken' value='synthetic-token'>" +
   "<input name='yhm'><input type='password' name='mm'></form>";
@@ -31,6 +34,9 @@ function defer() {
 class SecureTeachingSession {
   constructor() { Object.assign(this, { schema: 1, state: 'active', account: '', owner: '', password: '', jar: '', student: {} }); }
 }
+class AcademicTerm {
+  constructor(year, semester) { this.year = year; this.semester = semester; }
+}
 class SchoolRsa { encrypt() { assert.fail('mock protocol never needs RSA'); } }
 class SchoolHttps {
   async send(request) {
@@ -44,7 +50,7 @@ const fixtures = {
   '@kit.AbilityKit': { common: {} },
   '../schedule/ScheduleModel': { ScheduleData: undefined },
   '../schedule/ScheduleParity': { YearTerm: undefined, termOf: () => ({ year: 2025, term: 1 }) },
-  '../schedule/ScheduleStore': { readSchedule: async () => ({}) },
+  '../schedule/ScheduleStore': { readSchedule: async () => ({ teachingGeneration: 0, courses: [] }) },
   '../schedule/ScheduleTermStore': {
     clearProviderSchedule: async (_context, scope) => {
       state.scheduleOps.push('clear:' + scope);
@@ -57,17 +63,26 @@ const fixtures = {
     replaceAcademicSchedule: async (_context, payload, year, semester, provider) => {
       state.scheduleOps.push('write:' + year + ':' + semester + ':' + provider);
       return { payload, year, semester };
+    },
+    replaceFirstTeachingSchedule: async (_context, payload, year, semester) => {
+      state.scheduleOps.push('write:' + year + ':' + semester + ':teaching');
+      return { payload, year, semester };
     }
   },
-  '../study/AcademicData': { AcademicData: undefined, AcademicTerm: undefined, schoolTerm: () => ({ year: 2025, semester: 1 }) },
+  '../study/AcademicData': { AcademicData: undefined, AcademicTerm, schoolTerm: () => new AcademicTerm(2025, 1) },
   '../study/AcademicBook': {
-    AcademicBook: undefined, clearImports: () => ({ sets: [] }), replaceSet: (_before, data) => ({ sets: [data] })
+    AcademicBook: undefined, mergeSchoolResults: (_before, sets) => ({ sets }), clearImports: () => ({ sets: [] }), replaceSet: (_before, data) => ({ sets: [data] })
   },
   '../study/AcademicFeed': {
     AcademicFeed: undefined, AcademicQuery: undefined,
     fetchAcademic: async feed => {
       await feed.read({ origin: 'https://jwgl.zznu.edu.cn', path: academic, method: 'POST', form: 'xnm=2025&xqm=3' });
       return GRADE;
+    },
+    fetchLearning: async () => ({ failed: [], results: [GRADE] }),
+    fetchGradeHistory: async feed => {
+      await feed.read({ origin: 'https://jwgl.zznu.edu.cn', path: academic, method: 'POST', form: 'xnm=&xqm=' });
+      return [GRADE];
     },
     fetchWebGrades: async feed => {
       await feed.read({ origin: 'https://jwgl.zznu.edu.cn', path: academic, method: 'POST', form: 'xnm=2025&xqm=3' });
@@ -182,10 +197,11 @@ test('A failed login with different owner must leave the already verified A sess
 });
 
 test('Verified first login removes preview archives, persists own timetable and forbids switched credentials from accessing cached A', async () => {
-  const sut = await reset(undefined, [new TeachingReply(200, LOGIN_FORM, '', [SESSION]), new TeachingReply(200, 'index_initMenu'), courseResponse(), new TeachingReply(200, '{"items":[]}')]);
+  const sut = await reset(undefined, [new TeachingReply(200, LOGIN_FORM, '', [SESSION]), new TeachingReply(200, 'index_initMenu'), selectedTermPage(), courseResponse(), new TeachingReply(200, '{"items":[]}')]);
   const result = await sut.loginTeaching({}, ACCOUNT, SECRET, false);
   assert.equal(result.year, 2025);
-  assert.deepEqual(state.scheduleOps, ['clear:teaching', 'write:2025:1:teaching']);
+  assert.equal(state.vault.teachingGeneration, 1);
+  assert.deepEqual(state.scheduleOps, ['write:2025:1:teaching']);
   assert.equal(state.vault.account, ACCOUNT);
   assert.equal(state.vault.password, '');
   assert.equal(state.academics.get('a'.repeat(64)).sets[0].syntheticMarker, 'grade-mock');
@@ -195,7 +211,7 @@ test('Verified first login removes preview archives, persists own timetable and 
 });
 
 test('A temporary failure reading grades does not roll back a newly verified schedule or save an empty set', async () => {
-  const sut = await reset(undefined, [new TeachingReply(200, LOGIN_FORM, '', [SESSION]), new TeachingReply(200, 'index_initMenu'), courseResponse(), new TeachingReply(429, '')]);
+  const sut = await reset(undefined, [new TeachingReply(200, LOGIN_FORM, '', [SESSION]), new TeachingReply(200, 'index_initMenu'), selectedTermPage(), courseResponse(), new TeachingReply(429, '')]);
   const result = await sut.loginTeaching({}, ACCOUNT, SECRET, true);
   assert.equal(result.semester, 1);
   assert.equal(state.storage.get('nishiTeachingConnected'), true);
@@ -248,7 +264,7 @@ test('A crash midway through cache cleanup leaves a secret-free logout marker; r
   assert.equal(state.storage.get('nishiTeachingConnected'), false);
   assert.equal(state.storage.get('nishiTeachingIdentity'), '');
   assert.deepEqual(state.requests, []);
-  assert.deepEqual(state.scheduleOps, ['clear:all']);
+  assert.deepEqual(state.scheduleOps, ['clear:teaching']);
 });
 
 test('Official Web timetable can be imported anonymously without fabricating a native identity', async () => {

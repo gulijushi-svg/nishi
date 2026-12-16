@@ -1,328 +1,203 @@
 import { common } from '@kit.AbilityKit'
-import { AcademicPortal } from '../schedule/AcademicPortal'
 import { TeachingLoginScreen } from './TeachingLoginScreen'
-import { importTeachingWebSchedule, signOutTeaching, syncTeaching, teachingHelp } from '../teaching/TeachingActions'
-import { ServiceLoginCard } from '../services/ServiceLoginCard'
+import { signOutTeaching } from '../teaching/TeachingActions'
+import { ServicesPage } from '../services/ServicesPage'
+import { clearElectricityCache } from '../services/ServiceSession'
 import { SchedulePreferences } from '../schedule/SchedulePreferences'
 import { Course, ScheduleData } from '../schedule/ScheduleModel'
 import { readSchedule } from '../schedule/ScheduleStore'
-import { YearTerm, termOf } from '../schedule/ScheduleParity'
-import { ParityPageTitle, ParitySettingsRow } from './ParitySettings'
+import { AcademicData } from '../study/AcademicData'
+import { AcademicBook, clearImports } from '../study/AcademicBook'
+import { DEMO_OWNER, readAcademics, saveAcademics } from '../study/AcademicStore'
+import { xuexitongSignOut } from '../study/XuexitongSession'
+import { ParityPageTitle } from './ParitySettings'
 import { saveAppearance } from './ProfilePreferences'
+import { iosDormLabel } from '../../ui/ios/IOSHomeModel'
 import { IOSProfileHome } from '../../ui/ios/IOSProfileHome'
+import { IOSSettingRow } from '../../ui/ios/IOSVisuals'
 
-/** Same hierarchy as Android ProfileScreen/ProfileNavigation; no custom profile
- * database, nickname, study dashboard, widget switch, or importer catalogue. */
+/** The navigation stack and credential sheets follow ProfileEntryView.swift. */
 @Component
 export struct ProfilePage {
   @Prop @Watch('routeChanged') destination: string = ''
+  @Prop active: boolean = true
   @StorageProp('nishiProfileBack') @Watch('goBack') backSignal: number = 0
   @StorageProp('nishiSchedulePreferencesActive') schedulePreferencesActive: boolean = false
   @StorageProp('nishiTeachingConnected') teachingConnected: boolean = false
-  @StorageProp('nishiScheduleRevision') @Watch('refreshProviderPresence') scheduleRevision: number = 0
+  @StorageProp('nishiScheduleRevision') @Watch('refreshSummary') scheduleRevision: number = 0
+  @StorageProp('nishiAcademicRevision') @Watch('refreshSummary') academicRevision: number = 0
+  @StorageProp('nishiLearningLogoutPending') learningPending: boolean = false
   @StorageProp('nishiXuexitongConnected') learningConnected: boolean = false
+  @StorageProp('nishiXuexitongIdentity') @Watch('refreshSummary') learningOwner: string = ''
+  @StorageProp('nishiXuexitongAccount') learningAccount: string = ''
+  @StorageProp('nishiLearningName') learningName: string = ''
+  @StorageProp('nishiLearningClass') learningClass: string = ''
   @StorageProp('nishiStudentName') studentName: string = ''
   @StorageProp('nishiStudentId') studentId: string = ''
   @StorageProp('nishiStudentMajor') studentMajor: string = ''
   @StorageProp('nishiStudentGrade') studentGrade: string = ''
   @StorageProp('nishiStudentDepartment') studentDepartment: string = ''
   @StorageProp('nishiStudentClass') studentClass: string = ''
-  onService: ((target: string) => void) | undefined = undefined
-  onTeachingLogin: (() => void) | undefined = undefined
-  onSync: (() => Promise<void>) | undefined = undefined
-  onLearningImport: (() => Promise<void>) | undefined = undefined
-  onLogout: (() => Promise<void>) | undefined = undefined
+  @StorageProp('nishiAppAppearance') theme: string = 'system'
+  @StorageProp('nishiVersionName') versionName: string = ''
+  @StorageProp('nishiTeachingIdentity') @Watch('refreshSummary') teachingOwner: string = ''
+  @StorageProp('nishiTeachingLogoutPending') logoutPending: boolean = false
+  @StorageProp('nishiDemoMode') demo: boolean = false
+  @StorageProp('nishiDemoCacheCleared') demoCleared: boolean = false
+  @StorageProp('nishiElectricityRoom') roomName: string = ''
+  @StorageProp('nishiElectricityRemaining') remaining: number = 0
+  @StorageProp('nishiElectricityUpdatedAt') powerUpdated: number = 0
+  @StorageProp('nishiWaterConnected') waterConnected: boolean = false
+  @StorageProp('nishiWashConnected') washConnected: boolean = false
+  @StorageProp('nishiServiceEditing') @Watch('publishEditing') serviceEditing: boolean = false
   onWelcome: (() => void) | undefined = undefined
   onPocket: (() => void) | undefined = undefined
+  onDemo: (enabled: boolean) => void = () => {}
   onUpdateCheck: (() => Promise<string>) | undefined = undefined
   @State private pages: string[] = ['home']
   @State private page: string = 'home'
   @State private scheduleSection: string = ''
   @State private status: string = ''
-  @State private busy: boolean = false
-  @State private hasProviderSchedule: boolean = false
-  @State private showWeb: boolean = false
-  @State private confirmLearning: boolean = false
-  @State private confirmLeave: boolean = false
-  @State private themeChoices: boolean = false
-  @StorageProp('nishiAppAppearance') private theme: string = 'system'
-  @StorageProp('nishiVersionName') private versionName: string = ''
-  @StorageProp('nishiTeachingIdentity') private teachingOwner: string = ''
-  @StorageProp('nishiTeachingLogoutPending') private logoutPending: boolean = false
-  @StorageProp('nishiTeachingRemembered') private remembered: boolean = false
-  @State private nativeForm: boolean = false
+  @State private updateSummary: string = ''
+  @State private checking: boolean = false
+  @State @Watch('publishEditing') private busy: boolean = false
+  @State private compact: boolean = false
+  @State private courseCount: number = 0
+  @State private termCount: number = 0
+  @State private noticeCount: number = 0
+  @State @Watch('publishEditing') private nativeForm: boolean = false
+  @State private learningForm: boolean = false
   @State private nativeFormBusy: boolean = false
   @State private nativeFormPortal: boolean = false
   @State private nativeFormBack: number = 0
-  @State private year: number = 2026
-  @State private term: number = 1
   private ticket: number = 0
-  private presenceTicket: number = 0
+  private summaryTicket: number = 0
   private alive: boolean = false
+  private homeOffset: number = 0
+  private scrollMounted: boolean = false
   private scrollController: Scroller = new Scroller()
 
   aboutToAppear(): void {
     this.alive = true
     this.routeChanged()
-    this.refreshProviderPresence()
+    this.refreshSummary()
   }
 
   aboutToDisappear(): void {
     this.alive = false
     this.ticket++
-    this.presenceTicket++
-    this.publishNested(false)
+    this.summaryTicket++
+    AppStorage.setOrCreate<boolean>('nishiProfileNested', false)
     AppStorage.setOrCreate<boolean>('nishiProfileEditing', false)
   }
 
-  private publishNested(value: boolean): void {
-    AppStorage.setOrCreate<boolean>('nishiProfileNested', value)
+  private campusDetail(): boolean {
+    return this.page === 'water' || this.page === 'wash' || this.page === 'electricity'
   }
 
-  private async refreshProviderPresence(): Promise<void> {
-    const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    const ticket: number = ++this.presenceTicket
-    if (!this.alive || ctx === undefined) return
+  /** Page kept underneath a schedule or campus cover so that cover does not blank the previous screen. */
+  private surfacePage(): string {
+    if ((this.page === 'schedule' || this.campusDetail()) && this.pages.length > 1) {
+      return this.pages[this.pages.length - 2]
+    }
+    return this.page === 'schedule' ? 'home' : this.page
+  }
+
+  private publishEditing(): void {
+    AppStorage.setOrCreate<boolean>('nishiProfileEditing', this.alive &&
+      (this.busy || this.nativeForm || (this.campusDetail() && this.serviceEditing)))
+  }
+
+  private async refreshSummary(): Promise<void> {
+    if (!this.alive) return
+    const ctx = this.getUIContext().getHostContext()
+    if (!ctx) return
+    const ticket = ++this.summaryTicket
+    const academics = this.demo ? DEMO_OWNER : this.teachingOwner
+    const notices = this.demo ? DEMO_OWNER : this.learningOwner
     try {
       const schedule: ScheduleData = await readSchedule(ctx)
-      if (this.alive && this.presenceTicket === ticket) {
-        this.hasProviderSchedule = schedule.courses.some((course: Course): boolean =>
-          course.source === 'teaching' || course.source === 'learning')
-      }
+      const book = await readAcademics(ctx, academics)
+      const learning = notices === academics ? book : await readAcademics(ctx, notices)
+      if (!this.alive || ticket !== this.summaryTicket) return
+      this.courseCount = schedule.courses.filter((row: Course) => row.source !== 'manual').length
+      this.termCount = book.sets.filter((data: AcademicData) => data.kind === 'grades').length
+      this.noticeCount = learning.sets.find((data: AcademicData) => data.kind === 'notices')?.rows.length ?? 0
     } catch {
-      if (this.alive && this.presenceTicket === ticket) this.hasProviderSchedule = false
+      if (this.alive && ticket === this.summaryTicket) this.status = '未能读取本地数据，原有记录已保留'
     }
   }
 
   private routeChanged(): void {
-    const next: string = this.destination
-    if (next === '' || next === 'home') {
-      this.pages = ['home']; this.page = 'home'; this.publishNested(false)
-      return
-    }
-    if (['teaching', 'xuexitong', 'water', 'wash', 'pocket'].includes(next)) this.pages = ['home', 'services']
-    else this.pages = ['home']
-    this.go(next)
+    this.pages = ['home']
+    this.page = 'home'
+    AppStorage.setOrCreate<boolean>('nishiProfileNested', false)
+    if (this.destination !== '' && this.destination !== 'home') this.go(this.destination)
   }
 
   private go(next: string): void {
     if (next === this.page || this.busy) return
-    this.pages = this.pages.concat([next])
-    this.page = next
-    this.status = ''
-    this.nativeForm = false
-    this.confirmLearning = false
-    this.confirmLeave = false
-    this.themeChoices = false
-    this.publishNested(true)
-    try { this.scrollController.scrollEdge(Edge.Top) } catch { /* detached page */ }
+    if (this.page === 'home' && this.scrollMounted) this.homeOffset = this.scrollController.currentOffset()?.yOffset ?? 0
+    this.getUIContext().animateTo({ duration: 280, curve: Curve.FastOutSlowIn }, () => {
+      this.pages = this.pages.concat([next])
+      this.page = next
+      this.status = ''
+      this.compact = false
+    })
+    AppStorage.setOrCreate<boolean>('nishiProfileNested', true)
+    if (this.scrollMounted) this.scrollController.scrollEdge(Edge.Top)
   }
 
   private goBack(): void {
-    if (this.busy && !this.showWeb) return
-    if (this.showWeb) { this.closePortal(); return }
+    if (this.busy) return
     if (this.nativeForm) {
       if (this.nativeFormBusy) return
       if (this.nativeFormPortal) this.nativeFormBack++
       else this.nativeForm = false
       return
     }
+    if (this.campusDetail() && this.serviceEditing) {
+      AppStorage.setOrCreate<number>('nishiServiceBack', (AppStorage.get<number>('nishiServiceBack') ?? 0) + 1)
+      return
+    }
     if (this.page === 'schedule' && this.schedulePreferencesActive) {
-      const previous: number = AppStorage.get<number>('nishiSchedulePreferenceBack') ?? 0
+      const previous = AppStorage.get<number>('nishiSchedulePreferenceBack') ?? 0
       AppStorage.setOrCreate<number>('nishiSchedulePreferenceBack', previous + 1)
       return
     }
-    this.pop();
+    this.pop()
   }
 
   private pop(): void {
-    if (this.confirmLearning || this.confirmLeave || this.themeChoices) {
-      this.confirmLearning = false; this.confirmLeave = false; this.themeChoices = false
-      return
+    this.getUIContext().animateTo({ duration: 280, curve: Curve.FastOutSlowIn }, () => {
+      if (this.pages.length > 1) this.pages = this.pages.slice(0, -1)
+      this.page = this.pages[this.pages.length - 1]
+      this.status = ''
+      AppStorage.setOrCreate<boolean>('nishiProfileNested', this.page !== 'home')
+    })
+    this.publishEditing()
+    if (this.page === 'home') {
+      setTimeout(() => {
+        if (this.alive && this.active && this.page === 'home') {
+          this.scrollController.scrollTo({ xOffset: 0, yOffset: this.homeOffset, animation: false })
+        }
+      }, 0)
     }
-    if (this.pages.length > 1) this.pages = this.pages.slice(0, -1)
-    this.page = this.pages[this.pages.length - 1]
-    this.status = ''
-    this.publishNested(this.page !== 'home')
   }
 
   private title(): string {
     switch (this.page) {
-      case 'account': return '个人账户'
-      case 'personal': return '个人信息'
-      case 'teaching': return '教务系统账户'
-      case 'services': return '校园服务账户'
-      case 'sync': return '同步与数据'
-      case 'teaching_sync': return '教务同步设置'
-      case 'schedule': return '课程表设置'
-      case 'water': return '喝水账户'
-      case 'wash': return '洗衣账户'
-      case 'xuexitong': return '学习通账户'
-      case 'pocket': return 'PU 口袋'
-      case 'app': return '应用设置'
-      case 'advanced': return '高级设置'
-      case 'about': return '关于'
+      case 'account': return '学籍与账号'
+      case 'teaching': return '教务系统'
+      case 'services': return '宿舍与校园服务'
+      case 'water': return '喝水'
+      case 'wash': return '洗衣'
+      case 'electricity': return '宿舍电费'
+      case 'xuexitong': return '学习通'
+      case 'about': return '关于泥石'
       case 'licenses': return '开源许可'
-      case 'insights': return '课程表洞察'
       default: return '我的'
     }
-  }
-
-  private name(): string {
-    return this.studentName || this.studentId || '当前用户'
-  }
-
-  private masked(id: string): string {
-    if (id === '') return '未设置'
-    if (id.length <= 4) return '••••'
-    return id.slice(0, 2) + '••••' + id.slice(-2)
-  }
-
-  private async openPortal(): Promise<void> {
-    const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    if (ctx === undefined || this.busy || this.logoutPending) return
-    this.busy = true
-    this.status = ''
-    const ticket: number = ++this.ticket
-    try {
-      const schedule: ScheduleData = await readSchedule(ctx)
-      if (!this.alive || ticket !== this.ticket) return
-      const selected: YearTerm = termOf(schedule)
-      this.year = selected.year
-      this.term = selected.term
-      this.showWeb = true
-    } catch {
-      if (this.alive && ticket === this.ticket) this.status = '暂时无法读取所选学期，请稍后重试'
-    } finally {
-      if (this.alive && ticket === this.ticket) this.busy = false
-    }
-  }
-
-  private closePortal(): void {
-    this.ticket++
-    this.showWeb = false
-    this.busy = false
-    AppStorage.setOrCreate<boolean>('nishiProfileEditing', false)
-  }
-
-  private async inPortalResult(raw: string, year: number, term: number): Promise<void> {
-    const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    if (ctx === undefined || !this.showWeb || this.busy) return
-    this.busy = true
-    const ticket: number = ++this.ticket
-    try {
-      await importTeachingWebSchedule(ctx, raw, year, term)
-      if (!this.alive || this.ticket !== ticket) return
-      this.showWeb = false
-      this.status = '本机课表已从教务网页导入，不会登录原生教务账户'
-    } catch (error) {
-      if (!this.alive || this.ticket !== ticket) return
-      this.showWeb = false
-      this.status = error instanceof Error && error.message === 'WEB_OWNER_MISMATCH' ?
-        teachingHelp(error.message) : '教务课表无法读取，原课表未改动'
-    } finally {
-      if (this.alive && this.ticket === ticket) this.busy = false
-    }
-  }
-
-  private async applyTheme(theme: string): Promise<void> {
-    const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    if (ctx === undefined || this.busy) return
-    const ticket: number = ++this.ticket
-    this.busy = true
-    try {
-      await saveAppearance(ctx, theme)
-      if (!this.alive || ticket !== this.ticket) return
-      this.themeChoices = false
-    } catch {
-      if (this.alive && ticket === this.ticket) this.status = '外观设置未保存'
-    } finally {
-      if (this.alive && ticket === this.ticket) this.busy = false
-    }
-  }
-
-  private async logoutProfile(): Promise<void> {
-    const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    if (ctx === undefined || this.busy || !this.confirmLeave) return
-    const ticket: number = ++this.ticket
-    this.confirmLeave = false
-    this.busy = true
-    try {
-      await signOutTeaching(ctx)
-      if (this.onLogout !== undefined) await this.onLogout()
-      if (this.alive && ticket === this.ticket) {
-        this.pop()
-        this.status = '已退出当前用户'
-      }
-    } catch {
-      if (this.alive && ticket === this.ticket) this.status = '退出未完成，请稍后重试'
-    } finally {
-      if (this.alive && ticket === this.ticket) this.busy = false
-    }
-  }
-
-  private async execute(kind: string): Promise<void> {
-    if (this.busy) return
-    const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    if (ctx === undefined) return
-    const task: (() => Promise<void>) | undefined = kind === 'sync' ?
-      this.onSync : kind === 'learning' ? this.onLearningImport : undefined
-    if (kind !== 'sync' && task === undefined) return
-    const ticket: number = ++this.ticket
-    this.confirmLearning = false
-    this.confirmLeave = false
-    this.busy = true
-    try {
-      if (task !== undefined) await task()
-      else await syncTeaching(ctx)
-      if (!this.alive || ticket !== this.ticket) return
-      this.status = '课表已更新'
-    } catch (error) {
-      if (this.alive && ticket === this.ticket) this.status = error instanceof Error ?
-        teachingHelp(error.message) : '同步失败，原课表未改动'
-    } finally {
-      if (this.alive && ticket === this.ticket) this.busy = false
-    }
-  }
-
-  private async checkUpdate(): Promise<void> {
-    if (this.busy || this.onUpdateCheck === undefined) return
-    this.busy = true
-    const ticket: number = ++this.ticket
-    try {
-      const result: string = await this.onUpdateCheck()
-      if (this.alive && ticket === this.ticket) this.status = result
-    } catch {
-      if (this.alive && ticket === this.ticket) this.status = '暂时无法检查更新'
-    } finally {
-      if (this.alive && ticket === this.ticket) this.busy = false
-    }
-  }
-
-  @Builder
-  private section(label: string) {
-    Text(label).fontSize(13).fontColor($r('app.color.nishi_muted')).width('100%').padding({ left: 4, top: 4 })
-  }
-
-  @Builder
-  private hint(text: string) {
-    Text(text).width('100%').fontSize(13).lineHeight(20)
-      .fontColor($r('app.color.nishi_muted')).padding({ left: 4, right: 4 })
-  }
-
-  @Builder
-  private avatar(large: boolean) {
-    Text(this.name().slice(0, 1)).width(large ? 67 : 47).height(large ? 67 : 47)
-      .fontSize(large ? 29 : 21).fontWeight(FontWeight.Bold).textAlign(TextAlign.Center)
-      .fontColor($r('app.color.nishi_on_action')).backgroundColor($r('app.color.nishi_action')).borderRadius(40)
-  }
-
-  @Builder
-  private profileRow(title: string, value: string) {
-    Row({ space: 8 }) {
-      Text(title).fontSize(14).fontColor($r('app.color.nishi_text')).layoutWeight(1)
-      Text(value || '—').fontSize(13).fontColor($r('app.color.nishi_muted'))
-    }.width('100%').constraintSize({ minHeight: 47 }).padding({ left: 15, right: 15 })
   }
 
   private openProfileHome(target: string): void {
@@ -330,241 +205,373 @@ export struct ProfilePage {
       this.onPocket()
       return
     }
-    if (target === 'schedule:term' || target === 'schedule:periods' || target === 'schedule:courses') {
+    if (target.startsWith('schedule:')) {
       this.scheduleSection = target === 'schedule:term' ? 'termSettings' :
         target === 'schedule:periods' ? 'periodSettings' : 'courseList'
       this.go('schedule')
     } else {
-      this.scheduleSection = ''
       this.go(target)
+    }
+  }
+
+  private presentLogin(learning: boolean): void {
+    if (this.demo || this.busy || this.nativeForm) return
+    this.status = ''
+    this.learningForm = learning
+    this.nativeForm = true
+  }
+
+  private async applyTheme(mode: string): Promise<void> {
+    const ctx = this.getUIContext().getHostContext()
+    if (!ctx || this.busy || mode === this.theme) return
+    this.busy = true
+    try {
+      await saveAppearance(ctx, mode)
+    } catch {
+      if (this.alive) this.status = '外观设置未保存'
+    } finally {
+      this.busy = false
+    }
+  }
+
+  private async checkUpdate(): Promise<void> {
+    if (this.busy || this.checking || this.onUpdateCheck === undefined) return
+    this.checking = true
+    const ticket = ++this.ticket
+    try {
+      const result = this.demo ? '离线演示模式，退出后可检查更新' : await this.onUpdateCheck()
+      if (this.alive && ticket === this.ticket) this.updateSummary = result
+    } catch {
+      if (this.alive && ticket === this.ticket) this.updateSummary = '暂时无法检查更新'
+    } finally {
+      this.checking = false
+    }
+  }
+
+  private confirm(kind: string): void {
+    const clear = kind === 'cache'
+    const academic = kind === 'teaching'
+    this.getUIContext().showAlertDialog({
+      title: clear ? '清除本地缓存' : (academic ? '退出教务系统' : '退出学习通'),
+      message: clear ? '课表和学期设置会保留。' : (academic ? '会清除本机保存的教务会话与成绩缓存。' :
+        '会清除本机学习通课表和通知。自定义课程仍会保留。'),
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: { value: clear ? '清除' : '退出', fontColor: $r('app.color.nishi_ios_red'),
+        action: () => { this.perform(kind) } }
+    })
+  }
+
+  private async clearCache(ctx: common.Context): Promise<void> {
+    const owners: string[] = this.demo ? [DEMO_OWNER] :
+      (this.teachingOwner === this.learningOwner ? [this.teachingOwner] : [this.teachingOwner, this.learningOwner])
+    for (const owner of owners) {
+      if (owner === '') continue
+      const old: AcademicBook = await readAcademics(ctx, owner)
+      await saveAcademics(ctx, clearImports(old), owner)
+    }
+    if (!this.demo) clearElectricityCache()
+    else AppStorage.setOrCreate<boolean>('nishiDemoCacheCleared', true)
+    const revision = AppStorage.get<number>('nishiAcademicRevision') ?? 0
+    AppStorage.setOrCreate<number>('nishiAcademicRevision', revision + 1)
+  }
+
+  private async perform(kind: string): Promise<void> {
+    const ctx = this.getUIContext().getHostContext()
+    if (!ctx || !this.alive || this.busy || (this.demo && kind !== 'cache')) return
+    this.busy = true
+    try {
+      if (kind === 'cache') await this.clearCache(ctx)
+      else if (kind === 'teaching') await signOutTeaching(ctx)
+      else await xuexitongSignOut(ctx)
+      if (!this.alive) return
+      if (kind !== 'cache') this.pop()
+      this.status = kind === 'cache' ? '已清除成绩、通知、异动和电费缓存' :
+        (kind === 'teaching' ? '已退出教务系统' : '已退出学习通账号')
+      this.refreshSummary()
+    } catch {
+      if (this.alive) this.status = '操作未完成，请稍后重试'
+    } finally {
+      this.busy = false
     }
   }
 
   @Builder
   private profileHome() {
-    IOSProfileHome({ studentName: this.studentName, studentId: this.studentId, className: this.studentClass,
-      teachingConnected: this.teachingConnected, learningConnected: this.learningConnected,
-      pocketReady: true, updateReady: this.onUpdateCheck !== undefined && !this.busy, theme: this.theme,
-      open: (target: string) => this.openProfileHome(target), checkUpdate: () => { this.checkUpdate() } })
+    IOSProfileHome({ studentName: this.studentName || this.learningName, studentId: this.studentId,
+      className: this.studentClass || this.learningClass, teachingConnected: this.teachingConnected || this.teachingOwner !== '',
+      learningConnected: this.learningConnected, pocketReady: true, theme: this.theme,
+      open: (target: string) => this.openProfileHome(target),
+      updateReady: this.onUpdateCheck !== undefined && !this.checking, updating: this.checking, updateSummary: this.updateSummary,
+      checkUpdate: () => { this.checkUpdate() }, clearCaches: () => this.confirm('cache'),
+      changeTheme: (mode: string) => { this.applyTheme(mode) }, onDemo: this.onDemo })
+  }
+
+  @Builder
+  private section(label: string) {
+    Text(label).fontSize(13).fontColor($r('app.color.nishi_ios_secondary'))
+      .width('100%').padding({ left: 16, top: 16 })
+  }
+
+  @Builder
+  private hint(text: string) {
+    Text(text).width('100%').fontSize(14).lineHeight(21)
+      .fontColor($r('app.color.nishi_ios_secondary')).padding({ left: 16, right: 16 })
+  }
+
+  @Builder
+  private divider() {
+    Divider().strokeWidth(0.5).color($r('app.color.nishi_ios_line')).margin({ left: 16 })
+  }
+
+  @Builder
+  private profileRow(title: string, value: () => string) {
+    Row({ space: 12 }) {
+      Text(title).fontSize(16).fontColor($r('app.color.nishi_ios_ink'))
+      Text(value()).fontSize(16).fontColor($r('app.color.nishi_ios_secondary')).layoutWeight(1).textAlign(TextAlign.End)
+    }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 16, right: 16, top: 6, bottom: 6 })
+  }
+
+  @Builder
+  private actionRow(title: string, action: () => void, destructive: boolean = false) {
+    Button({ type: ButtonType.Normal }) {
+      Text(title).width('100%').fontSize(16).fontColor(destructive ? $r('app.color.nishi_ios_red') :
+        $r('app.color.nishi_ios_accent')).textAlign(TextAlign.Start)
+    }.width('100%').constraintSize({ minHeight: 44 }).backgroundColor(Color.Transparent)
+      .padding({ left: 16, right: 16, top: 6, bottom: 6 }).enabled(!this.busy).onClick(() => action())
+  }
+
+  private name(): string {
+    if (this.demo) return '演示同学'
+    return this.studentName || this.learningName || '未登录'
   }
 
   @Builder
   private accountDetail() {
-    Column({ space: 9 }) {
-      this.avatar(true)
-      Text(this.name()).fontSize(21).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
-      Text('学号 ' + (this.studentId || '暂无信息')).fontSize(13).fontColor($r('app.color.nishi_muted'))
-    }.width('100%').padding(8)
+    Row({ space: 14 }) {
+      if (this.name() === '未登录') {
+        Stack() {
+          Image($r('app.media.nishi_ios_person_selected')).width(29).height(29).fillColor(Color.White)
+        }.width(60).height(60).borderRadius(30).backgroundColor($r('app.color.nishi_ios_tertiary'))
+      } else {
+        Stack() {
+          Text(this.name().slice(0, 1)).fontSize(28).fontWeight(600).fontColor(Color.White)
+        }.width(60).height(60).borderRadius(30)
+          .linearGradient({ direction: GradientDirection.RightBottom, colors: [['#2086FF', 0], ['#6554FF', 1]] })
+      }
+      Column({ space: 4 }) {
+        Text(this.name()).fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
+        Text(this.demo ? '离线演示账号' : this.studentClass || this.learningClass || '尚未同步班级信息')
+          .fontSize(15).fontColor($r('app.color.nishi_ios_secondary'))
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+    }.width('100%').padding(16).borderRadius(11).backgroundColor($r('app.color.nishi_ios_card'))
+    this.section('学籍信息')
     Column() {
-      ParitySettingsRow({ title: '个人信息', icon: $r('app.media.ni_profile'), divider: true, action: () => this.go('personal') })
-      ParitySettingsRow({ title: '学习通账户', icon: $r('app.media.ni_bell'), action: () => this.go('xuexitong') })
-    }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-    Button('退出当前用户').width('100%').height(47).fontSize(14).borderRadius(13)
-      .backgroundColor($r('app.color.nishi_surface')).fontColor($r('app.color.nishi_danger'))
-      .enabled((this.logoutPending || this.onLogout !== undefined || this.hasProviderSchedule ||
-        this.teachingConnected || this.learningConnected) && !this.busy).onClick(() => { this.confirmLeave = true })
-    if (this.confirmLeave) {
-      this.hint('退出当前用户？')
-      Row({ space: 8 }) {
-        Button('取消').height(44).layoutWeight(1).onClick(() => { this.confirmLeave = false })
-        Button('退出').height(44).layoutWeight(1).onClick(() => this.logoutProfile())
-      }.width('100%')
-    }
-  }
-
-  @Builder
-  private personalDetail() {
+      if (!this.demo && this.studentId !== '') this.profileRow('学号', () => this.studentId)
+      if (!this.demo && this.studentDepartment !== '') this.profileRow('学院', () => this.studentDepartment)
+      if (!this.demo && this.studentMajor !== '') this.profileRow('专业', () => this.studentMajor)
+      if (!this.demo && this.studentGrade !== '') this.profileRow('年级', () => this.studentGrade)
+      if (!this.demo && (this.studentClass || this.learningClass)) this.profileRow('班级', () => this.studentClass || this.learningClass)
+      if (this.demo || (this.studentId === '' && this.studentDepartment === '')) {
+        Column() { this.hint('登录教务系统后会自动导入学籍与专业班级信息。') }.padding({ top: 12, bottom: 12 })
+      }
+    }.width('100%').borderRadius(11).backgroundColor($r('app.color.nishi_ios_card'))
+    this.section('快捷同步')
     Column() {
-      this.profileRow('姓名', this.studentName)
-      this.profileRow('学号', this.studentId)
-      this.profileRow('专业', this.studentMajor)
-      this.profileRow('年级', this.studentGrade)
-      this.profileRow('学院', this.studentDepartment)
-      this.profileRow('班级', this.studentClass)
-    }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-    this.hint(this.studentId === '' ? '暂无学生信息，完成学习通同步后会自动显示' : '本页仅展示当前学生身份')
+      if (this.demo) {
+        this.actionRow('退出演示模式', () => this.onDemo(false))
+      } else {
+        this.actionRow('登录或同步教务系统', () => this.presentLogin(false))
+        this.divider()
+        this.actionRow('同步学习通课表与待办', () => this.presentLogin(true))
+      }
+    }.width('100%').borderRadius(11).backgroundColor($r('app.color.nishi_ios_card'))
   }
 
   @Builder
   private serviceList() {
+    this.section('服务绑定与详情')
     Column() {
-      ParitySettingsRow({ title: '教务系统账户', subtitle: this.teachingConnected ? '已登录' : '未设置',
-        icon: $r('app.media.ni_study'), divider: true, action: () => this.go('teaching') })
-      ParitySettingsRow({ title: '喝水账户', icon: $r('app.media.ni_water'), divider: true, action: () => this.go('water') })
-      ParitySettingsRow({ title: '洗衣账户', icon: $r('app.media.ni_wash'), divider: true, action: () => this.go('wash') })
-      ParitySettingsRow({ title: '学习通账户', subtitle: this.learningConnected ? '已登录' : '未设置',
-        icon: $r('app.media.ni_bell'), divider: true, action: () => this.go('xuexitong') })
-      ParitySettingsRow({ title: 'PU 口袋', icon: $r('app.media.ni_ticket'), subtitle: '郑州师范学院',
-        divider: true, action: () => this.openProfileHome('pocket') })
-    }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-    this.hint('分别管理教务、校园喝水、洗衣、学习通与 PU 口袋账户。')
+      IOSSettingRow({ title: '宿舍电费', caption: this.demo && !this.demoCleared ? '3号公寓 412 · 剩 42.6 度' :
+        !this.demo && this.powerUpdated > 0 ? iosDormLabel(this.roomName) + ' · 剩 ' + this.remaining.toFixed(1) + ' 度' :
+        '点击搜索楼栋并绑定寝室', icon: $r('app.media.nishi_ios_bolt'), iconTint: $r('app.color.nishi_ios_orange'),
+        iconBack: $r('app.color.nishi_ios_orange_soft'), action: () => this.go('electricity') })
+      this.divider()
+      IOSSettingRow({ title: '校园饮水', caption: this.demo ? '离线演示' : this.waterConnected ? '已绑定饮水手机号' : '未绑定饮水手机号',
+        icon: $r('app.media.nishi_ios_water'), iconTint: $r('app.color.nishi_ios_teal'),
+        iconBack: $r('app.color.nishi_ios_teal_soft'), action: () => this.go('water') })
+      this.divider()
+      IOSSettingRow({ title: '校园洗衣', caption: this.demo ? '离线演示' : this.washConnected ? '已绑定海狸洗衣手机号' : '未绑定海狸洗衣手机号',
+        icon: $r('app.media.nishi_ios_wash'), action: () => this.go('wash') })
+    }.width('100%').borderRadius(11).backgroundColor($r('app.color.nishi_ios_card'))
   }
 
   @Builder
-  private teachingDetail() {
+  private providerDetail(learning: boolean) {
+    this.section('连接状态')
     Column() {
-      this.profileRow('账号', this.masked(this.studentId))
-      this.profileRow('账户状态', this.logoutPending ? '待完成退出' : this.teachingConnected ? '已登录' :
-        this.teachingOwner !== '' ? '需要重新登录' :
-        this.hasProviderSchedule ? '已有本机课表 · 未登录' : '未设置')
-      this.profileRow('同步凭据', this.remembered ? '已在本机安全保存' : '未保存密码')
-      ParitySettingsRow({ title: this.teachingConnected || this.teachingOwner !== '' ? '重新登录' : '登录教务账户',
-        icon: $r('app.media.ni_study'), divider: true, available: !this.logoutPending && !this.busy, action: () => {
-          if (this.onTeachingLogin !== undefined) this.onTeachingLogin()
-          else { this.nativeForm = true; this.status = '' }
-        } })
-      ParitySettingsRow({ title: '使用教务网页登录导入', icon: $r('app.media.ni_study'),
-        available: !this.busy && !this.logoutPending, action: () => this.openPortal() })
-    }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-    this.hint('课表、成绩、考试和通知共用原生教务会话。网页导入只更新本机课表，不登录原生账户。')
-  }
-
-  @Builder
-  private syncDetail() {
-    Column() {
-      this.profileRow('当前状态', this.busy ? '正在同步' : (this.teachingConnected ? '已连接教务' : '未连接教务'))
-      ParitySettingsRow({ title: '立即同步', icon: $r('app.media.ni_clock'), divider: true,
-        available: (this.teachingConnected || this.onSync !== undefined) && !this.busy, action: () => this.execute('sync') })
-      ParitySettingsRow({ title: '自动更新课程表', subtitle: '当前版本尚未启用后台定时同步',
-        icon: $r('app.media.ni_clock'), divider: true, available: false })
-      ParitySettingsRow({ title: '从学习通导入课表', subtitle: '替换本地课表',
-        icon: $r('app.media.ni_study'), divider: true, available: !this.busy && this.onLearningImport !== undefined,
-        action: () => { this.confirmLearning = true } })
-      ParitySettingsRow({ title: '从教务网页导入课表', icon: $r('app.media.ni_study'), available: !this.busy && !this.logoutPending,
-        divider: true, action: () => this.openPortal() })
-      ParitySettingsRow({ title: '课表同步设置', icon: $r('app.media.ni_calendar'), divider: true, action: () => this.go('teaching_sync') })
-      ParitySettingsRow({ title: '课程表洞察', subtitle: '课程异动 · 课表统计',
-        icon: $r('app.media.ni_calendar'), action: () => this.go('insights') })
-    }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-    if (this.confirmLearning) {
-      this.hint('用学习通课表覆盖本地课表？当前课表会被覆盖，无法恢复。')
-      Row({ space: 8 }) {
-        Button('取消').height(43).layoutWeight(1).onClick(() => { this.confirmLearning = false })
-        Button('确认导入').height(43).layoutWeight(1).onClick(() => this.execute('learning'))
-      }.width('100%')
-    }
-  }
-
-  @Builder
-  private appearanceChoice(mode: string, label: string) {
-    Row({ space: 4 }) {
-      Radio({ value: mode, group: 'nishiAppearance' }).checked(this.theme === mode)
-        .width(46).height(46).enabled(!this.busy).accessibilityText(label)
-        .onChange((selected: boolean) => { if (selected && !this.busy) this.applyTheme(mode) })
-      Text(label).fontSize(14).fontWeight(this.theme === mode ? FontWeight.Bold : FontWeight.Medium)
-        .fontColor(this.theme === mode ? $r('app.color.nishi_accent') : $r('app.color.nishi_text'))
-        .layoutWeight(1).accessibilityLevel('no')
-    }.width('100%').constraintSize({ minHeight: 48 }).borderRadius(12).enabled(!this.busy)
-      .onClick(() => { if (!this.busy && this.theme !== mode) this.applyTheme(mode) })
-      .backgroundColor(this.theme === mode ? $r('app.color.nishi_accent_soft') : $r('app.color.nishi_surface'))
-  }
-
-  @Builder
-  private appDetail() {
-    Column() {
-      ParitySettingsRow({ title: '外观', subtitle: this.theme === 'dark' ? '深色' : this.theme === 'light' ? '浅色' : '跟随系统',
-        divider: true, icon: $r('app.media.ni_services'), action: () => { this.themeChoices = !this.themeChoices } })
-      if (this.themeChoices) {
-        Column({ space: 6 }) {
-          this.appearanceChoice('system', '跟随系统')
-          this.appearanceChoice('light', '浅色')
-          this.appearanceChoice('dark', '深色')
-        }.width('100%').padding(10)
-      }
-      ParitySettingsRow({ title: '欢迎与初次设置', subtitle: '账户连接、课表偏好', divider: true,
-        icon: $r('app.media.ni_profile'), available: this.onWelcome !== undefined, action: () => {
-          if (this.onWelcome !== undefined) this.onWelcome()
-        } })
-      ParitySettingsRow({ title: '高级设置', icon: $r('app.media.ni_services'), action: () => this.go('advanced') })
-    }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-  }
-
-  @Builder
-  private subdividedContent() {
-    if (this.page === 'account') { this.accountDetail() }
-    else if (this.page === 'personal') { this.personalDetail() }
-    else if (this.page === 'services') { this.serviceList() }
-    else if (this.page === 'teaching') { this.teachingDetail() }
-    else if (this.page === 'sync') { this.syncDetail() }
-    else if (this.page === 'app') { this.appDetail() }
-    else if (this.page === 'teaching_sync') {
-      Column() {
-        this.profileRow('学习通账号', this.learningConnected ? '已连接' : '未设置')
-        this.profileRow('手动同步来源', this.teachingConnected ? '教务直连' : '登录教务后使用直连')
-        this.profileRow('备用导入方式', '教务网页导入')
-        this.profileRow('教务系统地址', 'jwgl.zznu.edu.cn')
-      }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-      this.hint('当前学校适配引擎固定连接郑州师范学院教务系统。')
-    } else if (this.page === 'water' || this.page === 'wash') {
-      ServiceLoginCard({ kind: this.page, showHeading: false })
-    } else if (this.page === 'xuexitong' || this.page === 'pocket') {
-      Column() {
-        this.profileRow('账户状态', this.page === 'xuexitong' && this.learningConnected ? '已登录' : '未设置')
-        if (this.onService !== undefined) {
-          ParitySettingsRow({ title: '登录' + this.title(), icon: $r('app.media.ni_profile'), action: () => {
-            if (this.onService !== undefined) this.onService(this.page)
-          } })
+      this.profileRow('状态', () => this.demo ? '演示模式' : learning ? (this.learningPending ? '待完成退出' : this.learningConnected ? '已连接' : this.learningOwner ? '需要重新连接' : '未登录') :
+        this.logoutPending ? '待完成退出' : this.teachingConnected ? '已登录' : this.teachingOwner !== '' ? '需要重新登录' : '未登录')
+      if (learning) {
+        if (!this.demo && this.learningAccount !== '') {
+          this.divider()
+          this.profileRow('绑定手机号', () => this.learningAccount)
         }
-      }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-      if (this.onService === undefined) this.hint('当前版本暂未接通' + this.title() + '登录。')
-    } else if (this.page === 'advanced') {
-      Column() {
-        ParitySettingsRow({ title: '教务连接设置', subtitle: '地址与数据来源', icon: $r('app.media.ni_study'),
-          action: () => this.go('teaching_sync') })
-      }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
-      this.hint('连接设置与同步与数据使用同一份配置')
-    } else if (this.page === 'about') {
+        this.divider()
+        this.profileRow('通知与待办数', () => this.noticeCount + ' 条')
+      } else {
+        if (!this.demo && this.studentId !== '') {
+          this.divider()
+          this.profileRow('教务学号', () => this.studentId)
+        }
+        this.divider()
+        this.profileRow('课表课程数', () => this.courseCount + ' 门')
+        this.divider()
+        this.profileRow('成绩学期数', () => this.termCount + ' 个学期')
+      }
+    }.width('100%').borderRadius(11).backgroundColor($r('app.color.nishi_ios_card'))
+    Column() {
+      if (this.demo) {
+        Column() {
+          this.hint(learning ? '当前处于离线演示模式，退出后可绑定个人学习通账号。' : '当前处于离线演示模式，退出后可登录教务系统。')
+        }.padding({ top: 12, bottom: 12 })
+      } else {
+        if (learning ? !this.learningPending : !this.logoutPending) {
+          this.actionRow(learning ? '同步学习通课表与通知' : '登录或重新同步教务', () => this.presentLogin(learning))
+        }
+        if (learning ? this.learningConnected || this.learningOwner !== '' : this.teachingConnected || this.teachingOwner !== '' || this.logoutPending) {
+          this.divider()
+          this.actionRow(learning ? '退出学习通' : '退出教务系统', () => this.confirm(learning ? 'learning' : 'teaching'), true)
+        }
+      }
+    }.width('100%').margin({ top: 24 }).borderRadius(11).backgroundColor($r('app.color.nishi_ios_card'))
+    if (!learning && !this.demo) this.hint('支持正方教务系统密码登录或快速重连，会自动同步课表、学籍与多学期成绩。')
+  }
+
+  @Builder
+  private detail() {
+    if (this.surfacePage() === 'account') this.accountDetail()
+    else if (this.surfacePage() === 'services') this.serviceList()
+    else if (this.surfacePage() === 'teaching') this.providerDetail(false)
+    else if (this.surfacePage() === 'xuexitong') this.providerDetail(true)
+    else if (this.surfacePage() === 'about') {
       Column({ space: 8 }) {
-        Image($r('app.media.app_icon')).width(70).height(70).borderRadius(18)
-          .accessibilityText('泥石图标')
-        Text('泥石').fontSize(22).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
-        Text(this.versionName === '' ? '版本信息暂不可用' : '版本 ' + this.versionName).fontSize(13).fontColor($r('app.color.nishi_muted'))
+        Image($r('app.media.app_icon')).width(70).height(70).borderRadius(18).accessibilityText('泥石图标')
+        Text('泥石').fontSize(22).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
+        Text(this.versionName).fontSize(13).fontColor($r('app.color.nishi_ios_secondary'))
       }.width('100%').padding(10)
       Column() {
-        ParitySettingsRow({ title: '检查更新', icon: $r('app.media.ni_clock'), divider: true,
-          available: this.onUpdateCheck !== undefined, action: () => this.checkUpdate() })
-        ParitySettingsRow({ title: '开源许可', icon: $r('app.media.ni_notes'), action: () => this.go('licenses') })
-      }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_surface'))
+        if (!this.demo && this.onWelcome !== undefined) {
+          this.actionRow('再看一遍引导', () => { if (this.onWelcome !== undefined) this.onWelcome() })
+          this.divider()
+        }
+        this.actionRow('开源许可', () => this.go('licenses'))
+      }.width('100%').borderRadius(11).backgroundColor($r('app.color.nishi_ios_card'))
       this.hint('泥石为非官方应用。课表数据来自新版正方教务系统，服务数据以官方平台为准。')
-    } else if (this.page === 'licenses') {
-      Text($r('app.string.nishi_mit_license')).fontSize(12).lineHeight(19).fontColor($r('app.color.nishi_muted'))
+    } else if (this.surfacePage() === 'licenses') {
+      Text($r('app.string.nishi_mit_license')).fontSize(12).lineHeight(19).fontColor($r('app.color.nishi_ios_secondary'))
         .copyOption(CopyOptions.InApp)
-    } else {
-      this.hint('当前版本暂无课程表洞察数据')
+      Text('支付宝支付 SDK（@cashier_alipay/cashiersdk）隐私说明\nhttps://opendocs.alipay.com/common/02kiq3')
+        .fontSize(13).fontColor($r('app.color.nishi_ios_secondary')).copyOption(CopyOptions.InApp)
     }
   }
 
   @Builder
   private teachingSheet() {
-    TeachingLoginScreen({ firstRun: false, modalBack: this.nativeFormBack,
-      onDone: () => { this.nativeForm = false; this.status = '教务数据已更新' },
+    TeachingLoginScreen({ firstRun: false, modalBack: this.nativeFormBack, learningOnly: this.learningForm,
+      onDone: () => {
+        this.nativeForm = false
+        this.status = this.learningForm ? '学习通课表已同步' : '教务课表、学籍与成绩已更新'
+        this.refreshSummary()
+      },
       onClose: () => { if (!this.nativeFormBusy) this.nativeForm = false },
       onPortal: (open: boolean) => { this.nativeFormPortal = open },
       onActivity: (active: boolean) => { this.nativeFormBusy = active } })
   }
 
+  /** System hierarchy push: enter from the trailing edge and leave back along it. */
+  private hierarchySlide(): TransitionEffect {
+    return TransitionEffect.asymmetric(
+      TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY),
+      TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY)
+    ).animation({ duration: 280, curve: Curve.FastOutSlowIn })
+  }
+
   build() {
-    Column() {
-      if (this.showWeb) {
-        AcademicPortal({ scope: 'schedule', year: this.year, semester: this.term, onClose: () => this.closePortal(),
-          onScheduleResponse: (raw: string, year: number, term: number) => this.inPortalResult(raw, year, term) })
-      } else if (this.page === 'schedule') {
-        SchedulePreferences({ initialSection: this.scheduleSection, onBack: () => this.pop() })
-      } else {
-        Scroll(this.scrollController) {
-          Column({ space: 10 }) {
-            if (this.page === 'home') {
-              this.profileHome()
+    Stack() {
+      Column() {
+        Stack({ alignContent: Alignment.Top }) {
+          Column() {
+            Text('我的').width('100%').height(44).textAlign(TextAlign.Center).fontSize(17).fontWeight(600)
+              .fontColor($r('app.color.nishi_ios_ink')).opacity(this.compact ? 1 : 0)
+              .animation({ duration: 180, curve: Curve.EaseOut })
+              .accessibilityLevel(this.compact ? 'yes' : 'no')
+            if (this.compact) Divider().strokeWidth(0.5).color($r('app.color.nishi_ios_line'))
+          }.width('100%').height(44).backgroundColor($r('app.color.nishi_ios_canvas'))
+            .opacity(this.surfacePage() === 'home' ? 1 : 0)
+            .animation({ duration: 220, curve: Curve.EaseOut })
+            .hitTestBehavior(this.surfacePage() === 'home' ? HitTestMode.Default : HitTestMode.None)
+            .accessibilityLevel(this.surfacePage() === 'home' ? 'auto' : 'no-hide-descendants')
+          if (this.page !== 'home' && this.page !== 'schedule') {
+            ParityPageTitle({ title: this.title(), canBack: true, back: () => this.goBack() })
+              .transition(this.hierarchySlide())
+          }
+        }.width('100%')
+        Stack() {
+          Scroll(this.scrollController) {
+            Column() {
+            if (this.surfacePage() === 'home') {
+              Column({ space: 8 }) {
+                this.profileHome()
+                if (this.status !== '') this.hint(this.status)
+              }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start)
+                .padding({ left: 16, right: 16, bottom: 26 })
+                .transition(TransitionEffect.asymmetric(
+                  TransitionEffect.move(TransitionEdge.START).combine(TransitionEffect.OPACITY),
+                  TransitionEffect.move(TransitionEdge.START).combine(TransitionEffect.OPACITY)
+                ).animation({ duration: 280, curve: Curve.FastOutSlowIn }))
             } else {
-              ParityPageTitle({ title: this.title(), canBack: true, back: () => this.goBack() })
-              this.subdividedContent()
+              Column({ space: 8 }) {
+                this.detail()
+                if (this.status !== '') this.hint(this.status)
+              }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start)
+                .padding({ left: 16, right: 16, top: 10, bottom: 26 })
+                .transition(TransitionEffect.asymmetric(
+                  TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY),
+                  TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY)
+                ).animation({ duration: 280, curve: Curve.FastOutSlowIn }))
             }
-            if (this.status !== '') this.hint(this.status)
-          }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start)
-            .padding({ left: 16, right: 16, top: this.page === 'home' ? 44 : 8, bottom: 22 })
-        }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
+            }.width('100%')
+          }
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
+            .opacity(this.campusDetail() ? 0 : 1)
+            .animation({ duration: 280, curve: Curve.FastOutSlowIn })
+            .hitTestBehavior(this.campusDetail() ? HitTestMode.None : HitTestMode.Default)
+            .onAppear(() => { this.scrollMounted = true }).onDisAppear(() => { this.scrollMounted = false })
+            .onDidScroll(() => {
+              if (this.page === 'home') this.compact = (this.scrollController.currentOffset()?.yOffset ?? 0) >= 34
+            })
+          if (this.campusDetail()) {
+            Column() {
+              ServicesPage({ destination: this.page, embedded: true, active: this.active })
+            }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
+              .transition(this.hierarchySlide())
+          }
+        }.width('100%').layoutWeight(1)
       }
-    }.width('100%').height('100%').backgroundColor(this.page === 'home' ? $r('app.color.nishi_ios_canvas') : $r('app.color.nishi_bg'))
+      .width('100%').height('100%')
+      .opacity(this.page === 'schedule' ? 0 : 1)
+      .animation({ duration: 280, curve: Curve.FastOutSlowIn })
+      .hitTestBehavior(this.page === 'schedule' ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(this.page === 'schedule' ? 'no-hide-descendants' : 'auto')
+      if (this.page === 'schedule') {
+        SchedulePreferences({ initialSection: this.scheduleSection, onBack: () => this.pop() })
+          .width('100%').height('100%')
+          .transition(TransitionEffect.asymmetric(
+            TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY),
+            TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY)
+          ).animation({ duration: 280, curve: Curve.FastOutSlowIn }))
+      }
+    }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
       .bindSheet(this.nativeForm, this.teachingSheet(), {
         height: SheetSize.LARGE, backgroundColor: $r('app.color.nishi_ios_canvas'), dragBar: true, showClose: false,
         shouldDismiss: (action: SheetDismiss) => {

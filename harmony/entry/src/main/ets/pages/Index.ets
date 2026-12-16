@@ -9,18 +9,24 @@ import { WelcomeScreen } from '../features/welcome/WelcomeScreen'
 import { WelcomeState, changeSetupStep, completeSetup, resolveSetupEntry, shouldRefreshSetupEntry, welcomeSkip, welcomeRestart, LOGIN_STEP } from '../features/welcome/WelcomeState'
 import { readSetup, saveSetup } from '../features/welcome/WelcomeStore'
 import { ScheduleData, initialSchedule, setPreferences } from '../features/schedule/ScheduleModel'
-import { commitSchedule, readSchedule } from '../features/schedule/ScheduleStore'
+import { demoAcademics, demoNotebook } from '../features/study/DemoStudy'
+import { setDemoAcademics } from '../features/study/AcademicStore'
+import { setDemoNotebook } from '../features/study/StudyStore'
+import { commitSchedule, readSchedule, setDemoSchedule } from '../features/schedule/ScheduleStore'
 import { SchedulePreferences } from '../features/schedule/SchedulePreferences'
 import { SchedulePage } from '../features/schedule/SchedulePage'
 import { StudyPage } from '../features/study/StudyPage'
 import { NoticeCenter } from '../features/study/NoticeCenter'
 import { CourseChange } from '../features/study/LearningParser'
 import { AcademicData } from '../features/study/AcademicData'
-import { loadXuexitongSessionNotices } from '../features/study/XuexitongSession'
+import { loadXuexitongSessionNotices, restoreXuexitong, suspendLearningRequests } from '../features/study/XuexitongSession'
 import { ServicesPage } from '../features/services/ServicesPage'
 import { ProfilePage } from '../features/profile/ProfilePage'
 import { TeachingLoginScreen } from '../features/profile/TeachingLoginScreen'
 import { PocketPage } from '../features/pocket/PocketPage'
+import { restorePocket } from '../features/pocket/PocketNative'
+import { resetDemoCampus } from '../features/services/ServiceDemo'
+import { campusModeChanged, restoreCampusServices } from '../features/services/ServiceSession'
 import { restoreTeaching } from '../features/teaching/TeachingActions'
 import { checkHarmonyUpdate } from '../features/update/HarmonyUpdate'
 
@@ -40,10 +46,11 @@ class ArrangeIntent {
   }
 }
 
-/** MainTabView.swift at 41eb0368: five retained tabs and a grouped, translucent bottom bar. */
+/** MainTabView.swift: five retained tabs sharing the space above a single tab bar. */
 @Entry
 @Component
 struct Index {
+  @StorageLink('nishiDemoMode') demo: boolean = false
   @State private setup: WelcomeState = new WelcomeState()
   @State private setupReady: boolean = false
   @State private setupBusy: boolean = false
@@ -67,10 +74,10 @@ struct Index {
   @State private studyVersion: number = 0
   @State private profileVersion: number = 0
   @State private serviceVersion: number = 0
+  @State private pendingStudy: number = 0
   @State private unreadStudy: number = 0
   @State private studyNotice: boolean = false
   @State private pocketOpen: boolean = false
-  @State private xuexitongLoginOpen: boolean = false
   @StorageProp('nishiStudyNested') studyNested: boolean = false
   @StorageProp('nishiTeachingConnected') @Watch('teachingChanged') teachingConnected: boolean = false
   @StorageProp('nishiXuexitongConnected') @Watch('xuexitongChanged') xuexitongConnected: boolean = false
@@ -81,10 +88,18 @@ struct Index {
   private guard: TabGuard = new TabGuard()
   private entryTicket: number = 0
 
+  aboutToAppear(): void {
+    restorePocket().catch(() => {})
+    restoreCampusServices()
+  }
+
   onPageShow(): void {
     this.inForeground = true
     const context: common.Context | undefined = this.getUIContext().getHostContext()
-    if (context) restoreTeaching(context)
+    if (context && !this.demo) {
+      restoreTeaching(context)
+      restoreXuexitong(context)
+    }
     if (!this.setupReady) this.loadSetup()
     else if (this.setup.completed) {
       if (this.entryStage === 'main') {
@@ -106,6 +121,7 @@ struct Index {
   }
 
   private syncCards(): void {
+    if (this.demo) return
     const context: common.Context | undefined = this.getUIContext().getHostContext()
     if (context) refreshCards(context)
   }
@@ -128,6 +144,14 @@ struct Index {
 
   onBackPress(): boolean {
     if (!this.setupReady || this.setupBusy) return true
+    if (this.entryStage === 'login' || (!this.setup.completed && this.setup.step === LOGIN_STEP)) {
+      if (this.teachingLoginWorking) return true
+      if (this.teachingPortal) {
+        const previous = AppStorage.get<number>('nishiTeachingLoginBack') ?? 0
+        AppStorage.setOrCreate<number>('nishiTeachingLoginBack', previous + 1)
+        return true
+      }
+    }
     if (!this.setup.completed) {
       if (this.preferenceEditor.length > 0) {
         const previous = AppStorage.get<number>('nishiSchedulePreferenceBack') ?? 0
@@ -139,25 +163,20 @@ struct Index {
       return true
     }
     if (this.entryStage === 'login') {
-      if (this.teachingLoginWorking) return true
-      if (this.teachingPortal) {
-        const previous = AppStorage.get<number>('nishiTeachingLoginBack') ?? 0
-        AppStorage.setOrCreate<number>('nishiTeachingLoginBack', previous + 1)
-        return true
-      }
       return false
     }
     if (this.entryStage !== 'main') return true
     if (this.pocketOpen) {
+      if (this.backInPocket()) return true
       this.pocketOpen = false
       return true
     }
-    if (this.xuexitongLoginOpen) {
-      if (this.teachingLoginWorking) return true
-      this.xuexitongLoginOpen = false
+    this.guard.clear()
+    if (((this.tab === 2 && this.studyNotice) || (this.tab === 0 && this.home === 'notices')) &&
+      AppStorage.get<boolean>('nishiNoticeDetailOpen') === true) {
+      AppStorage.setOrCreate<number>('nishiNoticeDetailBack', (AppStorage.get<number>('nishiNoticeDetailBack') ?? 0) + 1)
       return true
     }
-    this.guard.clear()
     if (this.tab === 2 && this.studyNotice) {
       this.studyNotice = false
       return true
@@ -192,17 +211,25 @@ struct Index {
     this.commitTab(next, true)
   }
 
+  private backInPocket(): boolean {
+    if (!AppStorage.get<boolean>('nishiPocketNested')) return false
+    AppStorage.setOrCreate<number>('nishiPocketBack', (AppStorage.get<number>('nishiPocketBack') ?? 0) + 1)
+    return true
+  }
+
   private commitTab(next: number, resetCurrent: boolean): void {
     this.guard.clear()
     if (resetCurrent && this.tab === next) {
       if (next === 0) {
         this.home = ''
+        AppStorage.setOrCreate<boolean>('nishiNoticeDetailOpen', false)
         const revision = AppStorage.get<number>('nishiHomeReset') ?? 0
         AppStorage.setOrCreate<number>('nishiHomeReset', revision + 1)
       } else if (next === 1) {
         this.scheduleVersion++
       } else if (next === 2) {
         this.studyNotice = false
+        AppStorage.setOrCreate<boolean>('nishiNoticeDetailOpen', false)
         this.studyVersion++
       } else if (next === 3) {
         this.serviceDestination = ''
@@ -241,6 +268,10 @@ struct Index {
 
   private openProfile(section: string): void {
     if (this.isEditing()) return
+    if (this.demo) {
+      this.getUIContext().getPromptAction().showToast({ message: '退出离线演示后可连接个人账号' })
+      return
+    }
     this.studyNotice = false
     this.home = ''
     this.profileDestination = section
@@ -259,10 +290,10 @@ struct Index {
   }
 
   private openLaunchRoute(): void {
-    if (!this.inForeground || !this.setupReady || !this.setup.completed ||
+    if (this.demo || !this.inForeground || !this.setupReady || !this.setup.completed ||
       this.entryStage !== 'main' || this.launchRoute.length === 0) return
     setTimeout(() => {
-      if (!this.inForeground || !this.setupReady || !this.setup.completed ||
+      if (this.demo || !this.inForeground || !this.setupReady || !this.setup.completed ||
       this.entryStage !== 'main' || this.launchRoute.length === 0) return
       const route: string = this.launchRoute
       AppStorage.setOrCreate<string>('nishiLaunchRoute', '')
@@ -309,18 +340,31 @@ struct Index {
       (this.tab === 2 && (this.studyNotice || this.studyNested))
   }
 
+  /** System hierarchy push: enter from the trailing edge and leave back along it. */
+  private hierarchySlide(): TransitionEffect {
+    return TransitionEffect.asymmetric(
+      TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY),
+      TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY)
+    ).animation({ duration: 280, curve: Curve.FastOutSlowIn })
+  }
+
+  /** Non-hierarchy stage changes fade instead of appearing or disappearing at once. */
+  private pageFade(): TransitionEffect {
+    return TransitionEffect.OPACITY.animation({ duration: 250, curve: Curve.EaseOut })
+  }
+
   @Builder
-  private dockTab(index: number, normal: Resource, active: Resource) {
+  private dockTab(index: number, icon: Resource) {
     Stack({ alignContent: Alignment.TopEnd }) {
-      Column({ space: 2 }) {
-        Image(this.tab === index ? active : normal).width(24).height(24).accessibilityLevel('no')
-        Text(ROOT_TABS[index]).fontSize(10).fontWeight(600)
-          .fontColor(this.tab === index ? $r('app.color.nishi_ios_accent_ink') : $r('app.color.nishi_ios_nav_inactive'))
+      Column({ space: 1 }) {
+        Image(icon).width(28).height(27).objectFit(ImageFit.Contain)
+          .fillColor(this.tab === index ? $r('app.color.nishi_ios_accent') : $r('app.color.nishi_ios_nav_inactive'))
+          .accessibilityLevel('no')
+        Text(ROOT_TABS[index]).fontSize(10).fontWeight(500)
+          .fontColor(this.tab === index ? $r('app.color.nishi_ios_accent') : $r('app.color.nishi_ios_nav_inactive'))
           .maxLines(1)
       }
-      .width('100%').constraintSize({ minHeight: 50 }).justifyContent(FlexAlign.Center)
-      .borderRadius(25)
-      .backgroundColor(this.tab === index ? $r('app.color.nishi_ios_nav_selected') : Color.Transparent)
+      .width('100%').constraintSize({ minHeight: 49 }).justifyContent(FlexAlign.End).padding({ bottom: 1 })
       if (index === 2 && this.unreadStudy > 0) {
         Text(this.unreadStudy > 99 ? '99+' : this.unreadStudy.toString())
           .fontSize(10).fontWeight(600).fontColor($r('app.color.nishi_ios_nav_badge_ink'))
@@ -338,18 +382,18 @@ struct Index {
   @Builder
   private dock() {
     Row() {
-      this.dockTab(0, $r('app.media.nishi_ios_home'), $r('app.media.nishi_ios_home_selected'))
-      this.dockTab(1, $r('app.media.nishi_ios_calendar'), $r('app.media.nishi_ios_calendar_selected'))
-      this.dockTab(2, $r('app.media.nishi_ios_learning'), $r('app.media.nishi_ios_learning_selected'))
-      this.dockTab(3, $r('app.media.nishi_ios_services'), $r('app.media.nishi_ios_services_selected'))
-      this.dockTab(4, $r('app.media.nishi_ios_person'), $r('app.media.nishi_ios_person_selected'))
+      this.dockTab(0, $r('app.media.nishi_ios_home_selected'))
+      this.dockTab(1, $r('app.media.nishi_ios_calendar_selected'))
+      this.dockTab(2, $r('app.media.nishi_ios_learning_selected'))
+      this.dockTab(3, $r('app.media.nishi_ios_services_selected'))
+      this.dockTab(4, $r('app.media.nishi_ios_person_selected'))
     }
-    .width('100%').constraintSize({ maxWidth: 650 }).padding(4).borderRadius(34).backdropBlur(18)
-    .backgroundColor($r('app.color.nishi_ios_nav')).border({ width: 1, color: $r('app.color.nishi_ios_nav_edge') })
-    .shadow({ radius: 19, offsetY: 7, color: $r('app.color.nishi_ios_nav_shadow') })
+    // The window already excludes the system gesture area.
+    .width('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
   }
 
   private async openOfficialLearning(): Promise<void> {
+    if (this.demo) return
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
       if (!context) throw new Error('NO_CONTEXT')
@@ -370,8 +414,11 @@ struct Index {
     Stack() {
       Dashboard({ active: this.tab === 0 && this.inForeground && this.home === '',
         open: (section: string) => this.openHome(section),
+        onPending: (count: number) => { this.pendingStudy = count },
         onUnread: (count: number) => { this.unreadStudy = count } })
-        .visibility(this.home === '' ? Visibility.Visible : Visibility.None)
+        .opacity(this.home === '' ? 1 : 0)
+        .animation({ duration: 220, curve: Curve.EaseOut })
+        .hitTestBehavior(this.home === '' ? HitTestMode.Default : HitTestMode.None)
       if (this.home === 'notices') {
         NoticeCenter({
           onClose: () => { this.home = '' },
@@ -380,10 +427,17 @@ struct Index {
           onApplyChange: (change: CourseChange) => this.applyNoticeChange(change),
           loadNotices: () => this.xuexitongNotices()
         })
+          .transition(TransitionEffect.asymmetric(
+            TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY),
+            TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY)
+          ).animation({ duration: 280, curve: Curve.FastOutSlowIn }))
       }
     }
     .width('100%').height('100%')
-    .visibility(this.tab === 0 ? Visibility.Visible : Visibility.None)
+    .opacity(this.tab === 0 ? 1 : 0)
+    .animation({ duration: 220, curve: Curve.EaseOut })
+    .hitTestBehavior(this.tab === 0 ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.tab === 0 ? 'auto' : 'no-hide-descendants')
   }
 
   private async loadSetup(): Promise<void> {
@@ -421,7 +475,7 @@ struct Index {
 
   /** Welcome completion admits a verified session, a real cache, or explicit manual use. */
   private async verifyEntry(wait: boolean): Promise<void> {
-    if (!this.setup.completed) return
+    if (this.demo || !this.setup.completed) return
     const ticket = ++this.entryTicket
     if (wait) this.entryStage = 'checking'
     this.setupProblem = ''
@@ -503,6 +557,43 @@ struct Index {
     }
   }
 
+  private async switchDemo(enabled: boolean): Promise<void> {
+    if (this.demo === enabled || this.setupBusy || this.teachingLoginWorking || this.isEditing()) return
+    if (enabled && !this.setup.completed && !await this.persistSetup(completeSetup(this.setup, false))) return
+    this.entryTicket++
+    this.guard.clear()
+    this.home = ''
+    this.profileDestination = ''
+    this.serviceDestination = ''
+    this.studyNotice = false
+    AppStorage.setOrCreate<boolean>('nishiNoticeDetailOpen', false)
+    this.pocketOpen = false
+    AppStorage.setOrCreate<boolean>('nishiDemoCacheCleared', false)
+    this.hasProfile = false
+    this.hasSchedule = false
+    this.hasServices = false
+    this.hasStudy = false
+    this.unreadStudy = 0
+    this.pendingStudy = 0
+    this.tab = 0
+    suspendLearningRequests()
+    resetDemoCampus()
+    campusModeChanged(enabled)
+    setDemoAcademics(enabled ? demoAcademics() : undefined)
+    setDemoNotebook(enabled ? demoNotebook() : undefined)
+    setDemoSchedule(enabled)
+    this.demo = enabled
+    if (enabled) this.entryStage = 'main'
+    else {
+      const ctx = this.getUIContext().getHostContext()
+      if (ctx) {
+        restoreTeaching(ctx)
+        restoreXuexitong(ctx)
+      }
+      this.verifyEntry(true)
+    }
+  }
+
   private async finishWelcome(manualSchedule: boolean = false): Promise<void> {
     if (this.setupBusy || !this.setupReady || (this.setup.completed && !manualSchedule)) return
     try {
@@ -556,26 +647,37 @@ struct Index {
 
   @Builder
   private welcomeView() {
-    if (this.preferenceEditor.length > 0) {
-      SchedulePreferences({ initialSection: this.preferenceEditor, onBack: () => this.closeSetupPreference() })
-    } else if (this.setup.step === LOGIN_STEP) {
-      // SwiftUI AuthEntryView.loginScreen: the same login page the app shows from "我的".
-      TeachingLoginScreen({ firstRun: true,
-        onDone: () => { this.finishWelcome(false) },
-        onSkip: () => { this.restartWelcome() },
-        onManual: () => { this.finishWelcome(true) },
-        onActivity: (active: boolean) => { this.teachingLoginWorking = active } })
-    } else {
-      // SwiftUI AuthEntryView.welcomeScreen: three pages then "开始使用".
-      WelcomeScreen({ page: this.setup.step,
-        onContinue: () => { this.changeWelcomeStep(this.setup.step + 1) },
-        onSkip: () => { this.skipWelcome() } })
-    }
+    // Separate ifs so the outgoing page can finish its transition while the next one enters.
+    Stack() {
+      if (this.preferenceEditor.length === 0 && this.setup.step !== LOGIN_STEP) {
+        // SwiftUI AuthEntryView.welcomeScreen: three pages then "开始使用".
+        WelcomeScreen({ page: this.setup.step,
+          onContinue: () => { this.changeWelcomeStep(this.setup.step + 1) },
+          onPrevious: () => { this.changeWelcomeStep(this.setup.step - 1) },
+          onSkip: () => { this.skipWelcome() } })
+          .transition(this.pageFade())
+      }
+      if (this.preferenceEditor.length === 0 && this.setup.step === LOGIN_STEP) {
+        // SwiftUI AuthEntryView.loginScreen: the same login page the app shows from "我的".
+        TeachingLoginScreen({ firstRun: true,
+          onDone: () => { this.finishWelcome(false) },
+          onSkip: () => { this.restartWelcome() },
+          onManual: () => { this.finishWelcome(true) },
+          onDemo: () => { this.switchDemo(true) },
+          onActivity: (active: boolean) => { this.teachingLoginWorking = active } })
+          .transition(this.hierarchySlide())
+      }
+      if (this.preferenceEditor.length > 0) {
+        SchedulePreferences({ initialSection: this.preferenceEditor, onBack: () => this.closeSetupPreference() })
+          .width('100%').height('100%')
+          .transition(this.hierarchySlide())
+      }
+    }.width('100%').height('100%')
   }
 
   @Builder
-  private shell() {
-    Stack({ alignContent: Alignment.Bottom }) {
+  private tabContent() {
+    Stack() {
       this.homeView()
       if (this.hasSchedule) {
         Column() {
@@ -585,18 +687,23 @@ struct Index {
           },
             (version: number): string => version.toString())
         }
-        .width('100%').height('100%').padding({ bottom: this.arranging ? 0 : 80 })
-        .visibility(this.tab === 1 ? Visibility.Visible : Visibility.None)
+        .width('100%').height('100%')
+        .opacity(this.tab === 1 ? 1 : 0)
+        .animation({ duration: 220, curve: Curve.EaseOut })
+        .hitTestBehavior(this.tab === 1 ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel(this.tab === 1 ? 'auto' : 'no-hide-descendants')
       }
       if (this.hasStudy) {
         Stack() {
           Column() {
             ForEach([this.studyVersion], (_value: number) => {
-              StudyPage({ unread: this.unreadStudy, onTeachingLogin: () => this.openProfile('teaching'),
+              StudyPage({ pending: this.pendingStudy, unread: this.unreadStudy, onTeachingLogin: () => this.openProfile('teaching'),
                 onNotices: () => { this.studyNotice = true } })
             }, (version: number): string => version.toString())
-          }.width('100%').height('100%').padding({ bottom: this.studyNested ? 0 : 80 })
-            .visibility(this.studyNotice ? Visibility.None : Visibility.Visible)
+          }.width('100%').height('100%')
+            .opacity(this.studyNotice ? 0 : 1)
+            .animation({ duration: 220, curve: Curve.EaseOut })
+            .hitTestBehavior(this.studyNotice ? HitTestMode.None : HitTestMode.Default)
           if (this.studyNotice) {
             NoticeCenter({
               onClose: () => { this.studyNotice = false },
@@ -605,9 +712,16 @@ struct Index {
               onApplyChange: (change: CourseChange) => this.applyNoticeChange(change),
               loadNotices: () => this.xuexitongNotices()
             })
+              .transition(TransitionEffect.asymmetric(
+                TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY),
+                TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY)
+              ).animation({ duration: 280, curve: Curve.FastOutSlowIn }))
           }
         }.width('100%').height('100%')
-        .visibility(this.tab === 2 ? Visibility.Visible : Visibility.None)
+        .opacity(this.tab === 2 ? 1 : 0)
+        .animation({ duration: 220, curve: Curve.EaseOut })
+        .hitTestBehavior(this.tab === 2 ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel(this.tab === 2 ? 'auto' : 'no-hide-descendants')
       }
       if (this.hasServices) {
         Column() {
@@ -615,27 +729,36 @@ struct Index {
             ServicesPage({ destination: this.serviceDestination, active: this.tab === 3 && this.inForeground })
           }, (version: number): string => version.toString())
         }
-        .width('100%').height('100%').padding({ bottom: 76 })
-        .visibility(this.tab === 3 ? Visibility.Visible : Visibility.None)
+        .width('100%').height('100%')
+        .opacity(this.tab === 3 ? 1 : 0)
+        .animation({ duration: 220, curve: Curve.EaseOut })
+        .hitTestBehavior(this.tab === 3 ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel(this.tab === 3 ? 'auto' : 'no-hide-descendants')
       }
       if (this.hasProfile) {
         Column() {
           ForEach([this.profileVersion], (_value: number) => {
             ProfilePage({ destination: this.profileDestination, onWelcome: () => { this.reopenWelcome() },
               onPocket: () => { this.pocketOpen = true },
-              onService: (target: string) => {
-                if (target === 'xuexitong') this.xuexitongLoginOpen = true
-              },
+              onDemo: (enabled: boolean) => { this.switchDemo(enabled) },
+              active: this.tab === 4 && this.inForeground,
               onUpdateCheck: () => checkHarmonyUpdate(AppStorage.get<string>('nishiVersionName') ?? '') })
           }, (version: number): string => version.toString())
         }
-        .width('100%').height('100%').padding({ bottom: 80 })
-        .visibility(this.tab === 4 ? Visibility.Visible : Visibility.None)
+        .width('100%').height('100%')
+        .opacity(this.tab === 4 ? 1 : 0)
+        .animation({ duration: 220, curve: Curve.EaseOut })
+        .hitTestBehavior(this.tab === 4 ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel(this.tab === 4 ? 'auto' : 'no-hide-descendants')
       }
-      if (!this.hiddenDock()) {
-        Column() { this.dock() }
-          .width('100%').padding({ left: 17, right: 17, bottom: 9 })
-      }
+    }.width('100%').layoutWeight(1)
+  }
+
+  @Builder
+  private shell() {
+    Column() {
+      this.tabContent()
+      if (!this.hiddenDock()) this.dock()
     }
     .width('100%').height('100%')
     .backgroundColor($r('app.color.nishi_ios_canvas'))
@@ -676,33 +799,52 @@ struct Index {
     .width('100%').padding({ left: 16, right: 16, bottom: 9 }).backgroundColor($r('app.color.nishi_ios_canvas'))
   }
 
+  pageTransition() {
+    PageTransitionEnter({ type: RouteType.None, duration: 250, curve: Curve.EaseOut }).opacity(0)
+    PageTransitionExit({ type: RouteType.None, duration: 200, curve: Curve.EaseIn }).opacity(0)
+  }
+
   build() {
     if (!this.setupReady) {
-      this.initialWait(false)
+      Column() {
+        this.initialWait(false)
+      }.width('100%').height('100%').transition(this.pageFade())
     } else if (!this.setup.completed) {
       Column() {
         Column() {
           this.welcomeView()
         }.width('100%').layoutWeight(1)
       }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
+        .transition(TransitionEffect.OPACITY.animation({ duration: 250, curve: Curve.EaseOut }))
     } else if (this.entryStage === 'login') {
       TeachingLoginScreen({
         onDone: () => { this.verifyEntry(true) },
         onSkip: () => { this.reopenWelcome() },
         onManual: () => { this.finishWelcome(true) },
+        onDemo: () => { this.switchDemo(true) },
         onActivity: (active: boolean) => { this.teachingLoginWorking = active }
       })
+        .transition(TransitionEffect.asymmetric(
+          TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY),
+          TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY)
+        ).animation({ duration: 280, curve: Curve.FastOutSlowIn }))
     } else if (this.entryStage === 'main') {
-      if (this.pocketOpen) {
-        PocketPage({ onClose: () => { this.pocketOpen = false } })
-      } else if (this.xuexitongLoginOpen) {
-        TeachingLoginScreen({ firstRun: false, learningOnly: true,
-          onDone: () => { this.xuexitongLoginOpen = false; this.verifyEntry(false) },
-          onClose: () => { this.xuexitongLoginOpen = false },
-          onActivity: (active: boolean) => { this.teachingLoginWorking = active } })
-      } else {
-        this.shell()
-      }
+      Stack() {
+        Column() {
+          ForEach([this.demo], (_demo: boolean) => {
+            this.shell()
+          }, (mode: boolean): string => mode ? 'demo' : 'live')
+        }
+        .width('100%').height('100%')
+        .hitTestBehavior(this.pocketOpen ? HitTestMode.None : HitTestMode.Default)
+        .accessibilityLevel(this.pocketOpen ? 'no-hide-descendants' : 'auto')
+        if (this.pocketOpen) {
+          PocketPage({ onClose: () => { this.pocketOpen = false } })
+            .width('100%').height('100%')
+            .transition(this.hierarchySlide())
+        }
+      }.width('100%').height('100%')
+        .transition(TransitionEffect.OPACITY.animation({ duration: 250, curve: Curve.EaseOut }))
     } else {
       Column() {
         Column() {
@@ -710,6 +852,7 @@ struct Index {
         }.width('100%').layoutWeight(1)
         if (this.entryStage === 'failed') this.manualScheduleChoice()
       }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
+        .transition(this.pageFade())
     }
   }
 }

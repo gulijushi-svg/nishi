@@ -7,7 +7,7 @@ import test from 'node:test';
 const folder = new URL('../../entry/src/main/ets/features/teaching/', import.meta.url);
 const native = new URL('TeachingNative.ets', folder).href;
 const protocol = new URL('TeachingProtocol.ts', folder).href;
-const { LOGIN, KEY, MENU, ORIGIN, SCHEDULE, SCHEDULE_PAGE, TeachingRequest,
+const { LOGIN, KEY, MENU, ORIGIN, SCHEDULE, SCHEDULE_GRKB, SCHEDULE_PAGE, SCHEDULE_INDEX, TeachingRequest,
   teachingDiagnosticHelp, rcpTeachingFailure, webTeachingFailure, httpTeachingFailure } = await import(protocol);
 const NOW = 1765760000000;
 const REDACTION = 'DO_NOT_SHOW_ACCOUNT_OR_COOKIE_OR_BODY_83792';
@@ -79,13 +79,17 @@ test('Original navigation GET and sign-in POST are HTML; only key and read API u
     new TeachingRequest(KEY + '?time=' + NOW, 'GET', '', LOGIN),
     new TeachingRequest(LOGIN + '?time=' + NOW, 'POST', 's=mock&t=only', LOGIN),
     new TeachingRequest(MENU, 'GET', '', LOGIN),
-    new TeachingRequest(SCHEDULE, 'POST', 'xnm=2025&xqm=3', SCHEDULE_PAGE)
+    new TeachingRequest(SCHEDULE, 'POST', 'xnm=2025&xqm=3', SCHEDULE_PAGE),
+    new TeachingRequest(SCHEDULE_GRKB, 'POST', 'xnm=2025&xqm=3&kzlx=ck&xsdm=&kclbdm=&kclxdm=', SCHEDULE_INDEX),
+    new TeachingRequest(SCHEDULE_INDEX, 'GET', '', MENU)
   ];
   reset();
   for (const request of inputs) await transport.send(request);
   assert.deepEqual(state.requests.map(values => values[2]['X-Requested-With'] ?? ''), [
-    '', 'XMLHttpRequest', '', '', 'XMLHttpRequest'
+    '', 'XMLHttpRequest', '', '', 'XMLHttpRequest', 'XMLHttpRequest', ''
   ]);
+  assert.equal(state.requests[5][2].referer, ORIGIN + SCHEDULE_INDEX);
+  assert.equal(state.requests[5][3], 'xnm=2025&xqm=3&kzlx=ck&xsdm=&kclbdm=&kclxdm=');
   assert.match(state.requests[0][2].accept, /^text\/html/);
   assert.match(state.requests[1][2].accept, /^application\/json/);
   assert.equal(state.requests[2][2]['content-type'], 'application/x-www-form-urlencoded');
@@ -140,6 +144,26 @@ test('Singleton Location header array is readable but duplicate keys/items remai
   for (const headers of [{ location: [MENU, MENU] }, { location: MENU, Location: MENU }]) {
     reset({ response: { statusCode: 302, headers, toString: () => null } });
     assert.equal((await transport.send(new TeachingRequest(LOGIN, 'GET'))).location, '');
+  }
+});
+
+test('RCP effectiveUrl is a fallback only for a known post-login home when no Location was supplied', async () => {
+  const target = ORIGIN + MENU + ';jsessionid=SYNTHETIC?gnmkdm=index';
+  const login = new TeachingRequest(LOGIN + '?time=' + NOW, 'POST', 's=mock', LOGIN);
+  for (const [request, statusCode, headers, effective, expected] of [
+    [login, 302, {}, target, target],
+    [login, 302, {}, ORIGIN + LOGIN, ''],
+    [login, 302, {}, 'https://example.invalid' + MENU, ''],
+    [login, 302, { Location: [MENU, MENU] }, target, ''],
+    [login, 302, { location: '', Location: MENU }, target, ''],
+    [login, 302, { Location: 'not-approved' }, target, 'not-approved'],
+    [login, 307, {}, target, ''],
+    [new TeachingRequest(LOGIN, 'GET'), 302, {}, target, '']
+  ]) {
+    reset({ response: { statusCode, headers, effectiveUrl: new URL(effective), toString: () => null } });
+    assert.equal((await transport.send(request)).location, expected);
+    assert.equal(state.requests.length, 1);
+    assert.equal(state.closes, 1);
   }
 });
 

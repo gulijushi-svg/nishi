@@ -4,8 +4,9 @@ import test from 'node:test';
 const installed = new URL('../../entry/src/main/ets/features/teaching/TeachingProtocol.ts', import.meta.url);
 const source = installed;
 const {
-  LOGIN, KEY, MENU, ORIGIN, IDENTITY, SCHEDULE, SCHEDULE_PAGE, MAX_SCHOOL_BODY,
-  TeachingConnection, TeachingReply, TeachingRequest, SchoolCookieJar, checkTeachingRequest, teachingDiagnosticHelp
+  LOGIN, KEY, MENU, ORIGIN, IDENTITY, SCHEDULE, SCHEDULE_GRKB, SCHEDULE_PAGE, SCHEDULE_INDEX, MAX_SCHOOL_BODY,
+  TeachingConnection, TeachingReply, TeachingRequest, SchoolCookieJar, checkTeachingRequest,
+  parseSelectedTerm, teachingDiagnosticHelp
 } = await import(source);
 
 // Every path is consumed by this synthetic wire; no real connection, login or service access.
@@ -49,7 +50,7 @@ function storedJar(cookie = SESSION) {
 }
 const expectError = async (operation, code) => assert.rejects(operation, error => error instanceof Error && error.message === code);
 
-test('Android oracle fixture: unquoted mmsfjm=0 and two exact mm entries; known redirect strips query and keeps separate scoped cookies', async () => {
+test('School form: unquoted mmsfjm=0 and two exact mm entries; known redirect strips query and keeps separate scoped cookies', async () => {
   const mock = queue([
     ok(FAKE_LOGIN),
     new TeachingReply(302, '', `${ORIGIN}${MENU}?x=${NOW}`, ['route=MOCK_A; Path=/jwglxt; Secure', 'rememberMe=deleteMe; Path=/jwglxt; Max-Age=0']),
@@ -133,6 +134,65 @@ test('Whitespace-padded encryption flag and exact relative school menu preserve 
   assert.deepEqual(mock.seen.map(request => request.path), [LOGIN, LOGIN + '?time=' + NOW, MENU]);
   assert.equal(new URLSearchParams(mock.seen[1].form).get('mm'), SECRET);
   mock.exhausted();
+});
+
+test('iOS academic home variants become one fixed HTTPS menu GET and never reuse URL parameters', async () => {
+  // AcademicWebLoginView.isTargetAcademicHomeURL and NishiAppShellTests.testTargetAcademicHomeUrlAcceptsMatrixJSessionId.
+  for (const [status, location] of [
+    [302, ORIGIN + MENU + ';jsessionid=ABCDEF123?gnmkdm=index'],
+    [301, 'HTTPS://JWGL.ZZNU.EDU.CN:443/jwglxt/xtgl/index.html?gnmkdm=index'],
+    [303, ' //jwgl.zznu.edu.cn/jwglxt/xtgl/dl_loginForward.html;JSESSIONID=ABCDEF123.node-2\t'],
+    [302, '/jwglxt/xtgl/dl_loginforward.html?next=ignored'],
+    [302, 'index.html'],
+    [302, './index_initmenu.html;jsessionid=ABCDEF123?x=ignored']
+  ]) {
+    const mock = queue([ok(FAKE_LOGIN), new TeachingReply(status, '', location), ok('<html>菜单</html>', ''), remoteSchedule()]);
+    await mock.connection.authenticate(ACCOUNT, SECRET, NOW);
+    assert.equal((await mock.connection.ownedSchedule(ACCOUNT, 2025, 1)).student.id, ACCOUNT);
+    assert.deepEqual(mock.seen.map(row => [row.method, row.path]), [
+      ['GET', LOGIN], ['POST', LOGIN + '?time=' + NOW], ['GET', MENU], ['POST', SCHEDULE]
+    ]);
+    assert.equal(mock.seen[2].form, '');
+    assert.doesNotMatch(JSON.stringify(mock.seen) + mock.connection.cookies(), /ABCDEF123|gnmkdm=index|ignored/);
+    mock.exhausted();
+  }
+});
+
+test('An immediate unambiguous school home refresh after POST is a menu candidate, never proof of login', async () => {
+  for (const content of ['0;URL=/jwglxt/xtgl/index.html', "0 ; url = './dl_loginForward.html?lang=zh&amp;x=discard'"]) {
+    const html = '<html><head><meta http-equiv="Refresh" content="' + content + '"></head></html>';
+    const mock = queue([ok(FAKE_LOGIN), ok(html), ok(FAKE_LOGIN)]);
+    await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'NISHI-MENU-REJECTED');
+    assert.deepEqual(mock.seen.map(row => [row.method, row.path]), [
+      ['GET', LOGIN], ['POST', LOGIN + '?time=' + NOW], ['GET', MENU]
+    ]);
+    mock.exhausted();
+  }
+});
+
+test('Login diagnostics distinguish missing target, unsupported status and ambiguous refresh without revealing data', async () => {
+  const valid = '<meta http-equiv="refresh" content="0;url=index.html">';
+  for (const [reply, cause] of [
+    [new TeachingReply(302, ''), 'LOCATION'],
+    [new TeachingReply(307, '', MENU), 'METHOD'],
+    [new TeachingReply(308, '', MENU), 'METHOD'],
+    [new TeachingReply(302, '', ORIGIN + '/jwglxt/xtgl/unknown.html?name=DO_NOT_SHOW'), 'TARGET'],
+    [ok(valid + valid), 'REFRESH'],
+    [ok('<meta http-equiv="refresh" content="1;url=index.html">'), 'REFRESH'],
+    [ok('<meta http-equiv="refresh" content="0;url=https://example.invalid/DO_NOT_SHOW">'), 'REFRESH'],
+    [ok(valid + '<base href="https://example.invalid/">'), 'VERIFY'],
+    [ok(valid + '<input name="captcha">'), 'CAPTCHA'],
+    [ok(valid + FAKE_LOGIN), 'REJECTED'],
+    [ok(valid + '<p id="tips">用户名或密码不正确</p>'), 'BAD_CREDENTIALS']
+  ]) {
+    const mock = queue([ok(FAKE_LOGIN), reply]);
+    const code = cause === 'BAD_CREDENTIALS' ? cause : 'NISHI-LOGIN-' + cause;
+    await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), code);
+    if (code !== 'BAD_CREDENTIALS') assert.ok(teachingDiagnosticHelp(code).includes(code));
+    assert.doesNotMatch(teachingDiagnosticHelp(code), /DO_NOT_SHOW|example|https:/);
+    assert.equal(mock.seen.length, 2);
+    mock.exhausted();
+  }
 });
 
 test('Public-key parse and platform crypto failures expose only a stage and never post', async () => {
@@ -262,7 +322,14 @@ test('After submit, original rejection, explicit invalid password and a confirme
 });
 
 test('Cross-origin/ambiguous redirects do not issue a replay or ingest response cookie', async () => {
-  for (const location of [`https://example.invalid${MENU}`, `//example.invalid${MENU}`, `http://jwgl.zznu.edu.cn${MENU}`, `${ORIGIN}${MENU}%2F`, `${ORIGIN}${MENU}#fragment`, 'data:text/html,TEST']) {
+  for (const location of [
+    ORIGIN + MENU + ';jsessionid=ABC;other=123', ORIGIN + MENU + ';jsessionid=abc/extra',
+    ORIGIN + MENU + ';jsessionid=', ORIGIN + MENU + ';jsessionid=' + 'X'.repeat(257),
+    ORIGIN + ':8443' + MENU, ORIGIN + '.example.invalid' + MENU,
+    ORIGIN + MENU + '\r\n', ORIGIN + MENU + '?q=a\\b', '/jwglxt/xtgl/../xtgl/index.html',
+    'https://other@jwgl.zznu.edu.cn' + MENU, 'https://jwgl.zznu.edu.cn@example.invalid' + MENU,
+    'https://jwgl.zznu.edu.cn:443/jwglxt/xtgl/index.html%00', '/jwglxt/other/index.html',
+    `https://example.invalid${MENU}`, `//example.invalid${MENU}`, `http://jwgl.zznu.edu.cn${MENU}`, `${ORIGIN}${MENU}%2F`, `${ORIGIN}${MENU}#fragment`, 'data:text/html,TEST']) {
     const mock = queue([ok(FAKE_LOGIN), new TeachingReply(302, '', location, ['SHOULD_NOT_SAVE=MOCK; Path=/jwglxt'])]);
     await expectError(() => mock.connection.authenticate(ACCOUNT, SECRET, NOW), 'NISHI-LOGIN-REDIRECT');
     assert.doesNotMatch(mock.connection.cookies(), /SHOULD_NOT_SAVE/);
@@ -338,6 +405,152 @@ test('Cookie precedence, Max-Age deletion, exact path boundaries, and vault-load
   const restored = SchoolCookieJar.load(jar.dump(NOW), NOW);
   assert.equal(restored.header(SCHEDULE, NOW + 61000), 'JSESSIONID=MOCK_A');
   assert.throws(() => SchoolCookieJar.load('[{"name":"JSESSIONID","value":"mock","path":"/other","expires":0}]', NOW), /INVALID_SESSION/);
+});
+
+const termPage = (year, code) => ok(
+  `<select id="xnm"><option value="2020">2020</option><option value="${year}" selected>${year}</option></select>` +
+  `<select id="xqm"><option value="3">1</option><option value="${code}" selected>${code}</option></select>` +
+  '<a href="https://example.invalid/do-not-fetch">忽略</a>', '');
+
+const PERSONAL_FORM = (year, code) => 'xnm=' + year + '&xqm=' + code + '&kzlx=ck&xsdm=&kclbdm=&kclxdm=';
+
+test('First login reads the school-selected term and does not request any address found in that page', async () => {
+  const mock = queue([termPage(2024, 12), remoteSchedule(ACCOUNT, 2024, 12)], undefined, storedJar());
+  const result = await mock.connection.loginSchedule(ACCOUNT, 2025, 1, true);
+  assert.equal(result.year, 2024);
+  assert.equal(result.semester, 2);
+  assert.deepEqual(mock.seen.map(row => [row.method, row.path, row.referer]), [
+    ['GET', SCHEDULE_INDEX, MENU],
+    ['POST', SCHEDULE_GRKB, SCHEDULE_INDEX]
+  ]);
+  assert.equal(mock.seen[1].form, PERSONAL_FORM(2024, 12));
+  assert.doesNotMatch(JSON.stringify(mock.seen), /example\.invalid|xskbcx_cxXsKb/);
+  mock.exhausted();
+});
+
+test('First login tries the personal timetable before the class timetable', async () => {
+  const missing = queue([
+    termPage(2024, 12),
+    new TeachingReply(404, ''),
+    remoteSchedule(ACCOUNT, 2024, 12)
+  ], undefined, storedJar());
+  const result = await missing.connection.loginSchedule(ACCOUNT, 2025, 1, true);
+  assert.equal(result.year, 2024);
+  assert.equal(result.semester, 2);
+  assert.deepEqual(missing.seen.map(row => [row.path, row.referer, row.form]), [
+    [SCHEDULE_INDEX, MENU, ''],
+    [SCHEDULE_GRKB, SCHEDULE_INDEX, PERSONAL_FORM(2024, 12)],
+    [SCHEDULE, SCHEDULE_PAGE, 'xnm=2024&xqm=12']
+  ]);
+  missing.exhausted();
+});
+
+test('An empty selected term falls back to the caller term', async () => {
+  const blank = queue([
+    ok('<html><select id="xnm"></select><select id="xqm"></select></html>', ''),
+    remoteSchedule()
+  ], undefined, storedJar());
+  const result = await blank.connection.loginSchedule(ACCOUNT, 2025, 1, true);
+  assert.equal(result.year, 2025);
+  assert.equal(result.semester, 1);
+  assert.deepEqual(blank.seen.map(row => [row.path, row.form]), [
+    [SCHEDULE_INDEX, ''],
+    [SCHEDULE_GRKB, PERSONAL_FORM(2025, 3)]
+  ]);
+  blank.exhausted();
+
+  const emptyCourses = queue([
+    termPage(2024, 12),
+    ok('{"kbList":[]}', ''),
+    ok('{"kbList":[]}', ''),
+    remoteSchedule()
+  ], undefined, storedJar());
+  const fallback = await emptyCourses.connection.loginSchedule(ACCOUNT, 2025, 1, true);
+  assert.equal(fallback.year, 2025);
+  assert.equal(fallback.semester, 1);
+  assert.deepEqual(emptyCourses.seen.map(row => [row.path, row.form]), [
+    [SCHEDULE_INDEX, ''],
+    [SCHEDULE_GRKB, PERSONAL_FORM(2024, 12)],
+    [SCHEDULE, 'xnm=2024&xqm=12'],
+    [SCHEDULE_GRKB, PERSONAL_FORM(2025, 3)]
+  ]);
+  emptyCourses.exhausted();
+});
+
+test('A mismatched selected term tries the class timetable and then the caller term', async () => {
+  const mock = queue([
+    termPage(2024, 12),
+    remoteSchedule(ACCOUNT, 2020, 3),
+    remoteSchedule(ACCOUNT, 2020, 12),
+    remoteSchedule()
+  ], undefined, storedJar());
+  const result = await mock.connection.loginSchedule(ACCOUNT, 2025, 1, true);
+  assert.equal(result.year, 2025);
+  assert.equal(result.semester, 1);
+  assert.deepEqual(mock.seen.map(row => row.path), [SCHEDULE_INDEX, SCHEDULE_GRKB, SCHEDULE, SCHEDULE_GRKB]);
+  assert.equal(mock.seen[3].form, PERSONAL_FORM(2025, 3));
+  mock.exhausted();
+});
+
+test('A dead session or another owner does not fall through to another timetable request', async () => {
+  const expired = queue([new TeachingReply(302, '', MENU)], undefined, storedJar());
+  await expectError(() => expired.connection.loginSchedule(ACCOUNT, 2025, 1, true), 'SESSION_EXPIRED');
+  assert.equal(expired.seen.length, 1);
+  expired.exhausted();
+
+  const personal = queue([termPage(2025, 3), new TeachingReply(901, '')], undefined, storedJar());
+  await expectError(() => personal.connection.loginSchedule(ACCOUNT, 2025, 1, true), 'SESSION_EXPIRED');
+  assert.deepEqual(personal.seen.map(row => row.path), [SCHEDULE_INDEX, SCHEDULE_GRKB]);
+  personal.exhausted();
+
+  const loginPage = queue([termPage(2024, 12), ok(FAKE_LOGIN, '')], undefined, storedJar());
+  await expectError(() => loginPage.connection.loginSchedule(ACCOUNT, 2025, 1, true), 'SESSION_EXPIRED');
+  assert.deepEqual(loginPage.seen.map(row => row.path), [SCHEDULE_INDEX, SCHEDULE_GRKB]);
+  loginPage.exhausted();
+
+  const afterEmpty = queue([
+    termPage(2024, 12),
+    ok('{"kbList":[]}', ''),
+    new TeachingReply(302, '', SCHEDULE)
+  ], undefined, storedJar());
+  await expectError(() => afterEmpty.connection.loginSchedule(ACCOUNT, 2025, 1, true), 'SESSION_EXPIRED');
+  assert.deepEqual(afterEmpty.seen.map(row => row.path), [SCHEDULE_INDEX, SCHEDULE_GRKB, SCHEDULE]);
+  afterEmpty.exhausted();
+
+  const other = queue([termPage(2024, 12), remoteSchedule(OTHER, 2024, 12)], undefined, storedJar());
+  await expectError(() => other.connection.loginSchedule(ACCOUNT, 2025, 1, true), 'OWNER_MISMATCH');
+  assert.deepEqual(other.seen.map(row => row.path), [SCHEDULE_INDEX, SCHEDULE_GRKB]);
+  other.exhausted();
+});
+
+test('Unselected or ambiguous timetable controls do not override the caller term', async () => {
+  assert.equal(parseSelectedTerm('<select id="xnm"><option value="2024"></option><option value="2025"></option></select>' +
+    '<select id="xqm"><option value="3" selected></option></select>'), undefined);
+  const only = parseSelectedTerm('<select id="XNM"><option value="2024-2025学年">一</option></select>' +
+    '<select id="xqm"><option value="16">三</option></select>');
+  assert.equal(only.year, 2024);
+  assert.equal(only.semester, 3);
+  const mock = queue([
+    ok('<select id="xnm"><option value="2024"></option><option value="2025"></option></select>' +
+      '<select id="xqm"><option value="12" selected></option><option value="3"></option></select>', ''),
+    remoteSchedule(ACCOUNT, 2026, 16)
+  ], undefined, storedJar());
+  const result = await mock.connection.loginSchedule(ACCOUNT, 2026, 3, true);
+  assert.equal(result.year, 2026);
+  assert.equal(result.semester, 3);
+  assert.deepEqual(mock.seen.map(row => [row.path, row.form]), [
+    [SCHEDULE_INDEX, ''],
+    [SCHEDULE_GRKB, PERSONAL_FORM(2026, 16)]
+  ]);
+  mock.exhausted();
+});
+
+test('Restore keeps the caller term and does not open the timetable picker', async () => {
+  const mock = queue([remoteSchedule()], undefined, storedJar());
+  const result = await mock.connection.loginSchedule(ACCOUNT, 2025, 1);
+  assert.equal(result.year, 2025);
+  assert.deepEqual(mock.seen.map(row => row.path), [SCHEDULE]);
+  mock.exhausted();
 });
 
 test('Malformed or oversized course payload cannot yield data', async () => {

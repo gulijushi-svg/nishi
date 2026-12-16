@@ -1,4 +1,4 @@
-/** Android v1.3.2 GradeRepository's school-owned direct login.
+/** School-owned direct login matching AcademicClient and AcademicWebLoginView on iOS.
  * No endpoint discovery outside the original routes, and no challenge automation. */
 export const ORIGIN = 'https://jwgl.zznu.edu.cn';
 const HOST = 'jwgl.zznu.edu.cn';
@@ -6,7 +6,11 @@ export const LOGIN = '/jwglxt/xtgl/login_slogin.html';
 export const KEY = '/jwglxt/xtgl/login_getPublicKey.html';
 export const MENU = '/jwglxt/xtgl/index_initMenu.html';
 export const SCHEDULE = '/jwglxt/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151';
+// iOS AcademicClient.fetchSchedule posts this personal timetable before SCHEDULE. The form fields are fixed.
+export const SCHEDULE_GRKB = '/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151';
 export const SCHEDULE_PAGE = '/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151';
+// iOS AcademicClient reads the selected year and semester from this page before the timetable POST.
+export const SCHEDULE_INDEX = '/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default';
 export const IDENTITY = '/jwglxt/xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801';
 const GRADE1 = '/jwglxt/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005';
 const GRADE2 = '/jwglxt/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005';
@@ -58,6 +62,8 @@ export class TeachingStudent {
 export class NativeTimetable {
   payload: string = '';
   student: TeachingStudent = new TeachingStudent();
+  year: number = 0;
+  semester: number = 0;
 }
 
 class SchoolCookie {
@@ -151,11 +157,12 @@ export class SchoolCookieJar {
 export function checkTeachingRequest(r: TeachingRequest): void {
   if (r.path.length > 160 || r.form.length > 2600 || r.cookie.length > 3072 ||
     (r.cookie !== '' && /[^\x20-\x7E]/.test(r.cookie)) || /[^\x21-\x7E]/.test(r.path) ||
-    (r.referer !== '' && ![LOGIN, MENU, SCHEDULE_PAGE].includes(r.referer))) throw new Error('INVALID_ORIGIN');
+    (r.referer !== '' && ![LOGIN, MENU, SCHEDULE_PAGE, SCHEDULE_INDEX].includes(r.referer))) throw new Error('INVALID_ORIGIN');
   const get = r.method === 'GET' && r.form === '' &&
-    ([LOGIN, MENU, IDENTITY, OVERVIEW].includes(r.path) || new RegExp('^' + KEY.replace('.', '\\.') + '\\?time=\\d{10,14}$').test(r.path));
+    ([LOGIN, MENU, IDENTITY, OVERVIEW, SCHEDULE_INDEX].includes(r.path) ||
+      new RegExp('^' + KEY.replace('.', '\\.') + '\\?time=\\d{10,14}$').test(r.path));
   const post = r.method === 'POST' && r.form !== '' && /^[A-Za-z0-9%_.!~*'()&=+\-]*$/.test(r.form) &&
-    ([SCHEDULE, GRADE1, GRADE2, EXAM, NEWS, SELECTED].includes(r.path) ||
+    ([SCHEDULE, SCHEDULE_GRKB, GRADE1, GRADE2, EXAM, NEWS, SELECTED].includes(r.path) ||
       new RegExp('^' + LOGIN.replace('.', '\\.') + '\\?time=\\d{10,14}$').test(r.path));
   if (!get && !post) throw new Error('INVALID_ORIGIN');
 }
@@ -166,7 +173,7 @@ export function teachingRequestStage(r: TeachingRequest): string {
   if (r.path.startsWith(KEY + '?')) return 'KEY';
   if (r.path.startsWith(LOGIN + '?')) return 'LOGIN';
   if (r.path === MENU) return 'MENU';
-  if (r.path === SCHEDULE) return 'SCHEDULE';
+  if (r.path === SCHEDULE || r.path === SCHEDULE_GRKB || r.path === SCHEDULE_INDEX) return 'SCHEDULE';
   if (r.path === IDENTITY) return 'IDENTITY';
   return 'ACADEMIC';
 }
@@ -287,9 +294,15 @@ export function teachingDiagnosticHelp(code: string): string {
     } else if (stage === 'WEB' ? webTeachingFailure(numeric) !== code : rcpTeachingFailure(stage, numeric) !== code) {
       return '';
     }
+  } else if (['LOCATION', 'METHOD', 'TARGET', 'REFRESH'].includes(cause)) {
+    if (stage !== 'LOGIN') return '';
   } else if (!['TRANSPORT', 'RESPONSE', 'TLS', 'REDIRECT', 'SIZE', 'CRYPTO', 'CAPTCHA', 'SSO', 'VERIFY', 'FORM',
     'REJECTED'].includes(cause)) return '';
   switch (cause) {
+    case 'LOCATION': detail = '教务未返回唯一的跳转地址，请使用下方的网页登录'; break;
+    case 'METHOD': detail = '教务要求以其他方式跳转，未重复提交密码。请使用网页登录'; break;
+    case 'TARGET': detail = '暂时无法识别教务返回的页面，请使用下方的网页登录'; break;
+    case 'REFRESH': detail = '暂时无法确认教务网页的跳转目标，请使用下方的网页登录'; break;
     case 'DNS': detail = '当前设备无法解析郑州师范学院教务的域名'; break;
     case 'PROXY': detail = '系统代理无法连接教务'; break;
     case 'CONNECT': detail = '当前设备无法与学校服务器建立连接'; break;
@@ -350,6 +363,7 @@ class LoginMarkupEvidence {
   tip: string = '';
   normalForm: boolean = false;
   loginPage: boolean = false;
+  menuRefresh: boolean = false;
 }
 
 class LoginMarkupFrame {
@@ -392,7 +406,7 @@ function explicitChallenge(text: string): boolean {
 /** Minimal bounded HTML inspection; no JS is executed. The normal protocol may
  * proceed only if the active, original POST form is present and unambiguous.
  * Comments, inert templates and invisible optional controls cannot supply it. */
-function inspectLoginMarkup(markup: string): LoginMarkupEvidence {
+function inspectLoginMarkup(markup: string, afterPost: boolean = false): LoginMarkupEvidence {
   const out = new LoginMarkupEvidence();
   if (markup.length > MAX_SCHOOL_BODY || !markup.trimStart().startsWith('<')) return out;
 
@@ -495,8 +509,14 @@ function inspectLoginMarkup(markup: string): LoginMarkupEvidence {
       continue;
     }
 
-    if (tag === 'meta' && at.get('http-equiv')?.toLowerCase() === 'refresh' &&
-      !inTemplate) redirected = true;
+    if (tag === 'meta' && at.get('http-equiv')?.trim().toLowerCase() === 'refresh' && !inTemplate) {
+      // A single immediate refresh can signal a normal home page after POST.
+      // Never load the supplied URL, execute JS, or let it mask a form or challenge.
+      const match = /^0[ \t]*;[ \t]*url[ \t]*=[ \t]*(?:"([^"]+)"|'([^']+)'|([^"'\s]+))$/i.exec((at.get('content') || '').trim());
+      out.menuRefresh = afterPost && !redirected && match !== null &&
+        yesLoginRedirect(match[1] ?? match[2] ?? match[3] ?? '');
+      redirected = true;
+    }
     if (tag === 'base' && at.has('href') && !inTemplate) ambiguous = true;
 
     if (tag === 'form' && !frame.hidden) {
@@ -550,7 +570,7 @@ function inspectLoginMarkup(markup: string): LoginMarkupEvidence {
     f.visibleUser && !f.extraRequired && /^[\x21-\x7E]{1,512}$/.test(f.csrf));
   out.loginPage = sso || loginHeading ||
     forms.some(f => f.visiblePassword || f.passwordControl || (f.canonical && f.csrfControls > 0));
-  if (redirected) out.cause = 'REDIRECT';
+  if (redirected && !out.menuRefresh) out.cause = afterPost ? 'REFRESH' : 'REDIRECT';
   else if (sso || /请(?:通过|使用|完成|前往)[^。；]{0,16}(?:统一身份认证|单点登录)/.test(out.tip)) out.cause = 'SSO';
   else if (visibleControl || explicitChallenge(out.tip) || (normal.length === 0 && explicitChallenge(visible))) out.cause = 'CAPTCHA';
   else if (ambiguous || incomplete || encryptions > 1 ||
@@ -632,15 +652,121 @@ function termCode(semester: number): number {
   throw new Error('INVALID_TERM');
 }
 
-function yesLoginRedirect(url: string): boolean {
-  // Only the known menu route, including URL-relative forms of that same route.
-  // Any query is discarded; a Location header is never used as a request URL.
-  if (url.length > 1024 || /[^\x21-\x7E]/.test(url) || url.includes('#')) return false;
-  const target = url.split('?')[0];
-  return [MENU, ORIGIN + MENU, 'index_initMenu.html', './index_initMenu.html'].includes(target);
+export class SelectedSchoolTerm {
+  year: number = 0;
+  semester: number = 0;
+}
+
+function yearIn(raw: string): number {
+  const pattern = /\d+/g;
+  for (let match = pattern.exec(raw); match; match = pattern.exec(raw)) {
+    const year = Number(match[0]);
+    if (year >= 2000 && year <= 2099) return year;
+  }
+  return 0;
+}
+
+// Same mapping as iOS WebScheduleParser.termOf. 0 means the control did not choose a term.
+function semesterIn(raw: string): number {
+  const value = raw.trim();
+  if (value === '3') return 1;
+  if (value === '12') return 2;
+  if (value === '16') return 3;
+  if (/^[0-9]{1,4}$/.test(value)) {
+    const numeric = Number(value);
+    if (numeric === 1 || numeric === 2) return numeric;
+    if (numeric > 2) return 1;
+    return 0;
+  }
+  return value === '' ? 0 : 1;
+}
+
+function selectBody(html: string, id: string): string {
+  const lower = html.toLowerCase();
+  let from = 0;
+  while (from < html.length) {
+    const start = lower.indexOf('<select', from);
+    if (start < 0) return '';
+    const openEnd = html.indexOf('>', start);
+    if (openEnd < 0 || openEnd - start > 2048) return '';
+    const idValue = loginAttributes(html.slice(start + 1, openEnd)).get('id') ?? '';
+    from = openEnd + 1;
+    if (idValue.toLowerCase() !== id) continue;
+    const close = lower.indexOf('</select', openEnd);
+    if (close < 0 || close - openEnd > 20000) return '';
+    return html.slice(openEnd + 1, close);
+  }
+  return '';
+}
+
+function chosenOption(body: string): string {
+  if (body === '') return '';
+  const values: string[] = [];
+  const selected: string[] = [];
+  const pattern = /<option\b([^>]{0,2048})>/gi;
+  for (let match = pattern.exec(body); match; match = pattern.exec(body)) {
+    const at = loginAttributes(match[1]);
+    const value = (at.get('value') ?? '').trim();
+    if (value === '') continue;
+    values.push(value);
+    if (at.has('selected')) selected.push(value);
+  }
+  if (selected.length > 0) return selected[0];
+  if (values.length === 1) return values[0];
+  return '';
+}
+
+/** The timetable page's selected xnm/xqm only. No other markup becomes a request. */
+export function parseSelectedTerm(html: string): SelectedSchoolTerm | undefined {
+  if (html.length === 0 || html.length > MAX_SCHOOL_BODY || !html.includes('<')) return undefined;
+  const year = yearIn(chosenOption(selectBody(html, 'xnm')));
+  const semester = semesterIn(chosenOption(selectBody(html, 'xqm')));
+  if (year === 0 || ![1, 2, 3].includes(semester)) return undefined;
+  const result = new SelectedSchoolTerm();
+  result.year = year;
+  result.semester = semester;
+  return result;
+}
+
+// The three landing pages accepted by iOS AcademicWebLoginView. Only compare
+// the route. Never send a Location, its query or its matrix value back over the wire.
+function landingPath(raw: string): string {
+  if (raw.length > 1024) return '';
+  const value = raw.replace(/^[ \t]+|[ \t]+$/g, '');
+  if (/[^\x21-\x7E]|[#\\]/.test(value)) return '';
+  const path = value.split('?')[0];
+  const origin = /^(?:https:)?\/\/jwgl\.zznu\.edu\.cn(?::443)?(?=\/)/i.exec(path);
+  if (origin) return path.substring(origin[0].length);
+  if (path.startsWith('/jwglxt/')) return path;
+  if (/^(?:\.\/)?[a-z0-9_]+\.html(?:;jsessionid=[a-z0-9_.~-]{1,256})?$/i.test(path)) {
+    return '/jwglxt/xtgl/' + (path.startsWith('./') ? path.substring(2) : path);
+  }
+  return '';
+}
+
+export function yesLoginRedirect(raw: string): boolean {
+  return /^\/jwglxt\/xtgl\/(?:index_initMenu|index|dl_loginForward)\.html(?:;jsessionid=[a-z0-9_.~-]{1,256})?$/i.test(landingPath(raw));
+}
+
+function loginRedirectFailure(reply: TeachingReply): string {
+  if (![301, 302, 303].includes(reply.status)) return 'METHOD';
+  if (reply.location.trim() === '') return 'LOCATION';
+  if (yesLoginRedirect(reply.location)) return '';
+  const path = landingPath(reply.location);
+  if (path === LOGIN) return 'REJECTED';
+  if (/^\/jwglxt\/xtgl\/[a-z0-9_]+\.html$/i.test(path)) return 'TARGET';
+  return 'REDIRECT';
 }
 
 function finalPath(req: TeachingRequest): boolean { return req.method === 'POST' && req.path.startsWith(LOGIN + '?'); }
+
+// A missing or empty personal timetable may try the class timetable. A dead session or
+// another student's payload must stop; neither case is allowed to pick a different URL.
+function personalReadContinues(code: string): boolean {
+  return code === 'SCHEDULE_INVALID' || code === 'TERM_MISMATCH' ||
+    code === 'NISHI-SCHEDULE-RESPONSE' || code === 'NISHI-SCHEDULE-SIZE' ||
+    /^NISHI-SCHEDULE-HTTP-\d{3}$/.test(code);
+}
 
 export class TeachingConnection {
   private wire: TeachingWire;
@@ -664,7 +790,9 @@ export class TeachingConnection {
     if (!Number.isInteger(r.status)) throw new Error(diagnostic(stage, 'RESPONSE'));
     if (r.body.length > MAX_SCHOOL_BODY) throw new Error(diagnostic(stage, 'SIZE'));
     if (r.status >= 300 && r.status <= 399) {
-      if (finalPath(req) && [301,302,303].includes(r.status) && yesLoginRedirect(r.location)) {
+      if (finalPath(req)) {
+        const reason = loginRedirectFailure(r);
+        if (reason !== '') throw new Error(diagnostic(stage, reason));
         this.jar.absorb(r.cookies, req.path);
         return r;
       }
@@ -708,25 +836,35 @@ export class TeachingConnection {
       encodeURIComponent(account) + '&mm=' + encodeURIComponent(value);
     if (evidence.duplicatePassword) form += '&mm=' + encodeURIComponent(value);
     const response = await this.send(new TeachingRequest(LOGIN + '?time=' + now, 'POST', form, LOGIN));
-    if (response.status >= 300) {
-      const menu = await this.send(new TeachingRequest(MENU, 'GET', '', LOGIN));
-      const result = inspectLoginMarkup(menu.body);
-      if (result.cause !== '') throw new Error(diagnostic('MENU', result.cause));
-      if (result.loginPage) throw new Error(diagnostic('MENU', 'REJECTED'));
-      return;
+    if (response.status < 300) {
+      const result = inspectLoginMarkup(response.body, true);
+      if (result.cause !== '') throw new Error(diagnostic('LOGIN', result.cause));
+      if (/锁定|最大登录失败次数/.test(result.tip)) throw new Error('ACCOUNT_LOCKED');
+      if (/用户名或密码|密码|不存在/.test(result.tip)) throw new Error('BAD_CREDENTIALS');
+      if (result.loginPage) throw new Error(diagnostic('LOGIN', 'REJECTED'));
+      if (!result.menuRefresh) return;
     }
-    const result = inspectLoginMarkup(response.body);
-    if (result.cause !== '') throw new Error(diagnostic('LOGIN', result.cause));
-    if (/锁定|最大登录失败次数/.test(result.tip)) throw new Error('ACCOUNT_LOCKED');
-    if (/用户名或密码|密码|不存在/.test(result.tip)) throw new Error('BAD_CREDENTIALS');
-    if (result.loginPage) throw new Error(diagnostic('LOGIN', 'REJECTED'));
+    // A landing-page signal only permits this one fixed read. Account ownership
+    // is still verified separately against the timetable before saving anything.
+    const menu = await this.send(new TeachingRequest(MENU, 'GET', '', LOGIN));
+    const result = inspectLoginMarkup(menu.body);
+    if (result.cause !== '') throw new Error(diagnostic('MENU', result.cause));
+    if (result.loginPage) throw new Error(diagnostic('MENU', 'REJECTED'));
   }
 
   async ownedSchedule(account: string, year: number, semester: number): Promise<NativeTimetable> {
+    return await this.readOwned(account, year, semester, SCHEDULE);
+  }
+
+  private async readOwned(account: string, year: number, semester: number, path: string): Promise<NativeTimetable> {
+    if (path !== SCHEDULE && path !== SCHEDULE_GRKB) throw new Error('INVALID_ORIGIN');
     if (safeStudentId(account) !== account || !Number.isInteger(year) || year < 2000 || year > 2099) throw new Error('INVALID_INPUT');
-    if (this.jar.header(SCHEDULE) === '') throw new Error('SESSION_EXPIRED');
+    if (this.jar.header(path) === '') throw new Error('SESSION_EXPIRED');
     const code = termCode(semester);
-    const r = await this.send(new TeachingRequest(SCHEDULE, 'POST', 'xnm=' + year + '&xqm=' + code, SCHEDULE_PAGE));
+    const fields = 'xnm=' + year + '&xqm=' + code;
+    const form = path === SCHEDULE_GRKB ? fields + '&kzlx=ck&xsdm=&kclbdm=&kclxdm=' : fields;
+    const referer = path === SCHEDULE_GRKB ? SCHEDULE_INDEX : SCHEDULE_PAGE;
+    const r = await this.send(new TeachingRequest(path, 'POST', form, referer));
     if (requiresManualLogin(r.body)) throw new Error('SESSION_EXPIRED');
     let payload: Record<string, unknown> | undefined;
     let nested: Record<string, unknown> | undefined;
@@ -755,7 +893,56 @@ export class TeachingConnection {
     result.student = student;
     // Only validated school response and chosen term proceed. No raw identity envelope persisted.
     result.payload = JSON.stringify({ kbList: scheduleRows, xnm: year, xqm: code });
+    result.year = year;
+    result.semester = semester;
     return result;
+  }
+
+  /** Personal timetable first, then the class timetable. Session and owner failures stop here. */
+  private async personalThenClass(account: string, year: number, semester: number): Promise<NativeTimetable> {
+    try {
+      return await this.readOwned(account, year, semester, SCHEDULE_GRKB);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      if (!personalReadContinues(code)) throw error;
+      return await this.readOwned(account, year, semester, SCHEDULE);
+    }
+  }
+
+  private async selectedTerm(): Promise<SelectedSchoolTerm | undefined> {
+    let page: TeachingReply;
+    try {
+      page = await this.send(new TeachingRequest(SCHEDULE_INDEX, 'GET', '', MENU));
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      if (code === 'SESSION_EXPIRED' || code === 'SESSION_CHANGED') throw error;
+      return undefined;
+    }
+    if (requiresManualLogin(page.body)) throw new Error('SESSION_EXPIRED');
+    return parseSelectedTerm(page.body);
+  }
+
+  /**
+   * First login passes discover=true. That follows iOS fetchSchedule: read the timetable index,
+   * post the personal timetable, then the class timetable. An empty or mismatched selected term
+   * falls back to the caller term. Restore passes discover=false and stays one class-timetable POST.
+   * Manual sync calls ownedSchedule directly and keeps the term the user already selected.
+   */
+  async loginSchedule(account: string, year: number, semester: number, discover: boolean = false): Promise<NativeTimetable> {
+    if (!discover) return await this.ownedSchedule(account, year, semester);
+    const selected = await this.selectedTerm();
+    const chosenYear = selected !== undefined ? selected.year : year;
+    const chosenSemester = selected !== undefined ? selected.semester : semester;
+    try {
+      return await this.personalThenClass(account, chosenYear, chosenSemester);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      const different = chosenYear !== year || chosenSemester !== semester;
+      if (different && (code === 'SCHEDULE_INVALID' || code === 'TERM_MISMATCH')) {
+        return await this.personalThenClass(account, year, semester);
+      }
+      throw error;
+    }
   }
 
   async academic(path: string, method: string, form: string): Promise<string> {

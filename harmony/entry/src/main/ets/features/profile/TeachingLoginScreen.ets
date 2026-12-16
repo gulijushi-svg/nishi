@@ -7,7 +7,7 @@ import { YearTerm, termLabel, termOf } from '../schedule/ScheduleParity'
 import { readSchedule } from '../schedule/ScheduleStore'
 import { IOSIconBadge } from '../../ui/ios/IOSVisuals'
 import { xuexitongHelp } from '../study/XuexitongClient'
-import { xuexitongSignIn, xuexitongSignOut } from '../study/XuexitongSession'
+import { xuexitongSignIn } from '../study/XuexitongSession'
 
 /** SwiftUI AuthEntryView or its Profile/Learning credential sheet at v1.3.2. */
 @Component
@@ -16,6 +16,7 @@ export struct TeachingLoginScreen {
   @Prop learningOnly: boolean = false
   @Prop @Watch('closeWeb') modalBack: number = 0
   onDone: () => void = () => {}
+  onDemo: () => void = () => {}
   onSkip: () => void = () => {}
   onClose: () => void = () => {}
   onManual: (() => void) | undefined = undefined
@@ -29,9 +30,7 @@ export struct TeachingLoginScreen {
   @State private learningSelected: boolean = true
   @State private xxtAccount: string = ''
   @State private xxtPassword: string = ''
-  @State private xxtBusy: boolean = false
-  @StorageProp('nishiXuexitongConnected') private xxtConnected: boolean = false
-  @StorageProp('nishiXuexitongAccount') private xxtConnectedAccount: string = ''
+  @State @Watch('publishActivity') private xxtBusy: boolean = false
   @State private feedback: string = ''
   @State private saved: boolean = false
   @State private year: number = 2026
@@ -74,8 +73,16 @@ export struct TeachingLoginScreen {
     this.xxtBusy = true
     this.feedback = ''
     try {
-      await xuexitongSignIn(this.xxtAccount, this.xxtPassword)
+      const ctx = this.getUIContext().getHostContext()
+      if (!ctx) throw new Error('NO_CONTEXT')
+      const noticesSaved = await xuexitongSignIn(this.xxtAccount, this.xxtPassword, ctx)
       if (!this.live || this.serial !== ticket) return
+      const persistent = AppStorage.get<boolean>('nishiLearningPersistent') !== false
+      if (!persistent || !noticesSaved) {
+        const warning = persistent ? '通知暂未更新，请在通知页刷新' :
+          (noticesSaved ? '本次登录仅在当前运行期间有效' : '通知暂未更新，重启后需重新登录')
+        this.getUIContext().getPromptAction().showToast({ message: '课表已同步，' + warning })
+      }
       this.xxtPassword = ''
       this.onDone()
     } catch (error) {
@@ -86,13 +93,6 @@ export struct TeachingLoginScreen {
     } finally {
       if (this.live && this.serial === ticket) this.xxtBusy = false
     }
-  }
-
-  private logoutXuexitong(): void {
-    if (this.working()) return
-    xuexitongSignOut()
-    this.xxtPassword = ''
-    this.feedback = '已退出学习通。'
   }
 
   private async beginWeb(): Promise<void> {
@@ -152,7 +152,7 @@ export struct TeachingLoginScreen {
         }.constraintSize({ minWidth: 58, minHeight: 44 }).backgroundColor(Color.Transparent).padding(5)
           .enabled(!this.working()).onClick(() => this.onClose())
       } else Blank().width(58)
-      Text(this.learningOnly ? '学习通账户' : (this.firstRun ? '登录泥石' : '教务登录'))
+      Text(this.learningOnly ? '同步学习通' : (this.firstRun ? '登录泥石' : '教务登录'))
         .fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink')).textAlign(TextAlign.Center).layoutWeight(1)
       Blank().width(58)
     }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 11, right: 11 })
@@ -164,7 +164,7 @@ export struct TeachingLoginScreen {
     Button({ type: ButtonType.Normal }) {
       Text(label).fontSize(14).fontWeight(this.learningSelected === learning ? 600 : 400)
         .fontColor($r('app.color.nishi_ios_ink')).textAlign(TextAlign.Center).width('100%').padding(6)
-    }.layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(8).padding(0)
+    }.layoutWeight(1).constraintSize({ minHeight: 30 }).borderRadius(8).padding(0)
       .backgroundColor(this.learningSelected === learning ? $r('app.color.nishi_ios_card') : Color.Transparent)
       .accessibilityText(label + (this.learningSelected === learning ? '，已选中' : ''))
       .enabled(!this.working()).onClick(() => { this.learningSelected = learning })
@@ -173,8 +173,7 @@ export struct TeachingLoginScreen {
   @Builder
   private entryIntro() {
     Column({ space: 8 }) {
-      IOSIconBadge({ icon: $r('app.media.nishi_ios_calendar'), tint: $r('app.color.nishi_ios_accent'),
-        back: $r('app.color.nishi_ios_accent_soft'), badgeSize: 64 })
+      Image($r('app.media.app_icon')).width(64).height(64).borderRadius(16).accessibilityText('泥石')
       Text('泥石').fontSize(34).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
         .textAlign(TextAlign.Center)
       Text('郑州师范学院课程表与校园生活助手').fontSize(15)
@@ -184,12 +183,14 @@ export struct TeachingLoginScreen {
       this.loginMode('学习通', true)
       this.loginMode('教务系统', false)
     }.width('100%').padding(3).borderRadius(10).backgroundColor($r('app.color.nishi_ios_surface'))
-      .margin({ top: 10, bottom: 4 })
+      .margin({ top: 2 })
   }
 
   @Builder
   private entryAlternatives() {
-    // AuthEntryView.loginScreen's last button; the manual path is the Harmony-only addition after it.
+    Button('免登录体验离线演示模式').width('100%').constraintSize({ minHeight: 44 })
+      .fontSize(16).fontWeight(500).borderRadius(12).backgroundColor($r('app.color.nishi_ios_accent_soft'))
+      .fontColor($r('app.color.nishi_ios_accent_ink')).enabled(!this.working()).onClick(() => this.onDemo())
     Button({ type: ButtonType.Normal }) {
       Text('再看一遍引导').fontSize(13).fontColor($r('app.color.nishi_ios_secondary')).textAlign(TextAlign.Center)
     }.width('100%').constraintSize({ minHeight: 44 }).backgroundColor(Color.Transparent)
@@ -210,15 +211,6 @@ export struct TeachingLoginScreen {
   @Builder
   private xuexitongForm() {
     Column({ space: 12 }) {
-      if (this.xxtConnected) {
-        Row({ space: 8 }) {
-          Text('已登录：' + (this.xxtConnectedAccount || '学习通')).fontSize(13)
-            .fontColor($r('app.color.nishi_ios_secondary')).layoutWeight(1)
-          Button('退出学习通').height(36).fontSize(13).borderRadius(8)
-            .fontColor($r('app.color.nishi_ios_red')).backgroundColor($r('app.color.nishi_ios_red_soft'))
-            .enabled(!this.working()).onClick(() => this.logoutXuexitong())
-        }.width('100%')
-      }
       TextInput({ text: this.xxtAccount, placeholder: '学习通手机号 / 账号' })
         .width('100%').constraintSize({ minHeight: 44 }).maxLength(64).fontSize(17)
         .fontColor($r('app.color.nishi_ios_ink')).placeholderColor($r('app.color.nishi_ios_secondary'))
@@ -233,8 +225,9 @@ export struct TeachingLoginScreen {
         .border({ width: 0.5, color: $r('app.color.nishi_ios_strong_line') })
         .accessibilityText('密码').enabled(!this.working())
         .onChange((value: string) => { this.xxtPassword = value })
-      Text('通过官方学习通接口登录，仅本次运行有效，不会保存密码。')
-        .fontSize(13).width('100%').fontColor($r('app.color.nishi_ios_secondary'))
+        .onSubmit(() => {
+          if (this.xxtAccount.trim() !== '' && this.xxtPassword !== '') this.submitXuexitong()
+        })
       Button({ type: ButtonType.Normal }) {
         Text(this.xxtBusy ? '正在登录…' : '登录学习通并同步课表').fontSize(16).fontWeight(600)
           .fontColor(this.xxtAccount.trim() !== '' && this.xxtPassword !== '' ? Color.White : $r('app.color.nishi_ios_secondary'))
@@ -242,7 +235,8 @@ export struct TeachingLoginScreen {
       }.width('100%').constraintSize({ minHeight: 44 }).borderRadius(10)
         .backgroundColor(this.xxtAccount.trim() !== '' && this.xxtPassword !== '' ?
           $r('app.color.nishi_ios_login_button') : $r('app.color.nishi_ios_surface'))
-        .enabled(!this.working()).onClick(() => this.submitXuexitong())
+        .enabled(!this.working() && this.xxtAccount.trim() !== '' && this.xxtPassword !== '')
+        .onClick(() => this.submitXuexitong())
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -265,13 +259,32 @@ export struct TeachingLoginScreen {
     }.width('100%').padding(14).borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
   }
 
-  build() {
+  @Builder
+  private webPortal() {
+    AcademicPortal({ scope: 'schedule', year: this.year, semester: this.term,
+      onClose: () => this.closeWeb(),
+      onScheduleResponse: (payload: string, year: number, term: number) => this.acceptSchedule(payload, year, term) })
+  }
+
+  @Builder
+  private webSheet() {
+    // iOS AcademicCredentialForm presents the web import with .sheet, not an instant replacement.
     Column() {
-      if (this.web) {
-        AcademicPortal({ scope: 'schedule', year: this.year, semester: this.term,
-          onClose: () => this.closeWeb(),
-          onScheduleResponse: (payload: string, year: number, term: number) => this.acceptSchedule(payload, year, term) })
-      } else {
+      this.webPortal()
+    }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
+  }
+
+  /** Profile already hosts this screen in a sheet; a nested bindSheet does not present. */
+  private webCover(): TransitionEffect {
+    return TransitionEffect.asymmetric(
+      TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY),
+      TransitionEffect.move(TransitionEdge.END).combine(TransitionEffect.OPACITY)
+    ).animation({ duration: 280, curve: Curve.FastOutSlowIn })
+  }
+
+  build() {
+    Stack() {
+      Column() {
         this.navTitle()
         Scroll() {
           Column({ space: this.firstRun ? 22 : 12 }) {
@@ -288,8 +301,23 @@ export struct TeachingLoginScreen {
             if (this.firstRun) this.entryAlternatives()
           }.width('100%').constraintSize({ maxWidth: 500 }).alignItems(HorizontalAlign.Start)
             .padding({ left: this.firstRun ? 24 : 20, right: this.firstRun ? 24 : 20, top: this.firstRun ? 6 : 20, bottom: 32 })
-        }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Auto)
+        }
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Auto)
+      }.width('100%').height('100%')
+      if (!this.firstRun && this.web) {
+        Column() {
+          this.webPortal()
+        }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
+          .transition(this.webCover())
       }
     }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
+      .bindSheet(this.firstRun && this.web, this.webSheet(), {
+        height: SheetSize.LARGE, backgroundColor: $r('app.color.nishi_ios_canvas'), dragBar: true, showClose: false,
+        shouldDismiss: (action: SheetDismiss) => {
+          if (this.working()) return
+          action.dismiss()
+        },
+        onDisappear: () => { if (this.firstRun) this.web = false }
+      })
   }
 }
