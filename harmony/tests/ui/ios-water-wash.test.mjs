@@ -29,32 +29,43 @@ test('real iOS login field order and 20pt panel / 112×52 code controls are refl
   assert.match(login, /this\.textScale >= 1\.4/)
 })
 
-test('unsupported account cards have no input listeners or sign-in actions', () => {
-  assert.ok((login.match(/\.enabled\(false\)/g) ?? []).length >= 3)
-  assert.match(login, /未接通洗衣登录，不会发送验证码/)
-  assert.match(login, /未接通喝水登录，不会发送验证码/)
-  assert.doesNotMatch(login, /onChange|onSubmit|onClick|await|request\(|TextInput\(\{\s*text:|AppStorage|演示账号/)
-  assert.match(water, /if \(!this\.authorized\) \{\s*ServiceLoginCard\(\{ kind: 'water' \}\)/)
-  assert.match(wash, /if \(this\.snapshot === undefined\) \{\s*ServiceLoginCard\(\{ kind: 'wash' \}\)/)
+test('linked account cards validate phone and captcha, observe the SMS cooldown and block demo network', () => {
+  assert.match(login, /if \(this\.busy \|\| this\.demo\) return/)
+  assert.match(login, /this\.phoneOK\(\).*this\.seconds === 0/)
+  assert.match(login, /this\.captchaKey !== '' && this\.captcha\.trim\(\) !== ''/)
+  assert.match(login, /await sendCampusSms/)
+  assert.match(login, /await loginCampus/)
+  assert.match(login, /await logoutCampus/)
+  assert.match(login, /this\.kind === 'water' && this\.smsPhone !== this\.phone/)
+  assert.match(login, /请先获取短信验证码/)
+  assert.match(login, /clearCampusSmsBinding\('water'\)/)
+  assert.match(login, /@StorageProp\('nishiDemoMode'\) @Watch\('reset'\) demo: boolean = false/)
+  assert.match(water, /if \(!this\.demo && !this\.connected\) \{\s*ServiceLoginCard\(\{ kind: 'water' \}\)/)
+  assert.match(wash, /if \(!this\.demo && !this\.connected\) \{\s*ServiceLoginCard\(\{ kind: 'wash' \}\)/)
+  assert.match(water, /CampusScanGate/)
+  assert.match(water, /const preservingScan = this\.scanGate\.deactivate\(\)/)
+  assert.match(water, /@StorageProp\('nishiDemoMode'\) @Watch\('sessionChanged'\) demo: boolean = false/)
+  assert.match(wash, /@StorageProp\('nishiDemoMode'\) @Watch\('resetAccount'\) demo: boolean = false/)
 })
 
-test('water keeps an honest read-only hero, separate binding rows and existing device selection', () => {
+test('water preserves the iOS hero, binding rows, device selection and guarded start', () => {
   assert.match(swift('WaterControlView.swift'), /heroCard\s+actionRows[\s\S]{0,115}devicePicker/)
   inOrder(water.slice(water.indexOf('  build() {')), ['this.control()', 'this.binding()', 'this.myDevices()'])
-  for (const token of ['badgeSize: 64', '设备状态未核实', "扫码绑定', '当前版本暂不支持扫码绑定', false",
-    '() => this.openManual()', '.enabled(false)', 'await loadWaterDevices(source)', 'this.epoch !== tick',
-    'this.selectedId = device.id']) assert.ok(water.includes(token), token)
+  for (const token of ['badgeSize: 64', 'waterState(', '扫码绑定', 'scanServiceCode(', 'this.openManual()',
+    'waterClient.fetchDevices(', 'waterClient.deviceStatus(', 'this.selectedId = device.id', 'waterControl.start('])
+    assert.ok(water.includes(token), token)
+  assert.match(water, /if \(!this\.canStart\(\)\) return/)
 })
 
-test('wash keeps native dual choices, truthful device state and disabled payment confirmation', () => {
+test('wash retains native dual choices, truthful device state and guarded checkout', () => {
   inOrder(swift('WashServiceView.swift'), ['pageButton(.nearby, title: "附近设备"', 'pageButton(.orders, title: "历史订单"'])
   assert.match(wash, /Row\(\{ space: 8 \}\) \{\s*this\.switcher\('附近设备', false\)\s*this\.switcher\('历史订单', true\)/)
-  for (const token of ['reportedWashUsage(row, this.now)', 'this.snapshot?.detail?.goodsId === row.goodsId', '当前不可扫码',
-    "secondaryButton: { value: '确认下单并去支付', enabled: false", '勿重复下单', 'changeChoice('])
+  for (const token of ['reportedWashUsage(row, this.now)', 'detail.goodsId !== goodsId', 'scanServiceCode(',
+    "secondaryButton: { value: '确认下单并去支付', action:", '勿重复下单', 'changeChoice('])
     assert.ok(wash.includes(token), token)
 })
 
-test('manual bottom sheet preserves original return and never resolves an identifier', () => {
+test('manual bottom sheet preserves original return and only submits a nonempty identifier to its owner', () => {
   for (const [name,label] of [['WaterControlView.swift','绑定设备'], ['WashServiceView.swift','查看设备']]) {
     const source = swift(name)
     assert.ok(source.includes(label), label)
@@ -62,9 +73,12 @@ test('manual bottom sheet preserves original return and never resolves an identi
     assert.match(source, /\.presentationDetents\(\[\.medium\]\)/)
   }
   inOrder(manual, ["Text('手动输入')", "Button('关闭'", 'TextInput', "'查看设备' : '绑定设备'"])
-  assert.equal((manual.match(/\.enabled\(false\)/g) ?? []).length, 2)
+  assert.match(manual, /\.enabled\(this\.input\.trim\(\) !== ''\)/)
+  assert.match(manual, /this\.onSubmit\(this\.input\.trim\(\)\)/)
+  assert.match(water, /this\.bindDevice\(raw\)/)
+  assert.match(wash, /this\.resolveDevice\(raw, true\)/)
   assert.match(manual, /onClick\(\(\) => this\.onClose\(\)\)/)
-  assert.doesNotMatch(manual, /onChange|onSubmit|await|startAbility/)
+  assert.doesNotMatch(manual, /await|startAbility|openLink|fetch\(/)
   assert.match(water, /alignment: DialogAlignment\.Bottom, customStyle: true, autoCancel: true/)
   assert.match(wash, /alignment: DialogAlignment\.Bottom, customStyle: true, autoCancel: true/)
 })

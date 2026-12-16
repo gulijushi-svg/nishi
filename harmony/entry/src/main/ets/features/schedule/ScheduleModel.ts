@@ -26,12 +26,20 @@ export class Course {
   first: number = 1;
   last: number = 2;
   weeks: number[] = [];
+  // Keep the inclusive editor range even when an endpoint has the other parity.
+  fromWeek?: number;
+  throughWeek?: number;
+  parity?: number;
   hidden: boolean = false;
 }
 
 export class ScheduleData {
   version: number = 1;
+  // In-memory provenance only. decodeSchedule deliberately ignores this field.
+  storageScope?: number;
   revision: number = 0;
+  // Persisted locally across semesters. A new native teaching login starts a new generation.
+  teachingGeneration: number = 0;
   nextId: number = 1;
   termStart: string = '';
   termWeeks: number = 18;
@@ -242,10 +250,9 @@ export function initialSchedule(now: number = Date.now()): ScheduleData {
   return data;
 }
 
-/** Relative calendar column for a date in this term, even if its anchor is not Monday. */
-export function teachingDay(data: ScheduleData, iso: string): number {
-  const offset = parseDay(iso) - parseDay(data.termStart);
-  return ((offset % 7) + 7) % 7 + 1;
+/** Actual ISO weekday (1 = Mon .. 7 = Sun) in school civil time. Never shifts on non-Monday term anchors. */
+export function teachingDay(_data: ScheduleData, iso: string): number {
+  return dayOfWeek(iso);
 }
 
 /** Zero means outside the configured term. Only navigation is clamped. */
@@ -261,11 +268,47 @@ export function browseWeek(data: ScheduleData, iso: string): number {
   return Math.min(data.termWeeks, Math.max(1, Math.floor((parseDay(iso) - parseDay(data.termStart)) / 7) + 1));
 }
 
-export function weekStartISO(data: ScheduleData, week: number): string {
-  return civilISO(parseDay(data.termStart) + (week - 1) * 7);
+/** Display anchor helper (iOS NishiDisplayUtils.mondayAlignedWeekStart): Monday of the week containing iso. */
+export function mondayAlignedISO(iso: string): string {
+  const day = parseDay(iso);
+  return civilISO(day - (dayOfWeek(iso) - 1));
 }
 
-function slotText(value: number): string {
+/** Week-counting anchor (iOS TermCalculator.weekStart): exact start date of teaching week `week`. */
+export function weekStartISO(data: ScheduleData, week: number): string {
+  return civilISO(parseDay(data.termStart) + Math.max(0, week - 1) * 7);
+}
+
+/** Display anchor for week grid headers: Monday of the calendar week containing weekStartISO(data, week). */
+export function weekDisplayStartISO(data: ScheduleData, week: number): string {
+  return mondayAlignedISO(weekStartISO(data, week));
+}
+
+/** Actual civil date inside teaching week `week` for ISO weekday `weekday` (1 = Mon .. 7 = Sun). */
+export function teachingDateFor(book: ScheduleData, week: number, weekday: number): string {
+  numberIn(week, 1, book.termWeeks, '周次超出学期');
+  numberIn(weekday, 1, 7, '星期应为 1 至 7');
+  const start = parseDay(book.termStart) + (week - 1) * 7;
+  const startWeekday = ((start + 3) % 7 + 7) % 7 + 1;
+  const delta = (weekday - startWeekday + 7) % 7;
+  return civilISO(start + delta);
+}
+
+/** Single-day projection for an exact civil date using 7-day teachingWeek and actual ISO weekday. */
+export function dayPlanForDate(book: ScheduleData, iso: string, today: string = iso): DayPlan {
+  const day = new DayPlan();
+  day.day = dayOfWeek(iso);
+  day.date = iso;
+  day.isToday = iso === today;
+  const week = teachingWeek(book, iso);
+  if (week === 0) return day;
+  const bucket = weeklyPlan(book, week, today)[day.day - 1];
+  day.courses = bucket.courses.slice();
+  day.conflicts = bucket.conflicts.slice();
+  return day;
+}
+
+export function slotText(value: number): string {
   return two(Math.floor(value / 60)) + ':' + two(value % 60);
 }
 
@@ -331,8 +374,8 @@ function checkCourse(course: Course, maximum: number): void {
 
 function checkTerm(start: string, weeks: number): void {
   if (typeof start !== 'string' || !start.startsWith('20')) throw new Error('学期应在 2000 至 2099 年之间');
-  // Original Android date picker intentionally permits an official first
-  // teaching date other than Monday. All projections share this anchor.
+  // Term start may be any calendar day; week counting strides every 7 days from this anchor,
+  // single-day views use actual ISO weekday, and week grid headers align to Monday.
   parseDay(start);
   numberIn(weeks, 1, MAX_WEEKS, '学期周数应为 1 至 30');
   if (parseDay(start) + 7 * weeks - 1 >= Date.UTC(2100, 0, 1) / DAY_MS) {
@@ -407,6 +450,8 @@ export function decodeSchedule(json: string): ScheduleData {
   book.termStart = raw.termStart;
   book.termWeeks = raw.termWeeks;
   book.revision = numberIn(raw.revision, 0, 2147483647, '无效的版本号');
+  book.teachingGeneration = raw.teachingGeneration === undefined ? 0 :
+    numberIn(raw.teachingGeneration, 0, 2147483647, '无效的教务课表代号');
   book.nextId = numberIn(raw.nextId, 1, 2147483647, '无效的课程编号');
   const ids = new Set<number>();
   for (const row of raw.courses) {
@@ -438,12 +483,29 @@ export function copyCourse(source: Course): Course {
   c.first = source.first;
   c.last = source.last;
   c.weeks = source.weeks.slice();
+  const from = source.fromWeek ?? 0;
+  const through = source.throughWeek ?? 0;
+  const parity = source.parity ?? -1;
+  if (c.source === 'manual' && Number.isInteger(from) && Number.isInteger(through) &&
+    from >= 1 && through >= from && through <= MAX_WEEKS && [0, 1, 2].includes(parity)) {
+    const expected: number[] = [];
+    for (let w = from; w <= through; w++) {
+      if (parity === 0 || w % 2 === parity % 2) expected.push(w);
+    }
+    // A legacy edit, split, or import can change the actual list. Never override it with stale metadata.
+    if (expected.join(',') === c.weeks.join(',')) {
+      c.fromWeek = from;
+      c.throughWeek = through;
+      c.parity = parity;
+    }
+  }
   c.hidden = source.hidden;
   return c;
 }
 
 function copyBook(source: ScheduleData): ScheduleData {
   const result = new ScheduleData();
+  result.storageScope = source.storageScope;
   copyPreferences(source, result);
   result.academicYear = source.academicYear;
   result.semester = source.semester;
@@ -451,6 +513,7 @@ function copyBook(source: ScheduleData): ScheduleData {
   result.termStart = source.termStart;
   result.termWeeks = source.termWeeks;
   result.revision = source.revision;
+  result.teachingGeneration = source.teachingGeneration;
   result.nextId = source.nextId;
   result.courses = source.courses.map((c: Course) => copyCourse(c));
   copyChanges(source, result);
@@ -539,12 +602,21 @@ export function deleteCourse(source: ScheduleData, id: number): ScheduleData {
 export function weeklyPlan(book: ScheduleData, week: number, today: string): DayPlan[] {
   numberIn(week, 1, book.termWeeks, '周次超出学期');
   const plan: DayPlan[] = [];
-  const base = parseDay(book.termStart) + (week - 1) * 7;
+  // Display anchor: week grid headers always start on the Monday of weekStartISO(book, week).
+  const base = parseDay(weekDisplayStartISO(book, week));
+  let todayWeek = 0;
+  let todayWeekday = 0;
+  try {
+    todayWeek = teachingWeek(book, today);
+    todayWeekday = dayOfWeek(today);
+  } catch {
+    // Keep isToday false if caller omits or passes a non-ISO today value.
+  }
   for (let i = 0; i < 7; i++) {
     const day = new DayPlan();
     day.day = i + 1;
     day.date = civilISO(base + i);
-    day.isToday = day.date === today;
+    day.isToday = todayWeek > 0 ? (todayWeek === week && day.day === todayWeekday) : day.date === today;
     plan.push(day);
   }
   for (const c of weekOccurrences(book, week)) plan[c.day - 1].courses.push(c);
@@ -864,8 +936,7 @@ export function previewAcademicImport(source: ScheduleData, input: string, selec
     let millis = Number(envelope.firstWeekDate);
     if (millis > 0 && millis < 10000000000) millis *= 1000;
     numberIn(millis, Date.UTC(2000, 0, 1) - CHINA_OFFSET, Date.UTC(2100, 0, 1) - CHINA_OFFSET - 1, '开学日期异常');
-    const iso = todayISO(millis);
-    suggested = civilISO(parseDay(iso) - dayOfWeek(iso) + 1);
+    suggested = todayISO(millis);
   }
   let destination = source;
   if (suggested && Math.abs(parseDay(suggested) - parseDay(source.termStart)) > 42) {
@@ -1118,12 +1189,18 @@ export function upcomingReminders(book: ScheduleData, now: number, limit: number
   if (book.reminderLead < 0 || limit <= 0 || book.courses.length === 0) return slots;
   const today = todayISO(now);
   if (teachingWeek(book, today) === 0 && today > book.termStart) return slots;
+  const termStartDay = parseDay(book.termStart);
   for (let week = browseWeek(book, today); week <= book.termWeeks; week++) {
-    for (const day of weeklyPlan(book, week, today)) {
-      if (day.date < today) continue;
-      for (const course of day.courses) {
+    const plan = weeklyPlan(book, week, today);
+    const weekStartDay = termStartDay + (week - 1) * 7;
+    for (let offset = 0; offset < 7; offset++) {
+      const actualDay = weekStartDay + offset;
+      const actualDate = civilISO(actualDay);
+      if (actualDate < today) continue;
+      const weekday = ((actualDay + 3) % 7 + 7) % 7 + 1;
+      for (const course of plan[weekday - 1].courses) {
         const slot = new CourseReminder();
-        slot.at = parseDay(day.date) * DAY_MS - CHINA_OFFSET +
+        slot.at = actualDay * DAY_MS - CHINA_OFFSET +
           (book.starts[course.first - 1] - book.reminderLead) * 60000;
         if (slot.at <= now + 5000) continue;
         slot.title = course.name;

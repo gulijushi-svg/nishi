@@ -5,7 +5,7 @@ import { cryptoFramework } from '@kit.CryptoArchitectureKit'
 import { rcp } from '@kit.RemoteCommunicationKit'
 import {
   MAX_SCHOOL_BODY, ORIGIN, TeachingReply, TeachingRequest, TeachingRsa, TeachingStudent, TeachingWire, checkTeachingRequest,
-  rcpTeachingFailure, teachingRequestStage, teachingRequestUsesXhr
+  rcpTeachingFailure, teachingRequestStage, teachingRequestUsesXhr, yesLoginRedirect
 } from './TeachingProtocol'
 
 const ALIAS: string = 'nishi.zznu.direct-session.v1'
@@ -60,6 +60,12 @@ export class SchoolHttps implements TeachingWire {
             else locations.push(value)
           }
         })
+      }
+      // Some RCP versions expose the destination only via effectiveUrl. A
+      // duplicate or conflicting Location must never fall back to that value.
+      if (stage === 'LOGIN' && [301, 302, 303].includes(response.statusCode) && locations.length === 0) {
+        const effective: string = response.effectiveUrl?.href ?? ''
+        if (yesLoginRedirect(effective)) locations.push(effective)
       }
       const cookies: rcp.ResponseCookie[] | undefined = response.cookies
       if (cookies !== undefined && cookies.length > 0) {
@@ -136,6 +142,8 @@ export class SchoolRsa implements TeachingRsa {
 export class SecureTeachingSession {
   schema: number = 1
   state: string = 'active'
+  // A first login and its active timetable must belong to the same local generation.
+  teachingGeneration?: number
   account: string = ''
   owner: string = ''
   password: string = ''
@@ -146,6 +154,7 @@ export class SecureTeachingSession {
 function valid(value: SecureTeachingSession): boolean {
   return value !== null && value.schema === 1 && ['active','clearing'].includes(value.state) &&
     /^[0-9a-f]{64}$/.test(value.owner) && /^[A-Za-z0-9._-]{4,48}$/.test(value.account) &&
+    (value.teachingGeneration === undefined || (Number.isSafeInteger(value.teachingGeneration) && value.teachingGeneration > 0)) &&
     typeof value.password === 'string' && value.password.length <= 192 &&
     typeof value.jar === 'string' && value.jar.length <= 4096 && value.student !== undefined && value.student !== null &&
     value.student.id === value.account && (value.state !== 'clearing' || (value.password === '' && value.jar === ''))

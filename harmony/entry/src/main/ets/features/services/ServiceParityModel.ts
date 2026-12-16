@@ -61,6 +61,39 @@ export class ElectricitySnapshot {
   offline: boolean = false
 }
 
+/** Matches iOS ElectricityRoom.id: roomVerify when non-empty, otherwise roomName. */
+export function electricityRoomId(room: ElectricityRoom): string {
+  const verify = room.verify.trim()
+  return verify !== '' ? verify : room.name.trim()
+}
+
+/** Matches iOS campusServiceRoomTitle: splits underscores and strips trailing "房间". */
+export function formatElectricityRoomTitle(raw: string): string {
+  const parts = raw.split('_')
+    .map((part: string): string => part.trim())
+    .filter((part: string): boolean => part.length > 0)
+  if (parts.length === 0) return raw.trim()
+  const lastIndex = parts.length - 1
+  if (parts[lastIndex].endsWith('房间')) {
+    const trimmed = parts[lastIndex].slice(0, -2).trim()
+    if (trimmed === '') parts.pop()
+    else parts[lastIndex] = trimmed
+  }
+  return parts.length > 0 ? parts.join(' · ') : raw.trim()
+}
+
+/** Resolves the bound/selected room by stable room ID, falling back to the first room. */
+export function resolveElectricityRoom(snapshot: ElectricitySnapshot | undefined, preferredId: string): ElectricityRoom | undefined {
+  const rooms = snapshot?.rooms ?? []
+  if (rooms.length === 0) return undefined
+  const id = preferredId.trim()
+  if (id !== '') {
+    const match = rooms.find((room: ElectricityRoom): boolean => electricityRoomId(room) === id)
+    if (match !== undefined) return match
+  }
+  return rooms[0]
+}
+
 export class AreaOption {
   id: number = 0
   label: string = ''
@@ -123,6 +156,7 @@ export class WashSku {
 }
 
 export class WashDetail {
+  orgId: number = 0
   goodsId: number = 0
   name: string = ''
   orgName: string = ''
@@ -131,7 +165,16 @@ export class WashDetail {
   attached: WashAddon[] = []
 }
 
+export class ReceiptLine {
+  name: string = ''
+  amount: string = ''
+  goodsId: number = 0
+}
+
 export class WashOrder {
+  finish: string = ''
+  minutes: number = 0
+  lines: ReceiptLine[] = []
   id: string = ''
   created: string = ''
   state: number = -1
@@ -216,6 +259,43 @@ export function timeTiers(mode: WashSku): WashTimeTier[] {
   if (mode.stockState !== 1 || !mode.scanAvailable) return []
   return mode.tiers.filter(item => item.enabled && Number.isInteger(item.time) && item.time > 0 &&
     moneyText(item.price) !== '--').sort((a, b) => b.time - a.time)
+}
+
+/** Matches iOS WashDetailSheet.chooseDefaults: first available port, no preselected duration. */
+export function initialTimedPort(detail: WashDetail): WashSku | undefined {
+  return detail.modes.find((sku: WashSku): boolean => sku.tiers.length > 0 && sku.stockState === 1 && sku.scanAvailable)
+}
+
+/** Matches iOS WashDetailSheet port switch: keep selected duration only if offered and enabled on the new port. */
+export function preserveTimedMinutes(port: WashSku | undefined, currentMinutes: number): number {
+  if (port === undefined || currentMinutes <= 0) return 0
+  return timeTiers(port).some((tier: WashTimeTier): boolean => tier.time === currentMinutes) ? currentMinutes : 0
+}
+
+export function washTierKey(portId: number, tier: WashTimeTier, selected: boolean): string {
+  return portId.toString() + ':' + tier.time.toString() + ':' + tier.price + ':' + (selected ? '1' : '0')
+}
+
+export function washAddonSummary(groups: WashAddonGroup[], choices: WashChoice[], fallbackSkus: WashSku[], simple: number[]): string {
+  const parts: string[] = []
+  if (groups.length > 0) {
+    for (const group of groups) {
+      const choice = choices.find((item: WashChoice): boolean => item.group === group.name && item.checked)
+      if (choice === undefined) continue
+      const index = Math.min(group.variants.length - 1, Math.max(0, choice.index))
+      const variant = group.variants[index]
+      if (variant === undefined) continue
+      const price = moneyText(variant.price)
+      parts.push(group.name + ' ×' + addonCopies(variant).toString() + (price === '--' ? '' : '（+¥' + price + '）'))
+    }
+  } else {
+    for (const sku of fallbackSkus) {
+      if (!supplySku(sku) || !simple.includes(sku.id)) continue
+      const price = moneyText(sku.price)
+      parts.push((sku.name || '洗护用品') + ' ×1' + (price === '--' ? '' : '（+¥' + price + '）'))
+    }
+  }
+  return parts.length > 0 ? '已加购：' + parts.join('、') : ''
 }
 
 export function moneyText(raw: string): string {

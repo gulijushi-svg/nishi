@@ -1,11 +1,26 @@
 import { preferences } from '@kit.ArkData'
 import { common } from '@kit.AbilityKit'
-import { StudyBook } from './StudyModel'
+import { StudyBook, encodeBook, decodeBook } from './StudyModel'
 import { StudyDisk, StudyVault } from './StudyVault'
 
 const STORE_NAME: string = 'nishi_study_v1'
 const BOOK_KEY: string = 'notebook'
 const vault: StudyVault = new StudyVault()
+let notebookScope: number = 0
+let demoNotes: string | undefined = undefined
+
+export function setDemoNotebook(book?: StudyBook): void {
+  notebookScope++
+  demoNotes = book === undefined ? undefined : encodeBook(book)
+}
+
+export function assertNotebookScope(book: StudyBook): void {
+  if ((book.storageScope ?? 0) !== notebookScope) throw new Error('STALE_BOOK')
+}
+
+export function demoNotebookActive(): boolean {
+  return demoNotes !== undefined
+}
 
 export class PreferenceDisk implements StudyDisk {
   private context: common.Context
@@ -46,11 +61,26 @@ export class PreferenceDisk implements StudyDisk {
 }
 
 export async function readStudyBook(context: common.Context): Promise<StudyBook> {
-  return vault.read(new PreferenceDisk(context))
+  const scope = notebookScope
+  const book = demoNotes === undefined ? await vault.read(new PreferenceDisk(context)) : decodeBook(demoNotes)
+  if (scope !== notebookScope) throw new Error('STALE_BOOK')
+  book.storageScope = scope
+  return book
 }
 
 export async function commitStudyBook(context: common.Context, next: StudyBook): Promise<StudyBook> {
-  const saved: StudyBook = await vault.commit(new PreferenceDisk(context), next)
+  const scope = notebookScope
+  assertNotebookScope(next)
+  let saved: StudyBook
+  if (demoNotes !== undefined) {
+    if (decodeBook(demoNotes).revision + 1 !== next.revision) throw new Error('STALE_BOOK')
+    demoNotes = encodeBook(next)
+    saved = decodeBook(demoNotes)
+  } else {
+    saved = await vault.commit(new PreferenceDisk(context), next)
+  }
+  if (scope !== notebookScope) throw new Error('STALE_BOOK')
+  saved.storageScope = scope
   AppStorage.setOrCreate<number>('nishiStudyRevision', saved.revision)
   return saved
 }

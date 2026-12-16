@@ -1,5 +1,5 @@
-import { Course, ScheduleData, periodEnd, periodStart, teachingWeek,
-  todayISO, weeklyPlan } from '../../features/schedule/ScheduleModel'
+import { Course, ScheduleData, dayPlanForDate, periodEnd, periodStart, teachingWeek,
+  todayISO } from '../../features/schedule/ScheduleModel'
 import { termOf } from '../../features/schedule/ScheduleParity'
 
 export class IOSHomeCourse {
@@ -44,9 +44,7 @@ export function iosCourseHues(courses: Course[]): Map<string, number> {
 
 function rowsOn(book: ScheduleData, date: string, week: number): Course[] {
   if (week === 0) return []
-  const plan = weeklyPlan(book, week, date)
-  for (const day of plan) if (day.date === date) return day.courses
-  return []
+  return dayPlanForDate(book, date).courses
 }
 
 function homeRow(book: ScheduleData, row: Course, colors: Map<string, number>): IOSHomeCourse {

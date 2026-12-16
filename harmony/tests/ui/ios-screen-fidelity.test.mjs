@@ -54,13 +54,18 @@ test('schedule + and search open through bindSheet and show every add field', ()
   assert.match(page, /this\.sheetKind === 'search'\)[\s\S]{0,80}this\.searchCourseSheet\(\)/)
   // bindContentCover never presented here; the add/search sheets must request the large height.
   assert.match(page, /sheetKind === 'add'[\s\S]{0,120}this\.sheetKind === 'search' \? SheetSize\.LARGE : SheetSize\.FIT_CONTENT/)
-  // formField uses layoutWeight horizontally: all three single-field rows must be Row wrappers,
-  // otherwise the first field consumes the whole Column and the other fields disappear.
-  const addDialog = page.slice(page.indexOf('private addDialog('), page.indexOf('private addCourseSheet('))
-  for (const label of ['课程名', '教室', '教师']) {
-    assert.match(addDialog, new RegExp("Row\\(\\) \\{\\s*this\\.formField\\('" + label + "'"))
+  // The shared iOS editor uses fixed-height inputs. No child may consume the full scroll height.
+  assert.match(page, /private addCourseSheet\(\) \{\s*IOSCourseEditor\(/)
+  const editor = read('features/schedule/IOSCourseEditor.ets')
+  const field = editor.slice(editor.indexOf('private formField('), editor.indexOf('private basicInfo('))
+  assert.match(field, /TextInput\(.*\)\.width\('100%'\)\.height\(46\)/)
+  assert.doesNotMatch(field, /layoutWeight/)
+  for (const label of ['课程名称（必填）', '上课地点', '任课教师']) {
+    assert.ok(editor.includes("this.formField('" + label + "'"), label)
   }
-  assert.doesNotMatch(addDialog, /Column\(\) \{\s*this\.formField\('课程名'/)
+  assert.match(editor, /Select\(this\.weekdays\(\)\)/)
+  assert.equal((editor.match(/IOSScheduleStepper\(\{/g) ?? []).length, 4)
+  assert.match(editor, /'全部周', '仅单周', '仅双周'/)
 })
 
 test('secondary page navigation uses the iOS inline centered title, not a large left title', () => {

@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit'
 import { BusinessError } from '@kit.BasicServicesKit'
 import { fileIo as fs } from '@kit.CoreFileKit'
 import { formBindingData, formProvider } from '@kit.FormKit'
-import { readSchedule, readScheduleSnapshot } from '../features/schedule/ScheduleStore'
+import { readScheduleSnapshot } from '../features/schedule/ScheduleStore'
 import { ScheduleData } from '../features/schedule/ScheduleModel'
 import { CardPlan, failedCard, formIdentifier, makeCard } from './WidgetModel'
 
@@ -119,7 +119,8 @@ async function refreshRegistered(context: common.Context): Promise<WidgetUpdate>
     if (ids.length === 0) return outcome
     let source: ScheduleData | undefined = undefined
     try {
-      source = await readSchedule(context)
+      // Cards must never be populated with the foreground app's demo timetable.
+      source = readScheduleSnapshot(context)
     } catch {
       // Replace stale or privacy-sensitive data with an explicit read error.
     }

@@ -16,8 +16,8 @@ const part = (source, first, last) => {
   return source.slice(i, j);
 };
 const dashboardPart = part(dashboard, '  private accountChanged()', '  private openCourse(');
-const noticePart = part(notice, '  private async reload()', '  private category(');
-const academicPart = part(grades, '  private connectedChanged()', '  private sameTerm(');
+const noticePart = part(notice, '  private owner()', '  private category(');
+const academicPart = part(grades, '  private schoolAccount()', '  private sameTerm(');
 
 class AcademicData { constructor() { this.rows = []; this.kind = ''; } }
 class AcademicBook { constructor() { this.sets = []; this.doneTaskKeys = []; this.revision = 0; } }
@@ -37,15 +37,15 @@ function host(part, dictionaries) {
 }
 function dashboardWidget(readAcademics) {
   const view = host(dashboardPart, {
-    readAcademics, AcademicBook, AcademicData,
+    readAcademics, AcademicBook, AcademicData, DEMO_OWNER: 'offline-demo',
     academicTotals: rows => ({ gpa: rows[0]?.point ?? '—' }),
     coursework: rows => rows, courseChanges: rows => rows
   });
   const inbox = [];
   Object.assign(view, {
-    visible: true, active: true, academicTicket: 0, teachingIdentity: owners.A, noticeIdentity: owners.C,
+    visible: true, active: true, academicTicket: 0, realTeachingIdentity: owners.A, realNoticeIdentity: owners.C,
     getUIContext: () => ({ getHostContext: () => context }),
-    onUnread: n => inbox.push(n), unread: inbox,
+    onPending: n => { view.pending = n }, onUnread: n => inbox.push(n), unread: inbox,
   });
   return view;
 }
@@ -64,7 +64,7 @@ test('Actual Dashboard ignores a stale A response after B has become the verifie
   assert.equal(read[0], owners.A);
   const setter = view.onUnread;
   view.onUnread = n => { setter(n); if (n === 2) observed.resolve(); };
-  view.teachingIdentity = owners.B;
+  view.realTeachingIdentity = owners.B;
   view.accountChanged();
   assert.equal(view.gpa, '--');
   await observed.promise;
@@ -86,8 +86,8 @@ test('Dashboard bindings changing during an unresolved read cannot paint the old
   const work = view.refreshAcademics();
   await started.promise;
   // Standalone robustness: simulate data binding arriving just before its watcher.
-  view.teachingIdentity = owners.B;
-  view.noticeIdentity = owners.D;
+  view.realTeachingIdentity = owners.B;
+  view.realNoticeIdentity = owners.D;
   old.resolve(gradeBook('4.00'));
   await work;
   assert.notEqual(view.gpa, '4.00');
@@ -106,7 +106,7 @@ test('Actual AcademicPanel owner watcher invalidates old grades and loads the ne
   });
   let display;
   Object.assign(view, {
-    mounted: true, generation: 0, term: scopeTerm, schoolAccount: owners.A, destination: 'grades', connected: false,
+    mounted: true, generation: 0, term: scopeTerm, realOwner: owners.A, destination: 'grades', realConnected: false,
     getUIContext: () => ({ getHostContext: () => context }),
   });
   Object.defineProperty(view, 'snapshot', {
@@ -114,7 +114,7 @@ test('Actual AcademicPanel owner watcher invalidates old grades and loads the ne
   });
   const stale = view.initialize();
   await started.promise;
-  view.schoolAccount = owners.B;
+  view.realOwner = owners.B;
   view.connectedChanged();
   assert.equal(view.snapshot.kind, '');
   await updated.promise;
@@ -133,10 +133,10 @@ test('Actual NoticeCenter owner change clears A immediately and no late local re
       return noticeBook(3, '合成通知 D');
     }
   });
-  Object.assign(view, { alive: true, serial: 0, owner: owners.C, rebuild() {}, getUIContext: () => ({ getHostContext: () => context }) });
+  Object.assign(view, { alive: true, serial: 0, realOwner: owners.C, rebuild() {}, getUIContext: () => ({ getHostContext: () => context }) });
   const first = view.reload();
   await started.promise;
-  view.owner = owners.D;
+  view.realOwner = owners.D;
   await view.reload();
   old.resolve(noticeBook(1, '合成通知 C'));
   await first;

@@ -77,19 +77,27 @@ test('no accounts or saved data cannot fabricate an imported class or a current 
   assert.equal(view.focus, undefined)
 })
 
-test('home uses configured periods, exceptions and midweek term anchors', () => {
+test('home uses configured periods, exceptions and midweek term anchors with actual ISO weekdays', () => {
   const data = sample()
-  data.termStart = '2026-09-09'
+  data.termStart = '2026-09-09' // Wednesday
   data.starts[0] = 8 * 60 + 5
   data.ends[0] = 8 * 60 + 42
-  data.courses = [lesson(1, '开学首日', 1, 1, 1, [1]), lesson(2, '调课', 2, 3, 4, [1])]
+  data.courses = [
+    lesson(1, '开学首日', 3, 1, 1, [1]),
+    lesson(2, '调课', 4, 3, 4, [1]),
+    lesson(3, '跨周一课', 1, 1, 2, [1])
+  ]
   const early = makeIOSHome(data, nowAt('08:04', '2026-09-09'))
   assert.equal(early.focus.course.name, '开学首日')
   assert.equal(early.focus.minutes, 1)
   assert.equal(early.focus.start, '08:05')
   assert.equal(early.focus.end, '08:42')
+  // Monday 2026-09-14 is still week 1 (day offset 5 from Wed 2026-09-09) and uses ISO weekday 1.
+  const nextMon = makeIOSHome(data, nowAt('08:00', '2026-09-14'))
+  assert.match(nextMon.term, /第 1 周$/)
+  assert.equal(nextMon.focus.course.name, '跨周一课')
   const change = changeFor(data.courses[1], 1)
-  change.day = 3
+  change.day = 5
   change.place = '新教室'
   const moved = applyChange(data, change)
   assert.equal(makeIOSHome(moved, nowAt('08:40', '2026-09-09')).tomorrow, undefined)

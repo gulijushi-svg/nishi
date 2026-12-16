@@ -16,7 +16,10 @@ const model = await import(new URL('ScheduleModel.ts', root))
 const p = await import(new URL('ScheduleParity.ts', root))
 const terms = await import(new URL('ScheduleTermModel.ts', root))
 hooks.deregister()
-const { Course, initialSchedule, saveCourse, setTerm, teachingWeek, teachingDay, weeklyPlan, monthGrid, summarize, decodeSchedule } = model
+const {
+  Course, initialSchedule, saveCourse, setTerm, teachingWeek, teachingDay,
+  weekStartISO, weekDisplayStartISO, weeklyPlan, monthGrid, summarize, decodeSchedule
+} = model
 
 const now = Date.parse('2026-09-07T08:00:00+08:00')
 function book() { return initialSchedule(now) }
@@ -35,36 +38,65 @@ test('three modes, list starting selection and Android Chinese date/time caption
   assert.equal(p.validDate('2032-02-29'),true)
 })
 
-test('agenda includes empty days, term range and starts at arbitrary target date', () => {
+test('agenda uses iOS 14-day window, includes empty/vacation days and starts at arbitrary target date', () => {
   const input=saveCourse(book(),row('数学',{weeks:[1]}))
   const days=p.agendaDays(input,'2026-09-06')
+  assert.equal(days.length,14)
   assert.equal(days[0].date,'2026-09-06')
   assert.equal(days[0].courses.length,0)
   assert.equal(days[1].courses[0].name,'数学')
-  assert.equal(days.at(-1).date,'2027-01-10')
-  assert.deepEqual(p.agendaDays(input,'2027-01-14').map(x=>x.date),['2027-01-14'])
+  assert.equal(days.at(-1).date,'2026-09-19')
+  const vacation=p.agendaDays(input,'2027-01-14')
+  assert.equal(vacation.length,14)
+  assert.equal(vacation[0].date,'2027-01-14')
+  assert.equal(vacation.at(-1).date,'2027-01-27')
+  assert.equal(vacation.flatMap(x=>x.courses).length,0)
   assert.equal(weeklyPlan(input,1,'2026-09-07')[0].isToday,true)
 })
 
-test('non-Monday school-selected start maps month, agenda, summary and week column consistently', () => {
-  const custom=saveCourse(setTerm(book(),'2026-09-09',10), row('实践',{weeks:[1],first:1,last:1}))
-  assert.equal(teachingDay(custom,'2026-09-09'),1)
-  assert.equal(teachingDay(custom,'2026-09-15'),7)
+test('non-Monday school-selected start uses 7-day week counting, ISO weekday for day views and Monday week headers', () => {
+  let custom=setTerm(book(),'2026-09-09',10)
+  custom=saveCourse(custom,row('周三实践',{day:3,weeks:[1],first:1,last:1}))
+  custom=saveCourse(custom,row('周一实验',{day:1,weeks:[1],first:3,last:4}))
+  assert.equal(teachingDay(custom,'2026-09-09'),3)
+  assert.equal(teachingDay(custom,'2026-09-14'),1)
+  assert.equal(teachingDay(custom,'2026-09-15'),2)
   assert.equal(teachingWeek(custom,'2026-09-08'),0)
+  assert.equal(teachingWeek(custom,'2026-09-09'),1)
+  assert.equal(teachingWeek(custom,'2026-09-14'),1)
+  assert.equal(teachingWeek(custom,'2026-09-15'),1)
+  assert.equal(teachingWeek(custom,'2026-09-16'),2)
+  assert.equal(weekStartISO(custom,1),'2026-09-09')
+  assert.equal(weekDisplayStartISO(custom,1),'2026-09-07')
+  assert.equal(p.weekDateRange(custom,1),'9月7日—9月13日')
   assert.equal(p.alignWeekday(custom,2,'2026-09-10'),'2026-09-17')
-  assert.equal(monthGrid(custom,'2026-09-01').flat().find(c=>c.date==='2026-09-09').courses[0].name,'实践')
-  assert.equal(p.agendaDays(custom,'2026-09-08')[1].courses[0].name,'实践')
-  assert.equal(summarize(custom,Date.parse('2026-09-09T08:00:00+08:00')).title,'实践')
+  assert.equal(p.alignWeekday(custom,2,'2026-09-14'),'2026-09-21')
+  const september=monthGrid(custom,'2026-09-01').flat()
+  assert.equal(september.find(c=>c.date==='2026-09-07').courses.length,0)
+  assert.equal(september.find(c=>c.date==='2026-09-09').courses[0].name,'周三实践')
+  assert.equal(september.find(c=>c.date==='2026-09-14').courses[0].name,'周一实验')
+  const agenda=p.agendaDays(custom,'2026-09-08')
+  assert.equal(agenda[0].courses.length,0)
+  assert.equal(agenda[1].date,'2026-09-09')
+  assert.equal(agenda[1].courses[0].name,'周三实践')
+  assert.equal(agenda[6].date,'2026-09-14')
+  assert.equal(agenda[6].courses[0].name,'周一实验')
+  assert.equal(summarize(custom,Date.parse('2026-09-09T08:00:00+08:00')).title,'周三实践')
+  assert.equal(summarize(custom,Date.parse('2026-09-14T10:00:00+08:00')).title,'周一实验')
   assert.equal(summarize(custom,now).status,'before')
 })
 
-test('term length setting filters higher weeks without deleting, 4…30 shown in preferences', () => {
+test('term length setting filters higher weeks without deleting them', () => {
   const old=saveCourse(book(),row('高周测试',{weeks:[2,8,12]}))
   const short=setTerm(old,old.termStart,4)
   assert.deepEqual(decodeSchedule(JSON.stringify(short)).courses[0].weeks,[2,8,12])
   assert.equal(p.agendaDays(short,short.termStart).flatMap(d=>d.courses).length,1)
+  assert.equal(p.agendaDays(short,weekStartISO(old,8)).flatMap(d=>d.courses).length,0)
+  assert.equal(p.agendaDays(short,weekStartISO(old,12)).flatMap(d=>d.courses).length,0)
   const restored=setTerm(short,short.termStart,18)
-  assert.equal(p.agendaDays(restored,restored.termStart).flatMap(d=>d.courses).length,3)
+  assert.equal(p.agendaDays(restored,restored.termStart).flatMap(d=>d.courses).length,1)
+  assert.equal(p.agendaDays(restored,weekStartISO(restored,8)).flatMap(d=>d.courses).length,1)
+  assert.equal(p.agendaDays(restored,weekStartISO(restored,12)).flatMap(d=>d.courses).length,1)
 })
 
 test('lunar format matches original Android compact month cell and full day header', () => {

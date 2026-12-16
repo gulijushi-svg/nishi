@@ -54,6 +54,9 @@ export default class EntryAbility extends UIAbility {
     try {
       const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
       const name: string = info.versionName;
+      if (Number.isSafeInteger(info.versionCode) && info.versionCode > 0) {
+        AppStorage.setOrCreate<number>('nishiVersionCode', info.versionCode);
+      }
       // Only this package's display version belongs in the UI, never other bundle data.
       if (typeof name === 'string' && name.length <= 127 &&
         !/[^0-9A-Za-z_.{}]/.test(name) && /[0-9A-Za-z]/.test(name)) versionName = name;

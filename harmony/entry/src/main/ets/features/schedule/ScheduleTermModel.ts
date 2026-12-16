@@ -37,9 +37,15 @@ export function activateTerm(current: ScheduleData, target: ScheduleData, year: 
 
 /** Manual rows are AppSettings data on Android, not part of the semester cache. */
 function withGlobalManual(current: ScheduleData, cached: ScheduleData): ScheduleData {
+  cached.storageScope = current.storageScope
   const manual: Course[] = current.courses.filter((c: Course) => c.source === 'manual')
     .map((c: Course) => copyCourse(c))
-  const remote: Course[] = cached.courses.filter((c: Course) => c.source !== 'manual')
+  // Old web imports can remain on disk after login. Exclude them before counting slots
+  // and remapping change IDs, while retaining the independent learning provider.
+  const sameTeaching = cached.teachingGeneration === current.teachingGeneration
+  const remote: Course[] = cached.courses.filter((c: Course) =>
+    c.source === 'learning' || (sameTeaching && c.source === 'teaching'))
+  cached.teachingGeneration = current.teachingGeneration
   const used: Set<number> = new Set<number>(manual.map((c: Course) => c.id))
   const ids: Map<number, number> = new Map<number, number>()
   let nextId: number = Math.max(current.nextId, cached.nextId)
@@ -71,7 +77,27 @@ interface LearningTermEnvelope {
   xnm?: number | string
   xqm?: number | string
   firstWeekDate?: number | string
+  maxWeek?: number | string
   lessonTimeConfigArray?: string[]
+  kbList?: Object[]
+  kbxx?: Object[]
+  tmp_list?: Object[]
+  xsxx?: Object
+  data?: Object | string
+}
+
+class LearningCoursesPayload {
+  kbList?: Object[]
+  kbxx?: Object[]
+  tmp_list?: Object[]
+  xsxx?: Object
+  data?: Object | string
+}
+
+class PeriodOverride {
+  index: number = 0
+  start: number = 0
+  end: number = 0
 }
 
 function learningObject(raw: string): LearningTermEnvelope {
@@ -79,6 +105,16 @@ function learningObject(raw: string): LearningTermEnvelope {
   const data: LearningTermEnvelope = JSON.parse(raw) as LearningTermEnvelope
   if (!data || typeof data !== 'object') throw new Error('无效的学习通课表')
   return data
+}
+
+function courseOnlyJson(data: LearningTermEnvelope): string {
+  const payload: LearningCoursesPayload = new LearningCoursesPayload()
+  if (data.kbList !== undefined) payload.kbList = data.kbList
+  if (data.kbxx !== undefined) payload.kbxx = data.kbxx
+  if (data.tmp_list !== undefined) payload.tmp_list = data.tmp_list
+  if (data.xsxx !== undefined) payload.xsxx = data.xsxx
+  if (data.data !== undefined) payload.data = data.data
+  return JSON.stringify(payload)
 }
 
 export function providerTerm(raw: string, year: number, term: number, source: string): YearTerm {
@@ -92,33 +128,84 @@ export function providerTerm(raw: string, year: number, term: number, source: st
   const importedYear: number = Number(data.xnm)
   const code: number = Number(data.xqm)
   const importedTerm: number = code === 3 ? 1 : (code === 12 ? 2 : (code === 16 ? 3 : 0))
-  termCode(importedYear, importedTerm)
-  fallback.year = importedYear
-  fallback.term = importedTerm
+  if (Number.isInteger(importedYear) && importedYear >= 2000 && importedYear <= 2099 &&
+    (importedTerm === 1 || importedTerm === 2 || importedTerm === 3)) {
+    fallback.year = importedYear
+    fallback.term = importedTerm
+  }
   return fallback
 }
 
 function withLearningPreferences(book: ScheduleData, data: LearningTermEnvelope): ScheduleData {
   let next: ScheduleData = book
+  const maxWeek: number = Number(data.maxWeek)
+  if (Number.isSafeInteger(maxWeek) && maxWeek > 0) {
+    try {
+      next = setTerm(next, next.termStart, Math.min(maxWeek, 30))
+    } catch {
+      // Anomalous maxWeek must not discard valid timetable courses.
+    }
+  }
   if (data.firstWeekDate !== undefined && data.firstWeekDate !== 0) {
     let epoch: number = Number(data.firstWeekDate)
     if (epoch > 0 && epoch < 10000000000) epoch *= 1000
-    if (!Number.isSafeInteger(epoch) || !validDate(todayISO(epoch))) throw new Error('开学日期异常')
-    next = setTerm(next, todayISO(epoch), next.termWeeks)
+    if (Number.isSafeInteger(epoch)) {
+      const startIso: string = todayISO(epoch)
+      if (validDate(startIso)) {
+        try {
+          next = setTerm(next, startIso, next.termWeeks)
+        } catch {
+          // Anomalous firstWeekDate must not discard valid timetable courses.
+        }
+      }
+    }
   }
   const values: string[] | undefined = data.lessonTimeConfigArray
-  if (values === undefined || values.length === 0) return next
-  if (!Array.isArray(values) || values.length > next.starts.length) throw new Error('学习通作息数据无效')
+  if (!Array.isArray(values) || values.length === 0) return next
+  const overrides: PeriodOverride[] = []
+  const limit: number = Math.min(values.length, next.starts.length)
+  for (let n: number = 0; n < limit; n++) {
+    const raw: string = values[n]
+    if (typeof raw !== 'string' || raw.trim().length === 0 || raw.length > 128) continue
+    const match: RegExpExecArray | null = /(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})/.exec(raw)
+    if (!match) continue
+    try {
+      const startMin: number = parseClock(match[1])
+      const endMin: number = parseClock(match[2])
+      if (endMin <= startMin) continue
+      const entry: PeriodOverride = new PeriodOverride()
+      entry.index = n
+      entry.start = startMin
+      entry.end = endMin
+      overrides.push(entry)
+    } catch {
+      // Skip malformed individual period entries; keep current schedule times for missing/invalid periods.
+    }
+  }
+  if (overrides.length === 0) return next
   const starts: number[] = next.starts.slice()
   const ends: number[] = next.ends.slice()
-  for (let n: number = 0; n < values.length; n++) {
-    if (typeof values[n] !== 'string' || values[n].length > 128) throw new Error('学习通作息数据无效')
-    const match: RegExpExecArray | null = /(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})/.exec(values[n])
-    if (!match) throw new Error('学习通作息数据无效')
-    starts[n] = parseClock(match[1])
-    ends[n] = parseClock(match[2])
+  for (const entry of overrides) {
+    starts[entry.index] = entry.start
+    ends[entry.index] = entry.end
   }
-  return setPreferences(next, starts, ends, next.showWeekends, next.reminderLead)
+  try {
+    return setPreferences(next, starts, ends, next.showWeekends, next.reminderLead)
+  } catch {
+    let partial: ScheduleData = next
+    for (const entry of overrides) {
+      const candidateStarts: number[] = partial.starts.slice()
+      const candidateEnds: number[] = partial.ends.slice()
+      candidateStarts[entry.index] = entry.start
+      candidateEnds[entry.index] = entry.end
+      try {
+        partial = setPreferences(partial, candidateStarts, candidateEnds, partial.showWeekends, partial.reminderLead)
+      } catch {
+        // Keep current period time when an individual server slot conflicts with adjacent kept periods.
+      }
+    }
+    return partial
+  }
 }
 
 /** Project only validated course records from a bounded authorized provider response. */
@@ -129,20 +216,22 @@ export function replaceFromProvider(current: ScheduleData, raw: string, year: nu
   const emptied: ScheduleData = setTerm(current, current.termStart, current.termWeeks)
   emptied.courses = []
   emptied.changes = []
-  const remote: ScheduleData = previewAcademicImport(emptied, raw, year, term).data
+  const learningData: LearningTermEnvelope | undefined = source === 'learning' ? learningObject(raw) : undefined
+  const importBody: string = learningData !== undefined ? courseOnlyJson(learningData) : raw
+  const remote: ScheduleData = previewAcademicImport(emptied, importBody, year, term).data
   if (remote.courses.length === 0) throw new Error('未读到有效课表，原课表未修改')
   if (source === 'teaching' && remote.termStart !== current.termStart) throw new Error('学期不一致，原课表未修改')
   const held: ScheduleData = setTerm(current, current.termStart, current.termWeeks)
   // User-authored rows are independent from provider data, as the Android settings model.
   held.courses = held.courses.filter((c: Course) => c.source === 'manual')
   held.changes = held.changes.filter((change: ScheduleChange) => held.courses.some((c: Course) => c.id === change.courseId))
-  let output: ScheduleData = source === 'learning' ? withLearningPreferences(held, learningObject(raw)) :
+  let output: ScheduleData = learningData !== undefined ? withLearningPreferences(held, learningData) :
     setTerm(held, held.termStart, held.termWeeks)
   for (const original of remote.courses) {
     const c: Course = copyCourse(original)
     c.id = 0
     c.source = source
-    c.hidden = current.courses.some((row: Course) => row.source !== 'manual' && row.hidden &&
+    c.hidden = current.courses.some((row: Course) => row.source === source && row.hidden &&
       row.name === c.name && row.day === c.day && row.first === c.first && row.last === c.last &&
       row.teacher === c.teacher && row.className === c.className)
     const equal: boolean = output.courses.some((row: Course) => row.name === c.name && row.day === c.day &&

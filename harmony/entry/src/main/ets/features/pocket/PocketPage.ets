@@ -1,39 +1,184 @@
-import { IOSIconBadge, IOSInlineNavigationBar, IOSSectionHeader } from '../../ui/ios/IOSVisuals'
+import { IOSInlineNavigationBar, IOSSectionHeader } from '../../ui/ios/IOSVisuals'
+import { PocketAccountSnapshot, PocketClient, PocketError, PocketSmsChallenge } from './PocketProtocol'
+import { activatePocket, logoutPocket, newPocketClient, restorePocket } from './PocketNative'
+import { PocketBoard } from './PocketBoard'
 
-/** iOS PocketScreens.swift PocketHomeView (293-470) / PocketLoginView (473-568) /
- * PocketActivityHome (570-720) / PocketMineHome (722-905) — HarmonyOS UI replica.
- * No Pocket network protocol is connected in this build: login never sends or invents a session. */
 @Component
 export struct PocketPage {
   onClose: () => void = () => {}
   @StorageProp('nishiStudentId') studentId: string = ''
+  @StorageProp('nishiDemoMode') @Watch('modeChanged') demo: boolean = false
+  @StorageProp('nishiPocketBack') @Watch('back') backSignal: number = 0
   @State private account: string = ''
   @State private password: string = ''
   @State private reveal: boolean = false
   @State private busy: boolean = false
   @State private message: string = ''
   @State private isError: boolean = false
-  @State private loggedIn: boolean = false
-  @State private tab: number = 0
-  /** QA-only preview switch for the logged-in skeleton; never set from the real entry. */
-  @Prop previewSignedIn: boolean = false
+  @State private status: PocketAccountSnapshot = new PocketAccountSnapshot()
+  @State private sms: boolean = false
+  @State private code: string = ''
+  @State private active: boolean = false
+  private challenge: PocketSmsChallenge = new PocketSmsChallenge()
+  private client: PocketClient = newPocketClient()
+  private alive: boolean = false
 
   aboutToAppear(): void {
-    this.account = this.studentId
-    if (this.previewSignedIn) this.loggedIn = true
+    this.alive = true
+    this.modeChanged()
+  }
+
+  private modeChanged(): void {
+    this.cancelSms()
+    this.password = ''
+    this.reveal = false
+    this.status = new PocketAccountSnapshot()
+    this.account = this.demo ? '' : this.studentId
+    this.active = this.demo
+    this.busy = false
+    if (!this.demo) this.restore()
+  }
+
+  aboutToDisappear(): void {
+    this.alive = false
+    this.password = ''
+    this.code = ''
+    AppStorage.setOrCreate<boolean>('nishiPocketNested', false)
+  }
+
+  private async restore(): Promise<void> {
+    this.busy = true
+    try {
+      const client: PocketClient = await restorePocket()
+      if (!this.alive || this.demo) return
+      if (client.snapshot().loggedIn) {
+        this.client = client
+        this.status = client.snapshot()
+      }
+    } catch {
+      if (this.alive) this.fail('暂时无法读取本机的 PU 口袋登录状态，请重新登录')
+    } finally {
+      if (this.alive) { this.active = true; this.busy = false }
+    }
+  }
+
+  private fail(text: string): void {
+    this.message = text
+    this.isError = true
   }
 
   private canLogin(): boolean {
     return !this.busy && this.account.trim().length > 0 && this.password.length > 0
   }
 
-  private submitLogin(): void {
-    if (!this.canLogin()) return
-    // No PocketSocket/protocol exists in this build yet. Do not fake success or send credentials.
+  private back(): void {
+    if (this.status.loggedIn || this.busy) return
+    if (this.sms) this.cancelSms()
+    else this.onClose()
+  }
+
+  private cancelSms(): void {
+    this.sms = false
+    this.code = ''
+    this.challenge = new PocketSmsChallenge()
+    this.client = newPocketClient()
+    this.message = ''
+    AppStorage.setOrCreate<boolean>('nishiPocketNested', false)
+  }
+
+  private masked(): string {
+    const phone: string = this.challenge.phone
+    return phone.length < 7 ? '绑定手机' : phone.slice(0, 3) + '****' + phone.slice(-4)
+  }
+
+  private async sendCode(): Promise<void> {
+    if (this.demo || !this.sms || this.busy) return
     this.busy = true
-    this.message = '当前鸿蒙版尚未接通 PU 口袋登录服务，未发送请求。'
-    this.isError = true
-    this.busy = false
+    this.message = ''
+    try {
+      await this.client.sendVerifyCode(this.challenge.phone)
+      if (this.alive) { this.message = '验证码已发送'; this.isError = false }
+    } catch (error) {
+      if (this.alive) this.fail(error instanceof PocketError ? error.message : '验证码发送失败，请稍后再试')
+    } finally {
+      if (this.alive) this.busy = false
+    }
+  }
+
+  private async submitLogin(): Promise<void> {
+    if (this.demo || this.busy || (this.sms ? this.code.length < 4 : !this.canLogin())) return
+    this.busy = true
+    this.message = ''
+    AppStorage.setOrCreate<boolean>('nishiPocketNested', true)
+    try {
+      if (this.sms) {
+        const c: PocketSmsChallenge = this.challenge
+        await this.client.loginSms(c.phone, this.code, c.username, c.sid, this.account)
+      } else {
+        const next: PocketSmsChallenge | undefined = await this.client.login(this.account, this.password)
+        if (!this.alive || this.demo) return
+        if (next !== undefined) {
+          this.challenge = next
+          this.sms = true
+          this.password = ''
+          this.reveal = false
+          return
+        }
+      }
+      if (!this.alive || this.demo) return
+      this.code = ''
+      this.password = ''
+      this.reveal = false
+      this.sms = false
+      this.challenge = new PocketSmsChallenge()
+      await activatePocket(this.client)
+      if (this.alive && !this.demo) this.status = this.client.snapshot()
+    } catch (error) {
+      if (!this.alive) return
+      if (this.client.snapshot().loggedIn) this.client = newPocketClient()
+      this.fail(error instanceof PocketError ? error.message : '登录失败，请稍后再试')
+    } finally {
+      if (this.alive) {
+        this.busy = false
+        AppStorage.setOrCreate<boolean>('nishiPocketNested', this.sms)
+      }
+    }
+  }
+
+  private async logout(reason: string): Promise<void> {
+    if (this.busy) return
+    this.busy = true
+    try {
+      await logoutPocket(this.client)
+      if (!this.alive) return
+      this.cancelSms()
+      this.account = this.status.studentId || this.studentId
+      this.status = new PocketAccountSnapshot()
+      if (reason) this.fail(reason)
+    } catch {
+      if (this.alive) this.fail('无法清除本机的 PU 口袋登录状态，请重试')
+    } finally {
+      if (this.alive) this.busy = false
+    }
+  }
+
+  @Builder
+  private smsForm() {
+    IOSSectionHeader({ title: '短信验证' })
+    Column({ space: 4 }) {
+      Text('验证码将发到 ' + this.masked()).width('100%').fontSize(13).fontColor($r('app.color.nishi_ios_secondary'))
+      TextInput({ text: this.code, placeholder: '短信验证码' }).type(InputType.Number).maxLength(10)
+        .fontSize(17).fontColor($r('app.color.nishi_ios_ink')).placeholderColor($r('app.color.nishi_ios_secondary'))
+        .backgroundColor(Color.Transparent).padding(0).enabled(!this.busy)
+        .onChange((value: string) => { this.code = value })
+      Button('发送验证码').backgroundColor(Color.Transparent).fontColor($r('app.color.nishi_ios_accent_ink'))
+        .enabled(!this.busy).onClick(() => this.sendCode())
+      Button('验证并登录').backgroundColor(Color.Transparent).fontColor($r('app.color.nishi_ios_accent_ink'))
+        .enabled(!this.busy && this.code.length >= 4).onClick(() => this.submitLogin())
+      Button('返回账号密码登录').backgroundColor(Color.Transparent).fontColor($r('app.color.nishi_ios_accent_ink'))
+        .enabled(!this.busy).onClick(() => this.cancelSms())
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(16)
+      .backgroundColor($r('app.color.nishi_ios_card'))
   }
 
   @Builder
@@ -50,7 +195,7 @@ export struct PocketPage {
             .width('100%').constraintSize({ minHeight: 44 }).fontSize(17).maxLength(64)
             .fontColor($r('app.color.nishi_ios_ink')).placeholderColor($r('app.color.nishi_ios_secondary'))
             .backgroundColor(Color.Transparent).borderRadius(0).padding({ left: 0, right: 0 })
-            .enabled(!this.busy).accessibilityText('学号或手机号')
+            .enabled(!this.demo && !this.busy && !this.sms).accessibilityText('学号或手机号')
             .onChange((value: string) => { this.account = value })
         }.width('100%').padding({ left: 16, right: 16, top: 4, bottom: 4 }).borderRadius(16)
           .backgroundColor($r('app.color.nishi_ios_card'))
@@ -58,34 +203,42 @@ export struct PocketPage {
           .width('100%').fontSize(13).lineHeight(18).fontColor($r('app.color.nishi_ios_secondary'))
           .padding({ left: 16, right: 16 })
 
-        Column({ space: 6 }) {
-          Row({ space: 8 }) {
-            TextInput({ text: this.password, placeholder: 'PU 口袋密码' })
-              .type(this.reveal ? InputType.Normal : InputType.Password).showPasswordIcon(false)
-              .layoutWeight(1).constraintSize({ minHeight: 44 }).fontSize(17).maxLength(128)
-              .fontColor($r('app.color.nishi_ios_ink')).placeholderColor($r('app.color.nishi_ios_secondary'))
-              .backgroundColor(Color.Transparent).accessibilityText('PU 口袋密码')
-              .onChange((value: string) => { this.password = value })
-            Button(this.reveal ? '隐藏' : '显示', { type: ButtonType.Normal })
-              .fontSize(14).fontColor($r('app.color.nishi_ios_accent_ink'))
-              .backgroundColor(Color.Transparent).constraintSize({ minHeight: 44 })
-              .accessibilityText(this.reveal ? '隐藏密码' : '显示密码')
-              .onClick(() => { this.reveal = !this.reveal })
-          }.width('100%')
-          Divider().strokeWidth(0.5).color($r('app.color.nishi_ios_line'))
-          Button({ type: ButtonType.Normal }) {
-            Text(this.busy ? '登录中…' : '登录').fontSize(17).fontWeight(600).fontColor(Color.White)
-              .width('100%').textAlign(TextAlign.Center).padding({ top: 10, bottom: 10 })
-          }.width('100%').constraintSize({ minHeight: 44 }).borderRadius(10)
-            .backgroundColor(this.canLogin() ? $r('app.color.nishi_ios_login_button') : $r('app.color.nishi_ios_surface'))
-            .enabled(this.canLogin()).accessibilityText('登录').onClick(() => this.submitLogin())
-        }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 }).borderRadius(16)
-          .backgroundColor($r('app.color.nishi_ios_card'))
-        Text('密码只用本机钥匙串保存，不会上传到泥石的服务器。')
-          .width('100%').fontSize(13).lineHeight(18).fontColor($r('app.color.nishi_ios_secondary'))
-          .padding({ left: 16, right: 16 })
-
-        if (this.message.length > 0) {
+        if (this.demo) {
+          Column({ space: 8 }) {
+            Text('离线演示').fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+            Text('演示模式不连接 PU 口袋').fontSize(14).fontColor($r('app.color.nishi_ios_secondary'))
+          }.width('100%').padding(24).borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
+        } else if (this.sms) this.smsForm()
+        else {
+          Column({ space: 6 }) {
+            Row({ space: 8 }) {
+              TextInput({ text: this.password, placeholder: 'PU 口袋密码' })
+                .type(this.reveal ? InputType.Normal : InputType.Password).showPasswordIcon(false)
+                .layoutWeight(1).constraintSize({ minHeight: 44 }).fontSize(17).maxLength(128)
+                .fontColor($r('app.color.nishi_ios_ink')).placeholderColor($r('app.color.nishi_ios_secondary'))
+                .backgroundColor(Color.Transparent).accessibilityText('PU 口袋密码')
+                .enabled(!this.busy).onSubmit(() => this.submitLogin())
+                .onChange((value: string) => { this.password = value })
+              Button(this.reveal ? '隐藏' : '显示', { type: ButtonType.Normal })
+                .fontSize(14).fontColor($r('app.color.nishi_ios_accent_ink'))
+                .backgroundColor(Color.Transparent).constraintSize({ minHeight: 44 })
+                .accessibilityText(this.reveal ? '隐藏密码' : '显示密码')
+                .onClick(() => { this.reveal = !this.reveal })
+            }.width('100%')
+            Divider().strokeWidth(0.5).color($r('app.color.nishi_ios_line'))
+            Button({ type: ButtonType.Normal }) {
+              Text(this.busy ? '登录中…' : '登录').fontSize(17).fontWeight(600).fontColor(this.canLogin() ? Color.White : $r('app.color.nishi_ios_secondary'))
+                .width('100%').textAlign(TextAlign.Center).padding({ top: 10, bottom: 10 })
+            }.width('100%').constraintSize({ minHeight: 44 }).borderRadius(10)
+              .backgroundColor(this.canLogin() ? $r('app.color.nishi_ios_login_button') : $r('app.color.nishi_ios_surface'))
+              .enabled(this.canLogin()).accessibilityText('登录').onClick(() => this.submitLogin())
+          }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 }).borderRadius(16)
+            .backgroundColor($r('app.color.nishi_ios_card'))
+          Text('仅在本机安全存储中保存登录状态。密码只用于登录 PU 口袋。')
+            .width('100%').fontSize(13).lineHeight(18).fontColor($r('app.color.nishi_ios_secondary'))
+            .padding({ left: 16, right: 16 })
+        }
+        if (!this.demo && this.message.length > 0) {
           Text(this.message).width('100%').fontSize(13).fontColor(this.isError ?
             $r('app.color.nishi_ios_red') : $r('app.color.nishi_ios_green'))
             .padding(12).borderRadius(12).backgroundColor(this.isError ?
@@ -93,131 +246,22 @@ export struct PocketPage {
         }
       }.width('100%').constraintSize({ maxWidth: 650 }).alignItems(HorizontalAlign.Start)
         .padding({ left: 16, right: 16, top: 8, bottom: 24 })
-    }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
-  }
-
-  @Builder
-  private segment() {
-    Row({ space: 2 }) {
-      ForEach([0, 1], (item: number) => {
-        Button({ type: ButtonType.Normal }) {
-          Text(item === 0 ? '第二课堂' : '我的').fontSize(13).fontWeight(item === this.tab ? 600 : 400)
-            .fontColor($r('app.color.nishi_ios_ink')).textAlign(TextAlign.Center).width('100%').padding(5)
-        }.layoutWeight(1).constraintSize({ minHeight: 32 }).borderRadius(8).padding(0)
-          .backgroundColor(item === this.tab ? $r('app.color.nishi_ios_card') : Color.Transparent)
-          .accessibilityText((item === 0 ? '第二课堂' : '我的') + (item === this.tab ? '，已选中' : ''))
-          .onClick(() => { this.tab = item })
-      }, (item: number): string => item.toString())
-    }.width('100%').padding(2).borderRadius(10).backgroundColor($r('app.color.nishi_ios_surface'))
-  }
-
-  @Builder
-  private dockItem(title: string, icon: Resource, tint: ResourceColor, back: ResourceColor) {
-    Column({ space: 6 }) {
-      IOSIconBadge({ icon: icon, tint: tint, back: back, badgeSize: 38 })
-      Text(title).fontSize(11).fontWeight(500).fontColor($r('app.color.nishi_ios_ink')).maxLines(1)
-    }.layoutWeight(1).alignItems(HorizontalAlign.Center)
-  }
-
-  @Builder
-  private activityHome() {
-    Scroll() {
-      Column({ space: 14 }) {
-        TextInput({ placeholder: '搜索活动名称' }).width('100%').constraintSize({ minHeight: 40 }).fontSize(15)
-          .fontColor($r('app.color.nishi_ios_ink')).placeholderColor($r('app.color.nishi_ios_secondary'))
-          .backgroundColor($r('app.color.nishi_ios_card')).borderRadius(10).accessibilityText('搜索活动名称')
-        Row({ space: 4 }) {
-          this.dockItem('二课部落', $r('app.media.nishi_ios_person'), $r('app.color.nishi_ios_indigo'), $r('app.color.nishi_ios_indigo_soft'))
-          this.dockItem('活动日历', $r('app.media.nishi_ios_calendar'), $r('app.color.nishi_ios_accent'), $r('app.color.nishi_ios_accent_soft'))
-          this.dockItem('扫码签到', $r('app.media.nishi_ios_qr'), $r('app.color.nishi_ios_green'), $r('app.color.nishi_ios_green_soft'))
-          this.dockItem('我的活动', $r('app.media.nishi_ios_tasks'), $r('app.color.nishi_ios_orange'), $r('app.color.nishi_ios_orange_soft'))
-          this.dockItem('消息', $r('app.media.nishi_ios_notice'), $r('app.color.nishi_ios_red'), $r('app.color.nishi_ios_red_soft'))
-        }.width('100%').padding({ top: 12, bottom: 12, left: 6, right: 6 }).borderRadius(18)
-          .backgroundColor($r('app.color.nishi_ios_card'))
-        Row({ space: 8 }) {
-          Text('粘贴链接').fontSize(12).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
-            .padding({ left: 12, right: 12, top: 8, bottom: 8 }).borderRadius(20)
-            .backgroundColor($r('app.color.nishi_ios_card'))
-        }.width('100%')
-        IOSSectionHeader({ title: '校园活动' })
-        Column({ space: 10 }) {
-          Image($r('app.media.nishi_ios_calendar')).width(36).height(36).opacity(0.55).accessibilityLevel('no')
-          Text('暂无活动').fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
-          Text('换个关键词搜索，或下拉刷新。').fontSize(14).fontColor($r('app.color.nishi_ios_secondary')).textAlign(TextAlign.Center)
-        }.width('100%').padding({ top: 24, bottom: 24, left: 20, right: 20 }).borderRadius(16)
-          .backgroundColor($r('app.color.nishi_ios_card')).alignItems(HorizontalAlign.Center)
-      }.width('100%').constraintSize({ maxWidth: 650 }).alignItems(HorizontalAlign.Start)
-        .padding({ left: 16, right: 16, top: 6, bottom: 24 })
-    }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
-  }
-
-  @Builder
-  private statTile(title: string, value: string, subtitle: string) {
-    Column({ space: 6 }) {
-      Text(title).fontSize(12).fontWeight(500).fontColor($r('app.color.nishi_ios_secondary'))
-      Text(value).fontSize(20).fontWeight(700).fontColor($r('app.color.nishi_ios_ink'))
-      Text(subtitle).fontSize(11).fontColor($r('app.color.nishi_ios_secondary'))
-    }.layoutWeight(1).constraintSize({ minHeight: 92 }).padding(12).borderRadius(14)
-      .backgroundColor($r('app.color.nishi_ios_card')).alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  private mineRow(title: string) {
-    Row() {
-      Text(title).fontSize(17).fontColor($r('app.color.nishi_ios_ink')).layoutWeight(1)
-      Text('›').fontSize(21).fontColor($r('app.color.nishi_ios_secondary')).accessibilityLevel('no')
-    }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 14, right: 14 })
-  }
-
-  @Builder
-  private mineHome() {
-    Scroll() {
-      Column({ space: 14 }) {
-        Row({ space: 14 }) {
-          Text('PU').width(52).height(52).fontSize(18).fontWeight(700).textAlign(TextAlign.Center)
-            .fontColor(Color.White).backgroundColor($r('app.color.nishi_ios_accent')).borderRadius(26)
-          Column({ space: 3 }) {
-            Text('PU 同学').fontSize(20).fontWeight(700).fontColor($r('app.color.nishi_ios_ink'))
-            Text(this.studentId.length > 0 ? '郑州师范学院 · ' + this.studentId : '郑州师范学院')
-              .fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        }.width('100%').padding(14).borderRadius(18).backgroundColor($r('app.color.nishi_ios_card'))
-        Row({ space: 10 }) {
-          this.statTile('实践学时', '--', '第二课堂')
-          this.statTile('诚信度', '--', '当前评级')
-          this.statTile('PU 银豆', '--', '账户余额')
-        }.width('100%')
-        IOSSectionHeader({ title: '待办事项' })
-        Row({ space: 10 }) {
-          this.statTile('待签到', '0', '')
-          this.statTile('待签退', '0', '')
-          this.statTile('待评价', '0', '')
-        }.width('100%')
-        IOSSectionHeader({ title: '我的活动' })
-        Column() {
-          this.mineRow('未开始'); this.mineRow('进行中'); this.mineRow('待审核')
-          this.mineRow('已结束'); this.mineRow('已完结'); this.mineRow('我的收藏')
-        }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
-        IOSSectionHeader({ title: '第二课堂与服务' })
-        Column() {
-          this.mineRow('二课部落'); this.mineRow('活动日历'); this.mineRow('扫码签到'); this.mineRow('消息通知')
-        }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
-      }.width('100%').constraintSize({ maxWidth: 650 }).alignItems(HorizontalAlign.Start)
-        .padding({ left: 16, right: 16, top: 6, bottom: 24 })
-    }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
+    }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
   }
 
   build() {
     Column() {
-      IOSInlineNavigationBar({ title: 'PU 口袋', backLabel: '返回', onBack: () => this.onClose() })
-      if (this.loggedIn) {
-        Column() {
-          this.segment()
-          if (this.tab === 0) this.activityHome()
-          else this.mineHome()
-        }.width('100%').layoutWeight(1).padding({ left: 16, right: 16, top: 8 })
+      if (!this.demo && this.status.loggedIn) {
+        if (this.message.length > 0) {
+          Text(this.message).fontSize(13).fontColor($r('app.color.nishi_ios_red')).padding(10)
+        }
+        PocketBoard({ client: this.client, account: this.status, onClose: this.onClose,
+          onLogout: (reason: string) => this.logout(reason) })
       } else {
-        this.loginView()
+        IOSInlineNavigationBar({ title: 'PU 口袋', backLabel: '返回', onBack: () => this.back() })
+        if (this.active) this.loginView()
+        else LoadingProgress().width(28).height(28)
       }
     }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
   }

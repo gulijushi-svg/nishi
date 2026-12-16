@@ -1,16 +1,17 @@
 import { common } from '@kit.AbilityKit'
-import { IOSIconBadge, IOSSectionHeader } from '../../ui/ios/IOSVisuals'
+import { IOSIconBadge, IOSSectionHeader, IOSStatusPill } from '../../ui/ios/IOSVisuals'
 import { AcademicPortal } from '../schedule/AcademicPortal'
 import { Course, DAY_LABELS, ScheduleData, formatWeeks, periodLabel, slotRange } from '../schedule/ScheduleModel'
 import { YearTerm, termOf } from '../schedule/ScheduleParity'
-import { cacheVerifiedWebGrade, readTeachingAcademic, teachingHelp } from '../teaching/TeachingActions'
+import { cacheVerifiedWebGrade, readTeachingAcademic, syncTeachingHub, teachingHelp } from '../teaching/TeachingActions'
 import { readSchedule } from '../schedule/ScheduleStore'
 import { ParityPageTitle, ParitySettingsRow } from '../profile/ParitySettings'
 import { AcademicData, AcademicRecord, AcademicTerm, hasTerm, schoolClock, schoolTerm } from './AcademicData'
 import { AcademicBook, findSet } from './AcademicBook'
-import { readAcademics } from './AcademicStore'
+import { DEMO_OWNER, readAcademics } from './AcademicStore'
 import { AcademicTotals, academicTotals } from './AcademicParser'
 import { academicTitle, recentTerms, schoolStatusMessage, termCaption, termChip } from './ParityRoutes'
+import { CategoryCredit, creditCategories } from './LearningSummary'
 import { saveStudyPdf } from './StudyPdf'
 
 /** Mirrors GradesActivity and the independent Android LearningPage routes.
@@ -24,11 +25,11 @@ export struct AcademicPanel {
   @Prop @Watch('hubExport') iosExport: number = 0
   @Prop @Watch('hubBack') iosBack: number = 0
   @BuilderParam iosHeader: () => void = this.emptyHub
-  @BuilderParam iosFooter: () => void = this.emptyHub
   onHubBusy: (busy: boolean) => void = () => {}
   onHubPortal: (open: boolean) => void = () => {}
-  @StorageProp('nishiTeachingConnected') @Watch('connectedChanged') connected: boolean = false
-  @StorageProp('nishiTeachingIdentity') @Watch('connectedChanged') schoolAccount: string = ''
+  @StorageProp('nishiAcademicRevision') @Watch('cacheChanged') academicRevision: number = 0
+  @StorageProp('nishiTeachingConnected') @Watch('connectedChanged') realConnected: boolean = false
+  @StorageProp('nishiTeachingIdentity') @Watch('connectedChanged') realOwner: string = ''
   onClose: () => void = () => {}
   onTeachingLogin: () => void = () => {}
   loadAcademic: ((kind: string, term: AcademicTerm) => Promise<AcademicData>) | undefined = undefined
@@ -38,7 +39,8 @@ export struct AcademicPanel {
   selectBlock: ((record: AcademicRecord, term: AcademicTerm) => Promise<string>) | undefined = undefined
   @State private term: AcademicTerm = schoolTerm()
   @State private terms: AcademicTerm[] = []
-  @State private snapshot: AcademicData = new AcademicData()
+  @State @Watch('updateCategories') private snapshot: AcademicData = new AcademicData()
+  @State private categories: CategoryCredit[] = []
   @State private gradeQuery: string = ''
   @State private temporary: boolean = false
   @State private exporting: boolean = false
@@ -49,6 +51,8 @@ export struct AcademicPanel {
   @State @Watch('reportPortal') private portal: boolean = false
   @State private selectedBlock: number = 0
   @State private pendingBlock: AcademicRecord | undefined = undefined
+  private loadedHub: string = ''
+  private cacheTicket: number = 0
   private generation: number = 0
   private mounted: boolean = false
   private scrollController: Scroller = new Scroller()
@@ -72,6 +76,13 @@ export struct AcademicPanel {
 
   private hubScopeChanged(): void {
     if (!this.iosEmbedded || !this.mounted) return
+    // These sections share one request for the selected term. Switching segments should
+    // only project the appropriate cache, without cancelling its loading state or errors.
+    if (this.loadAcademic === undefined && !this.temporary) {
+      this.snapshot = new AcademicData()
+      this.cacheChanged()
+      return
+    }
     this.connectedChanged()
   }
 
@@ -80,7 +91,7 @@ export struct AcademicPanel {
   }
 
   private hubExport(): void {
-    if (this.iosEmbedded && this.mounted && this.destination === 'grades') this.saveVisibleGrades()
+    if (this.iosEmbedded && this.mounted) this.saveVisibleGrades()
   }
 
   private hubBack(): void {
@@ -94,6 +105,10 @@ export struct AcademicPanel {
   private reportPortal(): void {
     if (this.iosEmbedded && this.mounted) this.onHubPortal(this.portal)
   }
+
+  @StorageProp('nishiDemoMode') demo: boolean = false
+  private schoolAccount(): string { return this.demo ? DEMO_OWNER : this.realOwner }
+  private connected(): boolean { return !this.demo && this.realConnected }
 
   aboutToAppear(): void {
     this.mounted = true
@@ -111,6 +126,7 @@ export struct AcademicPanel {
 
   private connectedChanged(): void {
     if (!this.mounted) return
+    this.loadedHub = ''
     this.gradeQuery = ''
     this.snapshot = new AcademicData()
     this.temporary = false
@@ -118,6 +134,22 @@ export struct AcademicPanel {
     this.pendingBlock = undefined
     this.busy = false
     this.initialize()
+  }
+
+  private async cacheChanged(): Promise<void> {
+    if (!this.mounted || !this.iosEmbedded || this.temporary) return
+    const owner = this.schoolAccount()
+    const term = this.term
+    const scope = this.destination
+    const ticket = ++this.cacheTicket
+    const ctx = this.getUIContext().getHostContext()
+    if (!ctx || !owner) return
+    try {
+      const book = await readAcademics(ctx, owner)
+      if (ticket !== this.cacheTicket || !this.mounted || this.schoolAccount() !== owner ||
+        !this.sameTerm(term) || scope !== this.destination || this.temporary) return
+      this.snapshot = findSet(book, scope, term) ?? new AcademicData()
+    } catch { /* Keep the last complete view if a disk read fails. */ }
   }
 
   private async initialize(): Promise<void> {
@@ -134,7 +166,7 @@ export struct AcademicPanel {
         return
       }
       if (this.destination === 'blocks') return
-      const cache: AcademicBook = await readAcademics(ctx, this.schoolAccount)
+      const cache: AcademicBook = await readAcademics(ctx, this.schoolAccount())
       if (!this.mounted || ticket !== this.generation) return
       this.terms = recentTerms(schoolTerm(), this.term,
         cache.sets.filter((data: AcademicData): boolean => data.kind === 'grades')
@@ -145,7 +177,14 @@ export struct AcademicPanel {
       this.failed = true
       this.status = '无法读取本地缓存，未改动原有记录'
     }
-    if (this.mounted && ticket === this.generation && this.connected) this.refreshTerm()
+    if (!this.mounted || ticket !== this.generation) return
+    if (!this.connected()) { this.loadedHub = ''; return }
+    if (this.iosEmbedded && this.loadAcademic === undefined) {
+      const key = this.schoolAccount() + ':' + this.term.year + ':' + this.term.semester
+      if (this.loadedHub === key) return
+      this.loadedHub = key
+    }
+    this.refreshTerm(false)
   }
 
   private sameTerm(other: AcademicTerm): boolean {
@@ -164,9 +203,10 @@ export struct AcademicPanel {
     this.scrollController.scrollEdge(Edge.Top)
   }
 
-  private async refreshTerm(): Promise<void> {
+  private async refreshTerm(manual: boolean = true): Promise<void> {
+    if (this.demo) { this.initialize(); return }
     if (this.busy) return
-    if (!this.connected) {
+    if (!this.connected()) {
       this.status = '请先登录教务系统'
       this.failed = true
       return
@@ -180,6 +220,19 @@ export struct AcademicPanel {
     try {
       const ctx: common.Context | undefined = this.getUIContext().getHostContext()
       if (ctx === undefined) throw new Error('SESSION_REQUIRED')
+      if (this.iosEmbedded && this.loadAcademic === undefined) {
+        const owner = this.schoolAccount()
+        const failed = await syncTeachingHub(ctx, term, manual, (): boolean =>
+          this.mounted && this.connected() && this.schoolAccount() === owner && this.sameTerm(term))
+        if (!this.mounted || this.generation !== ticket) return
+        this.temporary = false
+        await this.cacheChanged()
+        if (this.mounted && this.generation === ticket && failed.length > 0 && (manual || this.snapshot.rows.length === 0)) {
+          this.failed = true
+          this.status = failed.join('、') + '暂时无法更新，请稍后重试'
+        }
+        return
+      }
       const result: AcademicData = this.loadAcademic === undefined ? await readTeachingAcademic(ctx, scope, term) :
         await this.loadAcademic(scope, term)
       await this.acceptResult(result, scope, term, ticket)
@@ -217,7 +270,7 @@ export struct AcademicPanel {
     this.failed = false
     this.status = ''
     const localStudent: string = AppStorage.get<string>('nishiStudentId') ?? ''
-    const owner: string = this.schoolAccount
+    const owner: string = this.schoolAccount()
     const ctx: common.Context | undefined = this.getUIContext().getHostContext()
     // Account proof must come from the same grade response, not from Web login
     // titles or an identity entered in a separate local form.
@@ -231,7 +284,7 @@ export struct AcademicPanel {
   }
 
   private async loadChosenBlock(block: number): Promise<void> {
-    if (this.busy || !this.connected || this.loadBlock === undefined) return
+    if (this.busy || !this.connected() || this.loadBlock === undefined) return
     const ticket: number = ++this.generation
     const term: AcademicTerm = this.term
     this.selectedBlock = block
@@ -252,7 +305,7 @@ export struct AcademicPanel {
 
   private async submitBlock(): Promise<void> {
     const row: AcademicRecord | undefined = this.pendingBlock
-    if (row === undefined || this.selectBlock === undefined || !this.connected || this.busy) return
+    if (row === undefined || this.selectBlock === undefined || !this.connected() || this.busy) return
     this.pendingBlock = undefined
     this.busy = true
     this.failed = false
@@ -285,14 +338,18 @@ export struct AcademicPanel {
 
   private async saveVisibleGrades(): Promise<void> {
     const ctx: common.Context | undefined = this.getUIContext().getHostContext()
-    if (ctx === undefined || this.exporting || this.snapshot.kind !== 'grades' || this.snapshot.rows.length === 0) return
+    if (ctx === undefined || this.exporting || this.busy) return
     this.exporting = true
     const term: AcademicTerm = this.term
-    const owner: string = this.schoolAccount
+    const owner: string = this.schoolAccount()
     const ticket: number = this.generation
     try {
-      const okay: boolean = await saveStudyPdf(ctx, '泥石 · 学业成绩', termCaption(term), this.reportRows(this.snapshot),
-        (): boolean => this.mounted && this.generation === ticket && this.schoolAccount === owner && this.sameTerm(term))
+      const data: AcademicData | undefined = this.destination === 'grades' ? this.snapshot :
+        findSet(await readAcademics(ctx, owner), 'grades', term)
+      if (!data || !data.rows.length || data.kind !== 'grades' || data.year !== term.year || data.semester !== term.semester ||
+        !this.mounted || this.generation !== ticket || this.schoolAccount() !== owner || !this.sameTerm(term)) return
+      const okay: boolean = await saveStudyPdf(ctx, '泥石 · 学业成绩', termCaption(term), this.reportRows(data),
+        (): boolean => this.mounted && this.generation === ticket && this.schoolAccount() === owner && this.sameTerm(term))
       if (this.mounted && this.generation === ticket && okay) this.status = '已保存 PDF'
     } catch {
       if (this.mounted) this.status = 'PDF 未保存，请稍后重试'
@@ -308,7 +365,7 @@ export struct AcademicPanel {
     this.failed = false
     this.status = ''
     const ticket: number = ++this.generation
-    const owner: string = this.schoolAccount
+    const owner: string = this.schoolAccount()
     const scheduleRevision: number = AppStorage.get<number>('nishiScheduleRevision') ?? 0
     try {
       let rows: string[] = []
@@ -329,9 +386,9 @@ export struct AcademicPanel {
         })
       } else {
         title = '泥石 · 学业成绩'
-        const existing: AcademicBook = await readAcademics(ctx, this.schoolAccount)
+        const existing: AcademicBook = await readAcademics(ctx, this.schoolAccount())
         let data: AcademicData | undefined = findSet(existing, 'grades', this.term)
-        if (data === undefined && this.connected) {
+        if (data === undefined && this.connected()) {
           data = this.loadAcademic === undefined ? await readTeachingAcademic(ctx, 'grades', this.term) :
             await this.loadAcademic('grades', this.term)
         }
@@ -341,7 +398,7 @@ export struct AcademicPanel {
       }
       if (!this.mounted || this.generation !== ticket) return
       const ok: boolean = await saveStudyPdf(ctx, title, termCaption(actual), rows,
-        (): boolean => this.mounted && this.generation === ticket && this.schoolAccount === owner &&
+        (): boolean => this.mounted && this.generation === ticket && this.schoolAccount() === owner &&
           (!scheduleReport || (AppStorage.get<number>('nishiScheduleRevision') ?? 0) === scheduleRevision))
       if (this.mounted && this.generation === ticket && ok) this.status = '已保存 PDF'
     } catch (failure) {
@@ -399,7 +456,7 @@ export struct AcademicPanel {
         Text(termCaption(this.term)).fontSize(19).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text'))
         Text(this.busy ? '正在读取教务成绩…' : this.snapshot.kind === '' ? '尚未读取这个学期' :
           this.snapshot.rows.length + ' 门课 · ' + (this.temporary ? '本次网页记录' :
-            this.connected ? '更新于 ' + schoolClock(this.snapshot.received) : '本地缓存'))
+            this.connected() ? '更新于 ' + schoolClock(this.snapshot.received) : '本地缓存'))
           .fontSize(13).fontColor($r('app.color.nishi_muted'))
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
       Button('↻').width(44).height(46).fontSize(23).borderRadius(22)
@@ -415,7 +472,8 @@ export struct AcademicPanel {
             .onClick(() => this.changeTerm(term))
         }, (term: AcademicTerm): string => term.year + ':' + term.semester)
       }
-    }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+    }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
   }
 
   @Builder
@@ -479,24 +537,55 @@ export struct AcademicPanel {
     }.width('100%').padding({ left: 16, right: 16, top: 11, bottom: 11 }).accessibilityGroup(true)
   }
 
+  private updateCategories(): void {
+    this.categories = this.snapshot.kind === 'grades' ? creditCategories(this.snapshot.rows) : []
+  }
+
+  private chartTint(index: number): ResourceColor {
+    const colors: Resource[] = [$r('app.color.nishi_ios_indigo'), $r('app.color.nishi_ios_accent'),
+      $r('app.color.nishi_ios_teal'), $r('app.color.nishi_ios_orange'), $r('app.color.nishi_ios_green')]
+    return colors[index % colors.length]
+  }
+
   @Builder
-  private iosGradeList(rows: AcademicRecord[]) {
-    IOSSectionHeader({ title: '成绩单', accessory: rows.length + ' 门' })
+  private categoryChart() {
+    if (this.categories.length > 0) {
+      IOSSectionHeader({ title: '学分构成', accessory: '按课程类别' })
+      Column({ space: 13 }) {
+        ForEach(this.categories, (row: CategoryCredit, index: number) => {
+          Column({ space: 6 }) {
+            Row({ space: 8 }) {
+              Circle().width(9).height(9).fill(this.chartTint(index))
+              Text(row.name).layoutWeight(1).fontSize(15).fontWeight(500).fontColor($r('app.color.nishi_ios_ink'))
+              Text(row.count + ' 门 · ' + row.credits.toFixed(1) + ' 学分').fontSize(12)
+                .fontColor($r('app.color.nishi_ios_secondary'))
+            }.width('100%')
+            Progress({ value: row.credits, total: Math.max(0.1, this.categories[0].credits), type: ProgressType.Linear })
+              .width('100%').style({ strokeWidth: 8 }).color(this.chartTint(index)).backgroundColor($r('app.color.nishi_ios_surface'))
+          }.width('100%').accessibilityGroup(true)
+        }, (row: CategoryCredit, index: number): string => index + ':' + row.name + ':' + row.count + ':' + row.credits)
+      }.width('100%').padding(14).borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
+    }
+  }
+
+  @Builder
+  private iosGradeList() {
+    IOSSectionHeader({ title: '成绩单', accessory: this.matchingGrades().length + ' 门' })
     TextInput({ text: this.gradeQuery, placeholder: '搜索课程或老师' }).type(InputType.Normal).maxLength(100)
       .fontSize(15).fontColor($r('app.color.nishi_ios_ink')).placeholderColor($r('app.color.nishi_ios_secondary'))
       .width('100%').constraintSize({ minHeight: 44 }).borderRadius(12)
       .backgroundColor($r('app.color.nishi_ios_surface')).accessibilityText('搜索课程或老师')
       .onChange((text: string) => { this.gradeQuery = text })
-    if (rows.length === 0) {
+    if (this.matchingGrades().length === 0) {
       Text('没有匹配「' + this.gradeQuery.trim() + '」的课程').width('100%').fontSize(14)
         .fontColor($r('app.color.nishi_ios_secondary')).padding(14).borderRadius(16)
         .backgroundColor($r('app.color.nishi_ios_card'))
     } else {
       Column() {
-        ForEach(rows, (row: AcademicRecord, index: number) => {
+        ForEach(this.matchingGrades(), (row: AcademicRecord, index: number) => {
           this.iosGradeRow(row)
-          if (index < rows.length - 1) Divider().color($r('app.color.nishi_ios_line')).strokeWidth(0.5).margin({ left: 16 })
-        }, (row: AcademicRecord): string => this.term.year + ':' + this.term.semester + ':' + this.snapshot.received + ':' + row.key)
+          if (index < this.matchingGrades().length - 1) Divider().color($r('app.color.nishi_ios_line')).strokeWidth(0.5).margin({ left: 16 })
+        }, (row: AcademicRecord, index: number): string => this.term.year + ':' + this.term.semester + ':' + this.snapshot.received + ':' + this.matchingGrades().length + ':' + index + ':' + row.key)
       }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
     }
   }
@@ -507,11 +596,11 @@ export struct AcademicPanel {
       IOSIconBadge({ icon: $r('app.media.nishi_ios_learning'), tint: $r('app.color.nishi_ios_indigo'),
         back: $r('app.color.nishi_ios_indigo_soft'), badgeSize: 42 })
       Text('这一学期还没有成绩').fontSize(18).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
-      Text('登录教务系统后可以拉取成绩单、绩点和加权均分。')
+      Text(this.demo ? '选择有演示成绩的学期即可查看。' : '登录教务系统后可以拉取成绩单、绩点和加权均分。')
         .fontSize(14).fontColor($r('app.color.nishi_ios_secondary')).textAlign(TextAlign.Center)
-      Button('登录教务系统').width('100%').constraintSize({ minHeight: 44 }).fontSize(15).borderRadius(10)
+      if (!this.demo) Button('登录教务系统').width('100%').constraintSize({ minHeight: 44 }).fontSize(15).borderRadius(10)
         .backgroundColor($r('app.color.nishi_ios_login_button')).fontColor(Color.White).onClick(() => this.onTeachingLogin())
-      Button('使用教务网页登录读取').width('100%').constraintSize({ minHeight: 44 }).fontSize(14).borderRadius(10)
+      if (!this.demo && !this.iosEmbedded) Button('使用教务网页登录读取').width('100%').constraintSize({ minHeight: 44 }).fontSize(14).borderRadius(10)
         .backgroundColor($r('app.color.nishi_ios_accent_soft')).fontColor($r('app.color.nishi_ios_accent_ink'))
         .onClick(() => { this.portal = true; this.status = '' })
     }.width('100%').padding(16).borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
@@ -540,14 +629,15 @@ export struct AcademicPanel {
     }
     if (this.snapshot.rows.length > 0) {
       if (this.iosEmbedded) {
-        this.iosGradeList(this.matchingGrades())
+        this.iosGradeList()
+        this.categoryChart()
       } else {
         Text('课程成绩').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_text')).margin({ top: 5 })
         ForEach(this.snapshot.rows, (row: AcademicRecord) => {
           this.schoolGrade(row)
         }, (row: AcademicRecord): string => this.term.year + ':' + this.term.semester + ':' + this.snapshot.received + ':' + row.key)
       }
-      Text(this.snapshot.fallback ?
+      if (!this.iosEmbedded) Text(this.snapshot.fallback ?
         '教务未提供完整绩点，当前按（百分制成绩 − 50）÷ 10 回算；60 分为 1.0，低于 60 分为 0。等级制成绩不回算。' :
         '均分按课程学分加权；绩点优先采用教务官方值，缺失值不参与统计。')
         .fontSize(12).lineHeight(18).fontColor($r('app.color.nishi_muted'))
@@ -606,12 +696,99 @@ export struct AcademicPanel {
     }.width('100%').padding({ left: 16, right: 16, top: 11, bottom: 11 }).alignItems(HorizontalAlign.Start)
   }
 
+  @Builder
+  private examLabel(icon: Resource, title: string) {
+    Row({ space: 4 }) {
+      Image(icon).width(14).height(14).colorFilter($r('app.color.nishi_ios_secondary')).accessibilityLevel('no')
+      Text(title).fontSize(12).fontColor($r('app.color.nishi_ios_secondary')).flexShrink(1)
+    }.flexShrink(1)
+  }
+
+  @Builder
+  private examCard(row: AcademicRecord) {
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        Text(row.title).layoutWeight(1).fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+        if (row.category) IOSStatusPill({ text: row.category, tint: $r('app.color.nishi_ios_indigo'),
+          back: $r('app.color.nishi_ios_indigo_soft') })
+      }.width('100%')
+      if (row.time) this.examLabel($r('app.media.nishi_ios_upcoming'), row.time)
+      if (row.place || row.seat) {
+        Row({ space: 12 }) {
+          if (row.place) this.examLabel($r('app.media.nishi_ios_map'), row.place)
+          if (row.seat) this.examLabel($r('app.media.nishi_ios_seat'), '座位 ' + row.seat)
+        }.width('100%')
+      }
+      if (row.owner || row.credit) {
+        Row({ space: 12 }) {
+          if (row.owner) this.examLabel($r('app.media.nishi_ios_person'), row.owner)
+          if (row.credit) Text(row.credit + ' 学分').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+        }.width('100%')
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(14).borderRadius(16)
+      .backgroundColor($r('app.color.nishi_ios_card')).accessibilityGroup(true)
+  }
+
+  @Builder
+  private bulletinCard(row: AcademicRecord) {
+    Column({ space: 6 }) {
+      Row({ space: 8 }) {
+        if (row.category) IOSStatusPill({ text: row.category, tint: $r('app.color.nishi_ios_orange'),
+          back: $r('app.color.nishi_ios_orange_soft') })
+        Blank()
+        Text(row.time).fontSize(11).fontColor($r('app.color.nishi_ios_secondary')).flexShrink(1)
+      }.width('100%')
+      Text(row.title).fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+      if (row.detail) Text(row.detail).fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(14).borderRadius(16)
+      .backgroundColor($r('app.color.nishi_ios_card')).accessibilityGroup(true)
+  }
+
+  @Builder
+  private selectedCourse(row: AcademicRecord) {
+    Column({ space: 4 }) {
+      Row({ space: 8 }) {
+        Text(row.title).fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink')).layoutWeight(1)
+        if (row.credit) Text(row.credit + ' 学分').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+      }.width('100%')
+      Text([row.category, row.owner, row.time, row.place].filter((item: string): boolean => item !== '').join(' · '))
+        .fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+    }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .accessibilityGroup(true)
+  }
+
+  @Builder
+  private iosAcademicSection() {
+    if (this.destination === 'selected') {
+      Column() {
+        ForEach(this.snapshot.rows, (row: AcademicRecord, index: number) => {
+          this.selectedCourse(row)
+          if (index < this.snapshot.rows.length - 1) {
+            Divider().color($r('app.color.nishi_ios_line')).strokeWidth(0.5).margin({ left: 14 })
+          }
+        }, (row: AcademicRecord): string => this.destination + ':' + this.snapshot.received + ':' + row.key)
+      }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
+    } else {
+      Column({ space: 10 }) {
+        ForEach(this.snapshot.rows, (row: AcademicRecord) => {
+          if (this.destination === 'exams') this.examCard(row)
+          else this.bulletinCard(row)
+        }, (row: AcademicRecord): string => this.destination + ':' + this.snapshot.received + ':' + row.key)
+      }.width('100%')
+    }
+  }
+
   private iosToolEmpty(): boolean {
-    return this.iosEmbedded && this.snapshot.rows.length === 0 && !this.busy && !this.failed &&
+    return this.iosEmbedded && this.snapshot.rows.length === 0 && !this.failed &&
       (this.destination === 'exams' || this.destination === 'news' || this.destination === 'selected')
   }
 
   private iosToolEmptyTitle(): string {
+    if (this.busy) {
+      if (this.destination === 'exams') return '正在读取考试安排'
+      if (this.destination === 'news') return '正在读取教务公告'
+      return '正在读取已选课程'
+    }
     if (this.destination === 'exams') return '没有考试安排'
     if (this.destination === 'news') return '没有教务公告'
     return '没有已选课程'
@@ -657,7 +834,7 @@ export struct AcademicPanel {
           Button('板块 ' + block).height(47).layoutWeight(1).fontSize(13).borderRadius(13)
             .backgroundColor(this.selectedBlock === block ? $r('app.color.nishi_accent_soft') : $r('app.color.nishi_surface'))
             .fontColor($r('app.color.nishi_accent'))
-            .enabled(!this.busy && this.connected && this.loadBlock !== undefined).onClick(() => this.loadChosenBlock(block))
+            .enabled(!this.busy && this.connected() && this.loadBlock !== undefined).onClick(() => this.loadChosenBlock(block))
         }, (block: number): string => block.toString())
       }.width('100%')
       if (this.loadBlock === undefined) {
@@ -687,7 +864,9 @@ export struct AcademicPanel {
       // SwiftUI LearningEntryView's exams/bulletins/courses sections show a NishiEmptyState
       // (doc.text / megaphone / books.vertical) with a section-specific message, not a login prompt.
       this.iosToolEmptyState()
-    } else if (!this.connected && this.snapshot.rows.length === 0) {
+    } else if (this.iosEmbedded) {
+      if (this.snapshot.kind === this.destination && this.snapshot.rows.length > 0) this.iosAcademicSection()
+    } else if (!this.connected() && this.snapshot.rows.length === 0) {
       this.panelText('请先在“我的 → 校园服务账户 → 教务系统账户”登录教务系统。')
       Button('前往教务登录').height(45).fontSize(14)
         .backgroundColor($r('app.color.nishi_accent_soft')).fontColor($r('app.color.nishi_accent'))
@@ -727,10 +906,10 @@ export struct AcademicPanel {
               this.iosHeader()
               if (this.destination === 'grades') this.gradesContent()
               else this.academicToolsContent()
-              this.iosFooter()
             }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start)
               .padding({ left: 16, right: 16, top: 10, bottom: 28 })
-          }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
+          }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).layoutWeight(1).width('100%').scrollBar(BarState.Off)
         }.width('100%').layoutWeight(1).onRefreshing(() => this.refreshTerm())
       } else if (this.destination === 'grades') {
         Refresh({ refreshing: this.busy }) {
@@ -740,7 +919,8 @@ export struct AcademicPanel {
               this.gradesContent()
             }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start)
               .padding({ left: 18, right: 18, top: 8, bottom: 28 })
-          }.layoutWeight(1).width('100%')
+          }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).layoutWeight(1).width('100%')
         }.width('100%').layoutWeight(1).onRefreshing(() => this.refreshTerm())
       } else {
         Scroll(this.scrollController) {
@@ -749,7 +929,8 @@ export struct AcademicPanel {
             this.academicToolsContent()
           }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start)
             .padding({ left: 16, right: 16, top: 8, bottom: 20 })
-        }.width('100%').layoutWeight(1)
+        }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).width('100%').layoutWeight(1)
       }
     }.width('100%').height('100%')
       .backgroundColor(this.iosEmbedded ? $r('app.color.nishi_ios_canvas') : $r('app.color.nishi_bg'))

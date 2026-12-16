@@ -84,6 +84,7 @@ const schedule = await import(new URL('features/schedule/ScheduleModel.ts', root
 const { makeCard, failedCard, formIdentifier } = await import(new URL('widget/WidgetModel.ts', root))
 const { localDestination, isRefreshRequest, noteIdFromRoute } = await import(new URL('widget/LaunchModel.ts', root))
 const store = await import(new URL('widget/WidgetStore.ets', root))
+const { setDemoSchedule } = await import(new URL('features/schedule/ScheduleStore.ets', root))
 const { default: EntryFormAbility } = await import(new URL('entryformability/EntryFormAbility.ets', root))
 hooks.deregister()
 after(() => { Date.now = realNow; delete globalThis.nishiWidgetApi })
@@ -113,48 +114,104 @@ beforeEach(() => {
 })
 
 
-test('Android countdown, active class, long gap, day over and missing timetable are distinct', () => {
+test('iOS NextClassWidget parity: countdown, active class, next-upcoming across long gap, day over and missing timetable', () => {
   const soon = makeCard(book(), at('08:09'), true)
   assert.equal(soon.data.state, '即将上课')
+  assert.equal(soon.data.week, 1)
+  assert.equal(soon.data.weekdayLabel, '周一')
+  assert.equal(soon.data.headerMeta, '第1周 周一')
   assert.equal(soon.data.countdown, '01')
   assert.equal(soon.data.clock, '08:10')
+  assert.equal(soon.data.endClock, '09:50')
+  assert.equal(soon.data.timeRange, '08:10–09:50')
+  assert.equal(soon.data.periodText, '第1–2节')
+  assert.equal(soon.data.periodShort, '1-2')
   assert.equal(soon.data.detail, '明科1309')
   assert.equal(soon.data.deadline, at('08:10'))
   assert.equal(soon.data.heading, '今日课程')
   assert.equal(soon.data.rows.length, 4)
   assert.equal(soon.data.rows[1].room, '3教301')
+  assert.equal(soon.data.rows[1].period, '3-4')
   assert.equal(soon.data.rows[0].status, 'highlight')
   assert.equal(soon.refreshMinutes, 5)
   const active = makeCard(book(), at('08:20'), false).data
   assert.equal(active.state, '正在上课')
+  assert.equal(active.isInProgress, true)
   assert.equal(active.remaining, '90')
+  assert.equal(active.timeRange, '08:10–09:50')
+  assert.equal(active.periodText, '第1–2节')
   assert.deepEqual(active.rows, [])
   assert.equal(active.detail, '明科1309')
-  const gap = makeCard(book(), at('12:00'), true).data
-  assert.equal(gap.state, '已下课')
-  assert.equal(gap.title, '大学英语')
-  assert.equal(gap.rows[0].status, 'past')
-  assert.equal(gap.rows[1].status, 'highlight')
+  // Long midday gap while today still has classes: show next upcoming class, never finished class.
+  const upcoming = makeCard(book(), at('12:00'), true).data
+  assert.equal(upcoming.state, '下一节')
+  assert.equal(upcoming.kind, 'countdown')
+  assert.equal(upcoming.title, '体育')
+  assert.equal(upcoming.detail, '体育馆')
+  assert.equal(upcoming.clock, '14:10')
+  assert.equal(upcoming.timeRange, '14:10–15:50')
+  assert.equal(upcoming.periodText, '第7–8节')
+  assert.equal(upcoming.rows[0].status, 'past')
+  assert.equal(upcoming.rows[1].status, 'past')
+  assert.equal(upcoming.rows[2].status, 'highlight')
   const done = makeCard(book(), at('20:11'), true).data
   assert.equal(done.title, '今天课程已结束')
+  assert.equal(done.next, '')
   assert.ok(done.rows.every(row => row.status === 'past'))
   assert.equal(failedCard(at('08:00'), false).data.title, '打开 App 同步课表')
   assert.doesNotMatch(JSON.stringify(soon), /隐藏课程|教师姓名/)
 })
 
-test('Idle and vacation match the shipped Android words, including next-date preview', () => {
+test('Tomorrow fallback only shows genuine tomorrow classes; free days never label later days as tomorrow', () => {
   const before = makeCard(book(), at('23:55', '2026-09-06'), true)
-  assert.equal(before.data.title, '假期中')
+  assert.equal(before.data.state, '明日')
+  assert.equal(before.data.kind, 'tomorrow')
+  assert.equal(before.data.title, '数字图像处理')
+  assert.equal(before.data.timeRange, '08:10–09:50')
+  assert.equal(before.data.periodText, '第1–2节')
   assert.equal(before.data.heading, '明日课程')
   assert.match(before.data.next, /^明天 08:10/)
   assert.equal(before.refreshMinutes, 5)
+  // Tuesday 2026-09-08: tomorrow Wednesday has NO classes (next class is Monday 2026-09-14).
   const free = makeCard(book(), at('11:00', '2026-09-08'), true)
-  assert.equal(free.data.title, '今天没有课程')
-  assert.equal(free.data.heading, '明日课程')
-  assert.match(free.data.next, /^周一 08:10/)
+  assert.equal(free.data.state, '今日无课')
+  assert.equal(free.data.title, '好好休息')
+  assert.equal(free.data.heading, '今日课程')
+  assert.equal(free.data.next, '')
+  assert.equal(free.data.rows.length, 0)
+  assert.doesNotMatch(JSON.stringify(free.data), /明天|明日/)
   const after = makeCard(book(), at('08:00', '2026-09-21'), true)
   assert.equal(after.data.title, '假期中')
+  assert.equal(after.data.next, '')
   assert.equal(after.data.rows.length, 0)
+})
+
+test('A midweek term anchor uses 7-day week counting and actual ISO weekday for today and tomorrow', () => {
+  const b = schedule.setTerm(book(), '2026-09-09', 2)
+  b.courses.push(Object.assign(course(6, '周三实验', 1, 2, '明科楼713'), { day: 3 }))
+  b.nextId = 7
+  const wed = at('08:00', '2026-09-09')
+  const today = makeCard(b, wed, true).data
+  assert.equal(today.title, '周三实验')
+  assert.equal(today.title, schedule.summarize(b, wed).title)
+  assert.equal(today.week, 1)
+  assert.equal(today.weekdayLabel, '周三')
+  assert.equal(today.count, 1)
+  assert.equal(today.timeRange, '08:10–09:50')
+  const eve = makeCard(b, at('20:00', '2026-09-08'), true).data
+  assert.equal(eve.state, '明日')
+  assert.equal(eve.title, '周三实验')
+  assert.match(eve.next, /^明天 08:10/)
+  // Thursday 2026-09-10: Friday has NO classes -> never label Monday 2026-09-14 as tomorrow.
+  const thu = makeCard(b, at('20:00', '2026-09-10'), true).data
+  assert.equal(thu.state, '今日无课')
+  assert.equal(thu.next, '')
+  // Monday 2026-09-14 is still teaching week 1 (offset 5 < 7) and ISO Monday (day = 1).
+  const mon = makeCard(b, at('08:00', '2026-09-14'), true).data
+  assert.equal(mon.week, 1)
+  assert.equal(mon.weekdayLabel, '周一')
+  assert.equal(mon.title, '数字图像处理')
+  assert.equal(mon.count, 4)
 })
 
 test('Edited periods, moved and cancelled occurrences use source timetable computations', () => {
@@ -167,10 +224,29 @@ test('Edited periods, moved and cancelled occurrences use source timetable compu
   assert.equal(makeCard(shifted, at('08:10'), true).data.title, '大学英语')
   const tuesday = makeCard(shifted, at('08:10', '2026-09-08'), true)
   assert.equal(tuesday.data.clock, '07:55')
+  assert.equal(tuesday.data.timeRange, '07:55–09:50')
+  assert.equal(tuesday.data.periodText, '第1–2节')
   assert.equal(tuesday.data.detail, '新教室')
   moved.cancelled = true
   const cancelled = schedule.applyChange(shifted, moved)
-  assert.equal(makeCard(cancelled, at('08:10', '2026-09-08'), true).data.title, '今天没有课程')
+  const free = makeCard(cancelled, at('08:10', '2026-09-08'), true).data
+  assert.equal(free.state, '今日无课')
+  assert.equal(free.title, '好好休息')
+  assert.equal(free.next, '')
+})
+
+test('A queued widget refresh only publishes the real snapshot while the foreground app is in demo mode', async () => {
+  const extension = new EntryFormAbility()
+  extension.onAddForm({ parameters: { id: '57', dimension: 3 } })
+  setDemoSchedule(true)
+  try {
+    const result = await store.refreshCards(context)
+    assert.equal(result.updated, 1)
+    assert.equal(pushed.at(-1).data.title, '数字图像处理')
+    assert.doesNotMatch(JSON.stringify(pushed.at(-1)), /高等数学（上）|数据结构/)
+  } finally {
+    setDemoSchedule(false)
+  }
 })
 
 test('Independent providers update and restore the matching shape and remove stale registrations', async () => {

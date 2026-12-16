@@ -19,6 +19,7 @@ export class StudyEntry {
 }
 
 export class StudyBook {
+  storageScope?: number
   schema: number = 1
   revision: number = 0
   nextId: number = 1
@@ -247,6 +248,7 @@ export function encodeBook(book: StudyBook): string {
 
 function cloneBook(source: StudyBook): StudyBook {
   const book: StudyBook = new StudyBook()
+  book.storageScope = source.storageScope
   book.nickname = source.nickname
   book.hideCompleted = source.hideCompleted
   book.revision = source.revision + 1

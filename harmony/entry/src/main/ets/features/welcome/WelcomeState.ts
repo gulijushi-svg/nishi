@@ -7,6 +7,42 @@ export const LAST_SETUP_STEP: number = 4
 export const WELCOME_PAGE_COUNT: number = 3
 export const LOGIN_STEP: number = 3
 
+export class WelcomePagerEffect {
+  page: number
+  action: string
+
+  constructor(page: number, action: string = 'none') {
+    this.page = page
+    this.action = action
+  }
+}
+
+export function clampWelcomePage(page: number): number {
+  return Number.isInteger(page) && page >= 0 && page < WELCOME_PAGE_COUNT ? page : 0
+}
+
+/** Resolve horizontal swipe / dot navigation between welcome slides (0..2) against host step. */
+export function resolveWelcomeSwipe(currentPage: number, targetPage: number, hostPage: number): WelcomePagerEffect {
+  const current: number = clampWelcomePage(currentPage)
+  const target: number = clampWelcomePage(targetPage)
+  const host: number = clampWelcomePage(hostPage)
+  if (target === current) return new WelcomePagerEffect(current, 'none')
+  if (target > current && target === host + 1) return new WelcomePagerEffect(target, 'continue')
+  if (target < current && target === host - 1) return new WelcomePagerEffect(target, 'previous')
+  return new WelcomePagerEffect(target, 'none')
+}
+
+/** Resolve primary button ("继续" / "开始使用"): advances slide, or enters login step on last slide. */
+export function resolveWelcomeContinue(currentPage: number, hostPage: number): WelcomePagerEffect {
+  const current: number = clampWelcomePage(currentPage)
+  const host: number = clampWelcomePage(hostPage)
+  if (current < WELCOME_PAGE_COUNT - 1) {
+    const next: number = current + 1
+    return new WelcomePagerEffect(next, next === host + 1 ? 'continue' : 'none')
+  }
+  return new WelcomePagerEffect(current, host === WELCOME_PAGE_COUNT - 1 ? 'continue' : 'skip')
+}
+
 export class WelcomeState {
   version: number = 1
   step: number

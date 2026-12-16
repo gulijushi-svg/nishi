@@ -1,5 +1,9 @@
 {
   "name": "entry",
   "version": "1.3.2-test",
-  "dependencies": {}
+  "dependencies": {
+    "@cashier_alipay/cashiersdk": "15.8.35"
+  },
+  "devDependencies": {},
+  "dynamicDependencies": {}
 }

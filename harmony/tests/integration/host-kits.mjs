@@ -24,7 +24,7 @@ export function useHostKits(kits) {
         const source = 'export const { ' + names + ' } = globalThis.nishiTestKits[' + JSON.stringify(kit) + ']'
         return { shortCircuit: true, format: 'module', source }
       }
-      if (!url.startsWith(root.href) || !/\.e?ts$/.test(url)) return next(url, ctx)
+      if (!url.startsWith(root.href) || !/\.e?ts$/.test(new URL(url).pathname)) return next(url, ctx)
       const text = readFileSync(new URL(url), 'utf8')
       // Node strips type declarations but preserves their named imports, unlike ArkTS.
       const erased = Array.from(text.matchAll(/^export (?:interface|type) (\w+)\b/gm), m => 'export const ' + m[1] + ' = undefined')

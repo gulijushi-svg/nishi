@@ -576,6 +576,9 @@ export function electricityParseBind(raw: string): ElectricityBindOutcome {
   if (code !== undefined && code !== 0) return new ElectricityBindOutcome('failed', '', msg === '' ? '绑定失败，请检查房间信息' : msg)
   const res: unknown = root['result_']
   if (res === false || (typeof res === 'string' && res.toLowerCase() === 'false')) return new ElectricityBindOutcome('failed', '', msg === '' ? '绑定失败，请检查房间信息' : msg)
+  if (code === undefined && res !== true && res !== 'true' && !eStrVal(root['roomfullname'])) {
+    return new ElectricityBindOutcome('unavailable')
+  }
   return new ElectricityBindOutcome('success', eStrVal(root['roomfullname']) ?? '房间', '')
 }
 
@@ -724,7 +727,6 @@ export function electricityBuildingMatches(query: string, zoneName: string, buil
  * Adapter to the existing ElectricityParity.ets view model (ServiceParityModel.ts):
  * ElectricityRoom { name, remaining, used, power, verify } and ElectricitySnapshot {rooms,fetchedAt,offline}.
  * Only a successful parsed snapshot becomes one; no data is invented for errors.
- * UI wiring is NOT changed in this task; ElectricityParity.snapshot is still never passed by ServicesPage/Index.
  */
 export class ElectricityParityRoom {
   name: string = ''
@@ -756,4 +758,38 @@ export function electricityToParitySnapshot(result: ElectricityParseResult, offl
     out.rooms.push(room)
   }
   return out
+}
+
+export class ElectricitySearch {
+  buildings: ElectricityZoneBuilding[] = []
+  skippedZone: boolean = false
+}
+
+// Each zone may use a different backend. Keep the command with the selection for floor, room and binding calls.
+export async function searchElectricity(client: ElectricityClient, input: string, query: string,
+  active: () => boolean): Promise<ElectricitySearch> {
+  const result = new ElectricitySearch()
+  const account = electricityAccountNormalize(input)
+  const seen = new Set<string>()
+  const zones = await client.zones(account)
+  for (const zone of zones) {
+    const primary = zone.command || ELECTRICITY_DEFAULT_COMMAND
+    const commands = primary === ELECTRICITY_ALT_COMMAND ? [primary] : [primary, ELECTRICITY_ALT_COMMAND]
+    for (const command of commands) {
+      if (!active()) return result
+      try {
+        const buildings = await client.buildings(account, zone.id, command)
+        for (const building of buildings) {
+          const key = zone.id + '-' + building.id + '-' + building.command
+          if (seen.has(key) || !electricityBuildingMatches(query, zone.name, building.name)) continue
+          seen.add(key)
+          const item = new ElectricityZoneBuilding()
+          item.zone = zone
+          item.building = building
+          result.buildings.push(item)
+        }
+      } catch { result.skippedZone = true }
+    }
+  }
+  return result
 }

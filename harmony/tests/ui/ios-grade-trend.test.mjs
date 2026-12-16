@@ -38,9 +38,10 @@ test('owner-isolated Learning renders navigation title, horizontal badges, stats
 
 test('embedded grade display adds original search and empty states without changing export or Web actions', () => {
   const panel = from('features/study/AcademicPanel.ets')
-  assert.match(panel, /this\.iosGradeList\(this\.matchingGrades\(\)\)/)
+  assert.match(panel, /ForEach\(this\.matchingGrades\(\)/)
   assert.match(panel, /\[row\.title, row\.owner\]/)
   assert.match(panel, /placeholder: '搜索课程或老师'/)
+  assert.match(panel, /this\.categoryChart\(\)/)
   assert.match(panel, /this\.iosGradeEmpty\(\)/)
   assert.match(panel, /await saveStudyPdf/)
   assert.match(panel, /this\.portalResult\(data, student\)/)

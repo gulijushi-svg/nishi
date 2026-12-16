@@ -165,7 +165,7 @@ test('exam summaries deduplicate without inventing dates; stale writes cannot er
     put: async (key, next) => { keys.set(name + key, next) },
     flush: async () => {}
   }) }
-  const api = start(prefs, { setOrCreate: (key, value) => revisions.push([key, value]) })
+  const api = start(prefs, { get: key => revisions.findLast(item => item[0] === key)?.[1], setOrCreate: (key, value) => revisions.push([key, value]) })
   const source = raw({ items: [{ kcmc: '英语', kssj: '2026-12-20 10:00-12:00', cdmc: 'B101' },
     { kcmc: '英语', kssj: '2026-12-20 10:00-12:00', cdmc: 'B101' }, { kcmc: '语文', kssj: '时间待定' }] })
   const snapshot = replaceSet(new AcademicBook(), parseAcademic(source, 'exams'))
@@ -177,7 +177,7 @@ test('exam summaries deduplicate without inventing dates; stale writes cannot er
   await api.saveAcademics({}, snapshot, owner)
   await assert.rejects(api.saveAcademics({}, snapshot, owner), /STALE_SET/)
   await assert.rejects(api.saveAcademics({}, snapshot, 'student-id-raw'), /SESSION_REQUIRED/)
-  assert.deepEqual(revisions, [['nishiAcademicRevision', 1], ['nishiAcademicRevision', 1]])
+  assert.deepEqual(revisions, [['nishiAcademicRevision', 1], ['nishiAcademicRevision', 2]])
   const exams = await api.readUpcomingExams({}, owner)
   assert.equal(exams.length, 1)
   assert.deepEqual({ ...exams[0] }, { date: '2026-12-20', time: '10:00–12:00', place: 'B101', title: '英语' })

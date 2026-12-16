@@ -1,6 +1,7 @@
 import { AcademicData, AcademicTerm, schoolTerm } from '../../features/study/AcademicData'
 import { AcademicTotals, academicTotals } from '../../features/study/AcademicParser'
 import { IOSIconBadge, IOSLargeTitle, IOSSectionHeader, IOSStatusPill } from './IOSVisuals'
+import { StudyPlan } from '../../features/study/LearningSummary'
 import { IOSGradeBar } from './IOSGradeTrend'
 
 const SECTIONS: string[] = ['成绩', '考试', '公告', '已选']
@@ -15,6 +16,9 @@ export struct IOSLearningHeader {
   @Prop history: IOSGradeBar[] = []
   @State private totals: AcademicTotals = new AcademicTotals()
   @Prop selection: string = 'grades'
+  @Prop plan: StudyPlan = new StudyPlan()
+  @StorageProp('nishiDemoMode') demo: boolean = false
+  @Prop pending: number = 0
   @Prop unread: number = 0
   @Prop noticesActive: boolean = false
   @Prop syncing: boolean = false
@@ -27,7 +31,6 @@ export struct IOSLearningHeader {
   onLogin: () => void = () => {}
   onSync: () => void = () => {}
   onExport: () => void = () => {}
-  onOverview: () => void = () => {}
 
   aboutToAppear(): void { this.updateTotals() }
 
@@ -35,15 +38,6 @@ export struct IOSLearningHeader {
 
   private termLabel(term: AcademicTerm): string {
     return term.year + '-' + (term.year + 1) + ' · 第' + term.semester + '学期'
-  }
-
-  private termChoices(): SelectOption[] {
-    return this.terms.map((term: AcademicTerm): SelectOption => ({ value: this.termLabel(term) }))
-  }
-
-  private termIndex(): number {
-    return this.terms.findIndex((term: AcademicTerm): boolean =>
-      term.year === this.term.year && term.semester === this.term.semester)
   }
 
   private stack(): boolean {
@@ -74,7 +68,11 @@ export struct IOSLearningHeader {
       this.actionIcon($r('app.media.nishi_ios_person'), '教务登录', true, $r('app.color.nishi_ios_card'), this.onLogin)
       Blank().layoutWeight(1)
       Row({ space: 0 }) {
-        this.actionIcon($r('app.media.nishi_ios_export'), '导出成绩单', this.hasGrades && !this.syncing, Color.Transparent, this.onExport)
+        if (this.hasGrades && !this.syncing) {
+          this.actionIcon($r('app.media.nishi_ios_export'), '导出成绩单', true, Color.Transparent, this.onExport)
+        } else {
+          this.actionIcon($r('app.media.nishi_ios_export'), '导出成绩单', false, Color.Transparent, this.onExport)
+        }
         if (this.syncing) {
           Stack() {
             LoadingProgress().width(21).height(21).color($r('app.color.nishi_ios_accent_ink'))
@@ -94,25 +92,63 @@ export struct IOSLearningHeader {
         back: $r('app.color.nishi_ios_orange_soft') })
       Column({ space: 3 }) {
         Text('通知与待办').fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
-        Text('学习通作业、考试和课表异动').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+        Text(this.pending > 0 ? this.pending + ' 项待办' : '学习通作业、考试和课表异动').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (this.unread > 0) IOSStatusPill({ text: this.unread + ' 未读',
         tint: $r('app.color.nishi_ios_red'), back: $r('app.color.nishi_ios_red_soft') })
       if (this.noticesActive) Image($r('app.media.nishi_ios_arrow')).width(13).height(13).accessibilityLevel('no')
-    }.width('100%').constraintSize({ minHeight: 66 }).padding(14).borderRadius(16)
+    }.width('100%').constraintSize({ minHeight: 64 }).padding(12).borderRadius(16)
       .backgroundColor($r('app.color.nishi_ios_card')).focusable(this.noticesActive).accessibilityGroup(true)
       .onClick(() => { if (this.noticesActive) this.onNotices() })
   }
 
   @Builder
+  private termActions() {
+    Menu() {
+      ForEach(this.terms, (item: AcademicTerm) => {
+        MenuItem({ content: this.termLabel(item) })
+          .selected(this.term.year === item.year && this.term.semester === item.semester)
+          .selectIcon(true).onClick(() => this.onTerm(item))
+      }, (item: AcademicTerm): string => this.termLabel(item))
+    }
+  }
+
+  @Builder
+  private termMenu() {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 4 }) {
+        Text(this.termLabel(this.term)).fontSize(14).fontWeight(500).maxLines(1)
+          .minFontSize(11).maxFontSize(14).fontColor($r('app.color.nishi_ios_ink'))
+        Image($r('app.media.nishi_ios_term_menu')).width(10).height(14)
+          .colorFilter($r('app.color.nishi_ios_secondary')).accessibilityLevel('no')
+      }.padding({ left: 10, right: 10, top: 5, bottom: 5 })
+        .backgroundColor($r('app.color.nishi_ios_card')).borderRadius(18)
+    }.constraintSize({ minHeight: 40 }).padding(0).backgroundColor(Color.Transparent)
+      .accessibilityText('切换学期，' + this.termLabel(this.term)).bindMenu(this.termActions)
+  }
+
+  @Builder
+  private academicLabel() {
+    Text('教务学业').fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+    if (this.demo) {
+      IOSStatusPill({ text: '离线演示', tint: $r('app.color.nishi_ios_indigo'), back: $r('app.color.nishi_ios_indigo_soft') })
+    }
+  }
+
+  @Builder
   private schoolHeader() {
-    Row({ space: 10 }) {
-      IOSSectionHeader({ title: '教务学业' }).layoutWeight(1)
-      Select(this.termChoices()).selected(this.termIndex()).value(this.termLabel(this.term)).font({ size: 13, weight: 500 })
-        .fontColor($r('app.color.nishi_ios_ink')).backgroundColor($r('app.color.nishi_ios_card'))
-        .borderRadius(20).constraintSize({ minHeight: 46 }).accessibilityText('切换学期，' + this.termLabel(this.term))
-        .onSelect((index: number) => { if (index >= 0 && index < this.terms.length) this.onTerm(this.terms[index]) })
-    }.width('100%')
+    if (this.visibleWidth < 320 || this.textScale >= 1.15) {
+      Column({ space: 2 }) {
+        Row({ space: 8 }) { this.academicLabel() }
+        this.termMenu()
+      }.width('100%').alignItems(HorizontalAlign.Start)
+    } else {
+      Row({ space: 6 }) {
+        this.academicLabel()
+        Blank().layoutWeight(1)
+        this.termMenu()
+      }.width('100%')
+    }
   }
 
   @Builder
@@ -123,26 +159,27 @@ export struct IOSLearningHeader {
         Text(title).fontSize(12).fontWeight(500).fontColor($r('app.color.nishi_ios_secondary')).layoutWeight(1)
       }.width('100%')
       Text(this.gradeValue(metric)).fontSize(20).fontWeight(700).fontColor($r('app.color.nishi_ios_ink'))
-      Text(subtitle).fontSize(11).fontColor($r('app.color.nishi_ios_secondary'))
+      Text(metric === 2 ? this.data.rows.length + ' 门课程' : metric === 3 ? '共 ' + this.data.rows.length + ' 门' : subtitle)
+        .fontSize(11).fontColor($r('app.color.nishi_ios_secondary'))
     }
-    .constraintSize({ minHeight: 120 }).width(this.stack() ? '100%' : 'auto')
+    .constraintSize({ minHeight: 114 }).width(this.stack() ? '100%' : 'auto')
     .layoutWeight(this.stack() ? 0 : 1).padding(12).borderRadius(15)
     .backgroundColor($r('app.color.nishi_ios_card')).alignItems(HorizontalAlign.Start).accessibilityGroup(true)
   }
 
   @Builder
   private statsFirst() {
-    this.stat(0, '平均绩点', '学分加权', $r('app.media.nishi_ios_learning'),
+    this.stat(0, '平均绩点', '学分加权', $r('app.media.nishi_ios_learning_selected'),
       $r('app.color.nishi_ios_indigo'), $r('app.color.nishi_ios_indigo_soft'))
-    this.stat(1, '加权均分', '百分制', $r('app.media.nishi_ios_file'),
+    this.stat(1, '加权均分', '百分制', $r('app.media.nishi_ios_percent'),
       $r('app.color.nishi_ios_accent_ink'), $r('app.color.nishi_ios_accent_soft'))
   }
 
   @Builder
   private statsSecond() {
-    this.stat(2, '总学分', this.data.rows.length + ' 门课程', $r('app.media.nishi_ios_change'),
+    this.stat(2, '总学分', '', $r('app.media.nishi_ios_stats'),
       $r('app.color.nishi_ios_teal'), $r('app.color.nishi_ios_teal_soft'))
-    this.stat(3, '通过门数', '共 ' + this.data.rows.length + ' 门', $r('app.media.nishi_ios_tasks'),
+    this.stat(3, '通过门数', '', $r('app.media.nishi_ios_award'),
       $r('app.color.nishi_ios_green'), $r('app.color.nishi_ios_green_soft'))
   }
 
@@ -168,17 +205,15 @@ export struct IOSLearningHeader {
 
   @Builder
   private overview() {
-    Column({ space: 5 }) {
-      Row({ space: 8 }) {
-        Text('学业概览').fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink')).layoutWeight(1)
-        Image($r('app.media.nishi_ios_arrow')).width(13).height(13).accessibilityLevel('no')
-      }.width('100%')
-      Text('本学期 ' + this.data.rows.length + ' 门 · ' + this.totals.credits.toFixed(1) + ' 学分')
-        .fontSize(14).fontColor($r('app.color.nishi_ios_secondary'))
-      Text('已通过 ' + this.totals.passed + ' 门').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+    Column({ space: 6 }) {
+      IOSSectionHeader({ title: '学业概览' })
+      Text(this.plan.headline).fontSize(15).minFontSize(12).maxFontSize(15).maxLines(2)
+        .fontColor($r('app.color.nishi_ios_secondary'))
+      if (this.plan.detail !== '') {
+        Text(this.plan.detail).fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+      }
     }.alignItems(HorizontalAlign.Start).width('100%').padding(14).borderRadius(16)
-      .backgroundColor($r('app.color.nishi_ios_card')).focusable(true).accessibilityGroup(true)
-      .onClick(() => this.onOverview())
+      .backgroundColor($r('app.color.nishi_ios_card')).accessibilityGroup(true)
   }
 
   @Builder
@@ -200,7 +235,8 @@ export struct IOSLearningHeader {
           Row({ space: 10 }) {
             ForEach(this.history, (bar: IOSGradeBar) => { this.gradeBar(bar, true) }, (bar: IOSGradeBar): string => bar.id)
           }.alignItems(VerticalAlign.Bottom).constraintSize({ minHeight: 128 })
-        }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto)
+        }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto)
       } else {
         Row({ space: 10 }) {
           ForEach(this.history, (bar: IOSGradeBar) => { this.gradeBar(bar, false) }, (bar: IOSGradeBar): string => bar.id)
@@ -210,7 +246,7 @@ export struct IOSLearningHeader {
   }
 
   build() {
-    Column({ space: 15 }) {
+    Column({ space: 11 }) {
       this.learningToolbar()
       IOSLargeTitle({ title: '学习' })
       this.notices()
@@ -226,7 +262,11 @@ export struct IOSLearningHeader {
       }
       this.segments()
       if (this.selection === 'grades' && this.hasGrades) {
-        this.overview()
+        if (this.data.fallback) {
+          Text('部分绩点由百分制换算，仅供参考。').fontSize(13).fontColor($r('app.color.nishi_ios_orange'))
+            .width('100%').padding(12).borderRadius(12).backgroundColor($r('app.color.nishi_ios_orange_soft'))
+        }
+        if (this.plan.headline.length > 0) this.overview()
         if (this.history.length >= 2) this.trend()
       }
     }.width('100%').onAreaChange((_earlier: Area, area: Area) => {

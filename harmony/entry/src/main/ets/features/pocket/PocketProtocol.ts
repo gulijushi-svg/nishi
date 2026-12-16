@@ -1,13 +1,4 @@
-/**
- * PU 口袋（第二课堂）只读协议层的最小移植。
- *
- * 来源：iOS NishiCore `PocketClient.swift` / `PocketProtocol.swift` 与 Android
- * `data/pocket/PocketApi.kt` / `PocketProtocol.kt`（两者同一套接口）。
- * 仅协议：登录、短信挑战、activities / activity 的请求与解析。无 UI、无视图状态。
- * 所有网络经注入的 PocketWire；所有 X-Sign 经注入的 PocketSigner；不打印凭据。
- *
- * 真实账号/真实服务调用均未做事；本文件不含任何伪造账号或成功响应。
- */
+/** iOS PocketClient.swift / PocketProtocol.swift. I/O is injected for native and offline use. */
 
 export const POCKET_SCHOOL_NAME: string = '郑州师范学院'
 export const POCKET_USER_AGENT: string = 'client:Android version:7.1.39 Product:Pixel 6 OsVersion:12'
@@ -142,9 +133,7 @@ export class PocketActivityDetail {
   newsContent: string = ''
   averageStar: string = ''
   joinScope: string = ''
-
-  /** Keeps the same value used by PocketClient.authed() to decide an auth retry. */
-  constructor() {}
+  contact: string = ''
 }
 
 export class PocketHttpRequest {
@@ -171,6 +160,15 @@ export interface PocketWire {
   send(request: PocketHttpRequest): Promise<PocketHttpReply>
 }
 
+export function pocketCanSend(request: PocketHttpRequest): boolean {
+  if (/[\x00-\x20\\#]/.test(request.url)) return false
+  if (request.url === POCKET_LEGACY_BASE + '/index.php?app=api&mod=Sitelist&act=getSchools') {
+    return request.method === 'GET' && !request.body && !request.headers['Authorization']
+  }
+  return (request.method === 'GET' || request.method === 'POST') &&
+    (request.url.startsWith(POCKET_LUT_BASE + 'uc/') || request.url.startsWith(POCKET_LUT_BASE + 'apis/'))
+}
+
 /** X-Sign is a fresh random-IV AES-128-CBC(PKCS7) token. Native crypto is injected. */
 export interface PocketSigner {
   fresh(): Promise<string>
@@ -179,7 +177,6 @@ export interface PocketSigner {
 export class PocketStoredRecord {
   session: PocketSession = new PocketSession()
   studentId: string = ''
-  password: string = ''
 }
 
 /** 内存会话存储接口。默认只存进程内，不写盘、不写日志。 */
@@ -468,7 +465,104 @@ export function pocketPlainText(raw: string): string {
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim()
 }
 
-/** A bounded core of iOS pocketParseActivityDetail: identity, times, action/button logic. */
+export function pocketNonZero(value: string): boolean {
+  const trimmed: string = value.trim()
+  return trimmed !== '' && trimmed !== '0' && trimmed !== '0.0' && trimmed !== '0.00'
+}
+
+export function pocketShortTime(raw: string): string {
+  const text: string = raw.trim()
+  if (text.length === 19 && text.endsWith(':00')) return text.slice(0, 16)
+  return text
+}
+
+export function pocketTimeRange(start: string, end: string): string {
+  const s: string = pocketShortTime(start)
+  const e: string = pocketShortTime(end)
+  if (!s) return e
+  if (!e) return s
+  if (s.length >= 16 && e.length >= 16 && s.slice(0, 10) === e.slice(0, 10)) return s + ' – ' + e.slice(11)
+  if (s.length >= 5 && e.length >= 5 && s.slice(0, 5) === e.slice(0, 5)) return s + ' – ' + e.slice(5)
+  return s + ' – ' + e
+}
+
+export function pocketCountdownText(endAtMillis: number, nowMillis: number): string {
+  if (!Number.isFinite(endAtMillis) || endAtMillis <= 0) return ''
+  const diff: number = endAtMillis - nowMillis
+  if (diff <= 0) return '活动已结束'
+  const total: number = Math.floor(diff / 1000)
+  const days: number = Math.floor(total / 86400)
+  const hours: number = Math.floor((total % 86400) / 3600)
+  const minutes: number = Math.floor((total % 3600) / 60)
+  const seconds: number = total % 60
+  const two = (v: number): string => (v < 10 ? '0' : '') + v.toString()
+  return days.toString() + '天 ' + two(hours) + ':' + two(minutes) + ':' + two(seconds)
+}
+
+export type PocketStatusTone = 'green' | 'accent' | 'orange' | 'tertiary' | 'indigo'
+
+export function pocketStatusTone(status: string): PocketStatusTone {
+  if (status.includes('进行') || status.includes('签到')) return 'green'
+  if (status.includes('未开始') || status.includes('报名')) return 'accent'
+  if (status.includes('审核') || status.includes('待')) return 'orange'
+  if (status.includes('结束') || status.includes('完结') || status.includes('取消')) return 'tertiary'
+  return 'indigo'
+}
+
+function pocketMediaUrl(raw: string): string {
+  const trimmed: string = raw.trim()
+  if (!trimmed.startsWith('https://') && !trimmed.startsWith('http://')) return ''
+  return trimmed.replace('://img.pocketuni.net//', '://img.pocketuni.net/')
+}
+
+function pocketImageUrls(raw: string): string[] {
+  const out: string[] = []
+  const regex = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi
+  let match: RegExpExecArray | null = regex.exec(raw)
+  while (match !== null) {
+    const url: string = pocketMediaUrl(match[1])
+    if (url) out.push(url)
+    match = regex.exec(raw)
+  }
+  return out
+}
+
+function pocketAmount(value: unknown): string {
+  const text: string = pocketText(value).trim()
+  return pocketNonZero(text) ? text : ''
+}
+
+function pocketPhone(raw: string): string {
+  const text: string = raw.trim()
+  return /\d/.test(text) ? text : ''
+}
+
+function pocketNamedList(value: unknown, allowPureYear: boolean = false): string {
+  if (!Array.isArray(value)) return ''
+  const names: string[] = []
+  for (let i: number = 0; i < value.length; i++) {
+    const item: unknown = value[i]
+    let rawName: string = ''
+    const obj: Record<string, unknown> | undefined = pocketDict(item)
+    if (obj) rawName = (pocketText(obj['name']).trim() || pocketText(obj['title']).trim())
+    else if (typeof item === 'string') rawName = item.trim()
+    else if (allowPureYear && typeof item === 'number') rawName = pocketText(item).trim()
+    else continue
+    if (!rawName || rawName === '全部') continue
+    let formatted: string = rawName
+    if (/^\d+$/.test(rawName)) {
+      const year: number = Number(rawName)
+      if (!allowPureYear || year < 2000 || year > 2099) continue
+      formatted = year.toString() + '级'
+    }
+    if (!names.includes(formatted)) names.push(formatted)
+  }
+  return names.join('、')
+}
+
+function pocketTime(raw: string): number {
+  return Date.parse(raw.trim().replace(' ', 'T') + '+08:00')
+}
 export function pocketParseActivityDetail(body: string, nowMillis: number = Date.now()): PocketActivityDetail {
   const json: Record<string, unknown> = pocketEnsureOk(body)
   const data: Record<string, unknown> = pocketDict(json['data']) ?? {}
@@ -495,9 +589,18 @@ export function pocketParseActivityDetail(body: string, nowMillis: number = Date
   d.address = pocketText(base['address'])
   d.startTime = pocketText(base['startTime']); d.endTime = pocketText(base['endTime'])
   d.statusName = pocketText(base['statusName']); d.credit = pocketText(base['credit'])
-  const description: string = pocketPlainText(pocketText(base['description']))
-  const content: string = pocketPlainText(pocketText(base['content']))
+  const rawDescription: string = pocketText(base['description'])
+  const rawContent: string = pocketText(base['content'])
+  const description: string = pocketPlainText(rawDescription)
+  const content: string = pocketPlainText(rawContent)
   d.content = description.length >= content.length ? description : content
+  d.logoUrl = pocketMediaUrl(pocketText(base['logo']).trim() || pocketText(base['cover']).trim())
+  const seenPics: Set<string> = new Set<string>()
+  const allPics: string[] = pocketImageUrls(rawDescription).concat(pocketImageUrls(rawContent))
+  for (let i: number = 0; i < allPics.length; i++) {
+    const pic: string = allPics[i]
+    if (pic !== d.logoUrl && !seenPics.has(pic)) { seenPics.add(pic); d.pictures.push(pic) }
+  }
   d.collected = collectEvent === 'cancelCollect'
   d.ruleName = pocketText(joinState['ruleName'])
   d.joinStartTime = pocketText(base['joinStartTime']); d.joinEndTime = pocketText(base['joinEndTime'])
@@ -508,9 +611,27 @@ export function pocketParseActivityDetail(body: string, nowMillis: number = Date
   d.levelName = pocketText(base['levelName']); d.categoryName = pocketText(base['categoryName'])
   d.needAudit = pocketText(base['joinType']) === '2'
   d.signOutAddress = pocketText(base['signOutAddress'])
-  d.puAmount = pocketText(base['puAmount'])
+  d.puAmount = pocketAmount(base['puAmount'])
+  d.contact = combine([pocketText(base['contact']), pocketPhone(pocketText(base['contactPhone']))])
   d.signStartTime = pocketText(base['signStartTime']); d.signOutStartTime = pocketText(base['signOutStartTime'])
-  d.pictures = []
+  d.creatorName = pocketText(base['creatorName']) || pocketText(base['sponsor']) || pocketText(pocketDict(base['szDetail'])?.['sponsor'])
+  d.signInAddress = pocketText(base['signInAddress']) || pocketText(base['signPlace'])
+  const radius = pocketLong(base['signRadius'])
+  if (d.signInAddress && radius > 0) d.signInAddress += '（' + radius + '米内）'
+  d.signTypeName = ['', '扫码签到', '定位签到'][pocketLong(base['signType'])] ?? ''
+  if (pocketText(base['needSignOut'])) d.signOutRule = pocketFlag(base['needSignOut']) ? '需要签退' : '无需签退'
+  const news = pocketDict(data['newsInfo'])
+  d.newsTitle = pocketText(news?.['title'])
+  d.newsContent = pocketPlainText(pocketText(news?.['content']))
+  d.averageStar = pocketAmount(pocketDict(data['evaluateInfo'])?.['averageStar'])
+  d.joinScope = combine([
+    pocketNamedList(base['allowCollege']),
+    pocketNamedList(base['allowYear'], true),
+    pocketNamedList(base['allowTribe'])
+  ])
+  d.endAtMillis = pocketTime(d.endTime) || 0
+  const minutes = Math.trunc((d.endAtMillis - pocketTime(d.startTime)) / 60000)
+  if (minutes > 0) d.duration = (minutes >= 60 ? Math.floor(minutes / 60) + '小时' : '') + (minutes % 60 ? minutes % 60 + '分' : '')
   if (actionEvent !== undefined) {
     const enabled: boolean = actionEvent !== ''
     d.actionLabel = actionName.trim() !== '' ? actionName : (enabled ? '确定' : '暂不可操作')
@@ -523,7 +644,10 @@ export function pocketParseActivityDetail(body: string, nowMillis: number = Date
     else if (hasSignIn) label = '已报名 · 已签到'
     d.actionLabel = label; d.actionEvent = ''; d.actionEnabled = false
   } else if (pocketText(joinInfo['event']) === 'join') {
-    d.actionLabel = '我要报名'; d.actionEvent = 'join'; d.actionEnabled = true
+    if (nowMillis < pocketTime(d.joinStartTime)) d.actionLabel = '报名未开始'
+    else if (nowMillis > pocketTime(d.joinEndTime)) d.actionLabel = '报名已结束'
+    else if (Number(d.allowUserCount) > 0 && Number(d.joinUserCount) >= Number(d.allowUserCount)) d.actionLabel = '名额已满'
+    else { d.actionLabel = '我要报名'; d.actionEvent = 'join'; d.actionEnabled = true }
   } else {
     const fallback: string = buttons.length > 1 ? pocketText(buttons[1]['name']) : ''
     d.actionLabel = fallback.trim() !== '' ? fallback : '报名未开始'; d.actionEvent = ''; d.actionEnabled = false
@@ -671,13 +795,726 @@ export function pocketSignPlaintext(epochSeconds: number, echo: string): string 
   return '{"echo":"' + echo + '","client":"android","timestamp":"' + epochSeconds + '"}'
 }
 
+export const POCKET_MINE: string[] = ['未开始', '进行中', '待审核', '已结束', '已完结']
+export const POCKET_TODOS: string[] = ['待签到', '待签退', '待评价']
+export const POCKET_CREDIT: string[] = ['待审核', '已通过', '已驳回']
+export const POCKET_SERVICES: string[] = ['学分认定', '活动案例', '青年资讯', '问卷调查']
+
+export function pocketServiceUrl(name: string): string {
+  switch (name) {
+    case '学分认定': return 'https://mobile.pocketuni.net/applyNew/#/'
+    case '活动案例': return 'https://mobile.pocketuni.net/activity/#/event'
+    case '青年资讯': return 'https://mobile.pocketuni.net/general/#/news/list'
+    case '问卷调查': return 'https://mobile.pocketuni.net/applyNew/#/questionnaire'
+    default: return ''
+  }
+}
+
+export class PocketStats {
+  credit: string = ''
+  integrity: string = ''
+  beans: string = ''
+  todos: string[] = ['--', '--', '--']
+}
+
+export class PocketEntry {
+  key: string = ''
+  id: number = 0
+  title: string = ''
+  time: string = ''
+  subtitle: string = ''
+  content: string = ''
+  unread: boolean = false
+}
+
+export class PocketTribe {
+  id: number = 0
+  name: string = ''
+  meta: string = ''
+  intro: string = ''
+  action: string = ''
+}
+
+export class PocketScan {
+  kind: string = ''
+  raw: string = ''
+  uid: string = ''
+  timestamp: number = 0
+  name: string = ''
+  activityId: number = 0
+  url: string = ''
+}
+
+export class PocketScanSelectionResult {
+  selectedId: number = 0
+  invalidated: boolean = false
+  activity?: PocketActivity
+}
+
+/** Keeps an explicit selection locked across refreshes; never silently switches to another activity. */
+export function reconcilePocketScanSelection(
+  previousId: number,
+  activities: PocketActivity[],
+  hadExplicitSelection: boolean = false
+): PocketScanSelectionResult {
+  const out = new PocketScanSelectionResult()
+  if (previousId > 0) {
+    const kept: PocketActivity | undefined = activities.find((item: PocketActivity) => item.id === previousId)
+    if (kept !== undefined) {
+      out.selectedId = kept.id
+      out.activity = kept
+      out.invalidated = false
+    } else {
+      out.selectedId = 0
+      out.invalidated = true
+    }
+    return out
+  }
+  if (!hadExplicitSelection && activities.length === 1) {
+    out.selectedId = activities[0].id
+    out.activity = activities[0]
+  }
+  return out
+}
+
+export function pocketIsTrustedWebUrl(raw: string): boolean {
+  const text: string = raw.trim()
+  if (!text || /[\x00-\x20\\]/.test(text)) return false
+  const match = /^https:\/\/([^\/:?#@]+)(?:[\/?#]|$)/i.exec(text)
+  if (!match) return false
+  const host: string = match[1].toLowerCase().replace(/\.+$/, '')
+  return host === 'pocketuni.net' || host.endsWith('.pocketuni.net')
+}
+
+export function pocketScan(raw: string): PocketScan {
+  const code = new PocketScan()
+  const trimmed: string = raw.trim()
+  if (!trimmed) return code
+  code.raw = trimmed
+  const userMatch = /^xyhui:\/\/user\/(\d+)(?:\/(\d{10})(?:\/(.*))?)?$/.exec(trimmed)
+  if (userMatch) {
+    code.kind = 'user'
+    code.uid = userMatch[1]
+    code.timestamp = userMatch[2] ? Number(userMatch[2]) : 0
+    try { code.name = decodeURIComponent(userMatch[3] ?? '') } catch { code.name = userMatch[3] ?? '' }
+    return code
+  }
+  const eventMatch = /^xyhui:\/\/(activity|event)\/(\d+)(?:\/(\d+))?(?:[/?#]|$)/i.exec(trimmed)
+  if (eventMatch) {
+    code.kind = eventMatch[1].toLowerCase()
+    code.activityId = linkId(eventMatch[2])
+    code.timestamp = eventMatch[3] ? Number(eventMatch[3]) : 0
+    return code
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    code.kind = 'url'
+    code.url = trimmed
+    code.activityId = pocketSharedActivity(trimmed)
+    return code
+  }
+  code.kind = 'text'
+  code.activityId = pocketSharedActivity(trimmed)
+  return code
+}
+
+function pocketBase64DecodeUtf8(raw: string): string {
+  const compact: string = raw.trim().replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/')
+  if (!compact) return ''
+  const bytes: number[] = []
+  let buffer: number = 0
+  let bits: number = 0
+  for (let i: number = 0; i < compact.length; i++) {
+    const ch: string = compact[i]
+    if (ch === '=') break
+    const idx: number = POCKET_B64.indexOf(ch)
+    if (idx < 0) return ''
+    buffer = (buffer << 6) | idx
+    bits += 6
+    if (bits >= 8) {
+      bits -= 8
+      bytes.push((buffer >> bits) & 0xff)
+    }
+  }
+  let out: string = ''
+  for (let i: number = 0; i < bytes.length; i++) {
+    const b: number = bytes[i]
+    if (b < 0x80) out += String.fromCharCode(b)
+    else if ((b & 0xe0) === 0xc0 && i + 1 < bytes.length) {
+      out += String.fromCharCode(((b & 0x1f) << 6) | (bytes[++i] & 0x3f))
+    } else if ((b & 0xf0) === 0xe0 && i + 2 < bytes.length) {
+      out += String.fromCharCode(((b & 0x0f) << 12) | ((bytes[++i] & 0x3f) << 6) | (bytes[++i] & 0x3f))
+    } else {
+      return ''
+    }
+  }
+  return out
+}
+
+function queryParam(raw: string, key: string): string {
+  for (const part of raw.split('&')) {
+    const eq = part.indexOf('=')
+    if (eq > 0 && part.slice(0, eq).toLowerCase() === key.toLowerCase()) {
+      try { return decodeURIComponent(part.slice(eq + 1)) } catch { return '' }
+    }
+  }
+  return ''
+}
+
+function linkId(raw: string): number {
+  return /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : 0
+}
+
+/** Only extract an ID. User input is never opened as a URL or used as a network origin. */
+export function pocketSharedActivity(raw: string, depth: number = 0): number {
+  if (depth > 2) return 0
+  const urls = raw.slice(0, 4096).match(/(?:https?|puapp|nishi|xyhui):\/\/[^\s<>"，。！；？]+/gi) ?? []
+  for (let url of urls) {
+    url = url.replace(/[.,;!?)]+$/, '')
+    const direct = /^(?:nishi:\/\/pocket\/|xyhui:\/\/)(?:activity|event)\/(\d+)(?:[/?#]|$)/i.exec(url)
+    if (direct && linkId(direct[1])) return linkId(direct[1])
+    const page = /^(?:https?:\/\/h5\.pocketuni\.net(?:\/[^#]*)?#?\/share\/activityDetail\/?|nishi:\/\/pocket(?:\/[^?]*)?|puapp:\/\/pocketuni\.net(?:\/share)?\/?)\?([^#]*)$/i.exec(url)
+    if (!page) continue
+    if (/^puapp:/i.test(url)) {
+      const ext = queryParam(page[1], 'ExtPar')
+      if (ext) {
+        try {
+          const info = pocketDict(JSON.parse(ext))
+          if (info && (!info['redirect_type'] || info['redirect_type'] === 'event')) {
+            const relation = linkId(pocketText(info['relation_id'])) || pocketSharedActivity(pocketText(info['redirect_url']), depth + 1)
+            if (relation) return relation
+          }
+        } catch { /* Try param / direct ID. */ }
+      }
+      const param = queryParam(page[1], 'param')
+      if (param) {
+        const decoded: string = pocketBase64DecodeUtf8(param)
+        if (decoded) {
+          try {
+            const info = pocketDict(JSON.parse(decoded))
+            const nested: number = info ? pocketSharedActivity(pocketText(info['url']), depth + 1) : 0
+            if (nested) return nested
+          } catch { /* Try direct ID. */ }
+        }
+      }
+    }
+    const id = linkId(queryParam(page[1], 'activityId'))
+    if (id) return id
+  }
+  return 0
+}
+
+export class PocketCalendarDate {
+  year: number = 2026
+  month: number = 1
+  day: number = 1
+
+  constructor(year: number = 2026, month: number = 1, day: number = 1) {
+    this.year = year
+    this.month = month
+    this.day = day
+  }
+}
+
+export function pocketShanghaiToday(nowMillis: number = Date.now()): PocketCalendarDate {
+  const d = new Date(nowMillis + 28800000)
+  return new PocketCalendarDate(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate())
+}
+
+export function pocketShiftMonth(year: number, month: number, delta: number, today: PocketCalendarDate): PocketCalendarDate {
+  const shifted = new Date(Date.UTC(year, month - 1 + delta, 1))
+  const nextYear: number = shifted.getUTCFullYear()
+  const nextMonth: number = shifted.getUTCMonth() + 1
+  const nextDay: number = nextYear === today.year && nextMonth === today.month ? today.day : 1
+  return new PocketCalendarDate(nextYear, nextMonth, nextDay)
+}
+
+export function pocketMonthGrid(year: number, month: number): number[] {
+  const start = Date.UTC(year, month - 1, 1)
+  const end = Date.UTC(year, month, 1)
+  const offset: number = (new Date(start).getUTCDay() + 6) % 7
+  const daysInMonth: number = Math.round((end - start) / 86400000)
+  const result: number[] = []
+  for (let i: number = 0; i < offset; i++) result.push(0)
+  for (let d: number = 1; d <= daysInMonth; d++) result.push(d)
+  return result
+}
+
+function pocketDatePrefix(year: number, month: number, day: number): string {
+  const mm: string = (month < 10 ? '0' : '') + month.toString()
+  if (day <= 0) return year.toString() + '-' + mm + '-'
+  const dd: string = (day < 10 ? '0' : '') + day.toString()
+  return year.toString() + '-' + mm + '-' + dd
+}
+
+export function pocketMarkedDays(items: PocketActivity[], year: number, month: number): Set<number> {
+  const prefix: string = pocketDatePrefix(year, month, 0)
+  const days = new Set<number>()
+  for (let i: number = 0; i < items.length; i++) {
+    const start: string = items[i].startTime
+    if (start.startsWith(prefix) && start.length >= 10) {
+      const day: number = Number(start.slice(8, 10))
+      if (Number.isInteger(day) && day >= 1 && day <= 31) days.add(day)
+    }
+  }
+  return days
+}
+
+export function pocketActivitiesOnDay(items: PocketActivity[], year: number, month: number, day: number): PocketActivity[] {
+  if (day <= 0) return items.slice()
+  const key: string = pocketDatePrefix(year, month, day)
+  return items.filter((item: PocketActivity) => item.startTime.startsWith(key))
+}
+
+export class PocketCreditModuleTab {
+  code: number = 0
+  title: string = ''
+  constructor(code: number = 0, title: string = '') { this.code = code; this.title = title }
+}
+
+export class PocketCreditOverview {
+  creditName: string = '素拓学分'
+  laborCreditName: string = '劳动学分'
+  laborName: string = '劳动教育'
+  laborNameShort: string = '劳动'
+  hasLabor: boolean = false
+  hasYoungMarx: boolean = false
+  realname: string = ''
+  username: string = ''
+}
+
+export function pocketCreditTabs(overview: PocketCreditOverview): PocketCreditModuleTab[] {
+  const tabs: PocketCreditModuleTab[] = [new PocketCreditModuleTab(0, '二课类')]
+  if (overview.hasLabor) {
+    const short: string = overview.laborNameShort.trim() || '劳动'
+    tabs.push(new PocketCreditModuleTab(1, short + '类'))
+  }
+  if (overview.hasYoungMarx) tabs.push(new PocketCreditModuleTab(3, '青马类'))
+  return tabs
+}
+
+export function pocketCreditLabel(overview: PocketCreditOverview, puType: number): string {
+  if (puType === 1) return overview.laborCreditName.trim() || '劳动学分'
+  if (puType === 2) return '双创实践学分'
+  return overview.creditName.trim() || '素拓学分'
+}
+
+export class PocketCreditFormEntry {
+  id: number = 0
+  name: string = ''
+  subtitle: string = ''
+}
+
+export class PocketCreditCategory {
+  id: number = 0
+  name: string = ''
+  children: PocketCreditCategory[] = []
+  forms: PocketCreditFormEntry[] = []
+}
+
+export class PocketCreditRecord {
+  id: number = 0
+  formId: number = 0
+  name: string = ''
+  categoryName: string = ''
+  subCategoryName: string = ''
+  formName: string = ''
+  belongPath: string = ''
+  puType: number = 0
+  createdAt: string = ''
+  auditor: string = ''
+  auditor2: string = ''
+  rejectReason: string = ''
+  credit: string = ''
+  isVolunteerMinutes: boolean = false
+  volunteerMinutes: string = ''
+  semesterName: string = ''
+  limitNote: string = ''
+}
+
+export class PocketCreditAttachment {
+  id: number = 0
+  name: string = ''
+  url: string = ''
+}
+
+export class PocketCreditDetailField {
+  id: string = ''
+  title: string = ''
+  valueText: string = ''
+  attachments: PocketCreditAttachment[] = []
+}
+
+export class PocketCreditAuditStep {
+  id: string = ''
+  auditorName: string = ''
+  statusName: string = ''
+  stepName: string = ''
+  time: string = ''
+  reason: string = ''
+}
+
+export class PocketCreditRecordDetail {
+  id: number = 0
+  formId: number = 0
+  statusCode: number = 1
+  statusLabel: string = '待审核'
+  name: string = ''
+  belongPath: string = ''
+  createdAt: string = ''
+  semesterLabel: string = '实践或获奖时间'
+  semesterValue: string = ''
+  isVolunteerMinutes: boolean = false
+  ymName: string = ''
+  fields: PocketCreditDetailField[] = []
+  auditSteps: PocketCreditAuditStep[] = []
+}
+
+export function pocketParseCreditOverview(infoBody: string, moduleBody: string = ''): PocketCreditOverview {
+  const out = new PocketCreditOverview()
+  if (infoBody) {
+    try {
+      const json: Record<string, unknown> = pocketEnsureOk(infoBody)
+      const data: Record<string, unknown> | undefined = pocketDict(json['data'])
+      if (data) {
+        if (pocketText(data['creditName']).trim()) out.creditName = pocketText(data['creditName']).trim()
+        if (pocketText(data['laborCreditName']).trim()) out.laborCreditName = pocketText(data['laborCreditName']).trim()
+        if (pocketText(data['laborName']).trim()) out.laborName = pocketText(data['laborName']).trim()
+        if (pocketText(data['laborNameShort']).trim()) out.laborNameShort = pocketText(data['laborNameShort']).trim()
+        out.realname = pocketText(data['realname']).trim()
+        out.username = pocketText(data['username']).trim()
+      }
+    } catch { /* fallback defaults */ }
+  }
+  if (moduleBody) {
+    try {
+      const json: Record<string, unknown> = pocketEnsureOk(moduleBody)
+      const data: Record<string, unknown> | undefined = pocketDict(json['data'])
+      const list: Record<string, unknown>[] = pocketList(data?.['list'])
+      for (let i: number = 0; i < list.length; i++) {
+        const short: string = pocketText(list[i]['short']).trim()
+        const enabled: boolean = pocketLong(list[i]['status']) === 1
+        if (short === 'labor') out.hasLabor = enabled
+        if (short === 'young_marx') out.hasYoungMarx = enabled
+      }
+    } catch { /* module list optional */ }
+  }
+  return out
+}
+
+function parseCreditCategoryNode(node: Record<string, unknown>): PocketCreditCategory | undefined {
+  const cat = new PocketCreditCategory()
+  cat.id = pocketLong(node['id'])
+  cat.name = pocketPlainText(pocketText(node['name'])) || '未命名分类'
+  const rawForms: Record<string, unknown>[] = pocketList(node['formList'])
+  for (let i: number = 0; i < rawForms.length; i++) {
+    const formId: number = pocketLong(rawForms[i]['id'])
+    if (formId === 0) continue
+    const form = new PocketCreditFormEntry()
+    form.id = formId
+    form.name = pocketPlainText(pocketText(rawForms[i]['name'])) || '申请表'
+    form.subtitle = pocketPlainText(pocketText(rawForms[i]['title']))
+    cat.forms.push(form)
+  }
+  const rawChildren: Record<string, unknown>[] = pocketList(node['children'])
+  for (let i: number = 0; i < rawChildren.length; i++) {
+    const child: PocketCreditCategory | undefined = parseCreditCategoryNode(rawChildren[i])
+    if (child !== undefined) cat.children.push(child)
+  }
+  return cat.forms.length > 0 || cat.children.length > 0 ? cat : undefined
+}
+
+export function pocketParseCreditCategories(body: string): PocketCreditCategory[] {
+  const data: Record<string, unknown> = pocketDict(pocketEnsureOk(body)['data']) ?? {}
+  const list: Record<string, unknown>[] = pocketList(data['list'])
+  const out: PocketCreditCategory[] = []
+  for (let i: number = 0; i < list.length; i++) {
+    const parsed: PocketCreditCategory | undefined = parseCreditCategoryNode(list[i])
+    if (parsed !== undefined) out.push(parsed)
+  }
+  return out
+}
+
+function filterSingleCreditCategory(cat: PocketCreditCategory, lower: string): PocketCreditCategory | undefined {
+  if (cat.name.toLowerCase().includes(lower)) return cat
+  const matchedForms: PocketCreditFormEntry[] = cat.forms.filter((f: PocketCreditFormEntry) =>
+    f.name.toLowerCase().includes(lower) || f.subtitle.toLowerCase().includes(lower))
+  const matchedChildren: PocketCreditCategory[] = []
+  for (let i: number = 0; i < cat.children.length; i++) {
+    const next: PocketCreditCategory | undefined = filterSingleCreditCategory(cat.children[i], lower)
+    if (next !== undefined) matchedChildren.push(next)
+  }
+  if (matchedForms.length === 0 && matchedChildren.length === 0) return undefined
+  const filtered = new PocketCreditCategory()
+  filtered.id = cat.id
+  filtered.name = cat.name
+  filtered.forms = matchedForms
+  filtered.children = matchedChildren
+  return filtered
+}
+
+export function filterPocketCreditCategories(categories: PocketCreditCategory[], keyword: string): PocketCreditCategory[] {
+  const lower: string = keyword.trim().toLowerCase()
+  if (!lower) return categories
+  const out: PocketCreditCategory[] = []
+  for (let i: number = 0; i < categories.length; i++) {
+    const matched: PocketCreditCategory | undefined = filterSingleCreditCategory(categories[i], lower)
+    if (matched !== undefined) out.push(matched)
+  }
+  return out
+}
+
+export function pocketParseCreditRecords(body: string): PocketPage<PocketCreditRecord> {
+  const data: Record<string, unknown> = pocketDict(pocketEnsureOk(body)['data']) ?? {}
+  const out = new PocketPage<PocketCreditRecord>()
+  const list: Record<string, unknown>[] = pocketList(data['list'])
+  for (let i: number = 0; i < list.length; i++) {
+    const raw: Record<string, unknown> = list[i]
+    const id: number = pocketLong(raw['id'])
+    if (id === 0) continue
+    const rec = new PocketCreditRecord()
+    rec.id = id
+    rec.formId = pocketLong(raw['formId'])
+    rec.name = pocketText(raw['name']).trim()
+    rec.categoryName = pocketPlainText(pocketText(raw['categoryName']))
+    rec.subCategoryName = pocketPlainText(pocketText(raw['subCategoryName']))
+    rec.formName = pocketPlainText(pocketText(raw['formName']))
+    rec.belongPath = [rec.categoryName, rec.subCategoryName, rec.formName].filter((s: string) => s.length > 0).join('-')
+    rec.puType = pocketLong(raw['puType'])
+    rec.createdAt = pocketText(raw['createdAt'])
+    rec.auditor = pocketText(raw['auditor'])
+    rec.auditor2 = pocketText(raw['auditor2'])
+    rec.rejectReason = pocketText(raw['deleteReason'])
+    rec.credit = pocketText(raw['credit'])
+    rec.isVolunteerMinutes = pocketLong(raw['isZyfw']) === 1
+    rec.volunteerMinutes = pocketText(raw['zyfw'])
+    rec.semesterName = pocketText(raw['semName'])
+    rec.limitNote = pocketText(raw['limitStr'])
+    out.items.push(rec)
+  }
+  const meta = pocketPageMeta(data)
+  out.count = meta[0]; out.page = meta[1]; out.total = meta[2]
+  return out
+}
+
+export function mergePocketCreditRecords(old: PocketCreditRecord[], incoming: PocketCreditRecord[]): PocketCreditRecord[] {
+  const seen = new Set<number>()
+  return old.concat(incoming).filter((item: PocketCreditRecord) => {
+    if (seen.has(item.id)) return false
+    seen.add(item.id)
+    return true
+  })
+}
+
+function creditFormatEpoch(seconds: number, withTime: boolean): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return ''
+  const d = new Date(seconds * 1000 + 28800000)
+  const two = (v: number): string => (v < 10 ? '0' : '') + v.toString()
+  const datePart: string = d.getUTCFullYear().toString() + '-' + two(d.getUTCMonth() + 1) + '-' + two(d.getUTCDate())
+  return withTime ? datePart + ' ' + two(d.getUTCHours()) + ':' + two(d.getUTCMinutes()) : datePart
+}
+
+function parseCreditAttachments(value: unknown): PocketCreditAttachment[] {
+  const list: Record<string, unknown>[] = pocketList(value)
+  const out: PocketCreditAttachment[] = []
+  for (let i: number = 0; i < list.length; i++) {
+    const att = new PocketCreditAttachment()
+    att.id = pocketLong(list[i]['id']) || pocketLong(list[i]['attachId'])
+    att.name = pocketText(list[i]['name']).trim() || pocketText(list[i]['fileName']).trim() || '附件'
+    att.url = pocketMediaUrl(pocketText(list[i]['url']) || pocketText(list[i]['path']))
+    out.push(att)
+  }
+  return out
+}
+
+export function pocketParseCreditRecordDetail(body: string, fallbackFormId: number = 0): PocketCreditRecordDetail {
+  const data: Record<string, unknown> = pocketDict(pocketEnsureOk(body)['data']) ?? {}
+  const d = new PocketCreditRecordDetail()
+  d.id = pocketLong(data['id'])
+  d.formId = pocketLong(data['formId']) || fallbackFormId
+  const rawStatus: number = pocketLong(data['status'])
+  if (rawStatus === 1) { d.statusCode = 2; d.statusLabel = '已通过' }
+  else if (rawStatus === -1) { d.statusCode = 3; d.statusLabel = '已驳回' }
+  else { d.statusCode = 1; d.statusLabel = '待审核' }
+  d.name = pocketText(data['name']).trim() || '未命名申请'
+  d.belongPath = [
+    pocketPlainText(pocketText(data['categoryName'])),
+    pocketPlainText(pocketText(data['subCategoryName'])),
+    pocketPlainText(pocketText(data['formName']))
+  ].filter((s: string) => s.length > 0).join('-')
+  d.createdAt = pocketText(data['createdAt'])
+  d.isVolunteerMinutes = pocketLong(data['isZyfw']) === 1
+  const semName: string = pocketText(data['semName'])
+  const zyfw: string = pocketText(data['zyfw'])
+  d.semesterLabel = d.isVolunteerMinutes ? '志愿服务时长' : '实践或获奖时间'
+  d.semesterValue = d.isVolunteerMinutes ? (semName + zyfw + '(分钟)') : semName
+  d.ymName = pocketLong(data['ymID']) !== 0 ? pocketText(data['ymName']) : ''
+  const rawOpts: Record<string, unknown>[] = pocketList(data['formOpt'])
+  for (let i: number = 0; i < rawOpts.length; i++) {
+    const opt: Record<string, unknown> = rawOpts[i]
+    const fieldType: number = pocketLong(opt['type'])
+    const fieldName: string = pocketText(opt['name'])
+    const rawValue: string = pocketText(opt['value']).trim()
+    const credit: string = pocketText(opt['credit']).trim()
+    const rawRange: unknown = opt['timeRange']
+    const range: number[] = Array.isArray(rawRange) ? (rawRange as unknown[]).map((v: unknown) => pocketLong(v)) : []
+    let valueText: string = rawValue
+    if (fieldType === 5 && !rawValue && range.length >= 2) {
+      valueText = creditFormatEpoch(range[0], true) + ' ~ ' + creditFormatEpoch(range[1], true)
+    } else if (fieldType === 6 && !rawValue && range.length >= 1) {
+      valueText = creditFormatEpoch(range[0], false)
+    } else if (fieldType === 3 && pocketNonZero(credit)) {
+      valueText = rawValue ? rawValue + '（' + credit + '）' : '(' + credit + ')'
+    }
+    const f = new PocketCreditDetailField()
+    f.id = i.toString() + ':' + pocketLong(opt['id']).toString() + ':' + fieldName
+    f.title = fieldName
+    f.valueText = valueText
+    f.attachments = parseCreditAttachments(opt['attachInfo'])
+    d.fields.push(f)
+  }
+  const rawAudits: Record<string, unknown>[] = pocketList(data['auditList']).length > 0 ?
+    pocketList(data['auditList']) : pocketList(data['auditInfo'])
+  for (let i: number = 0; i < rawAudits.length; i++) {
+    const a: Record<string, unknown> = rawAudits[i]
+    const step = new PocketCreditAuditStep()
+    step.id = i.toString() + ':' + pocketText(a['auditorName']) + ':' + pocketText(a['time'])
+    step.auditorName = pocketText(a['auditorName']) || pocketText(a['auditor']) || pocketText(a['realname'])
+    step.statusName = pocketText(a['statusName']) || pocketText(a['status'])
+    step.stepName = pocketText(a['stepName']) || pocketText(a['title'])
+    step.time = pocketText(a['time']) || pocketText(a['auditTime']) || pocketText(a['updatedAt'])
+    step.reason = pocketText(a['reason']) || pocketText(a['remark']) || pocketText(a['deleteReason'])
+    if (step.auditorName || step.statusName || step.stepName || step.reason) d.auditSteps.push(step)
+  }
+  return d
+}
+
+function validId(id: number): number {
+  if (!Number.isSafeInteger(id) || id < 1) throw pocketMessage('编号无效')
+  return id
+}
+
+function pocketData(body: string): Record<string, unknown> {
+  const data = pocketDict(pocketEnsureOk(body)['data'])
+  if (!data) throw pocketTransient('PU 口袋返回了无法识别的数据')
+  return data
+}
+
+function todoPath(kind: string): string {
+  const index = POCKET_TODOS.indexOf(kind)
+  if (index === -1) throw pocketMessage('未识别的活动分类')
+  return 'apis/todo/' + ['signInTodo', 'signOutTodo', 'evaluate'][index]
+}
+
+function combine(parts: string[]): string {
+  return parts.filter((v: string) => v.trim().length > 0).join(' · ')
+}
+
+export function pocketMore<T>(batch: PocketPage<T>, loaded: number, limit: number = 20): boolean {
+  return batch.items.length > 0 && (batch.count > 0 ? loaded < batch.count : batch.items.length >= limit)
+}
+
+export function mergePocketEntries(old: PocketEntry[], incoming: PocketEntry[]): PocketEntry[] {
+  const seen = new Set<string>()
+  return old.concat(incoming).filter((item: PocketEntry) => {
+    if (seen.has(item.key)) return false
+    seen.add(item.key)
+    return true
+  })
+}
+
+export function mergePocketActivities(old: PocketActivity[], incoming: PocketActivity[]): PocketActivity[] {
+  const seen = new Set<number>()
+  return old.concat(incoming).filter((item: PocketActivity) => {
+    if (seen.has(item.id)) return false
+    seen.add(item.id)
+    return true
+  })
+}
+
+function pocketEntries(kind: string, data: Record<string, unknown>): PocketPage<PocketEntry> {
+  const out = new PocketPage<PocketEntry>()
+  const school = kind === '校内通知' ? pocketList(data['msgList']) : []
+  const list = school.length ? school : pocketList(data['list'])
+  for (let index = 0; index < list.length; index++) {
+    const raw = list[index]
+    const field = (name: string): string => pocketText(raw[name]).trim()
+    const entry = new PocketEntry()
+    entry.id = pocketLong(raw['id'])
+    entry.time = field('createdAt')
+    entry.content = pocketPlainText(field('content'))
+    if (kind === '二课部落') {
+      if (!entry.id) continue
+      entry.title = field('name') || '部落'
+      entry.subtitle = combine([field('typeName'), field('college'), field('activeNum') ? '活跃度 ' + field('activeNum') : ''])
+    } else if (kind === '活动公告') {
+      const author = pocketDict(raw['creater'])
+      entry.title = field('title') || '公告'
+      entry.subtitle = author ? pocketText(author['realname']) || pocketText(author['name']) : field('creater') || field('realname')
+    } else if (kind === '活动成员') {
+      entry.id = pocketLong(raw['uid']) || entry.id
+      entry.title = field('realname') || '同学'
+      entry.subtitle = combine([field('class'), field('major') || field('college'), field('level'), field('signName')])
+    } else if (kind === '学分认定') {
+      if (!entry.id) continue
+      entry.title = field('name') || pocketPlainText(field('formName')) || '学分认定'
+      entry.subtitle = combine([field('semName'), pocketPlainText(field('categoryName')), pocketPlainText(field('subCategoryName'))])
+      entry.content = combine([field('credit') ? field('credit') + ' 学分' : '', field('auditor'), field('auditor2'),
+        field('deleteReason'), field('limitStr')])
+    } else {
+      entry.title = field('title') || kind
+      entry.subtitle = kind
+      entry.time = field('updatedAt') || entry.time
+      entry.content = entry.content || pocketPlainText(field('shortX'))
+      entry.unread = field('isRead') === '1'
+    }
+    entry.key = kind + ':' + (entry.id || field('code') + ':' + entry.time + ':' + entry.title)
+    out.items.push(entry)
+  }
+  const meta = pocketPageMeta(data)
+  out.count = meta[0]; out.page = meta[1]; out.total = meta[2]
+  return out
+}
+
+function signRecords(data: Record<string, unknown>): PocketPage<PocketEntry> {
+  const out = new PocketPage<PocketEntry>()
+  for (const step of ['In', 'Out']) {
+    const entry = new PocketEntry()
+    entry.key = step
+    entry.title = step === 'In' ? '签到' : '签退'
+    entry.subtitle = pocketFlag(data['isSign' + step]) ? '已完成' : '未完成'
+    entry.time = pocketText(data['sign' + step + 'Time'])
+    entry.content = combine([pocketText(data['sign' + step + 'Address']), pocketText(data['sign' + step + 'Remark'])])
+    out.items.push(entry)
+  }
+  if (pocketFlag(data['isMidSign'])) {
+    for (const item of pocketList(data['midSignList'])) {
+      const entry = new PocketEntry()
+      entry.key = String(out.items.length)
+      entry.title = pocketText(item['name']) || pocketText(item['title']) || pocketText(item['remark']) || '中途签到'
+      entry.time = pocketText(item['createdAt']) || pocketText(item['time'])
+      entry.content = pocketText(item['address'])
+      out.items.push(entry)
+    }
+  }
+  if (pocketFlag(data['multiSign'])) {
+    const entry = new PocketEntry()
+    entry.key = 'multiSign'
+    entry.title = '多次签到'
+    const done: string = pocketText(data['multiSignOkCount']) || '0'
+    const total: string = pocketText(data['multiSignCount']) || '0'
+    entry.subtitle = done + ' / ' + total
+    out.items.push(entry)
+  }
+  return out
+}
+
 export interface PocketClientOptions {
   lutBase?: string
   legacyBase?: string
   schoolName?: string
 }
 
-/** PU 口袋最小客户端：login / loginSms / sendVerifyCode / activities / activity。 */
+
 export class PocketClient {
   private wire: PocketWire
   private signer: PocketSigner
@@ -703,7 +1540,7 @@ export class PocketClient {
         for (let i: number = 0; i < keys.length; i++) (session as unknown as Record<string, unknown>)[keys[i] as string] = pocketText(s[keys[i] as string])
         this.record.session = session
         this.record.studentId = pocketText(parsed['studentId'])
-        this.record.password = pocketText(parsed['password'])
+
       } catch { this.record = new PocketStoredRecord() }
     }
   }
@@ -727,11 +1564,15 @@ export class PocketClient {
     try { reply = await this.wire.send(request) } catch { throw pocketTransient('网络不可用，请稍后再试') }
     const status: number = reply ? reply.status : 0
     const text: string = reply ? (reply.body ?? '') : ''
+    if (status === 401) throw pocketAuth('登录已过期，请重新输入密码')
+    if (status < 200 || (status >= 300 && status < 400) || status >= 500) throw pocketTransient('PU 口袋服务暂时不可用（' + status + '）')
+    if (status >= 400) {
+      pocketEnsureOk(text)
+      throw pocketMessage('请求失败（' + status + '）')
+    }
     if (text === '') {
-      if (status === 401) throw pocketAuth('登录已过期，请重新输入密码')
       throw pocketTransient('PU 口袋没有返回数据（' + status + '）')
     }
-    if (status >= 500 && !text.trim().startsWith('{')) throw pocketTransient('PU 口袋服务暂时不可用（' + status + '）')
     return text
   }
 
@@ -768,33 +1609,20 @@ export class PocketClient {
     return school
   }
 
-  private async legacyLogin(account: string, password: string): Promise<[string, string] | undefined> {
-    try {
-      const headers: Record<string, string> = {
-        'User-Agent': POCKET_USER_AGENT,
-        'X-Sign': await this.sign(),
-        'Content-Type': 'application/x-www-form-urlencoded'
-      }
-      const encoded: string = 'email=' + encodeURIComponent(account) + '&password=' + encodeURIComponent(password) + '&client=1'
-      const body: string = await this.call(new PocketHttpRequest('POST', this.legacyBase + '/index.php?app=api&mod=Sitelist&act=login', headers, encoded))
-      return pocketExtractOauth(body)
-    } catch { return undefined }
+  serializedSession(): string {
+    const s = this.record.session
+    const session = { lutToken: s.lutToken, goId: s.goId, uid: s.uid, schoolGoId: s.schoolGoId,
+      userName: s.userName, realname: s.realname, schoolCode: s.schoolCode, schoolName: s.schoolName }
+    return JSON.stringify({ session: session, studentId: this.record.studentId })
   }
 
-  private async fillLegacyOauth(session: PocketSession, account: string, password: string): Promise<void> {
-    if (session.oauthToken === '' || session.oauthSecret === '') {
-      const pair: [string, string] | undefined = await this.legacyLogin(account, password)
-      if (pair !== undefined) { session.oauthToken = pair[0]; session.oauthSecret = pair[1] }
-    }
-  }
-
-  private storeRecord(session: PocketSession, studentId: string, password: string): void {
-    this.record = new PocketStoredRecord()
+  private storeRecord(session: PocketSession, studentId: string): void {
+    session.oauthToken = ''
+    session.oauthSecret = ''
     this.record.session = session
     this.record.studentId = studentId
-    this.record.password = password
     this.pendingSchool = undefined
-    this.store.save(JSON.stringify({ session: session, studentId: studentId, password: password }))
+    this.store.save(this.serializedSession())
   }
 
   logout(): void {
@@ -826,13 +1654,12 @@ export class PocketClient {
     }
     const challenge: PocketSmsChallenge | undefined = pocketApplyLogin(candidate, await this.postJson(candidate, 'uc/user/login', body))
     if (challenge !== undefined) { this.pendingSchool = school; return challenge }
-    await this.fillLegacyOauth(candidate, id, password)
     if (!candidate.ready()) throw pocketMessage('登录未完成，请重试')
-    this.storeRecord(candidate, id, password)
+    this.storeRecord(candidate, id)
     return undefined
   }
 
-  async loginSms(phone: string, code: string, username: string, sid: string, account: string, password: string): Promise<void> {
+  async loginSms(phone: string, code: string, username: string, sid: string, account: string): Promise<void> {
     if (code.trim() === '') throw pocketMessage('请输入短信验证码')
     const school: PocketSchool = this.pendingSchool !== undefined ? this.pendingSchool : await this.resolveSchool()
     const candidate: PocketSession = new PocketSession()
@@ -842,9 +1669,8 @@ export class PocketClient {
       await this.postJson(candidate, 'uc/user/login', pocketSmsLoginBody(phone, code, username, Number.isFinite(schoolId) ? schoolId : 0)))
     if (challenge !== undefined) throw pocketMessage('需要再次短信验证')
     const trimmed: string = account.trim()
-    if (trimmed !== '' && password !== '') await this.fillLegacyOauth(candidate, trimmed, password)
     if (!candidate.ready()) throw pocketMessage('登录未完成，请重试')
-    this.storeRecord(candidate, trimmed, password)
+    this.storeRecord(candidate, trimmed)
   }
 
   async sendVerifyCode(phone: string): Promise<void> {
@@ -861,7 +1687,188 @@ export class PocketClient {
 
   async activity(id: number): Promise<PocketActivityDetail> {
     if (!this.record.session.ready()) throw pocketAuth('登录已过期，请重新输入密码')
-    return pocketParseActivityDetail(await this.postJson(this.record.session, 'apis/activity/info', { id: id }))
+    const detail = pocketParseActivityDetail(await this.read('apis/activity/info', { id: validId(id) }))
+    if (detail.id !== id) throw pocketMessage('未能读取该活动')
+    return detail
+  }
+
+  private async read(path: string, body?: Record<string, unknown>): Promise<string> {
+    const s = this.record.session
+    if (!s.ready()) throw pocketAuth('登录已过期，请重新输入密码')
+    return body === undefined ? this.getLut(s, path) : this.postJson(s, path, body)
+  }
+
+  async activityList(kind: string, page: number, title: string = ''): Promise<PocketPage<PocketActivity>> {
+    if (kind === '校园活动') return this.activities(page, title)
+    const index = POCKET_MINE.indexOf(kind)
+    if (index >= 0) {
+      const type = [1, 2, 5, 3, 4][index]
+      return pocketParseActivities(await this.read('apis/activity/myList/new', { type: type, page: page, limit: 20 }))
+    }
+    if (kind === '我的收藏') return pocketParseActivities(await this.read('apis/activity/collect/list?page=' + page + '&limit=20'))
+    if (kind === '扫码签到') return pocketParseActivities(await this.read('apis/activity/canSignList'))
+    return pocketParseActivities(await this.read(todoPath(kind), { page: page, limit: 20 }))
+  }
+
+  async monthActivities(year: number, month: number, mine: boolean): Promise<PocketActivity[]> {
+    const start = Date.UTC(year, month - 1, 1, -8) / 1000
+    const end = Date.UTC(year, month, 1, -8) / 1000 - 1
+    return pocketParseActivities(await this.read('apis/activity/list',
+      { page: 1, limit: 100, startTime: start, endTime: end, my: mine ? 1 : 0 })).items
+  }
+
+  async stats(): Promise<PocketStats> {
+    const data = pocketData(await this.read('apis/user/pc-info', {}))
+    const out = new PocketStats()
+    out.credit = pocketText(data['credit'])
+    out.integrity = pocketText(data['cx'])
+    out.beans = pocketText(data['puAmount'])
+    out.todos = await Promise.all(POCKET_TODOS.map(async (kind: string): Promise<string> => {
+      try {
+        const todo = pocketData(await this.read(todoPath(kind), { page: 1, limit: 1 }))
+        return pocketText(pocketDict(todo['pageInfo'])?.['count']) || String(pocketList(todo['list']).length)
+      } catch (e) {
+        if (e instanceof PocketError && e.isAuth) throw e
+        return '--'
+      }
+    }))
+    return out
+  }
+
+  async entries(kind: string, page: number, id: number = 0, title: string = ''): Promise<PocketPage<PocketEntry>> {
+    const args: Record<string, unknown> = { page: page, limit: 20 }
+    let path: string
+    if (kind === '二课部落') {
+      if (title.trim()) args['title'] = title.trim()
+      path = 'apis/tribe/list'
+    } else if (kind === '活动公告' || kind === '活动成员') {
+      args['activityId'] = validId(id)
+      path = kind === '活动公告' ? 'apis/activity/news/list' : 'apis/activity/member'
+    } else if (kind === '学分认定') {
+      if (id < 1 || id > 3) throw pocketMessage('请选择审核状态')
+      args['type'] = id
+      args['limit'] = 10
+      path = 'apis/apply/myList'
+    } else if (kind === '签到记录') {
+      return signRecords(pocketData(await this.read('apis/activity/sign/result', { activityId: validId(id) })))
+    } else if (kind === '消息') {
+      const merged = new PocketPage<PocketEntry>()
+      for (const source of ['系统通知', '校内通知']) {
+        try {
+          const data = pocketData(await this.read(source === '系统通知' ? 'apis/msg/notify/list' : 'apis/msg/list', args))
+          const batch = pocketEntries(source, data)
+          merged.items = mergePocketEntries(merged.items, batch.items)
+          if (pocketMore(batch, (page - 1) * 20 + batch.items.length)) merged.total = page + 1
+        } catch (error) {
+          if (error instanceof PocketError && error.isAuth) throw error
+          if (source === '校内通知' && merged.page === 0) throw error
+          continue
+        }
+        merged.page = page
+      }
+      merged.items.sort((a, b) => b.time.localeCompare(a.time))
+      return merged
+    } else throw pocketMessage('未识别的页面')
+    return pocketEntries(kind, pocketData(await this.read(path, args)))
+  }
+
+  async tribe(id: number): Promise<PocketTribe> {
+    const data = pocketData(await this.read('apis/tribe/info', { tribeID: validId(id) }))
+    const out = new PocketTribe()
+    out.id = pocketLong(data['id'])
+    if (out.id !== id) throw pocketMessage('未能读取该部落')
+    out.name = pocketText(data['name']) || '部落'
+    out.meta = combine([pocketText(data['typeName']), pocketText(data['college'])])
+    out.intro = pocketPlainText(pocketText(data['intro']) || pocketText(data['description']) ||
+      pocketText(data['content']) || pocketText(data['remark']))
+    if (pocketText(data['joinStatus']) === '3') out.action = '退出部落'
+    else {
+      try {
+        const reply = pocketEnsureOk(await this.read('apis/tribe/joinInfo', { tribeId: id }))
+        out.action = pocketDict(reply['data']) ? '取消申请' : '申请加入'
+      } catch (e) {
+        if (!(e instanceof PocketError) || e.isAuth || e.isTransient) throw e
+        out.action = '申请加入'
+      }
+    }
+    return out
+  }
+
+  async changeTribe(id: number, action: string): Promise<void> {
+    validId(id)
+    if (action === '申请加入') {
+      pocketEnsureOk(await this.read('apis/tribe/join',
+        { tribeID: id, reason: '通过泥石申请加入', hobby: '', joinMsg: '', allowAdjust: 1 }))
+    } else if (action === '取消申请') pocketEnsureOk(await this.read('apis/tribe/cancel', { tribeId: id }))
+    else if (action === '退出部落') pocketEnsureOk(await this.read('apis/tribe/exit/' + id))
+    else throw pocketMessage('这个操作暂时不能在泥石里完成')
+  }
+
+  async perform(id: number, event: string, input: string = '', star: number = 5): Promise<string> {
+    const args: Record<string, unknown> = { activityId: validId(id) }
+    let path = ''
+    let success = ''
+    switch (event) {
+      case 'join': path = 'join'; success = '已报名'; break
+      case 'cancel': path = 'cancel'; success = '已取消报名'; break
+      case 'cancel_apply':
+        path = 'cancel/apply'; success = '已取消申请'; args['reason'] = input.trim(); break
+      case 'collect': path = 'collect/add'; success = '已收藏'; break
+      case 'cancelCollect': path = 'collect/del'; success = '已取消收藏'; break
+      case 'signIn':
+      case 'signOut':
+        if (!input.trim()) throw pocketMessage('请先获取或填写签到地点')
+        path = event + 'Gps'; args['signInAddress'] = input.trim()
+        success = event === 'signOut' ? '签退成功' : '签到成功'
+        break
+      case 'evaluate':
+        if (!Number.isInteger(star) || star < 1 || star > 5) throw pocketMessage('请选择评分')
+        path = 'evaluate/add'; success = '已提交评价'; args['star'] = star; args['content'] = input.trim()
+        break
+      default: throw pocketMessage('这个操作暂时不能在泥石里完成')
+    }
+    const reply = pocketEnsureOk(await this.read('apis/activity/' + path, args))
+    return pocketText(reply['message']) || success
+  }
+
+  async scanSign(id: number, code: PocketScan, signOut: boolean): Promise<string> {
+    if (!code.uid || !code.timestamp || Math.abs(Math.floor(Date.now() / 1000) - code.timestamp) > 30) {
+      throw pocketMessage('二维码已超过 30 秒，请让同学刷新后再扫')
+    }
+    const reply = pocketEnsureOk(await this.read(signOut ? 'apis/activity/signOut' : 'apis/activity/signIn',
+      { activityId: validId(id), mid: code.uid }))
+    return pocketText(reply['message']) || (signOut ? '签退成功' : '签到成功')
+  }
+
+  async creditOverview(): Promise<PocketCreditOverview> {
+    const infoBody: string = await this.read('uc/user/infocurr')
+    pocketEnsureOk(infoBody)
+    let moduleBody: string = ''
+    try {
+      moduleBody = await this.read('apis/mapping/module', {})
+    } catch (e) {
+      if (e instanceof PocketError && e.isAuth) throw e
+      moduleBody = ''
+    }
+    return pocketParseCreditOverview(infoBody, moduleBody)
+  }
+
+  async creditCategories(puType: number): Promise<PocketCreditCategory[]> {
+    const code: number = Number.isInteger(puType) && puType >= 0 ? puType : 0
+    return pocketParseCreditCategories(await this.read('apis/apply/list?puType=' + code.toString()))
+  }
+
+  async creditRecords(type: number, page: number): Promise<PocketPage<PocketCreditRecord>> {
+    if (!Number.isInteger(type) || type < 1 || type > 3) throw pocketMessage('请选择审核状态')
+    return pocketParseCreditRecords(await this.read('apis/apply/myList', { type: type, page: page, limit: 10 }))
+  }
+
+  async creditRecordDetail(id: number, formId: number = 0): Promise<PocketCreditRecordDetail> {
+    return pocketParseCreditRecordDetail(await this.read('apis/apply/detail', { id: validId(id) }), formId)
+  }
+
+  async deleteCreditRecord(id: number): Promise<void> {
+    pocketEnsureOk(await this.read('apis/apply/del', { id: validId(id) }))
   }
 }
 

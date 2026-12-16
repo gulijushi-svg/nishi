@@ -272,7 +272,7 @@ export struct ScheduleAgenda {
                 .color($r('app.color.nishi_ios_sched_line'))
                 .margin({ left: 30 })
             }
-          }, (c: Course) => c.id.toString())
+          }, (c: Course) => this.book.revision + ':' + c.id.toString())
         }
         .width('100%')
         .backgroundColor($r('app.color.nishi_ios_sched_surface'))
@@ -309,9 +309,10 @@ export struct ScheduleAgenda {
         }
       }
       ListItem() {
-        Row().height(112).width('100%')
+        Row().height(16).width('100%')
       }
     }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .width('100%')
     .height('100%')
     .padding({ left: 16, right: 16 })
@@ -448,7 +449,7 @@ export struct ScheduleCalendarMonth {
               }, (item: CalendarCell, col: number) => item.date + ':' + col.toString())
             }
             .width('100%')
-          }, (_cells: CalendarCell[], row: number) => this.anchor.slice(0, 7) + ':' + row.toString())
+          }, (_cells: CalendarCell[], row: number) => this.anchor.slice(0, 7) + ':' + this.book.revision + ':' + row.toString())
         }
         .width('100%')
         .padding({ left: 14, right: 14, top: 14, bottom: 12 })
@@ -485,7 +486,7 @@ export struct ScheduleCalendarMonth {
                 if (i < this.currentCourses.length - 1) {
                   Divider().strokeWidth(0.5).color($r('app.color.nishi_ios_sched_line')).margin({ left: 30 })
                 }
-              }, (c: Course) => c.id.toString())
+              }, (c: Course) => this.book.revision + ':' + c.id.toString())
             }
             .width('100%')
             .borderRadius(16)
@@ -493,11 +494,12 @@ export struct ScheduleCalendarMonth {
             .backgroundColor($r('app.color.nishi_ios_sched_surface'))
           }
         }.width('100%')
-        Blank().height(112)
+        Blank().height(16)
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 8 })
     }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .width('100%')
     .height('100%')
     .align(Alignment.Top)

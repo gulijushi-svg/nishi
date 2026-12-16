@@ -293,32 +293,159 @@ async function readWhileActive(feed: ScheduleFeed, query: ScheduleQuery): Promis
   return raw;
 }
 
-function extractCourseRows(value: unknown, depth: number): unknown[] | undefined {
-  if (value === null || typeof value !== 'object' || depth > 5) return undefined;
-  const row = value as Record<string, unknown>;
-  if (Array.isArray(row.kbList)) return row.kbList;
-  for (const entry of Object.values(row)) {
-    const found = extractCourseRows(entry, depth + 1);
-    if (found !== undefined) return found;
+type WebFields = Record<string, unknown>;
+const COURSE_LISTS = ['kbList', 'kbxx', 'tmp_list'];
+const STUDENT_BLOCKS = ['xsxx', 'student', 'studentInfo'];
+const STUDENT_NUMBERS = ['XH_ID', 'XH', 'xh_id', 'xh', 'xs_id', 'studentId', 'student_id'];
+const STUDENT_CLASSES = ['BJMC', 'bjmc', 'bj', 'className', 'class_name'];
+const COURSE_FIELDS = ['kcmc', 'kcm', 'courseName', 'xqj', 'xqjmc', 'jcs', 'jc', 'classSessions',
+  'zcd', 'kkzc', 'zc', 'classWeek', 'cdmc', 'classroomName', 'jxcd', 'xm', 'jsxm', 'teacher',
+  'xqmc', 'campus', 'className'];
+
+function webJson(raw: string): unknown {
+  if (/^\s*</.test(raw)) throw new Error('SESSION_REQUIRED');
+  try { return JSON.parse(raw); } catch { throw new Error('INVALID_RESPONSE'); }
+}
+
+function webNumber(value: unknown): number {
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return value;
+  if (typeof value === 'string' && /^\d{1,13}$/.test(value.trim())) return Number(value.trim());
+  return -1;
+}
+
+/** Only the timetable's own ancestor chain may supply its term and student.
+ * Ignore unrelated page metadata and never promote a course row to an account. */
+class WebCourseProjection {
+  private year: number;
+  private term: number;
+  private owner: string = '';
+  private hasStudent: boolean = false;
+  private className: string = '';
+  private rows: WebFields[] = [];
+  private result: WebFields = {};
+
+  constructor(year: number, semester: number) {
+    this.year = year;
+    this.term = semester === 1 ? 3 : (semester === 2 ? 12 : 16);
   }
-  return undefined;
+
+  private checkTerm(fields: WebFields): void {
+    for (const key of ['xnm', 'XNM']) {
+      if (fields[key] === undefined) continue;
+      if (webNumber(fields[key]) !== this.year) throw new Error('TERM_MISMATCH');
+      this.result.xnm = this.year;
+    }
+    for (const key of ['xqm', 'XQM']) {
+      if (fields[key] === undefined) continue;
+      const raw = webNumber(fields[key]);
+      const code = raw === 1 ? 3 : (raw === 2 ? 12 : raw);
+      if (code !== this.term) throw new Error('TERM_MISMATCH');
+      this.result.xqm = this.term;
+    }
+  }
+
+  private checkNumber(fields: WebFields, studentBlock: boolean): void {
+    for (const key of STUDENT_NUMBERS) {
+      const raw = fields[key];
+      if (raw === undefined || raw === null) continue;
+      if (typeof raw === 'string' && /[\x00-\x1F\x7F]/.test(raw)) throw new Error('WEB_OWNER_MISMATCH');
+      const number = typeof raw === 'string' ? raw.trim() : (Number.isSafeInteger(raw) ? String(raw) : '');
+      if (typeof raw === 'string' && (number === '' || number === 'null')) continue;
+      if (!/^[A-Za-z0-9._-]{4,48}$/.test(number) || (this.owner && this.owner !== number)) {
+        throw new Error('WEB_OWNER_MISMATCH');
+      }
+      this.owner = number;
+      if (studentBlock) this.hasStudent = true;
+    }
+  }
+
+  private checkFields(fields: WebFields, envelope: boolean): void {
+    this.checkTerm(fields);
+    this.checkNumber(fields, false);
+    for (const key of STUDENT_BLOCKS) {
+      const block = fields[key];
+      if (!block || typeof block !== 'object' || Array.isArray(block)) continue;
+      const student = block as WebFields;
+      this.checkTerm(student);
+      this.checkNumber(student, envelope);
+      if (!envelope) continue;
+      for (const alias of STUDENT_CLASSES) {
+        const value = student[alias];
+        const name = typeof value === 'string' ? value.trim() : (Number.isSafeInteger(value) ? String(value) : '');
+        if (name === '' || name === 'null') continue;
+        if (name.length > 64) throw new Error('INVALID_RESPONSE');
+        this.className = name;
+        break;
+      }
+    }
+    if (envelope && fields.firstWeekDate !== undefined) {
+      const date = webNumber(fields.firstWeekDate);
+      if (date < 0 || (this.result.firstWeekDate !== undefined && this.result.firstWeekDate !== date)) {
+        throw new Error('INVALID_RESPONSE');
+      }
+      this.result.firstWeekDate = date;
+    }
+  }
+
+  private course(value: unknown): WebFields {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('INVALID_RESPONSE');
+    const fields = value as WebFields;
+    this.checkFields(fields, false);
+    const row: WebFields = {};
+    for (const key of COURSE_FIELDS) {
+      const field = fields[key];
+      if (field === undefined || field === null) continue;
+      if (typeof field === 'string') {
+        const text = field.trim();
+        if (text !== '' && text !== 'null') row[key] = text;
+      } else if (Number.isSafeInteger(field)) row[key] = key === 'xqj' ? field : String(field);
+      else throw new Error('INVALID_RESPONSE');
+    }
+    if (!row.className && this.className) row.className = this.className;
+    return row;
+  }
+
+  private visit(value: unknown, path: WebFields[], depth: number): void {
+    if (!value || typeof value !== 'object' || depth > 5) return;
+    if (Array.isArray(value)) {
+      for (const item of value) this.visit(item, path, depth + 1);
+      return;
+    }
+    const fields = value as WebFields;
+    const chain = path.concat(fields);
+    for (const key of COURSE_LISTS) {
+      const list = fields[key];
+      if (!Array.isArray(list)) continue;
+      if (!list.length || list.length > 300) throw new Error('INVALID_RESPONSE');
+      for (const node of chain) this.checkFields(node, true);
+      // Different branches must not be combined into an apparently valid timetable.
+      if (this.rows.length) throw new Error('INVALID_RESPONSE');
+      this.rows = list.map((item: unknown) => this.course(item));
+      break;
+    }
+    for (const key of Object.keys(fields)) {
+      if (COURSE_LISTS.includes(key) || STUDENT_BLOCKS.includes(key)) continue;
+      const next = fields[key];
+      if (depth < 5 && key === 'data' && typeof next === 'string' && /^\s*[\[{<]/.test(next)) {
+        this.visit(webJson(next), chain, depth + 1);
+      } else this.visit(next, chain, depth + 1);
+    }
+  }
+
+  project(value: unknown): string {
+    this.visit(value, [], 0);
+    if (!this.rows.length) throw new Error('INVALID_RESPONSE');
+    if (this.hasStudent) this.result.xsxx = { XH_ID: this.owner };
+    this.result.kbList = this.rows;
+    const raw = JSON.stringify(this.result);
+    if (raw.length > QUERY_LIMIT) throw new Error('INVALID_RESPONSE');
+    return raw;
+  }
 }
 
 export async function fetchCourses(feed: ScheduleFeed, year: number, semester: number): Promise<string> {
   const first = await readWhileActive(feed, courseQuery(year, semester));
-  if (/^\s*</.test(first)) throw new Error('SESSION_REQUIRED');
-  const parsed: unknown = JSON.parse(first);
-  const rows = extractCourseRows(parsed, 0);
-  if (rows === undefined) throw new Error('INVALID_RESPONSE');
-  const envelope = parsed as Record<string, unknown>;
-  if (Array.isArray(envelope.kbList)) return first;
-  // Original WebActivity recognizes nested kbList; flatten only the course rows
-  // and authoritative term metadata, not the unrelated raw account envelope.
-  const metaXnm = Number(envelope.xnm), metaXqm = Number(envelope.xqm);
-  if (Number.isInteger(metaXnm) && metaXnm >= 2000 && metaXnm <= 2099 && [3, 12, 16].includes(metaXqm)) {
-    return JSON.stringify({ kbList: rows, xnm: metaXnm, xqm: metaXqm });
-  }
-  return JSON.stringify({ kbList: rows });
+  return new WebCourseProjection(year, semester).project(webJson(first));
 }
 
 export async function fetchLearningCourses(feed: ScheduleFeed): Promise<string> {

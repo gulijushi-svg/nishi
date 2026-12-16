@@ -5,7 +5,7 @@ const { root, useHostKits } = await import(installed);
 
 const files = new Map();
 const props = new Map();
-globalThis.AppStorage = { setOrCreate: (key, value) => props.set(key, value) };
+globalThis.AppStorage = { get: key => props.get(key), setOrCreate: (key, value) => props.set(key, value) };
 const ctx = { filesDir: '/simulated/app' };
 const fileIo = {
   OpenMode: { CREATE: 1, WRITE_ONLY: 2, TRUNC: 4 },

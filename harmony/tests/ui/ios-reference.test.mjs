@@ -4,7 +4,7 @@ import test from 'node:test'
 const root = new URL('../../entry/src/main/', import.meta.url)
 const read = path => readFileSync(new URL(path, root), 'utf8')
 
-test('only the original iOS study segments are in the main picker and earlier tools remain reachable', () => {
+test('only the original iOS study segments are in the main picker and export works from all four without a second tools menu', () => {
   const study = read('ets/features/study/StudyPage.ets')
   const header = read('ets/ui/ios/IOSLearningHeader.ets')
   const panel = read('ets/features/study/AcademicPanel.ets')
@@ -13,10 +13,10 @@ test('only the original iOS study segments are in the main picker and earlier to
     assert.ok(header.includes(label), label)
   }
   assert.match(study, /iosHeader: \(\): void => \{ this\.hubHeader\(\) \}/)
-  assert.match(study, /iosFooter: \(\): void => \{ this\.retainedTools\(\) \}/)
-  for (const route of ['overview','export','blocks']) assert.ok(study.includes(`this.showAlternate('${route}')`), route)
+  assert.doesNotMatch(study, /retainedTools|title: '板块课'/)
+  assert.match(study, /onExport: \(\) => \{ this.exportRequest\+\+ \}/)
+  assert.match(panel, /findSet\(await readAcademics\(ctx, owner\), 'grades', term\)/)
   assert.match(panel, /this\.iosHeader\(\)/)
-  assert.match(panel, /this\.iosFooter\(\)/)
   assert.match(panel, /this\.portalResult\(data, student\)/)
 })
 

@@ -281,7 +281,10 @@ export class WaterClient {
         const cand: unknown = (dev as Record<string, unknown>)['id']
         if (typeof cand === 'string' && cand !== '' && cand !== 'null') resolved = cand
       }
-    } catch { /* iOS try? falls back to id */ }
+    } catch (error) {
+      // A direct equipment number may not have a QR mapping. Never bind after session expiry.
+      if (error instanceof WaterWashError && error.kind === 'session') throw error
+    }
     await this.jsonRequest('/dev/favo?did=' + encodeURIComponent(resolved) + '&remove=0', token, undefined)
   }
 }
@@ -301,13 +304,108 @@ export class WashDevice {
 }
 export class WashGoodsScan { id: string = ''; categoryCode: string = ''; categoryName: string = ''; type: string = '' }
 export class WashGoodsDetail { goodsId: number = 0; name: string = ''; categoryCode: string = ''; orgId: number = 0; orgName: string = ''; shopId: string = ''; soldState: number = 0 }
-export class WashSku { skuId: number = 0; name: string = ''; price: string = ''; unit: string = ''; stockState: number = 0 }
-export class WashAddon { goodsId: string = ''; skuId: string = ''; name: string = ''; price: string = ''; copies: number = 1 }
-export class WashOrder { orderNo: string = ''; orderStatus: number = 0; createTime: string = ''; payPrice: string = ''; machineName: string = ''; machineFunctionName: string = '' }
+export class WashTier { time: number = 0; price: string = ''; enabled: boolean = false }
+export class WashSku {
+  skuId: number = 0
+  name: string = ''
+  feature: string = ''
+  price: string = ''
+  unit: string = ''
+  stockState: number = 1
+  attach: number = 0
+  scanAvailable: boolean = true
+  tiers: WashTier[] = []
+}
+export class WashAddon {
+  goodsId: string = ''
+  skuId: string = ''
+  name: string = ''
+  price: string = ''
+  copies: number = 1
+  feature: string = ''
+  description: string = ''
+}
+export class WashOrder {
+  id: string = ''
+  orderNo: string = ''
+  orderStatus: number = -1
+  markMinutes: number = 0
+  markPrice: string = ''
+  createTime: string = ''
+  payPrice: string = ''
+  machineName: string = ''
+  machineFunctionName: string = ''
+}
 export class WashOrderPage { total: number = 0; items: WashOrder[] = [] }
-export class WashOrderDetail { id: string = ''; orderNo: string = ''; orderStatus: number = 0; createTime: string = ''; completeTime: string = ''; finishTime: string = ''; payPrice: string = ''; markPrice: string = ''; machineName: string = ''; machineFunctionName: string = '' }
+export class WashLine {
+  goodsId: number = 0
+  skuId: number = 0
+  skuName: string = ''
+  realPrice: string = ''
+}
+export class WashOrderDetail extends WashOrder {
+  completeTime: string = ''
+  finishTime: string = ''
+  lineItems: WashLine[] = []
+}
 
-function wsStr(v: unknown): string { return typeof v === 'string' ? v : (v === undefined || v === null ? '' : String(v)) }
+function wsStr(v: unknown): string {
+  return typeof v === 'string' ? v.trim() : (typeof v === 'number' && Number.isFinite(v) ? String(v) : '')
+}
+function wsFlag(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'number') return value !== 0
+  const text = wsStr(value).toLowerCase()
+  if (['1', 'true', 'yes'].includes(text)) return true
+  if (['0', 'false', 'no'].includes(text)) return false
+  return undefined
+}
+function wsObject(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+function wsSku(raw: unknown): WashSku {
+  const src = wsObject(raw)
+  const mode = new WashSku()
+  mode.skuId = wsNum(src['skuId'])
+  mode.name = wsStr(src['name'])
+  mode.price = wsStr(src['price'])
+  mode.unit = wsStr(src['unit'])
+  mode.feature = wsStr(src['feature'])
+  mode.attach = wsNum(src['attach'])
+  if (src['stockState'] != null) mode.stockState = wsNum(src['stockState'])
+  let extension = src['extAttr']
+  if (typeof extension === 'string') {
+    try { extension = JSON.parse(extension) } catch { extension = undefined }
+  }
+  const ext = wsObject(extension)
+  mode.scanAvailable = wsFlag(src['scanAvailable']) ?? wsFlag(ext['scanAvailable']) ?? true
+  const entries = ext['perPrice']
+  if (Array.isArray(entries)) {
+    for (const item of entries) {
+      const row = wsObject(item)
+      const tier = new WashTier()
+      tier.time = wsNum(row['time'])
+      tier.price = wsStr(row['price'])
+      tier.enabled = wsFlag(row['status']) !== false
+      if (Number.isSafeInteger(tier.time) && tier.time > 0 && tier.price !== '') mode.tiers.push(tier)
+    }
+    mode.tiers.sort((a: WashTier, b: WashTier) => b.time - a.time)
+  }
+  return mode
+}
+
+function wsOrder(row: WashOrder, src: Record<string, unknown>): void {
+  row.id = wsStr(src['id'])
+  row.orderNo = wsStr(src['orderNo'])
+  row.orderStatus = /^\d+$/.test(wsStr(src['orderStatus'])) ? wsNum(src['orderStatus']) : -1
+  row.createTime = wsStr(src['createTime'])
+  row.markMinutes = wsNum(src['markMinutes'])
+  row.payPrice = wsStr(src['payPrice'])
+  row.markPrice = wsStr(src['markPrice'])
+  row.machineName = wsStr(src['machineName'])
+  row.machineFunctionName = wsStr(src['machineFunctionName'])
+}
 function wsNum(v: unknown): number { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 
 export class WashClient {
@@ -389,13 +487,24 @@ export class WashClient {
   async goodsSkus(token: string, goodsId: number): Promise<WashSku[]> {
     const data: unknown = await this.dataOf('/goods/normal/skus', [['goodsId', String(goodsId)], ['token', token]], token)
     if (!Array.isArray(data)) return []
-    return data.map((raw: unknown): WashSku => { const it: Record<string, unknown> = (raw as Record<string, unknown>) ?? {}; const s: WashSku = new WashSku(); s.skuId = wsNum(it['skuId']); s.name = wsStr(it['name']); s.price = wsStr(it['price']); s.unit = wsStr(it['unit']); s.stockState = wsNum(it['stockState']); return s })
+    return data.map(wsSku)
   }
 
   async attachList(token: string, goodsId: number): Promise<WashAddon[]> {
     const data: unknown = await this.dataOf('/goods/attachList/v3', [['goodsId', String(goodsId)], ['token', token]], token)
     if (!Array.isArray(data)) return []
-    return data.map((raw: unknown): WashAddon => { const it: Record<string, unknown> = (raw as Record<string, unknown>) ?? {}; const a: WashAddon = new WashAddon(); a.goodsId = wsStr(it['goodsId']); a.skuId = wsStr(it['skuId']); a.name = wsStr(it['name']); a.price = wsStr(it['price']); a.copies = wsNum(it['copies']) || 1; return a })
+    return data.map((raw: unknown): WashAddon => {
+      const it = wsObject(raw)
+      const addon = new WashAddon()
+      addon.goodsId = wsStr(it['goodsId'])
+      addon.skuId = wsStr(it['skuId'])
+      addon.name = wsStr(it['name'])
+      addon.price = wsStr(it['price'])
+      addon.copies = wsNum(it['copies']) || 1
+      addon.feature = wsStr(it['feature'])
+      addon.description = wsStr(it['description'])
+      return addon
+    })
   }
 
   async goodsScan(token: string, code: string): Promise<WashGoodsScan> {
@@ -414,19 +523,49 @@ export class WashClient {
     return typeof data === 'object' && data !== null ? data as Record<string, unknown> : {}
   }
 
+  async createOrder(token: string, promotions: string, items: string): Promise<string> {
+    const trade = await this.createTrade(token, promotions, items)
+    return wsStr(trade['orderId']) || wsStr(trade['tradeNo'])
+  }
+
+  async preparePayment(token: string, orderNo: string): Promise<string> {
+    const payment = await this.prePay(token, orderNo, 13)
+    return wsStr(payment['prepayParam'])
+  }
+
   async orderList(token: string, page: number, pageSize: number = 20): Promise<WashOrderPage> {
     const data: unknown = await this.dataOf('/order/list', [['page', String(page)], ['pageSize', String(pageSize)], ['orderStatus', ''], ['token', token]], token)
     const it: Record<string, unknown> = typeof data === 'object' && data !== null ? data as Record<string, unknown> : {}
     const out: WashOrderPage = new WashOrderPage(); out.total = wsNum(it['total'])
     const rows: unknown[] = Array.isArray(it['items']) ? it['items'] as unknown[] : []
-    out.items = rows.map((raw: unknown): WashOrder => { const r: Record<string, unknown> = (raw as Record<string, unknown>) ?? {}; const o: WashOrder = new WashOrder(); o.orderNo = wsStr(r['orderNo']); o.orderStatus = wsNum(r['orderStatus']); o.createTime = wsStr(r['createTime']); o.payPrice = wsStr(r['payPrice']); o.machineName = wsStr(r['machineName']); o.machineFunctionName = wsStr(r['machineFunctionName']); return o })
+    if (!Array.isArray(it['items'])) throw waterWashServer('未取得订单列表，请重试')
+    out.items = rows.map((raw: unknown): WashOrder => {
+      const item = new WashOrder()
+      wsOrder(item, wsObject(raw))
+      return item
+    })
     return out
   }
 
   async orderDetail(token: string, orderId: string): Promise<WashOrderDetail> {
     const data: unknown = await this.dataOf('/order/detail', [['orderId', orderId], ['token', token]], token)
     const it: Record<string, unknown> = typeof data === 'object' && data !== null ? data as Record<string, unknown> : {}
-    const d: WashOrderDetail = new WashOrderDetail(); d.id = wsStr(it['id']); d.orderNo = wsStr(it['orderNo']); d.orderStatus = wsNum(it['orderStatus']); d.createTime = wsStr(it['createTime']); d.completeTime = wsStr(it['completeTime']); d.finishTime = wsStr(it['finishTime']); d.payPrice = wsStr(it['payPrice']); d.markPrice = wsStr(it['markPrice']); d.machineName = wsStr(it['machineName']); d.machineFunctionName = wsStr(it['machineFunctionName']); return d
+    const detail = new WashOrderDetail()
+    wsOrder(detail, it)
+    detail.completeTime = wsStr(it['completeTime'])
+    detail.finishTime = wsStr(it['finishTime'])
+    const rows = it['lineItems']
+    if (Array.isArray(rows)) detail.lineItems = rows.map((raw: unknown): WashLine => {
+      const row = wsObject(raw)
+      const line = new WashLine()
+      line.goodsId = wsNum(row['goodsId'])
+      line.skuId = wsNum(row['skuId'])
+      line.skuName = wsStr(row['skuName'])
+      line.realPrice = wsStr(row['realPrice'])
+      return line
+    })
+    if (detail.orderNo !== orderId && detail.id !== orderId) throw waterWashServer('订单编号不一致，请刷新核对')
+    return detail
   }
 }
 

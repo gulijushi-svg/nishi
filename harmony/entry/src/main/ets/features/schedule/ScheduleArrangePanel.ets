@@ -201,6 +201,7 @@ export struct ScheduleArrangePanel {
       }
       .width('100%')
     }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .width('100%')
     .constraintSize({ maxHeight: Math.ceil(96 + (this.fontScale - 1) * 25) })
   }

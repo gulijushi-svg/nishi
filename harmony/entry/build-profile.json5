@@ -1,5 +1,18 @@
 {
   "apiType": "stageMode",
+  "buildOptionSet": [
+    {
+      "name": "debug",
+      "nativeLib": {
+        "filter": {
+          "excludes": [
+            "**/libblueshield.so",
+            "**/libutdid_native.so"
+          ]
+        }
+      }
+    }
+  ],
   "targets": [
     {
       "name": "default"

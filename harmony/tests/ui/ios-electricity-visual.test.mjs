@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 const app = new URL('../../entry/src/main/ets/features/services/', import.meta.url)
 const ui = readFileSync(new URL('ElectricityParity.ets', app), 'utf8')
-const dialog = readFileSync(new URL('ElectricityServiceDialog.ets', app), 'utf8')
+const session = readFileSync(new URL('ServiceSession.ets', app), 'utf8')
 const reference = readFileSync(new URL('../../../ios/NishiApp/Features/Services/ElectricityBindView.swift', import.meta.url), 'utf8')
 const inOrder = (source, values) => {
   let last = -1
@@ -19,28 +19,39 @@ test('unbound electricity puts the iOS account, search, and results cards in the
   assert.match(reference, /\.navigationTitle\("宿舍电费"\)/)
   inOrder(reference.slice(reference.indexOf('private var bindForm')), ['Text("户号")','Text("楼栋搜索")','搜索结果'])
   inOrder(ui.slice(ui.indexOf('  private unbound()')), ["'绑定宿舍电费'","this.cardTitle('户号')",
-    "this.cardTitle('楼栋搜索')","this.cardTitle('搜索结果')"])
+    "this.cardTitle('楼栋搜索')","'搜索结果'"])
   assert.match(ui, /if \(this\.room\(\) === undefined\) \{\s*this\.unbound\(\)/)
 })
 
-test('the form does not take an account or claim a lookup when the real service is unavailable', () => {
-  assert.match(ui, /未接通完美校园，不会收集户号或绑定宿舍/)
-  assert.match(ui, /当前无法读取楼栋列表/)
-  assert.match(ui, /TextInput\(\{ placeholder: label \}\)[\s\S]{0,390}\.enabled\(false\)/)
-  assert.match(ui, /this\.searchDisabled\('查询已绑定房间'\)/)
-  assert.match(ui, /this\.searchDisabled\('搜索楼栋'\)/)
-  assert.doesNotMatch(ui, /https?:\/\/|startAbility\(|fetch\(|\.onChange\(/)
-  assert.match(dialog, /this\.link\('解绑', false/)
+test('building search may be anonymous but binding requires an account, current session and confirmation', () => {
+  assert.match(ui, /await searchElectricity\(electricityClient, this\.account, this\.query/)
+  const confirm = ui.slice(ui.indexOf('  private confirmRoom('), ui.indexOf('  private async bind('))
+  inOrder(confirm, ['electricityAccountNormalize', 'if (!account)', 'showAlertDialog', "value: '取消'", "value: '绑定'",
+    "generation === serviceGeneration('electricity')", 'this.bind(account, room)'])
+  assert.doesNotMatch(ui, /https?:\/\/|startAbility\(|fetch\(/)
+  assert.match(ui, /\.enabled\(!this\.busy && !this\.demo\)/)
+  assert.match(ui, /await electricityClient\.bindRoom/)
+  assert.match(ui, /if \(result\.kind !== 'success'\)/)
+  assert.match(session, /if \(generation !== power\.generation\) return ''/)
+  assert.match(session, /powerData\.offline = true/)
 })
 
-test('bound view preserves verified data, room changes are local, and threshold saves remain safe', () => {
+test('bound view preserves verified values, selected room and a separate offline indicator', () => {
+  const services = readFileSync(new URL('ServicesPage.ets', app), 'utf8')
   assert.match(reference, /size: 48, weight: \.bold, design: \.rounded/)
-  assert.match(ui, /Text\(room\.remaining\.toFixed\(2\)[\s\S]{0,68}\.fontSize\(48\)/)
+  assert.match(reference, /@State private var heroRoomID: String\?/)
+  assert.match(ui, /Text\(this\.room\(\)!\.remaining\.toFixed\(2\)[\s\S]{0,68}\.fontSize\(48\)/)
   assert.match(ui, /room\.power === '断电'/)
   assert.match(ui, /供电状态未核实/)
-  assert.match(ui, /this\.selectedRoom = index/)
-  assert.match(ui, /onSave: \(value: number\): Promise<boolean> => this\.saveThreshold\(value\)/)
-  assert.match(ui, /await file\.flush\(\)/)
-  assert.match(ui, /this\.saving \|\| this\.dialog !== 'threshold'/)
-  assert.match(ui, /暂不发送通知/)
+  assert.match(ui, /@State private selectedRoomId: string = ''/)
+  assert.match(ui, /resolveElectricityRoom\(this\.snapshot, this\.selectedRoomId\)/)
+  assert.match(ui, /electricityRoomId\(room\)/)
+  assert.match(ui, /else selectedElectricity\(room\)/)
+  assert.match(ui, /this\.snapshot\?\.offline === true/)
+  assert.doesNotMatch(ui, /private roomCard\(room:|private roomPicker\(rooms:|private hint\(text:/)
+  assert.match(services, /resolveElectricityRoom\(this\.electricitySnapshot, this\.selectedRoomId\)/)
+  assert.match(services, /preferredElectricityRoomId\(\)/)
+  assert.match(session, /nishiElectricityRemaining/)
+  assert.match(session, /nishiElectricityRoomId/)
+  assert.match(session, /export function campusModeChanged\(enabled: boolean\): void/)
 })

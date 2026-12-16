@@ -11,7 +11,7 @@
 - **要求**：把该主图标换成 Nishi（泥石）的 logo，不再用日历 glyph。
 - **候选资源**：`harmony/entry/src/main/resources/base/media/nishi_welcome_logo.png`（272,863B，欢迎页已有 logo）、`harmony/AppScope/resources/base/media/app_icon.png`（50,830B 应用图标）、`ios/NishiApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`。
 - **用户截图**：`docs/harmony/evidence/user-requirements/2026-12-15-login-logo.png`
-- **状态**：待实现（未改代码）。实现时同步确认另一个「课表已导入」成功页的同款 `nishi_ios_calendar` badge（TeachingLoginScreen.ets:182-183）是否也需要同改——用户只指了登录页主图标，先只按截图位置做，勿扩大。
+- **状态**：已实现（2026-12-16 Neon 集成轮）：`TeachingLoginScreen.ets` 的 `entryIntro()` 已将 64vp 日历 badge 替换为 `Image($r('app.media.app_icon')).width(64).height(64).borderRadius(16)`，未改动 `importedContent()`。已通过 `ios-notice-detail-notes.test.mjs` 与 Release/Debug ArkTS 编译；因本轮遵守不清空模拟器数据约束，待全新安装首启时复截确认。
 - **验收**：重截「登录泥石」首屏，标题上方为 Nishi logo，其余布局不变；回归 297 测试。
 
 ## 2026-12-15 20:30–21:00 追加反馈（用户逐条截图）

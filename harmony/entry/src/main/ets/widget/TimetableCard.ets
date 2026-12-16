@@ -2,16 +2,25 @@ import { CardRow } from './WidgetModel'
 
 const cardStorage: LocalStorage = new LocalStorage()
 
-/** Native layouts corresponding to Android 1.3.2's two RemoteViews. */
+/** Native Form Kit card aligned with iOS NextClassWidget presentation. */
 @Entry(cardStorage)
 @Component
 struct TimetableCard {
   @LocalStorageProp('wide') wide: boolean = false
-  @LocalStorageProp('state') state: string = '课程表'
+  @LocalStorageProp('week') week: number = 0
+  @LocalStorageProp('weekdayLabel') weekdayLabel: string = ''
+  @LocalStorageProp('headerMeta') headerMeta: string = ''
+  @LocalStorageProp('state') state: string = '泥石课表'
   @LocalStorageProp('kind') kind: string = 'noData'
   @LocalStorageProp('tone') tone: string = 'idle'
+  @LocalStorageProp('isInProgress') isInProgress: boolean = false
   @LocalStorageProp('title') title: string = '打开 App 同步课表'
   @LocalStorageProp('detail') detail: string = ''
+  @LocalStorageProp('clock') clock: string = ''
+  @LocalStorageProp('endClock') endClock: string = ''
+  @LocalStorageProp('timeRange') timeRange: string = ''
+  @LocalStorageProp('periodText') periodText: string = ''
+  @LocalStorageProp('periodShort') periodShort: string = '课表'
   @LocalStorageProp('countdown') countdown: string = ''
   @LocalStorageProp('remaining') remaining: string = ''
   @LocalStorageProp('deadline') deadline: number = 0
@@ -23,7 +32,7 @@ struct TimetableCard {
   @LocalStorageProp('count') count: number = 0
   @LocalStorageProp('empty') empty: string = '今天没有课程'
   @LocalStorageProp('rows') rows: CardRow[] = []
-  private clock: TextTimerController = new TextTimerController()
+  private clockController: TextTimerController = new TextTimerController()
 
   private strong(): Resource {
     if (this.tone === 'next') return $r('app.color.w_orange')
@@ -60,15 +69,36 @@ struct TimetableCard {
     return left > 0 && left < 59 * 60000 ? left + 59999 : 0
   }
 
+  private scheduleLine(): string {
+    if (this.timeRange.length > 0 && this.periodText.length > 0) {
+      return this.timeRange + '  ' + this.periodText
+    }
+    return this.timeRange.length > 0 ? this.timeRange : this.periodText
+  }
+
   @Builder
-  private number(value: string, fontsize: number, color: ResourceColor) {
+  private remainingValue() {
     if (this.timerCount() > 0) {
-      TextTimer({ isCountDown: true, count: this.timerCount(), controller: this.clock })
-        .format('mm').fontSize(fontsize).fontWeight(FontWeight.Bold).fontColor(color)
-        .onAppear((): void => this.clock.start())
+      TextTimer({ isCountDown: true, count: this.timerCount(), controller: this.clockController })
+        .format('mm').fontSize(this.wide ? 18 : 21).fontWeight(FontWeight.Bold).fontColor(this.strong())
+        .onAppear((): void => this.clockController.start())
     } else {
-      Text(value).fontSize(fontsize).fontWeight(FontWeight.Bold).fontColor(color)
-        .minFontSize(14).maxFontSize(fontsize).maxLines(1)
+      Text(this.remaining).fontSize(this.wide ? 18 : 21).fontWeight(FontWeight.Bold).fontColor(this.strong())
+        .minFontSize(14).maxFontSize(this.wide ? 18 : 21).maxLines(1)
+    }
+  }
+
+  @Builder
+  private countdownValue() {
+    if (this.timerCount() > 0) {
+      TextTimer({ isCountDown: true, count: this.timerCount(), controller: this.clockController })
+        .format('mm').fontSize(this.wide ? 28 : 32).fontWeight(FontWeight.Bold)
+        .fontColor(this.tone === 'soon' ? $r('app.color.w_blue_num') : this.strong())
+        .onAppear((): void => this.clockController.start())
+    } else {
+      Text(this.countdown).fontSize(this.wide ? 28 : 32).fontWeight(FontWeight.Bold)
+        .fontColor(this.tone === 'soon' ? $r('app.color.w_blue_num') : this.strong())
+        .minFontSize(14).maxFontSize(this.wide ? 28 : 32).maxLines(1)
     }
   }
 
@@ -78,7 +108,7 @@ struct TimetableCard {
       Column({ space: 1 }) {
         Text('还剩').fontSize(9).fontColor($r('app.color.w_text3'))
         Row({ space: 3 }) {
-          this.number(this.remaining, this.wide ? 18 : 21, this.strong())
+          this.remainingValue()
           Text('分钟').fontSize(10).fontColor($r('app.color.w_text3'))
         }
         .alignItems(VerticalAlign.Bottom)
@@ -101,29 +131,45 @@ struct TimetableCard {
   @Builder
   private lead() {
     Column({ space: 4 }) {
-      Text(this.state)
-        .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-        .fontSize(this.wide ? 9 : 10).fontWeight(FontWeight.Medium).fontColor(this.strong())
-        .backgroundColor(this.badge()).borderRadius(20).maxLines(1)
+      Row({ space: 4 }) {
+        Text(this.state)
+          .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+          .fontSize(this.wide ? 9 : 10).fontWeight(FontWeight.Medium).fontColor(this.strong())
+          .backgroundColor(this.badge()).borderRadius(20).maxLines(1)
+        if (this.headerMeta.length > 0) {
+          Text(this.headerMeta)
+            .layoutWeight(1).textAlign(TextAlign.End)
+            .fontSize(this.wide ? 9 : 10).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.w_text3')).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
       if (this.kind === 'countdown') {
         Row({ space: 4 }) {
-          this.number(this.countdown, this.wide ? 32 : 36,
-            this.tone === 'soon' ? $r('app.color.w_blue_num') : this.strong())
+          this.countdownValue()
           Text('分钟后').fontSize(11).fontColor($r('app.color.w_text3')).margin({ bottom: 3 })
         }
         .alignItems(VerticalAlign.Bottom)
       }
       if (this.kind === 'idle') {
-        Image($r('app.media.i_cafe_green')).width(this.wide ? 25 : 32).height(this.wide ? 25 : 32)
+        Image($r('app.media.i_cafe_green')).width(this.wide ? 25 : 30).height(this.wide ? 25 : 30)
           .accessibilityLevel('no')
       }
       Text(this.title)
-        .width('100%').fontSize(this.wide ? 15 : 17).fontWeight(FontWeight.Bold).fontColor($r('app.color.w_text'))
-        .minFontSize(this.wide ? 11 : 13).maxFontSize(this.wide ? 15 : 17).maxLines(this.kind === 'noData' ? 2 : 1)
+        .width('100%').fontSize(this.wide ? 15 : 16).fontWeight(FontWeight.Bold).fontColor($r('app.color.w_text'))
+        .minFontSize(this.wide ? 11 : 12).maxFontSize(this.wide ? 15 : 16)
+        .maxLines(this.kind === 'noData' || this.kind === 'tomorrow' ? 2 : 1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.detail.length > 0) {
-        Text(this.detail).width('100%').minFontSize(9).maxFontSize(12).maxLines(1)
+        Text(this.detail).width('100%').minFontSize(9).maxFontSize(11).maxLines(1)
           .fontColor($r('app.color.w_text2')).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      if (this.scheduleLine().length > 0) {
+        Text(this.scheduleLine()).width('100%').minFontSize(8).maxFontSize(11).maxLines(1)
+          .fontWeight(FontWeight.Medium).fontColor($r('app.color.w_text2'))
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       if (this.subtitle.length > 0) {
         Row({ space: 3 }) {
@@ -138,7 +184,7 @@ struct TimetableCard {
       if (this.kind === 'active') {
         this.inClass()
       }
-      if (this.next.length > 0) {
+      if (this.next.length > 0 && this.kind !== 'tomorrow') {
         Text(this.next).width('100%').minFontSize(8).maxFontSize(11).maxLines(1)
           .fontColor($r('app.color.w_text2')).textOverflow({ overflow: TextOverflow.Ellipsis })
           .padding({ left: 5, right: 5, top: 4, bottom: 4 }).backgroundColor($r('app.color.w_gray_soft'))
@@ -147,7 +193,7 @@ struct TimetableCard {
     }
     .height('100%').layoutWeight(this.wide ? 43 : 100).alignItems(HorizontalAlign.Start)
     .accessibilityGroup(true)
-    .accessibilityText(this.state + '，' + this.title + '，' + this.detail)
+    .accessibilityText(this.headerMeta + '，' + this.state + '，' + this.title + '，' + this.detail + '，' + this.scheduleLine())
   }
 
   @Builder
@@ -180,7 +226,7 @@ struct TimetableCard {
     .width('100%').layoutWeight(1).padding({ left: 3, right: 3 })
     .backgroundColor(row.status === 'highlight' ? this.soft() : Color.Transparent)
     .borderRadius(8).accessibilityGroup(true)
-    .accessibilityText(row.time + '，' + row.title + '，' + row.room)
+    .accessibilityText((row.period ? '第' + row.period + '节，' : '') + (row.timeRange || row.time) + '，' + row.title + '，' + row.room)
   }
 
   @Builder
@@ -196,7 +242,7 @@ struct TimetableCard {
       if (this.rows.length > 0) {
         ForEach(this.rows, (row: CardRow, index: number) => {
           this.timelineRow(row, index)
-        }, (row: CardRow, index: number): string => index.toString() + '|' + row.time + '|' +
+        }, (row: CardRow, index: number): string => index.toString() + '|' + row.period + '|' + row.time + '|' +
           row.title + '|' + row.room + '|' + row.status)
       } else {
         Text(this.empty).fontSize(11).fontColor($r('app.color.w_text3')).margin({ top: 6 })

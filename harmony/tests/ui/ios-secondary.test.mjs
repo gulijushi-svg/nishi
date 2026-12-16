@@ -25,10 +25,10 @@ test('notice empty states distinguish missing connection from truly empty data',
     assert.ok(original.includes(text), text)
     assert.ok(notice.includes(text), text)
   }
-  assert.match(notice, /!this\.connected && this\.copied\.kind === ''/)
+  assert.match(notice, /!this\.connected\(\) && this\.copied\.kind === ''/)
   assert.match(notice, /当前版本暂未接通学习通通知/)
   assert.match(notice, /this\.loadNotices === undefined \? '查看学习通账户' : '连接学习通'/)
-  assert.match(notice, /refreshReady: this\.connected && this\.loadNotices !== undefined/)
+  assert.match(notice, /refreshReady: this\.connected\(\) && this\.loadNotices !== undefined/)
   assert.match(notice, /\.onClick\(\(\) => this\.onConnect\(\)\)/)
   assert.doesNotMatch(notice, /演示同学|示例课程/)
 })

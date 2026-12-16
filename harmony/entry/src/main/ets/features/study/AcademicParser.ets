@@ -24,7 +24,7 @@ export function academicTotals(rows: AcademicRecord[]): AcademicTotals {
   let pointSum: number = 0
   rows.forEach((item: AcademicRecord) => {
     const weight: number = Number(item.credit)
-    const score: string = numeric(item.grade, 100)
+    const score: string = numeric(item.score === undefined ? item.grade : String(item.score), 100)
     if ((score !== '' && Number(score) >= 60) || ['优秀', '良好', '中等', '及格', '通过', '合格'].includes(item.grade)) {
       totals.passed++
     }
@@ -85,6 +85,8 @@ function schoolRow(item: SchoolFields, kind: string, index: number): AcademicRec
   switch (kind) {
     case 'grades':
       row.grade = field(item, ['cj', 'grade', 'CJ', 'score'])
+      const explicitScore = numeric(field(item, ['score', 'CJ']), 100)
+      if (numeric(row.grade, 100) === '' && explicitScore !== '') row.score = Number(explicitScore)
       row.point = numeric(field(item, ['jd', 'gradePoint', 'grade_point', 'JD']), 10)
       row.category = [row.category, field(item, ['ksxz', 'grade_nature', 'gradeNature', 'KSXZ'])]
         .filter((v: string): boolean => v !== '').join(' · ')
@@ -228,7 +230,7 @@ function parseOverview(raw: string): AcademicRecord[] {
   return rows
 }
 
-function envelopeRows(text: string, snapshot: AcademicData): SchoolFields[] {
+function envelopeRows(text: string, snapshot: AcademicData, bulk: boolean = false): SchoolFields[] {
   if (snapshot.kind === 'grades' && text.startsWith('<')) return htmlGrades(text)
   const input: Object = JSON.parse(text) as Object
   if (Array.isArray(input)) return wireRows(input)
@@ -239,7 +241,7 @@ function envelopeRows(text: string, snapshot: AcademicData): SchoolFields[] {
   if (typeof payload === 'string') payload = JSON.parse(payload) as Object
   const inner: SchoolFields = (payload && typeof payload === 'object' && !Array.isArray(payload)) ?
     payload as SchoolFields : envelope
-  if (hasTerm(snapshot.kind)) {
+  if (!bulk && hasTerm(snapshot.kind)) {
     const year: string = field(envelope, ['xnm', 'year']) || field(inner, ['xnm', 'year'])
     const term: string = field(envelope, ['xqm']) || field(inner, ['xqm'])
     const semester: string = field(envelope, ['term']) || field(inner, ['term'])
@@ -297,4 +299,70 @@ export function parseAcademic(raw: string, kind: string, term: AcademicTerm = sc
     }
   }
   return data
+}
+
+function gradeTermValue(item: SchoolFields, fallback: AcademicTerm): AcademicTerm {
+  const yearText = field(item, ['xnm', 'XNM', 'xnmmc', 'XNMMC', 'year'])
+  const match = /(?:^|\D)(\d{4})(?:\D|$)/.exec(yearText)
+  const year = match ? Number(match[1]) : fallback.year
+  const code = field(item, ['xqm', 'XQM', 'term'])
+  const label = field(item, ['xqmmc', 'XQMMC'])
+  let semester = fallback.semester
+  if (code !== '') {
+    if (!['1', '2', '3', '12', '16'].includes(code)) throw new Error('INVALID_TERM')
+    semester = code === '16' ? 3 : code === '12' || code === '2' ? 2 : 1
+  } else if (/^[123]$/.test(label)) semester = Number(label)
+  return new AcademicTerm(year, semester)
+}
+
+function checkGradeOwner(item: SchoolFields, expected: string): void {
+  if (!expected) return
+  const id = field(item, ['xh', 'XH', 'xh_id', 'XH_ID'])
+  if (id && id !== expected) throw new Error('OWNER_MISMATCH')
+  const student = item['xsxx']
+  if (student && typeof student === 'object' && !Array.isArray(student)) {
+    const claimed = field(student as SchoolFields, ['xh', 'XH', 'xh_id', 'XH_ID'])
+    if (claimed && claimed !== expected) throw new Error('OWNER_MISMATCH')
+  }
+}
+
+/** One response can contain several terms, including the summer term. Never merge their GPAs. */
+export function parseGradeHistory(raw: string, preferred: AcademicTerm, expected: string,
+  now: number = Date.now()): AcademicData[] {
+  const text = sourceText(raw)
+  if (!text.startsWith('{')) throw new Error('INVALID_ENVELOPE')
+  const root = JSON.parse(text) as SchoolFields
+  checkGradeOwner(root, expected)
+  let fallback = gradeTermValue(root, preferred)
+  let nested: Object = root['data']
+  if (typeof nested === 'string') nested = JSON.parse(nested) as Object
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    const payload = nested as SchoolFields
+    checkGradeOwner(payload, expected)
+    fallback = gradeTermValue(root, gradeTermValue(payload, fallback))
+  }
+  const temp = new AcademicData()
+  temp.kind = 'grades'
+  const rows = envelopeRows(text, temp, true)
+  const sets = new Map<number, AcademicData>()
+  for (const item of rows) {
+    checkGradeOwner(item, expected)
+    if (!field(item, ['kcmc', 'courseName', 'title', 'KCMC'])) continue
+    const term = gradeTermValue(item, fallback)
+    const key = term.year * 3 + term.semester
+    let group = sets.get(key)
+    if (!group) {
+      group = new AcademicData()
+      group.year = term.year
+      group.semester = term.semester
+      group.received = now
+      group.kind = 'grades'
+      sets.set(key, group)
+    }
+    group.rows.push(schoolRow(item, 'grades', group.rows.length))
+  }
+  const result = Array.from(sets.values()).sort((a: AcademicData, b: AcademicData): number =>
+    b.year * 3 + b.semester - a.year * 3 - a.semester)
+  result.forEach((entry: AcademicData) => fallbackPoints(entry))
+  return result
 }

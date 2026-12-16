@@ -1,5 +1,5 @@
 import { AcademicData, AcademicRecord, AcademicTerm, SchoolFields, hasTerm, schoolText } from './AcademicData'
-import { parseAcademic } from './AcademicParser'
+import { parseAcademic, parseGradeHistory } from './AcademicParser'
 import { NoticePage, parseLearningPage } from './LearningParser'
 
 // A provider may service these fixed READ queries only in an explicitly authorized
@@ -135,4 +135,80 @@ export async function fetchWebGradeEvidence(feed: AcademicFeed, term: AcademicTe
 
 export async function fetchWebGrades(feed: AcademicFeed, term: AcademicTerm): Promise<AcademicData> {
   return (await fetchWebGradeEvidence(feed, term)).data
+}
+
+function cannotRetryGrade(code: string): boolean {
+  return ['SESSION_CHANGED', 'SESSION_REQUIRED', 'SESSION_EXPIRED', 'OWNER_MISMATCH', 'RATE_LIMITED'].includes(code)
+}
+
+export async function fetchGradeHistory(feed: AcademicFeed, preferred: AcademicTerm, account: string): Promise<AcademicData[]> {
+  for (const kind of ['grades', 'gradesBackup']) {
+    const request = academicQuery(kind, preferred.year, preferred.semester)
+    request.form = 'xnm=&xqm=&_search=false&nd=' + Date.now() +
+      '&queryModel.showCount=500&queryModel.currentPage=1&queryModel.sortName=&queryModel.sortOrder=asc&time=0'
+    try {
+      const response = await readPage(feed, request)
+      const groups = parseGradeHistory(response, preferred, account)
+      if (groups.length > 0) return groups
+    } catch (error) {
+      const code = error instanceof Error ? error.message : 'GRADE_QUERY_FAILED'
+      if (!feed.active() || cannotRetryGrade(code)) throw new Error(code)
+    }
+  }
+  // As in AcademicClient.fetchAllGrades, fall back to the previous four regular terms.
+  let cursor = preferred
+  let failure: string = ''
+  const result: AcademicData[] = []
+  for (let i: number = 0; i < 4; i++) {
+    try {
+      const evidence = await fetchWebGradeEvidence(feed, cursor)
+      if (evidence.verifiedStudent !== '' && evidence.verifiedStudent !== account) throw new Error('OWNER_MISMATCH')
+      if (i === 0 || evidence.data.rows.length > 0) result.push(evidence.data)
+    } catch (error) {
+      const code = error instanceof Error ? error.message : 'GRADE_QUERY_FAILED'
+      if (!feed.active() || cannotRetryGrade(code)) throw new Error(code)
+      if (!failure) failure = code
+    }
+    if (cursor.year === 1900 && cursor.semester === 1) break
+    cursor = cursor.semester > 1 ? new AcademicTerm(cursor.year, cursor.semester - 1) :
+      new AcademicTerm(cursor.year - 1, 2)
+  }
+  if (result.length === 0) throw new Error(failure || 'GRADE_QUERY_FAILED')
+  return result
+}
+
+export class LearningResult {
+  results: AcademicData[] = []
+  failed: string[] = []
+}
+
+/** SwiftUI LearningEntryView reloads all four tabs, even when the grades tab is selected. */
+export async function fetchLearning(feed: AcademicFeed, term: AcademicTerm, account: string,
+  bulk: boolean): Promise<LearningResult> {
+  const result = new LearningResult()
+  const scopes: string[] = ['grades', 'exams', 'news', 'selected', 'overview']
+  const labels: string[] = ['成绩', '考试', '公告', '已选课程', '学业概览']
+  for (let index: number = 0; index < scopes.length; index++) {
+    if (!feed.active()) throw new Error('SESSION_CHANGED')
+    const kind = scopes[index]
+    try {
+      if (kind === 'grades') {
+        if (bulk) {
+          const grades = await fetchGradeHistory(feed, term, account)
+          result.results = result.results.concat(grades)
+        } else {
+          const record = await fetchWebGradeEvidence(feed, term)
+          if (record.verifiedStudent && record.verifiedStudent !== account) throw new Error('OWNER_MISMATCH')
+          result.results.push(record.data)
+        }
+      } else {
+        result.results.push(await fetchAcademic(feed, kind, term))
+      }
+    } catch (error) {
+      const code = error instanceof Error ? error.message : 'UNAVAILABLE'
+      if (!feed.active() || cannotRetryGrade(code)) throw new Error(code)
+      if (kind !== 'overview') result.failed.push(labels[index])
+    }
+  }
+  return result
 }

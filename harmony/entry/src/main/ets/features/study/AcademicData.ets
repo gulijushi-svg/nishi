@@ -15,6 +15,7 @@ export class AcademicRecord {
   date: string = ''
   credit: string = ''
   grade: string = ''
+  score?: number
   point: string = ''
   attachment: string = ''
   taskKind: string = ''

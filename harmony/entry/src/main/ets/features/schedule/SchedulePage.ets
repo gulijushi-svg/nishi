@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit'
 import { LengthMetrics } from '@kit.ArkUI'
 import { IOSCourseDetail } from './IOSCourseDetail'
+import { IOSCourseEditor } from './IOSCourseEditor'
 import { saveStudyPdf } from '../study/StudyPdf'
 import {
   IOS_MODE_LABELS, IOS_SCHEDULE_MODES, IOSTimetableMetrics, currentMinutes, displayWeekFilename,
@@ -13,8 +14,8 @@ import {
   weeklyPlan, weeklyReport, setPreferences, saveCourse, copyCourse, formatWeeks, todayISO
 } from './ScheduleModel'
 import {
-  ArrangeDraft, ArrangeSlot, NoticeSlot, YearTerm, agendaDays, alignWeekday,
-  borderLabel, buildCourses, choiceWeeks, copyArrange, decodeNoticeSlot, firstArrangeSlot, isoAfter,
+  AGENDA_DAYS, ArrangeDraft, ArrangeSlot, NoticeSlot, YearTerm, agendaDays, alignWeekday,
+  borderLabel, buildCourses, choiceWeeks, copyArrange, decodeNoticeSlot, firstArrangeSlot,
   matchingCourses, searchDate, shortDate, slot, draftConflicts, termChoices, termLabel, termOf, validDate
 } from './ScheduleParity'
 import { ScheduleAgenda, ScheduleCalendarMonth } from './ScheduleAgenda'
@@ -48,21 +49,11 @@ export struct SchedulePage {
   @State private weekRows: DayPlan[] = []
   @State private sheetOpen: boolean = false
   @State private sheetKind: string = ''
-  @State private dialogOpen: boolean = false
-  @State private dialogKind: string = ''
   @State private detail: Course = new Course()
   @State private query: string = ''
   @State private searchRows: Course[] = []
   @State private draft: ArrangeDraft = new ArrangeDraft()
   @State private arranging: boolean = false
-  @State private formName: string = ''
-  @State private formPlace: string = ''
-  @State private formTeacher: string = ''
-  @State private formDay: string = ''
-  @State private formFirst: string = '1'
-  @State private formLast: string = '2'
-  @State private formFrom: string = '1'
-  @State private formThrough: string = '18'
   @State private problem: string = ''
   @State private parentWidth: number = 420
   @State private fontScale: number = 1
@@ -82,7 +73,15 @@ export struct SchedulePage {
     this.load()
     this.timer = setInterval(() => {
       const day: string = todayISO()
-      if (day !== this.today) this.today = day
+      if (day !== this.today) {
+        const followingToday: boolean = this.listRows.length > 0 && this.listRows[0].date === this.today
+        this.today = day
+        if (followingToday || this.mode === '日程') {
+          const anchor: string = followingToday ? day : (this.listRows[0]?.date ?? day)
+          this.listRows = agendaDays(this.book, anchor, AGENDA_DAYS, day)
+        }
+        this.weekRows = weeklyPlan(this.book, this.week, day)
+      }
       this.minute = currentMinutes(Date.now())
       this.syncTextScale()
     }, 60000)
@@ -113,9 +112,9 @@ export struct SchedulePage {
         this.goList(target)
         AppStorage.setOrCreate<string>('nishiScheduleHomeDate', '')
       } else if (this.listRows.length === 0) {
-        this.listRows = agendaDays(this.book, this.selected)
+        this.listRows = agendaDays(this.book, this.today, AGENDA_DAYS, this.today)
       } else if (this.mode === '日程') {
-        this.listRows = agendaDays(this.book, this.listRows[0]?.date ?? this.selected)
+        this.listRows = agendaDays(this.book, this.listRows[0]?.date ?? this.today, AGENDA_DAYS, this.today)
       }
       this.setWeek(browseWeek(this.book, this.selected))
       this.loading = false
@@ -130,7 +129,7 @@ export struct SchedulePage {
   }
 
   private revisionChanged(): void {
-    if (this.live && !this.busy && this.book.revision !== this.revision) {
+    if (this.live && !this.busy) {
       this.canUndo = false
       this.load()
     }
@@ -149,7 +148,7 @@ export struct SchedulePage {
   }
 
   private noteIntent(): void {
-    if (!this.live || this.loading || this.busy || this.arranging || this.dialogOpen || this.sheetOpen) return
+    if (!this.live || this.loading || this.busy || this.arranging || this.sheetOpen) return
     const name: string = AppStorage.get<string>('nishiScheduleNoteCourse') ?? ''
     if (!name) return
     AppStorage.setOrCreate<string>('nishiScheduleNoteCourse', '')
@@ -177,13 +176,14 @@ export struct SchedulePage {
     this.mode = '日程'
     this.selected = date
     this.viewMonth = date
-    this.listRows = agendaDays(this.book, date)
+    this.listRows = agendaDays(this.book, date, AGENDA_DAYS, this.today)
   }
 
   private switchMode(mode: string): void {
     if (mode === this.mode || this.arranging || this.busy) return
     if (mode === '日程') {
-      this.goList(this.selected)
+      this.today = todayISO()
+      this.goList(this.today)
     } else if (mode === '月历') {
       this.mode = mode
       this.viewMonth = this.selected
@@ -228,7 +228,7 @@ export struct SchedulePage {
   }
 
   private guard(): void {
-    AppStorage.setOrCreate<boolean>('nishiScheduleEditing', this.arranging || this.sheetOpen || this.dialogOpen)
+    AppStorage.setOrCreate<boolean>('nishiScheduleEditing', this.arranging || this.sheetOpen)
     AppStorage.setOrCreate<boolean>('nishiScheduleArranging', this.arranging)
   }
 
@@ -258,7 +258,6 @@ export struct SchedulePage {
     // Keep the detail/tab in place even after the user discards the child draft.
     if (!this.live || this.busy || this.relayCourseNotesBack()) return
     if (this.arranging) this.endArrange()
-    else if (this.dialogOpen) this.closeDialog()
     else if (this.sheetOpen) this.closeSheet()
     const next: number = (AppStorage.get<number>('nishiContinueTab') ?? 0) + 1
     AppStorage.setOrCreate<number>('nishiContinueTab', next)
@@ -273,18 +272,6 @@ export struct SchedulePage {
 
   private closeSheet(): void {
     this.sheetOpen = false
-    this.guard()
-  }
-
-  private showDialog(kind: string): void {
-    this.problem = ''
-    this.dialogKind = kind
-    this.dialogOpen = true
-    this.guard()
-  }
-
-  private closeDialog(): void {
-    this.dialogOpen = false
     this.guard()
   }
 
@@ -305,28 +292,19 @@ export struct SchedulePage {
   }
 
   private openAdd(): void {
-    if (this.mode === '周课表') {
-      const suggestion: ArrangeDraft = new ArrangeDraft()
-      const preferred: number = teachingDay(this.book, this.today)
-      suggestion.slots = [firstArrangeSlot(this.book, !this.book.showWeekends && preferred > 5 ? 1 : preferred)]
-      suggestion.through = this.book.termWeeks
-      this.draft = suggestion
-      this.arranging = true
-      this.guard()
-      return
-    }
-    this.formName = ''
-    this.formPlace = ''
-    this.formTeacher = ''
-    this.formDay = teachingDay(this.book, this.selected).toString()
-    this.formFirst = '1'
-    this.formLast = '2'
-    this.formFrom = '1'
-    this.formThrough = this.book.termWeeks.toString()
-    // bindContentCover was not presented on this device; the add form uses the proven bindSheet path.
     this.showSheet('add')
   }
 
+  private openArrange(): void {
+    if (this.busy || this.arranging || this.mode !== '周课表') return
+    const suggestion: ArrangeDraft = new ArrangeDraft()
+    const preferred: number = teachingDay(this.book, this.today)
+    suggestion.slots = [firstArrangeSlot(this.book, !this.book.showWeekends && preferred > 5 ? 1 : preferred)]
+    suggestion.through = this.book.termWeeks
+    this.draft = suggestion
+    this.arranging = true
+    this.guard()
+  }
   private endArrange(): void {
     this.arranging = false
     this.problem = ''
@@ -391,7 +369,7 @@ export struct SchedulePage {
     }
   }
 
-  private async persist(next: ScheduleData, action: string, target: string = ''): Promise<void> {
+  private async persistArrangement(next: ScheduleData): Promise<void> {
     if (this.busy) return
     const ctx: common.Context | undefined = this.getUIContext().getHostContext()
     if (!ctx) return
@@ -400,26 +378,14 @@ export struct SchedulePage {
     try {
       const saved: ScheduleData = await commitSchedule(ctx, next)
       if (!this.live) return
-      this.book = saved
-      if (action === 'add') {
-        this.goList(target)
-        this.closeDialog()
-        this.closeSheet()
-      } else if (action === 'arrange') {
-        this.endArrange()
-        this.setWeek(this.week)
-      } else {
-        this.closeSheet()
-        if (this.mode === '日程') this.listRows = agendaDays(this.book, this.listRows[0]?.date ?? this.selected)
-        else if (this.mode === '周课表') this.setWeek(this.week)
-      }
+      this.applyLocalSnapshot(saved)
+      this.endArrange()
     } catch {
       if (this.live) this.problem = '未能保存，原课表未修改。'
     } finally {
       if (this.live) this.busy = false
     }
   }
-
   private syncTextScale(): void {
     const ctx: common.UIAbilityContext | undefined = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
     const value: number = ctx?.config?.fontSizeScale ?? 1
@@ -431,7 +397,7 @@ export struct SchedulePage {
   }
 
   private actualCurrentWeek(): boolean {
-    return this.week === teachingWeek(this.book, this.today)
+    return this.week === browseWeek(this.book, this.today)
   }
 
   private abbreviatedMode(mode: string): string {
@@ -453,8 +419,8 @@ export struct SchedulePage {
 
   private applyLocalSnapshot(next: ScheduleData): void {
     this.book = next
-    const start: string = this.listRows[0]?.date ?? this.selected
-    this.listRows = agendaDays(next, start)
+    const start: string = this.listRows[0]?.date ?? this.today
+    this.listRows = agendaDays(next, start, AGENDA_DAYS, this.today)
     this.weekRows = weeklyPlan(next, this.week, this.today)
   }
 
@@ -524,29 +490,6 @@ export struct SchedulePage {
     }
   }
 
-  private saveForm(): void {
-    if (!this.formName.trim()) return
-    try {
-      const c: Course = new Course()
-      c.name = this.formName
-      c.place = this.formPlace
-      c.teacher = this.formTeacher
-      c.day = this.bounds(this.formDay, 1, 7)
-      c.first = this.bounds(this.formFirst, 1, 13)
-      c.last = this.bounds(this.formLast, c.first, 13)
-      const firstWeek: number = this.bounds(this.formFrom, 1, this.book.termWeeks)
-      const last: number = this.bounds(this.formThrough, firstWeek, this.book.termWeeks)
-      for (let w: number = firstWeek; w <= last; w++) c.weeks.push(w)
-      this.persist(saveCourse(this.book, c), 'add', isoAfter(this.book.termStart, (firstWeek - 1) * 7 + c.day - 1))
-    } catch (error) {
-      this.problem = (error as Error).message
-    }
-  }
-
-  private bounds(raw: string, lower: number, upper: number): number {
-    return Math.max(lower, Math.min(Number(raw), upper))
-  }
-
   private draftSlot(index: number, change: ArrangeSlot): void {
     if (!this.arranging || this.busy || index < 0 || index >= this.draft.slots.length) return
     const next: ArrangeDraft = copyArrange(this.draft)
@@ -560,7 +503,7 @@ export struct SchedulePage {
     try {
       let next: ScheduleData = this.book
       for (const c of buildCourses(this.draft)) next = saveCourse(next, c)
-      this.persist(next, 'arrange')
+      this.persistArrangement(next)
     } catch (error) {
       this.problem = (error as Error).message
     }
@@ -613,7 +556,7 @@ export struct SchedulePage {
   }
 
   @Builder
-  private actionMenu() {
+  private extraTools() {
     Menu() {
       MenuItem({ content: '通知' })
         .onClick(() => this.showSheet('notices'))
@@ -625,6 +568,15 @@ export struct SchedulePage {
         MenuItem({ content: this.mode === '周课表' ? '回到本周' : '今天' })
           .onClick(() => this.resetToday())
       }
+      if (this.mode === '周课表') {
+        MenuItem({ content: '画布排课' }).onClick(() => this.openArrange())
+      }
+    }
+  }
+
+  @Builder
+  private actionMenu() {
+    Menu() {
       MenuItem({ content: this.book.showWeekends ? '隐藏周末列' : '显示周末列' })
         .onClick(() => this.setWeekends())
       MenuItem({ content: this.book.courses.some((c: Course) => c.hidden) ?
@@ -666,6 +618,8 @@ export struct SchedulePage {
           .accessibilityText('课表选项')
           .enabled(!this.busy && !this.loading && !this.failed && !this.arranging)
           .bindMenu(this.actionMenu())
+          .accessibilityDescription('长按打开搜索、学期与周次等更多工具')
+          .bindContextMenu(this.extraTools(), ResponseType.LongPress)
           Button({ type: ButtonType.Circle }) {
             Image($r('app.media.nishi_ios_sched_add'))
               .width(23)
@@ -761,6 +715,17 @@ export struct SchedulePage {
   }
 
   @Builder
+  private weekMenu() {
+    Menu() {
+      ForEach(this.allWeeks(), (week: number) => {
+        MenuItem({ content: '第 ' + week.toString() + ' 周' +
+          (week === browseWeek(this.book, this.today) ? '（本周）' : '') })
+          .onClick(() => this.setWeek(week))
+      }, (week: number) => week.toString())
+    }
+  }
+
+  @Builder
   private weekHeader() {
     Column() {
       Row() {
@@ -782,8 +747,9 @@ export struct SchedulePage {
         }
         .layoutWeight(1)
         .padding({ top: 3, bottom: 3, left: 4, right: 4 })
-        .accessibilityText('第 ' + this.week.toString() + ' 周，选择学期与周次')
-        .onClick(() => { if (!this.arranging) this.showSheet('week') })
+        .accessibilityText('第 ' + this.week.toString() + ' 周，选择周次')
+        .enabled(!this.arranging)
+        .bindMenu(this.weekMenu())
         this.arrow(1)
       }
       .width('100%')
@@ -1055,6 +1021,7 @@ export struct SchedulePage {
         .width('100%')
         .padding({ left: 16, right: 16, top: 12, bottom: 24 })
       }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .width('100%')
       .constraintSize({ maxHeight: '78%' })
       .align(Alignment.Top)
@@ -1093,32 +1060,10 @@ export struct SchedulePage {
         }
         .width('100%')
       }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .width('100%')
       .scrollBar(BarState.Auto)
     }
-  }
-
-  @Builder
-  private formField(title: string, value: () => string, max: number, numeric: boolean, update: (text: string) => void) {
-    Column({ space: 2 }) {
-      Text(title)
-        .fontSize(numeric ? 11 : 12)
-        .fontColor($r('app.color.nishi_ios_sched_secondary'))
-        .width('100%')
-      TextInput({ text: value(), placeholder: title })
-        .fontSize(14)
-        .constraintSize({ minHeight: Math.ceil(40 + (this.fontScale - 1) * 18) })
-        .type(numeric ? InputType.Number : InputType.Normal)
-        .maxLength(max)
-        .fontColor($r('app.color.nishi_ios_sched_ink'))
-        .placeholderColor($r('app.color.nishi_ios_sched_secondary'))
-        .backgroundColor(Color.Transparent)
-        .border({ width: 1, color: $r('app.color.nishi_ios_sched_secondary') })
-        .borderRadius(5)
-        .onChange((text: string) => update(numeric ? text.replace(/\D/g, '').slice(0, 2) : text))
-    }
-    .width('100%')
-    .layoutWeight(1)
   }
 
   @Builder
@@ -1161,7 +1106,6 @@ export struct SchedulePage {
             .padding({ top: 12, bottom: 12 })
             .onClick(() => {
               const target: string = searchDate(this.book, c, this.today)
-              this.closeDialog()
               if (target) this.goList(target)
               else if (this.mode !== '日程') this.goList(this.selected)
               this.openDetails(c)
@@ -1170,6 +1114,7 @@ export struct SchedulePage {
         }, (c: Course) => c.id.toString())
       }
     }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .height(360)
     .constraintSize({ maxHeight: '48%' })
     .width('100%')
@@ -1177,71 +1122,16 @@ export struct SchedulePage {
   }
 
   @Builder
-  private addDialog() {
-    Scroll() {
-      Column({ space: 8 }) {
-        // formField's layoutWeight is horizontal: use Row wrappers for the single-field rows.
-        // A Column wrapper made the first field swallow the whole scroll height (only 课程名 showed).
-        Row() {
-          this.formField('课程名', () => this.formName, 40, false, (s: string) => { this.formName = s })
-        }
-        .width('100%')
-        Row() {
-          this.formField('教室', () => this.formPlace, 50, false, (s: string) => { this.formPlace = s })
-        }
-        .width('100%')
-        Row() {
-          this.formField('教师', () => this.formTeacher, 30, false, (s: string) => { this.formTeacher = s })
-        }
-        .width('100%')
-        Row({ space: 6 }) {
-          this.formField('星期', () => this.formDay, 2, true, (s: string) => { this.formDay = s })
-          this.formField('开始节', () => this.formFirst, 2, true, (s: string) => { this.formFirst = s })
-          this.formField('结束节', () => this.formLast, 2, true, (s: string) => { this.formLast = s })
-        }
-        .width('100%')
-        Row({ space: 8 }) {
-          this.formField('开始周', () => this.formFrom, 2, true, (s: string) => { this.formFrom = s })
-          this.formField('结束周', () => this.formThrough, 2, true, (s: string) => { this.formThrough = s })
-        }
-        .width('100%')
-        Text('星期用 1–7 表示周一至周日。')
-          .width('100%')
-          .fontSize(12)
-          .fontColor($r('app.color.nishi_ios_sched_secondary'))
-      }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width('100%')
-    .constraintSize({ maxHeight: '58%' })
-    .scrollBar(BarState.Auto)
-  }
-
-  @Builder
   private addCourseSheet() {
-    // bindContentCover never presented on this device; reuse the proven bindSheet path.
-    Column({ space: 10 }) {
-      Text('添加课程')
-        .fontSize(22)
-        .lineHeight(28)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.nishi_ios_sched_ink'))
-        .width('100%')
-      this.addDialog()
-      if (this.problem) {
-        Text(this.problem).fontSize(12).fontColor($r('app.color.nishi_ios_sched_red_ink')).width('100%')
+    IOSCourseEditor({
+      book: this.book,
+      onCancel: () => this.closeSheet(),
+      onSaved: (book: ScheduleData) => {
+        this.applyLocalSnapshot(book)
+        this.closeSheet()
       }
-      Row() {
-        Blank().layoutWeight(1)
-        this.textButton(() => '取消', () => this.closeSheet(), () => !this.busy)
-        this.textButton(() => '保存', () => this.saveForm(), () => !this.busy && this.formName.trim().length > 0)
-      }
-      .width('100%')
-    }
-    .width('100%').padding({ left: 20, right: 20, top: 12, bottom: 24 }).alignItems(HorizontalAlign.Start)
+    })
   }
-
   @Builder
   private searchCourseSheet() {
     // Same bindContentCover → bindSheet workaround as addCourseSheet.
@@ -1256,48 +1146,6 @@ export struct SchedulePage {
       .width('100%')
     }
     .width('100%').padding({ left: 20, right: 20, top: 12, bottom: 24 }).alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  private dialogContents() {
-    Stack({ alignContent: Alignment.Center }) {
-      Row()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#52000000')
-        .onClick(() => { if (!this.busy) this.closeDialog() })
-      Column({ space: 10 }) {
-        Text(this.dialogKind === 'search' ? '搜索课程' : '添加课程')
-          .fontSize(22)
-          .lineHeight(28)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.nishi_ios_sched_ink'))
-          .width('100%')
-        if (this.dialogKind === 'search') {
-          this.searchDialog()
-        } else {
-          this.addDialog()
-        }
-        if (this.problem) {
-          Text(this.problem).fontSize(12).fontColor($r('app.color.nishi_ios_sched_red_ink')).width('100%')
-        }
-        Row() {
-          Blank().layoutWeight(1)
-          this.textButton(() => this.dialogKind === 'search' ? '关闭' : '取消', () => this.closeDialog(), () => !this.busy)
-          if (this.dialogKind === 'add') {
-            this.textButton(() => '保存', () => this.saveForm(), () => !this.busy && this.formName.trim().length > 0)
-          }
-        }
-        .width('100%')
-      }
-      .width('85%')
-      .constraintSize({ maxWidth: 420 })
-      .borderRadius(28)
-      .padding(24)
-      .backgroundColor($r('app.color.nishi_ios_sched_surface'))
-    }
-    .width('100%')
-    .height('100%')
   }
 
   build() {
@@ -1316,17 +1164,12 @@ export struct SchedulePage {
     .bindSheet(this.sheetOpen, this.sheetContents(), {
       height: this.sheetKind === 'notices' || this.sheetKind === 'detail' || this.sheetKind === 'add' ||
         this.sheetKind === 'search' ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
-      backgroundColor: $r('app.color.nishi_ios_sched_surface'),
+      backgroundColor: $r('app.color.nishi_ios_sched_canvas'),
       maskColor: '#52000000',
       showClose: false,
       dragBar: true,
       onWillDismiss: (action: DismissSheetAction) => this.handleOverlayDismiss(action),
       onDisappear: () => { this.sheetOpen = false; this.guard() }
-    })
-    .bindContentCover(this.dialogOpen, this.dialogContents(), {
-      modalTransition: ModalTransition.ALPHA,
-      backgroundColor: Color.Transparent,
-      onDisappear: () => { this.dialogOpen = false; this.guard() }
     })
   }
 }

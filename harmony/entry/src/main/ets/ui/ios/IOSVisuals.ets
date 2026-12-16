@@ -82,6 +82,8 @@ export struct IOSSettingRow {
   @Prop icon: Resource = $r('app.media.nishi_ios_calendar')
   @Prop iconTint: ResourceColor = $r('app.color.nishi_ios_accent')
   @Prop iconBack: ResourceColor = $r('app.color.nishi_ios_accent_soft')
+  @Prop badge: boolean = false
+  @Prop destructive: boolean = false
   @Prop chevron: boolean = true
   @Prop interactive: boolean = true
   action: () => void = () => {}
@@ -90,18 +92,25 @@ export struct IOSSettingRow {
     Row({ space: 12 }) {
       IOSIconBadge({ icon: this.icon, tint: this.iconTint, back: this.iconBack, badgeSize: 30 })
       Column({ space: 2 }) {
-        Text(this.title).fontSize(17).fontColor($r('app.color.nishi_ios_ink'))
+        Text(this.title).fontSize(16).fontColor(this.destructive ? $r('app.color.nishi_ios_red') : $r('app.color.nishi_ios_ink'))
         if (this.caption.length > 0) {
-          Text(this.caption).fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+          Text(this.caption).fontSize(11).minFontSize(10).maxFontSize(11).maxLines(this.badge ? 1 : 2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.nishi_ios_secondary'))
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (this.status.length > 0) {
-        Text(this.status).fontSize(14).fontColor($r('app.color.nishi_ios_secondary'))
+        if (this.badge) {
+          IOSStatusPill({ text: this.status, tint: this.status === '未登录' ? $r('app.color.nishi_ios_tertiary') :
+            $r('app.color.nishi_ios_green'), back: this.status === '未登录' ? $r('app.color.nishi_ios_surface') :
+            $r('app.color.nishi_ios_green_soft') })
+        } else {
+          Text(this.status).fontSize(14).fontColor($r('app.color.nishi_ios_secondary'))
+        }
       }
       if (this.chevron) Image($r('app.media.nishi_ios_arrow')).width(13).height(13).accessibilityLevel('no')
     }
-    .width('100%').constraintSize({ minHeight: 48 })
-    .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+    .width('100%').constraintSize({ minHeight: 44 })
+    .padding({ left: 15, right: 15, top: 5, bottom: 5 })
     .focusable(this.interactive).accessibilityGroup(true)
     .accessibilityText([this.title, this.caption, this.status].filter((label: string) => label.length > 0).join('，'))
     .onClick(() => { if (this.interactive) this.action() })
@@ -128,7 +137,7 @@ export struct IOSInlineNavigationBar {
       Row() {
         Button({ type: ButtonType.Circle }) {
           Image($r('app.media.nishi_ios_back')).width(21).height(21)
-            .fillColor($r('app.color.nishi_ios_accent_ink')).accessibilityLevel('no')
+            .colorFilter($r('app.color.nishi_ios_accent_ink')).accessibilityLevel('no')
         }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
           .accessibilityText(this.backLabel).onClick(() => this.onBack())
         Blank().layoutWeight(1)
@@ -140,7 +149,7 @@ export struct IOSInlineNavigationBar {
           } else {
             Button({ type: ButtonType.Circle }) {
               Image($r('app.media.nishi_ios_refresh')).width(20).height(20)
-                .fillColor(this.refreshReady ? $r('app.color.nishi_ios_accent_ink') : $r('app.color.nishi_ios_tertiary'))
+                .colorFilter(this.refreshReady ? $r('app.color.nishi_ios_accent_ink') : $r('app.color.nishi_ios_tertiary'))
                 .accessibilityLevel('no')
             }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
               .accessibilityText(this.refreshLabel).enabled(this.refreshReady).onClick(() => this.onRefresh())

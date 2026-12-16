@@ -1,7 +1,14 @@
+import { demoWash, demoDetail } from './ServiceDemo'
+import { scanServiceCode } from './ServiceNative'
+import { CampusScanGate, ScanOutcome } from './ServiceScanGate'
+import { serviceError, serviceGeneration, washClient, withCampusAccount } from './ServiceSession'
+import { washDeviceInputParse } from './WaterWashClient'
+import { fetchWashDetail, loadWashClocks, loadWashDevices, loadWashOrders, prepareReview, receiptFor, washCheckout, WashReview } from './WashOperations'
+import { loadCashier } from './WashPayment'
 import {
-  WashAddon, WashAddonGroup, WashChoice, WashDetail, WashDevice, WashOrder, WashSku, WashSnapshot, WashTimeTier,
-  addonCopies, changeChoice, groupSupplies, isTimed, moneyText, orderState, reportedWashUsage, reviewWash,
-  supplySku, timeTiers, washCategory
+  WashAddon, WashAddonGroup, WashChoice, ReceiptLine, WashDetail, WashDevice, WashOrder, WashSku, WashSnapshot, WashTimeTier,
+  addonCopies, changeChoice, groupSupplies, initialTimedPort, isTimed, moneyText, orderState, preserveTimedMinutes,
+  reportedWashUsage, supplySku, timeTiers, washAddonSummary, washCategory, washTierKey
 } from './ServiceParityModel'
 import { ServiceLoginCard } from './ServiceLoginCard'
 import { DeviceInputDialog } from './DeviceInputDialog'
@@ -9,7 +16,18 @@ import { IOSIconBadge } from '../../ui/ios/IOSVisuals'
 
 @Component
 export struct WashParity {
-  snapshot: WashSnapshot | undefined = undefined
+  @StorageProp('nishiWashConnected') @Watch('resetAccount') connected: boolean = false
+  @StorageProp('nishiDemoMode') @Watch('resetAccount') demo: boolean = false
+  @State private busy: boolean = false
+  @State private scanning: boolean = false
+  @State private paying: boolean = false
+  @State private message: string = ''
+  @State private recovery: string = ''
+  private request: number = 0
+  private orderPage: number = 0
+  private alive: boolean = false
+  private scanGate: CampusScanGate = new CampusScanGate()
+  @State private snapshot: WashSnapshot | undefined = undefined
   @Prop @Watch('visibilityChanged') active: boolean = true
   @StorageLink('nishiServiceEditing') serviceEditing: boolean = false
   @StorageProp('nishiServiceBack') @Watch('formReturn') serviceBack: number = 0
@@ -28,10 +46,16 @@ export struct WashParity {
   private manual: CustomDialogController | undefined = undefined
 
   aboutToAppear(): void {
-    this.updateClock()
+    this.alive = true
+    this.scanGate.mount(this.active)
+    this.resetAccount()
   }
 
   aboutToDisappear(): void {
+    this.alive = false
+    this.scanGate.destroy()
+    this.scanning = false
+    this.request++
     this.clearClock()
     if (this.manual !== undefined) {
       this.closeManual()
@@ -39,12 +63,29 @@ export struct WashParity {
     this.closeWashSheet()
   }
 
+  private scanStamp(): string {
+    return (this.demo ? 'D' : 'L') + ':' + (this.connected ? '1' : '0') + ':' + serviceGeneration('wash').toString()
+  }
+
   private visibilityChanged(): void {
+    if (this.paying) return
     if (this.active) {
+      const outcome = this.scanGate.activate(this.scanStamp())
+      this.scanning = this.scanGate.isBusy()
       this.updateClock()
+      if (outcome.kind !== 'none') {
+        this.consumeScanOutcome(outcome)
+        return
+      }
+      if (this.scanGate.isScanning()) return
+      if (this.snapshot && !this.washSheetOpen) this.refresh(true)
     } else {
+      const preservingScan = this.scanGate.deactivate()
       this.clearClock()
       if (this.manual !== undefined) this.closeManual()
+      if (preservingScan) return
+      this.request++
+      this.busy = false
       if (this.washSheetOpen) this.closeWashSheet()
     }
   }
@@ -77,12 +118,13 @@ export struct WashParity {
   }
 
   private openManual(): void {
-    if (this.manual !== undefined || this.snapshot === undefined) {
+    if (this.manual !== undefined || this.snapshot === undefined || this.busy || this.scanning || this.paying) {
       return
     }
     this.serviceEditing = true
     this.manual = new CustomDialogController({
-      builder: DeviceInputDialog({ kind: 'wash', onClose: (): void => this.closeManual() }),
+      builder: DeviceInputDialog({ kind: 'wash', onClose: () => this.closeManual(),
+        onSubmit: (raw: string) => { this.closeManual(); this.resolveDevice(raw, true) } }),
       alignment: DialogAlignment.Bottom, customStyle: true, autoCancel: true,
       cancel: (): void => {
         this.manual = undefined
@@ -93,29 +135,202 @@ export struct WashParity {
   }
 
   private formReturn(): void {
-    if (!this.active || this.reviewOpen || (!this.washSheetOpen && this.manual === undefined)) return
+    if (!this.active || this.reviewOpen || this.paying || (!this.washSheetOpen && this.manual === undefined)) return
     if (this.manual !== undefined) this.closeManual()
     else this.closeWashSheet()
     const revision = AppStorage.get<number>('nishiContinueTab') ?? 0
     AppStorage.setOrCreate<number>('nishiContinueTab', revision + 1)
   }
 
-  private openDetail(goodsId: number): void {
-    if (this.washSheetOpen || this.manual !== undefined || this.snapshot?.detail?.goodsId !== goodsId) return
+  private current(tick: number): boolean {
+    return this.alive && tick === this.request && (this.active || this.paying) && (this.demo || this.connected)
+  }
+
+  private async resetAccount(): Promise<void> {
+    this.request++
+    this.scanGate.invalidate()
+    this.scanning = false
+    this.closeWashSheet()
+    if (this.manual) this.closeManual()
+    this.orders = false
+    this.orderPage = 0
+    this.message = ''
+    this.busy = false
+    this.recovery = ''
+    this.paying = false
+    this.snapshot = this.demo ? demoWash() : this.connected ? new WashSnapshot() : undefined
+    if (this.active && this.alive && this.snapshot) this.refresh(true)
+  }
+
+  private async refresh(devices: boolean, more: boolean = false): Promise<void> {
+    if (!this.current(this.request) || !this.snapshot || this.busy || this.scanning || this.paying || this.washSheetOpen) return
+    if (more && !this.snapshot.orderHasMore) return
+    const tick = ++this.request
+    const page = more ? this.orderPage + 1 : 1
+    this.busy = true
+    this.message = ''
+    try {
+      if (this.demo) {
+        this.snapshot = demoWash()
+        this.orderPage = 1
+        this.updateClock()
+        return
+      }
+      if (devices) {
+        try {
+          const machines = await withCampusAccount('wash', (token: string) => loadWashDevices(washClient, token))
+          if (this.current(tick) && this.snapshot) this.snapshot.devices = machines
+        } catch (error) {
+          if (!this.current(tick)) return
+          this.message = serviceError(error as Error)
+        }
+      }
+      if (!this.current(tick) || !this.snapshot) return
+      const existing = this.snapshot
+      const next = await withCampusAccount('wash', (token: string) => loadWashOrders(washClient, token, existing, page))
+      if (!this.current(tick)) return
+      this.snapshot = next
+      this.orderPage = page
+      if (page === 1) this.recovery = ''
+      if (devices) {
+        this.busy = false
+        try {
+          const machines = await withCampusAccount('wash', (token: string) =>
+            loadWashClocks(washClient, token, next, (): boolean => this.current(tick)))
+          if (this.current(tick) && this.snapshot) {
+            this.snapshot.devices = machines
+            this.updateClock()
+          }
+        } catch { /* A missing detail must not discard the verified device or order list. */ }
+      }
+    } catch (error) {
+      if (this.current(tick) && this.snapshot) {
+        this.snapshot.ordersOutdated = true
+        this.message = serviceError(error as Error)
+      }
+    } finally {
+      if (this.current(tick)) this.busy = false
+    }
+  }
+
+  private consumeScanOutcome(outcome: ScanOutcome): void {
+    this.scanning = false
+    if (!this.alive || !this.active || this.paying || this.washSheetOpen || (!this.demo && !this.connected)) return
+    if (outcome.kind === 'code') {
+      this.resolveDevice(outcome.value, false)
+    } else if (outcome.kind === 'error') {
+      this.message = '未读取到二维码，可以手动输入设备编号'
+    }
+  }
+
+  private async scan(): Promise<void> {
+    if (!this.active || this.busy || this.scanning || this.paying || this.washSheetOpen) return
+    const stamp = this.scanStamp()
+    const token = this.scanGate.begin(stamp)
+    if (token === 0) return
+    this.scanning = true
+    this.message = ''
+    let outcome: ScanOutcome
+    try {
+      const raw = await scanServiceCode(this.getUIContext().getHostContext())
+      outcome = raw !== '' ? new ScanOutcome('code', raw) : new ScanOutcome('error')
+    } catch (error) {
+      const reason = (error as Error)?.message ?? ''
+      if (reason === 'SCAN_IN_PROGRESS') {
+        this.scanGate.settle(token, this.scanStamp(), new ScanOutcome('none'))
+        this.scanning = this.scanGate.isBusy()
+        return
+      }
+      outcome = reason === 'SCAN_CANCELLED' ? new ScanOutcome('cancelled') : new ScanOutcome('error')
+    }
+    const delivered = this.scanGate.settle(token, this.scanStamp(), outcome)
+    this.scanning = this.scanGate.isBusy()
+    if (delivered.kind !== 'none') this.consumeScanOutcome(delivered)
+  }
+
+  private async resolveDevice(raw: string, manual: boolean): Promise<void> {
+    if (this.busy || this.scanning || this.paying || !this.current(this.request)) return
+    const input = raw.length <= 2048 ? washDeviceInputParse(raw, manual) : undefined
+    if (!input) { this.message = '无效设备二维码或编号'; return }
+    if (input.kind === 'device') {
+      this.openDetail(input.deviceId)
+      return
+    }
+    if (this.demo) { this.openDetail(this.snapshot?.devices[0]?.goodsId ?? 0); return }
+    const tick = ++this.request
+    this.busy = true
+    try {
+      const found = await withCampusAccount('wash', (token: string) => washClient.goodsScan(token, input.token))
+      if (!this.current(tick)) return
+      const id = Number(found.id)
+      if (!Number.isSafeInteger(id) || id <= 0) { this.message = '无效设备二维码'; return }
+      this.busy = false
+      this.openDetail(id)
+    } catch (error) {
+      if (this.current(tick)) this.message = serviceError(error as Error)
+    } finally {
+      if (this.current(tick)) this.busy = false
+    }
+  }
+
+  private async openDetail(goodsId: number, reload: boolean = false): Promise<void> {
+    if (!this.current(this.request) || this.paying || this.busy || this.scanning || !this.snapshot || goodsId <= 0 ||
+      (this.washSheetOpen && !reload) || this.manual) return
+    const tick = ++this.request
+    this.message = ''
+    this.busy = true
     this.detailId = goodsId
     this.choices = []
     this.simple = []
     this.portId = 0
     this.minutes = 0
+    this.snapshot.detail = undefined
     this.serviceEditing = true
     this.washSheetOpen = true
+    try {
+      let detail: WashDetail
+      if (this.demo) {
+        const device = this.snapshot.devices.find((entry: WashDevice) => entry.goodsId === goodsId)
+        if (!device) {
+          this.message = '演示设备编号为 101、102 和 103'
+          return
+        }
+        detail = demoDetail(device)
+      } else {
+        detail = await withCampusAccount('wash', (token: string) =>
+          fetchWashDetail(washClient, token, goodsId, (): boolean => this.current(tick)))
+      }
+      if (!this.current(tick) || !this.snapshot || this.detailId !== goodsId || detail.goodsId !== goodsId) return
+      this.snapshot.detail = detail
+      const port = initialTimedPort(detail)
+      this.portId = port !== undefined ? port.id : 0
+      this.minutes = 0
+    } catch (error) {
+      if (this.current(tick)) this.message = serviceError(error as Error)
+    } finally {
+      if (this.current(tick)) this.busy = false
+    }
   }
 
-  private openOrder(order: WashOrder): void {
-    if (this.washSheetOpen || this.manual !== undefined || !this.canReadOrder(order)) return
+  private async openOrder(order: WashOrder): Promise<void> {
+    if (this.washSheetOpen || this.manual || this.busy || this.scanning || this.paying || !this.canReadOrder(order)) return
     this.orderId = order.id
     this.serviceEditing = true
     this.washSheetOpen = true
+    this.message = ''
+    if (this.demo) return
+    const tick = ++this.request
+    this.busy = true
+    try {
+      const receipt = await withCampusAccount('wash', (token: string) => washClient.orderDetail(token, order.id))
+      if (!this.current(tick) || this.orderId !== order.id || !this.snapshot || !this.canReadOrder(order)) return
+      const updated = receiptFor(order, receipt)
+      this.snapshot.orders = this.snapshot.orders.map(row => row.id === order.id ? updated : row)
+    } catch (error) {
+      if (this.current(tick)) this.message = '订单明细暂时不可用，已保留订单列表信息'
+    } finally {
+      if (this.current(tick)) this.busy = false
+    }
   }
 
   private canReadOrder(order: WashOrder): boolean {
@@ -135,6 +350,10 @@ export struct WashParity {
   }
 
   private closeWashSheet(): void {
+    if (this.washSheetOpen) {
+      this.request++
+      this.busy = false
+    }
     this.washSheetOpen = false
     this.orderId = ''
     this.detailId = 0
@@ -166,23 +385,65 @@ export struct WashParity {
   }
 
   private review(detail: WashDetail, mode: WashSku, minutes: number): void {
-    if (this.reviewOpen || !this.washSheetOpen || this.currentDetail() !== detail) {
-      return
-    }
-    const summary = reviewWash(detail, mode, minutes, this.choices, this.simple)
-    if (summary === '') {
-      this.getUIContext().getPromptAction().showToast({ message: '套餐价格不完整，暂无法核对' })
-      return
-    }
+    if (this.reviewOpen || this.paying || this.busy || !this.washSheetOpen || this.currentDetail() !== detail) return
+    let review: WashReview
+    try { review = prepareReview(detail, mode, minutes, this.choices, this.simple) }
+    catch (error) { this.message = serviceError(error as Error); return }
+    const ticket = this.request
+    const generation = serviceGeneration('wash')
     this.reviewOpen = true
     this.getUIContext().showAlertDialog({
       title: '核对设备与订单',
-      message: summary + '\n\n当前版本未开放下单和支付宝支付。',
+      message: review.summary,
       autoCancel: false,
       primaryButton: { value: '返回修改', action: () => { this.reviewOpen = false } },
-      secondaryButton: { value: '确认下单并去支付', enabled: false, action: () => {} },
+      secondaryButton: { value: '确认下单并去支付', action: () => {
+        if (this.reviewOpen && this.current(ticket) && this.detailId === review.goodsId &&
+          generation === serviceGeneration('wash')) this.confirm(review)
+        this.reviewOpen = false
+      } },
       cancel: () => { this.reviewOpen = false }
     })
+  }
+
+  private async confirm(review: WashReview): Promise<void> {
+    if (this.paying || this.busy || !this.reviewOpen || !this.washSheetOpen || this.detailId !== review.goodsId) return
+    if (this.demo) {
+      this.closeWashSheet()
+      this.message = '演示模式已选中套餐，不会发起真实支付'
+      return
+    }
+    if (this.recovery !== '') {
+      this.closeWashSheet()
+      this.orders = true
+      this.refresh(false)
+      return
+    }
+    const tick = ++this.request
+    const generation = serviceGeneration('wash')
+    const current = (): boolean => this.current(tick) && this.detailId === review.goodsId && this.washSheetOpen &&
+      serviceGeneration('wash') === generation && !AppStorage.get<boolean>('nishiDemoMode')
+    this.paying = true
+    this.message = ''
+    try {
+      const cashier = await loadCashier()
+      if (!current() || !this.active) return
+      const result = await withCampusAccount('wash', (token: string) =>
+        washCheckout.confirm(washClient, token, review, cashier, current))
+      if (!current()) return
+      if (result.state === 'unavailable') { this.message = result.message; return }
+      this.paying = false
+      this.closeWashSheet()
+      this.orders = result.state === 'history'
+      if (this.orders) this.recovery = result.message
+      this.getUIContext().getPromptAction().showToast({ message: result.message, duration: 5000 })
+      if (this.active) await this.refresh(!this.orders)
+      if (this.alive && generation === serviceGeneration('wash')) this.message = result.message
+    } catch (error) {
+      if (current()) this.message = serviceError(error as Error)
+    } finally {
+      if (this.request === tick) this.paying = false
+    }
   }
 
   private port(detail: WashDetail): WashSku | undefined {
@@ -190,21 +451,11 @@ export struct WashParity {
   }
 
   @Builder
-  private note(label: string) {
-    Text(label).fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
-  }
-
-  @Builder
-  private title(label: string, size: number) {
-    Text(label).fontSize(size).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
-  }
-
-  @Builder
   private switcher(label: string, orders: boolean) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 7 }) {
         Image(orders ? $r('app.media.nishi_ios_file') : $r('app.media.nishi_ios_wash'))
-          .width(18).height(18).fillColor(this.orders === orders ? $r('app.color.nishi_ios_accent_ink') :
+          .width(18).height(18).colorFilter(this.orders === orders ? $r('app.color.nishi_ios_accent_ink') :
             $r('app.color.nishi_ios_secondary')).accessibilityLevel('no')
         Text(label).fontSize(15).fontWeight(this.orders === orders ? 600 : 400)
           .fontColor(this.orders === orders ? $r('app.color.nishi_ios_accent_ink') : $r('app.color.nishi_ios_secondary'))
@@ -229,7 +480,7 @@ export struct WashParity {
       Column({ space: 3 }) {
         Text(row.goodsName || '洗衣机 ' + row.goodsId).fontSize(16).fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.nishi_ios_ink'))
-        this.note(row.orgName || '校园洗衣房')
+        Text(row.orgName || '校园洗衣房').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
         if (row.runningUntil > this.now && row.totalSeconds > 0) {
           Progress({ value: Math.max(0, Math.min(row.totalSeconds, (row.runningUntil - this.now) / 1000)),
             total: row.totalSeconds, type: ProgressType.Linear }).width('100%').height(5)
@@ -239,12 +490,12 @@ export struct WashParity {
       Text(reportedWashUsage(row, this.now)).fontSize(14).fontWeight(FontWeight.Medium)
         .fontColor(row.runningUntil > this.now || row.workStatus === 10 ? $r('app.color.nishi_ios_accent_ink') :
           $r('app.color.nishi_ios_secondary'))
-      if (this.snapshot?.detail?.goodsId === row.goodsId) {
+      if (row.goodsId > 0) {
         Image($r('app.media.nishi_ios_arrow')).width(14).height(14).accessibilityLevel('no')
       }
     }.width('100%').constraintSize({ minHeight: 76 }).padding(16).borderRadius(20)
     .backgroundColor($r('app.color.nishi_ios_card')).accessibilityGroup(true)
-    .enabled(this.snapshot?.detail?.goodsId === row.goodsId).onClick(() => this.openDetail(row.goodsId))
+    .enabled(!this.busy && !this.scanning && !this.paying && row.goodsId > 0).onClick(() => this.openDetail(row.goodsId))
   }
 
   @Builder
@@ -261,33 +512,35 @@ export struct WashParity {
       Button({ type: ButtonType.Normal }) {
         Row({ space: 8 }) {
           Image($r('app.media.nishi_ios_qr')).width(19).height(19)
-            .fillColor($r('app.color.nishi_ios_secondary')).accessibilityLevel('no')
-          Text('扫码使用洗衣机').fontSize(16).fontWeight(600).fontColor($r('app.color.nishi_ios_secondary'))
+            .colorFilter(Color.White).accessibilityLevel('no')
+          Text('扫码使用洗衣机').fontSize(16).fontWeight(600).fontColor(Color.White)
         }.width('100%').padding({ top: 8, bottom: 8 }).justifyContent(FlexAlign.Center)
       }.width('100%').constraintSize({ minHeight: 49 }).borderRadius(12).padding(0)
-        .backgroundColor($r('app.color.nishi_ios_surface')).accessibilityDescription('当前不可扫码').enabled(false)
+        .backgroundColor($r('app.color.nishi_ios_accent')).enabled(!this.busy && !this.scanning && !this.paying)
+        .onClick(() => { this.scan() })
       Button('手动输入设备编号或二维码', { type: ButtonType.Normal }).width('100%').constraintSize({ minHeight: 44 })
         .fontSize(13).fontColor($r('app.color.nishi_ios_accent_ink')).backgroundColor(Color.Transparent)
-        .onClick(() => this.openManual())
-      Text('当前版本未接通设备识别、下单和支付。').fontSize(13).fontColor($r('app.color.nishi_ios_secondary'))
+        .enabled(!this.busy && !this.scanning && !this.paying).onClick(() => this.openManual())
+      if (this.demo) Text('演示设备编号 101、102、103').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
     }.width('100%').padding(20).borderRadius(24).alignItems(HorizontalAlign.Start)
     .backgroundColor($r('app.color.nishi_ios_card'))
     Row() {
       Text('最近使用').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink')).layoutWeight(1)
       Button('刷新').height(48).fontSize(13).fontColor($r('app.color.nishi_ios_accent_ink'))
-        .backgroundColor(Color.Transparent).enabled(false)
+        .backgroundColor(Color.Transparent).enabled(!this.busy && !this.scanning).onClick(() => { this.refresh(true) })
     }.width('100%')
     if ((this.snapshot?.devices.length ?? 0) === 0) {
       Column({ space: 6 }) {
-        this.title('还没有最近使用的洗衣机', 17)
-        Text('连接设备识别后，此处会显示最近使用的洗衣机。')
+        Text('还没有最近使用的洗衣机').fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
+        Text('扫码或手动输入设备编号后，可在这里查看最近使用的洗衣机。')
           .fontSize(15).fontColor($r('app.color.nishi_ios_secondary'))
       }.width('100%').padding(18).borderRadius(20).alignItems(HorizontalAlign.Start)
       .backgroundColor($r('app.color.nishi_ios_card'))
     } else {
       ForEach(this.snapshot?.devices ?? [], (row: WashDevice) => {
         this.device(row)
-      }, (row: WashDevice) => row.goodsId.toString() + ':' + row.workStatus.toString() + ':' + row.runningUntil.toString())
+      }, (row: WashDevice) => row.goodsId.toString() + ':' + row.goodsName + ':' + row.orgName + ':' +
+        row.workStatus.toString() + ':' + row.runningUntil.toString())
     }
   }
 
@@ -296,15 +549,16 @@ export struct WashParity {
     Row() {
       Text('历史订单').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink')).layoutWeight(1)
       Button('刷新订单').height(48).fontSize(13).fontColor($r('app.color.nishi_ios_accent_ink'))
-        .backgroundColor(Color.Transparent).enabled(false)
+        .backgroundColor(Color.Transparent).enabled(!this.busy && !this.scanning).onClick(() => { this.refresh(false) })
     }.width('100%')
     if (this.snapshot?.ordersOutdated === true) {
-      this.note('暂时无法核对最新订单。请刷新订单，勿重复下单。')
+      Text('暂时无法核对最新订单。请刷新订单，勿重复下单。').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
     }
     if ((this.snapshot?.orders.length ?? 0) === 0) {
       Column({ space: 6 }) {
-        this.title('暂未查到洗衣订单', 17)
-        this.note('订单可能延迟显示。刚提交过订单时，请先刷新核对，勿重复下单。')
+        Text('暂未查到洗衣订单').fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
+        Text('订单可能延迟显示。刚提交过订单时，请先刷新核对，勿重复下单。')
+          .fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
       }.width('100%').padding(18).borderRadius(20).alignItems(HorizontalAlign.Start)
       .backgroundColor($r('app.color.nishi_ios_card'))
     } else {
@@ -315,7 +569,7 @@ export struct WashParity {
             Text(orderState(item.state)).fontSize(12).fontWeight(FontWeight.Medium)
               .fontColor(item.state === 0 ? $r('app.color.nishi_ios_orange') : $r('app.color.nishi_ios_accent_ink'))
           }.width('100%')
-          this.title(item.machine || '自助洗衣', 17)
+          Text(item.machine || '自助洗衣').fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
           Row() {
             Text(item.mode || '自助洗衣').fontSize(13).fontColor($r('app.color.nishi_ios_secondary')).layoutWeight(1)
             Text(moneyText(item.payPrice) !== '--' ? '实付 ' + this.displayedPrice(item.payPrice) :
@@ -326,9 +580,10 @@ export struct WashParity {
         }.width('100%').padding(16).borderRadius(18).alignItems(HorizontalAlign.Start)
         .backgroundColor($r('app.color.nishi_ios_card')).focusable(this.canReadOrder(item))
         .accessibilityGroup(true).onClick(() => this.openOrder(item))
-      }, (item: WashOrder) => item.id + ':' + item.state.toString() + ':' + item.payPrice)
+      }, (item: WashOrder) => item.id + ':' + item.state.toString() + ':' + item.payPrice + ':' + item.markPrice + ':' +
+        item.lines.length.toString())
       if (this.snapshot?.orderHasMore === true) {
-        Button('加载更多').width('100%').height(48).enabled(false)
+        Button('加载更多').width('100%').height(48).enabled(!this.busy && !this.scanning).onClick(() => { this.refresh(false, true) })
       }
     }
   }
@@ -362,21 +617,23 @@ export struct WashParity {
   }
 
   @Builder
-  private stepButton(label: string, hint: string, available: boolean, action: () => void) {
-    Button(label, { type: ButtonType.Circle }).width(44).height(44).fontSize(18).fontWeight(600).padding(0)
-      .fontColor(available ? $r('app.color.nishi_ios_ink') : $r('app.color.nishi_ios_secondary'))
-      .backgroundColor(Color.Transparent).accessibilityText(hint).enabled(available).onClick(() => action())
-  }
-
-  @Builder
   private quantity(group: WashAddonGroup) {
     Row() {
-      this.stepButton('−', '减少' + group.name + '份数', this.choice(group).checked, () => this.stepOfficial(group, 'minus'))
+      Button('−', { type: ButtonType.Circle }).width(44).height(44).fontSize(18).fontWeight(600).padding(0)
+        .fontColor(!this.busy && !this.paying && this.choice(group).checked ? $r('app.color.nishi_ios_ink') :
+          $r('app.color.nishi_ios_secondary'))
+        .backgroundColor(Color.Transparent).accessibilityText('减少' + group.name + '份数')
+        .enabled(!this.busy && !this.paying && this.choice(group).checked)
+        .onClick(() => { if (!this.busy && !this.paying) this.stepOfficial(group, 'minus') })
       Text((this.choice(group).checked ? addonCopies(group.variants[this.shownAddonIndex(group)]) : 0).toString())
         .constraintSize({ minWidth: 24 }).fontSize(16).fontWeight(600).textAlign(TextAlign.Center)
         .fontColor($r('app.color.nishi_ios_ink'))
-      this.stepButton('＋', '增加' + group.name + '份数',
-        this.nextAddonIndex(group, 'plus') >= 0, () => this.stepOfficial(group, 'plus'))
+      Button('＋', { type: ButtonType.Circle }).width(44).height(44).fontSize(18).fontWeight(600).padding(0)
+        .fontColor(!this.busy && !this.paying && this.nextAddonIndex(group, 'plus') >= 0 ? $r('app.color.nishi_ios_ink') :
+          $r('app.color.nishi_ios_secondary'))
+        .backgroundColor(Color.Transparent).accessibilityText('增加' + group.name + '份数')
+        .enabled(!this.busy && !this.paying && this.nextAddonIndex(group, 'plus') >= 0)
+        .onClick(() => { if (!this.busy && !this.paying) this.stepOfficial(group, 'plus') })
     }.borderRadius(22).backgroundColor($r('app.color.nishi_ios_surface'))
   }
 
@@ -414,19 +671,34 @@ export struct WashParity {
     Row({ space: 10 }) {
       Column({ space: 4 }) {
         Text(sku.name || '洗涤用品').fontSize(16).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
-        this.note(this.simple.includes(sku.id) ? '已选' : '不加购')
+        Text(this.simple.includes(sku.id) ? '已选' : '不加购').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       Text(this.displayedPrice(sku.price)).fontSize(15).fontWeight(700).fontColor($r('app.color.nishi_ios_ink'))
       Row() {
-        this.stepButton('−', '取消' + sku.name, this.simple.includes(sku.id), () => this.toggle(sku.id))
-        this.stepButton('＋', '添加' + sku.name, !this.simple.includes(sku.id), () => this.toggle(sku.id))
+        Button('−', { type: ButtonType.Circle }).width(44).height(44).fontSize(18).fontWeight(600).padding(0)
+          .fontColor(!this.busy && !this.paying && this.simple.includes(sku.id) ? $r('app.color.nishi_ios_ink') :
+            $r('app.color.nishi_ios_secondary'))
+          .backgroundColor(Color.Transparent).accessibilityText('取消' + sku.name)
+          .enabled(!this.busy && !this.paying && this.simple.includes(sku.id))
+          .onClick(() => { if (!this.busy && !this.paying && this.simple.includes(sku.id)) this.toggle(sku.id) })
+        Text(this.simple.includes(sku.id) ? '1' : '0')
+          .constraintSize({ minWidth: 24 }).fontSize(16).fontWeight(600).textAlign(TextAlign.Center)
+          .fontColor($r('app.color.nishi_ios_ink'))
+        Button('＋', { type: ButtonType.Circle }).width(44).height(44).fontSize(18).fontWeight(600).padding(0)
+          .fontColor(!this.busy && !this.paying && !this.simple.includes(sku.id) ? $r('app.color.nishi_ios_ink') :
+            $r('app.color.nishi_ios_secondary'))
+          .backgroundColor(Color.Transparent).accessibilityText('添加' + sku.name)
+          .enabled(!this.busy && !this.paying && !this.simple.includes(sku.id))
+          .onClick(() => { if (!this.busy && !this.paying && !this.simple.includes(sku.id)) this.toggle(sku.id) })
       }.borderRadius(22).backgroundColor($r('app.color.nishi_ios_surface'))
     }.width('100%').padding(14).borderRadius(16).backgroundColor(this.simple.includes(sku.id) ?
       $r('app.color.nishi_ios_accent_soft') : $r('app.color.nishi_ios_card'))
+      .border({ width: this.simple.includes(sku.id) ? 1 : 0.5,
+        color: this.simple.includes(sku.id) ? $r('app.color.nishi_ios_accent_ink') : $r('app.color.nishi_ios_line') })
   }
 
   @Builder
-  private skuCard(detail: WashDetail, sku: WashSku) {
+  private skuCard(sku: WashSku) {
     Row({ space: 12 }) {
       Column({ space: 4 }) {
         Text(sku.name || '洗衣模式').fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
@@ -438,24 +710,11 @@ export struct WashParity {
       Text(this.displayedPrice(sku.price)).fontSize(20).fontWeight(700).fontColor($r('app.color.nishi_ios_accent_ink'))
     }.width('100%').constraintSize({ minHeight: 60 }).padding(16).borderRadius(18)
       .backgroundColor($r('app.color.nishi_ios_card')).accessibilityGroup(true).focusable(true)
-      .onClick(() => this.review(detail, sku, 0))
-  }
-
-  @Builder
-  private tierList(detail: WashDetail, port: WashSku) {
-    ForEach(timeTiers(port), (tier: WashTimeTier) => {
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 10 }) {
-          Text(tier.time.toString() + ' 分钟').fontSize(16).fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.nishi_ios_ink')).layoutWeight(1)
-          Text(this.displayedPrice(tier.price)).fontSize(16).fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.nishi_ios_accent_ink'))
-        }.width('100%')
-      }.width('100%').constraintSize({ minHeight: 48 }).padding(12).borderRadius(14)
-      .backgroundColor(this.minutes === tier.time ? $r('app.color.nishi_ios_accent_soft') : $r('app.color.nishi_ios_card'))
-      .accessibilityText(tier.time + ' 分钟，' + this.displayedPrice(tier.price) +
-        (this.minutes === tier.time ? '，已选中' : '')).onClick(() => { this.minutes = tier.time })
-    }, (tier: WashTimeTier) => tier.time.toString())
+      .enabled(!this.busy && !this.paying && sku.stockState === 1 && sku.scanAvailable)
+      .onClick(() => {
+        const detail = this.currentDetail()
+        if (detail !== undefined) this.review(detail, sku, 0)
+      })
   }
 
   private availablePorts(detail: WashDetail): number {
@@ -471,123 +730,165 @@ export struct WashParity {
   }
 
   @Builder
-  private timed(detail: WashDetail) {
-    if (!detail.modes.some((sku: WashSku) => sku.tiers.length > 0)) {
-      Text('这台' + washCategory(detail.category) + '没有返回可用时长。页面上的单价不能直接付款，否则设备不会启动。')
-        .fontSize(14).fontColor($r('app.color.nishi_ios_secondary'))
-    } else {
-      Row() {
-        Text('选择出风口').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink')).layoutWeight(1)
-        Text(this.availablePorts(detail) > 0 ? this.availablePorts(detail).toString() + '/' +
-          detail.modes.filter((sku: WashSku) => sku.tiers.length > 0).length.toString() + ' 空闲' : '全部使用中')
-          .fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.nishi_ios_accent_ink'))
-      }.width('100%')
-      Row({ space: 10 }) {
-        ForEach(detail.modes.filter((sku: WashSku) => sku.tiers.length > 0), (mode: WashSku) => {
-          Button({ type: ButtonType.Normal }) {
-            Column({ space: 2 }) {
-              Text(mode.name || '出风口').fontSize(15).fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.nishi_ios_ink'))
-              Text(mode.stockState === 1 && mode.scanAvailable ? '空闲' : '使用中')
-                .fontSize(11).fontColor($r('app.color.nishi_ios_secondary'))
-            }.width('100%').padding({ top: 14, bottom: 14 })
-          }.layoutWeight(1).constraintSize({ minHeight: 60 }).borderRadius(16)
-          .enabled(mode.stockState === 1 && mode.scanAvailable)
-          .border({ width: this.portId === mode.id ? 1.5 : 0, color: $r('app.color.nishi_ios_accent_ink') })
-          .backgroundColor(this.portId === mode.id ? $r('app.color.nishi_ios_accent_soft') : $r('app.color.nishi_ios_card'))
-          .onClick(() => {
-            this.portId = mode.id
-            this.minutes = 0
-          })
-        }, (mode: WashSku) => mode.id.toString())
-      }.width('100%')
-      Text('选择' + washCategory(detail.category) + '时间').fontSize(18).fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.nishi_ios_ink'))
-      if (this.availablePorts(detail) === 0) {
-        Text('这台' + washCategory(detail.category) + '的出风口目前都在使用中，请稍后点右上角刷新查看')
+  private timed() {
+    if (this.currentDetail() !== undefined) {
+      if (!this.currentDetail()!.modes.some((sku: WashSku) => sku.tiers.length > 0)) {
+        Text('这台' + washCategory(this.currentDetail()!.category) + '没有返回可用时长。页面上的单价不能直接付款，否则设备不会启动。')
           .fontSize(14).fontColor($r('app.color.nishi_ios_secondary'))
-      } else if (this.port(detail) === undefined) {
-        this.note('请选择一个空闲的出风口')
-      } else if (timeTiers(this.port(detail)!).length === 0) {
-        this.note('这个出风口暂时没有可买的时长')
       } else {
-        this.tierList(detail, this.port(detail)!)
+        Row() {
+          Text('选择出风口').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink')).layoutWeight(1)
+          Text(this.availablePorts(this.currentDetail()!) > 0 ? this.availablePorts(this.currentDetail()!).toString() + '/' +
+            this.currentDetail()!.modes.filter((sku: WashSku) => sku.tiers.length > 0).length.toString() + ' 空闲' : '全部使用中')
+            .fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.nishi_ios_accent_ink'))
+        }.width('100%')
+        Row({ space: 10 }) {
+          ForEach(this.currentDetail()!.modes.filter((sku: WashSku) => sku.tiers.length > 0), (mode: WashSku) => {
+            Button({ type: ButtonType.Normal }) {
+              Column({ space: 2 }) {
+                Text(mode.name || '出风口').fontSize(15).fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.nishi_ios_ink'))
+                Text(mode.stockState === 1 && mode.scanAvailable ? '空闲' : '使用中')
+                  .fontSize(11).fontColor($r('app.color.nishi_ios_secondary'))
+              }.width('100%').padding({ top: 14, bottom: 14 })
+            }.layoutWeight(1).constraintSize({ minHeight: 60 }).borderRadius(16)
+            .enabled(!this.busy && !this.paying && mode.stockState === 1 && mode.scanAvailable)
+            .border({ width: this.portId === mode.id ? 1.5 : 0.5,
+              color: this.portId === mode.id ? $r('app.color.nishi_ios_accent_ink') : $r('app.color.nishi_ios_line') })
+            .backgroundColor(this.portId === mode.id ? $r('app.color.nishi_ios_accent_soft') : $r('app.color.nishi_ios_card'))
+            .accessibilityText((mode.name || '出风口') + '，' + (mode.stockState === 1 && mode.scanAvailable ? '空闲' : '使用中') +
+              (this.portId === mode.id ? '，已选中' : ''))
+            .onClick(() => {
+              if (this.busy || this.paying || mode.stockState !== 1 || !mode.scanAvailable) return
+              this.portId = mode.id
+              this.minutes = preserveTimedMinutes(mode, this.minutes)
+            })
+          }, (mode: WashSku) => mode.id.toString() + ':' + mode.name + ':' + mode.stockState.toString() + ':' +
+            (mode.scanAvailable ? '1' : '0') + ':' + (this.portId === mode.id ? '1' : '0'))
+        }.width('100%')
+        Text('选择' + washCategory(this.currentDetail()!.category) + '时间').fontSize(18).fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.nishi_ios_ink'))
+        if (this.availablePorts(this.currentDetail()!) === 0) {
+          Text('这台' + washCategory(this.currentDetail()!.category) + '的出风口目前都在使用中，请稍后点右上角刷新查看')
+            .fontSize(14).fontColor($r('app.color.nishi_ios_secondary'))
+        } else if (this.port(this.currentDetail()!) === undefined) {
+          Text('请选择一个空闲的出风口').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+        } else if (timeTiers(this.port(this.currentDetail()!)!).length === 0) {
+          Text('这个出风口暂时没有可买的时长').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+        } else {
+          ForEach(timeTiers(this.port(this.currentDetail()!)!), (tier: WashTimeTier) => {
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 10 }) {
+                Text(tier.time.toString() + ' 分钟').fontSize(16).fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.nishi_ios_ink')).layoutWeight(1)
+                Text(this.displayedPrice(tier.price)).fontSize(16).fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.nishi_ios_accent_ink'))
+              }.width('100%')
+            }.width('100%').constraintSize({ minHeight: 48 }).padding(12).borderRadius(14)
+            .enabled(!this.busy && !this.paying)
+            .border({ width: this.minutes === tier.time ? 1.5 : 0.5,
+              color: this.minutes === tier.time ? $r('app.color.nishi_ios_accent_ink') : $r('app.color.nishi_ios_line') })
+            .backgroundColor(this.minutes === tier.time ? $r('app.color.nishi_ios_accent_soft') : $r('app.color.nishi_ios_card'))
+            .accessibilityText(tier.time + ' 分钟，' + this.displayedPrice(tier.price) +
+              (this.minutes === tier.time ? '，已选中' : ''))
+            .onClick(() => { if (!this.busy && !this.paying) this.minutes = tier.time })
+          }, (tier: WashTimeTier) => washTierKey(this.portId, tier, this.minutes === tier.time))
+        }
+        Button(this.availablePorts(this.currentDetail()!) === 0 ? '暂无可用出风口' :
+          (this.tierPrice(this.currentDetail()!) === '' ? '请选择时长' :
+            '核对订单 · ¥' + moneyText(this.tierPrice(this.currentDetail()!))), { type: ButtonType.Normal })
+          .width('100%').height(52).borderRadius(16).fontColor($r('app.color.nishi_service_on_action'))
+          .backgroundColor($r('app.color.nishi_ios_accent_ink'))
+          .enabled(this.tierPrice(this.currentDetail()!) !== '' && !this.paying && !this.busy)
+          .onClick(() => {
+            const detail = this.currentDetail()
+            if (detail === undefined) return
+            const port = this.port(detail)
+            if (port !== undefined && this.tierPrice(detail) !== '') {
+              this.review(detail, port, this.minutes)
+            }
+          })
+        Text('请核对设备、出风口与时长，支付后设备会自动启动。').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
       }
-      Button(this.availablePorts(detail) === 0 ? '暂无可用出风口' : (this.tierPrice(detail) === ''
-        ? '请选择时长' : '核对订单 · ¥' + moneyText(this.tierPrice(detail))), { type: ButtonType.Normal })
-        .width('100%').height(52).borderRadius(16).fontColor($r('app.color.nishi_service_on_action'))
-        .backgroundColor($r('app.color.nishi_ios_accent_ink')).enabled(this.tierPrice(detail) !== '')
-        .onClick(() => {
-          const port = this.port(detail)
-          if (port !== undefined && this.tierPrice(detail) !== '') {
-            this.review(detail, port, this.minutes)
-          }
-        })
-      this.note('这里只能核对所选时长与标价，当前版本不能下单、支付或启动设备。')
     }
   }
 
   @Builder
-  private modes(detail: WashDetail) {
-    if (groupSupplies(detail.attached).length > 0) {
-      this.title('洗护用品', 20)
-      ForEach(groupSupplies(detail.attached), (group: WashAddonGroup) => {
-        this.officialAddon(group)
-      }, (group: WashAddonGroup) => group.name)
-    } else if (detail.modes.some((sku: WashSku) => supplySku(sku))) {
-      this.title('洗护用品', 20)
-      ForEach(detail.modes.filter((sku: WashSku) => supplySku(sku)), (sku: WashSku) => {
-        this.fallbackAddon(sku)
-      }, (sku: WashSku) => sku.id.toString())
-    } else {
-      this.note('当前洗衣房接口未返回消毒液 / 洗衣液加购项')
+  private modes() {
+    if (this.currentDetail() !== undefined) {
+      if (groupSupplies(this.currentDetail()!.attached).length > 0) {
+        Text('洗护用品').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
+        ForEach(groupSupplies(this.currentDetail()!.attached), (group: WashAddonGroup) => {
+          this.officialAddon(group)
+        }, (group: WashAddonGroup) => group.name + ':' + group.variants.map((v: WashAddon) =>
+          v.skuId + '@' + addonCopies(v).toString() + '@' + v.price).join(','))
+      } else if (this.currentDetail()!.modes.some((sku: WashSku) => supplySku(sku))) {
+        Text('洗护用品').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
+        ForEach(this.currentDetail()!.modes.filter((sku: WashSku) => supplySku(sku)), (sku: WashSku) => {
+          this.fallbackAddon(sku)
+        }, (sku: WashSku) => sku.id.toString() + ':' + sku.name + ':' + sku.price)
+      } else {
+        Text('当前洗衣房接口未返回消毒液 / 洗衣液加购项').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+      }
+      if (washAddonSummary(groupSupplies(this.currentDetail()!.attached), this.choices, this.currentDetail()!.modes, this.simple) !== '') {
+        Text(washAddonSummary(groupSupplies(this.currentDetail()!.attached), this.choices, this.currentDetail()!.modes, this.simple))
+          .fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+      }
+      Text('选择洗衣模式').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
+      if (this.currentDetail()!.modes.every((sku: WashSku) => supplySku(sku))) {
+        Text('该设备暂未配置可用的洗衣模式').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+      } else {
+        ForEach(this.currentDetail()!.modes.filter((sku: WashSku) => !supplySku(sku)), (sku: WashSku) => {
+          this.skuCard(sku)
+        }, (sku: WashSku) => sku.id.toString() + ':' + sku.name + ':' + sku.price + ':' + sku.stockState.toString() + ':' +
+          (sku.scanAvailable ? '1' : '0'))
+      }
+      Text('选择套餐后核对订单，实付以支付宝为准。').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
     }
-    this.title('选择洗衣模式', 20)
-    if (detail.modes.every((sku: WashSku) => supplySku(sku))) {
-      this.note('该设备暂未配置可用的洗衣模式')
-    } else {
-      ForEach(detail.modes.filter((sku: WashSku) => !supplySku(sku)), (sku: WashSku) => {
-        this.skuCard(detail, sku)
-      }, (sku: WashSku) => sku.id.toString())
-    }
-    this.note('当前版本仅核对套餐与标价，不会下单、支付或启动设备。')
   }
 
   @Builder
-  private sheetTitle(label: string, order: boolean) {
+  private sheetTitle() {
     Stack({ alignContent: Alignment.Center }) {
-      Text(label).fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+      Text(this.orderId !== '' ? '订单详情' :
+        (this.currentDetail() !== undefined ? washCategory(this.currentDetail()!.category) + '详情' : '设备详情'))
+        .fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
         .constraintSize({ maxWidth: '66%' }).textAlign(TextAlign.Center).padding({ top: 7, bottom: 7 })
       Row() {
-        if (!order) {
+        if (this.orderId === '') {
           Button('关闭', { type: ButtonType.Normal }).constraintSize({ minWidth: 54, minHeight: 44 })
             .fontSize(15).fontColor($r('app.color.nishi_ios_accent_ink')).backgroundColor(Color.Transparent)
-            .enabled(!this.reviewOpen).onClick(() => this.closeWashSheet())
+            .enabled(!this.reviewOpen && !this.paying).onClick(() => this.closeWashSheet())
         }
         Blank().layoutWeight(1)
-        if (order) {
+        if (this.orderId !== '') {
           Button('完成', { type: ButtonType.Normal }).constraintSize({ minWidth: 54, minHeight: 44 })
             .fontSize(15).fontColor($r('app.color.nishi_ios_accent_ink')).backgroundColor(Color.Transparent)
             .onClick(() => this.closeWashSheet())
         } else {
           Button('刷新', { type: ButtonType.Normal }).constraintSize({ minWidth: 54, minHeight: 44 })
             .fontSize(15).fontColor($r('app.color.nishi_ios_secondary')).backgroundColor(Color.Transparent)
-            .accessibilityText('刷新设备状态，当前不可用').enabled(false)
+            .accessibilityText('刷新设备状态').enabled(!this.paying && !this.busy && !this.reviewOpen)
+            .onClick(() => { this.openDetail(this.detailId, true) })
         }
       }.width('100%').padding({ left: 7, right: 7 })
     }.width('100%').constraintSize({ minHeight: 44 })
   }
 
   @Builder
-  private detail(detail: WashDetail) {
-    Column({ space: 8 }) {
-      Text(detail.name || washCategory(detail.category) + ' ' + detail.goodsId)
-        .fontSize(22).fontWeight(700).fontColor($r('app.color.nishi_ios_ink'))
-      if (detail.orgName !== '') Text(detail.orgName).fontSize(15).fontColor($r('app.color.nishi_ios_secondary'))
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(18).borderRadius(20)
-      .backgroundColor($r('app.color.nishi_ios_card'))
-    if (isTimed(detail)) this.timed(detail)
-    else this.modes(detail)
+  private detail() {
+    if (this.currentDetail() !== undefined) {
+      Column({ space: 8 }) {
+        Text(this.currentDetail()!.name || washCategory(this.currentDetail()!.category) + ' ' + this.currentDetail()!.goodsId)
+          .fontSize(22).fontWeight(700).fontColor($r('app.color.nishi_ios_ink'))
+        if (this.currentDetail()!.orgName !== '') {
+          Text(this.currentDetail()!.orgName).fontSize(15).fontColor($r('app.color.nishi_ios_secondary'))
+        }
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(18).borderRadius(20)
+        .backgroundColor($r('app.color.nishi_ios_card'))
+      if (isTimed(this.currentDetail()!)) this.timed()
+      else this.modes()
+    }
   }
 
   @Builder
@@ -621,22 +922,32 @@ export struct WashParity {
         this.receiptRow('标价', this.displayedPrice(order.markPrice))
       }
       this.receiptLine()
+      if (order.finish !== '') this.receiptRow('完成', order.finish)
+      if (order.minutes > 0) this.receiptRow('时长', order.minutes + ' 分钟')
       this.receiptRow('状态', orderState(order.state))
     }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
-    Text('仅展示订单列表已返回的资料，未读取到明细、完成时间或时长。')
-      .width('100%').fontSize(12).fontColor($r('app.color.nishi_ios_secondary')).padding({ left: 14, right: 14 })
+    if (order.lines.length > 0) {
+      Text('明细').fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
+      Column() {
+        ForEach(order.lines, (line: ReceiptLine) => {
+          this.receiptRow(line.name, this.displayedPrice(line.amount))
+        }, (line: ReceiptLine, index: number) => index + ':' + line.name + ':' + line.amount)
+      }.width('100%').borderRadius(16).backgroundColor($r('app.color.nishi_ios_card'))
+    }
   }
 
   @Builder
   private washSheet() {
     Column() {
-      this.sheetTitle(this.orderId !== '' ? '订单详情' :
-        (this.currentDetail() !== undefined ? washCategory(this.currentDetail()!.category) + '详情' : '设备详情'),
-        this.orderId !== '')
+      this.sheetTitle()
       Scroll() {
         Column({ space: 16 }) {
-          if (this.orderId !== '' && this.currentOrder() !== undefined) this.receipt(this.currentOrder()!)
-          else if (this.detailId > 0 && this.currentDetail() !== undefined) this.detail(this.currentDetail()!)
+          if (this.message) Text(this.message).fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+          if (this.paying) Text('正在核对订单，请勿重复下单').fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+          if (this.busy) {
+            LoadingProgress().width(32).height(32).color($r('app.color.nishi_ios_accent'))
+          } else if (this.orderId !== '' && this.currentOrder() !== undefined) this.receipt(this.currentOrder()!)
+          else if (this.detailId > 0 && this.currentDetail() !== undefined) this.detail()
           else {
             Text(this.orderId !== '' ? '当前无法核对这笔订单的最新状态' : '没有读到这台设备')
               .width('100%').fontSize(16).fontColor($r('app.color.nishi_ios_secondary')).padding(18)
@@ -644,26 +955,33 @@ export struct WashParity {
           }
         }.width('100%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start)
           .padding({ left: 16, right: 16, top: 8, bottom: 24 })
-      }.width('100%').layoutWeight(1).align(Alignment.Top)
+      }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).width('100%').layoutWeight(1).align(Alignment.Top)
     }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
   }
 
   build() {
     Column({ space: 16 }) {
-      if (this.snapshot === undefined) {
+      if (!this.demo && !this.connected) {
         ServiceLoginCard({ kind: 'wash' })
       } else {
         Row({ space: 8 }) {
           this.switcher('附近设备', false)
           this.switcher('历史订单', true)
         }.width('100%')
+        if (this.recovery) Text(this.recovery).fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+        if (this.message && !this.washSheetOpen && this.message !== this.recovery) {
+          Text(this.message).fontSize(12).fontColor($r('app.color.nishi_ios_secondary'))
+        }
+        if (this.busy && !this.washSheetOpen) LoadingProgress().width(28).height(28)
         if (this.orders) this.history()
         else this.home()
+        if (!this.demo) ServiceLoginCard({ kind: 'wash', showHeading: false })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
       .bindSheet(this.washSheetOpen, this.washSheet(), {
         height: SheetSize.LARGE, backgroundColor: $r('app.color.nishi_ios_canvas'), dragBar: true, showClose: false,
-        shouldDismiss: (action: SheetDismiss) => { if (!this.reviewOpen) action.dismiss() },
+        shouldDismiss: (action: SheetDismiss) => { if (!this.reviewOpen && !this.paying) action.dismiss() },
         onDisappear: () => this.closeWashSheet()
       })
   }

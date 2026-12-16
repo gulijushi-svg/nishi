@@ -114,18 +114,21 @@ test('water refresh calls only Android master using its required authenticated t
   }
 })
 
-test('surface matches Android and has no previous invented controls, fake defaults, or remote write path', () => {
+test('iOS native service routes keep transport and payment outside the views, with explicit confirmations', () => {
   const files = ['ServicesPage.ets', 'WaterParity.ets', 'WashParity.ets', 'ElectricityParity.ets',
-    'ServiceLoginCard.ets', 'ElectricityServiceDialog.ets', 'WaterParityRead.ets', 'DeviceInputDialog.ets']
+    'ServiceLoginCard.ets', 'DeviceInputDialog.ets']
   const source = files.map(read).join('\n')
-  assert.doesNotMatch(source, /余电手记|记录余电|用量估算|开始计时|费用核对|添加洗衣机|查询这台设备|[\x27\x22]\/dev\/start|[\x27\x22]trade\/create/)
-  assert.match(source, /登录喝水账户/)
-  assert.match(source, /登录洗衣账户/)
-  assert.match(source, /按楼栋选择/)
-  assert.match(source, /按户号查找/)
-  assert.match(source, /设备编号 \/ NQT/)
-  assert.match(source, /设备编号或二维码内容/)
-  assert.match(source, /确认下单并去支付', enabled: false/)
+  assert.doesNotMatch(source, /余电手记|记录余电|用量估算|开始计时|费用核对|添加洗衣机|查询这台设备|\/dev\/start|trade\/create|new ProviderRequest|fetch\(/)
+  for (const key of ['登录喝水账户', '登录洗衣账户', '楼栋搜索', '查询已绑定房间', '设备编号 / NQT', '设备编号或二维码内容']) {
+    assert.ok(source.includes(key), key)
+  }
+  assert.match(source, /secondaryButton: \{ value: '确认下单并去支付', action:/)
+  assert.match(source, /secondaryButton: \{ value: '绑定', action:/)
   assert.match(source, /@Prop embedded: boolean = false/)
-  assert.equal(source.match(/new ProviderRequest/g)?.length, 1)
+  const native = read('ServiceNative.ets')
+  assert.match(native, /autoRedirect: false/)
+  assert.match(native, /remoteValidation: 'system'/)
+  assert.match(native, /nishiDemoMode/)
+  assert.match(native, /asset\.SyncType\.NEVER/)
+  assert.doesNotMatch(native, /console\.|hilog\./)
 })

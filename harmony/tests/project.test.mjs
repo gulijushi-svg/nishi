@@ -1,8 +1,10 @@
 // These are host-side consistency checks, not an ArkTS compiler or a device test.
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { posix, sep } from 'node:path'
 import { test } from 'node:test'
+import { isDeepStrictEqual } from 'node:util'
 
 const root = new URL('../', import.meta.url)
 const main = 'entry/src/main/'
@@ -14,15 +16,72 @@ const files = dir => readdirSync(new URL(dir, root), { recursive: true })
 const source = new Set(files(main + 'ets/').filter(name => /\.(ets|ts)$/.test(name)))
 const app = json('AppScope/app.json5').app
 const entry = json(main + 'module.json5').module
-const profile = json('build-profile.json5')
+
+// DevEco can add machine-local signing settings. Discard those fields in memory
+// before checking the rest of the project. Never print a profile or a parser
+// exception, since either can contain private data from the IDE.
+function inspectProfile(text) {
+  try {
+    const profile = JSON.parse(text)
+    const settings = profile.app
+    let unsigned = !Object.hasOwn(settings, 'signingConfigs') ||
+      (Array.isArray(settings.signingConfigs) && settings.signingConfigs.length === 0)
+    delete settings.signingConfigs
+    for (const product of settings.products) {
+      if (Object.hasOwn(product, 'signingConfig')) unsigned = false
+      delete product.signingConfig
+    }
+    return { profile, unsigned }
+  } catch {
+    throw new Error('Cannot validate the HarmonyOS project profile. Check its JSON and product definitions.')
+  }
+}
+
+function indexedProfile() {
+  const git = (...args) => spawnSync('git', args, {
+    cwd: root, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']
+  })
+  const repo = git('rev-parse', '--is-inside-work-tree')
+  if (repo.status !== 0 || repo.stdout.trim() !== 'true') return undefined
+  // A missing or conflicted index entry inside a checkout must fail the test.
+  const staged = git('cat-file', 'blob', ':./build-profile.json5')
+  if (staged.status !== 0) throw new Error('Could not verify the staged HarmonyOS project profile.')
+  return inspectProfile(staged.stdout)
+}
+
+function checkProfile(local, indexed) {
+  if (!(indexed ?? local).unsigned) {
+    throw new Error('Keep the project unsigned in the Git index and in source distributions without Git.')
+  }
+  if (indexed && !isDeepStrictEqual(local.profile, indexed.profile)) {
+    throw new Error('The worktree and Git index differ outside the local signing settings.')
+  }
+  return (indexed ?? local).profile
+}
+
+test('Project checks reject staged signing, unsigned metadata drift and signed archives', () => {
+  // No files, Git operations or real IDE values are used for these failure cases.
+  const clean = inspectProfile('{"app":{"products":[{}],"signingConfigs":[]}}')
+  const config = inspectProfile('{"app":{"products":[{}],"signingConfigs":[{}]}}')
+  const reference = inspectProfile('{"app":{"products":[{"signingConfig":""}]}}')
+  const changed = inspectProfile('{"app":{"products":[{"name":"other"}]}}')
+  assert.doesNotThrow(() => checkProfile(clean))
+  assert.doesNotThrow(() => checkProfile(config, clean))
+  assert.throws(() => checkProfile(config), /unsigned/)
+  assert.throws(() => checkProfile(clean, config), /unsigned/)
+  assert.throws(() => checkProfile(clean, reference), /unsigned/)
+  assert.throws(() => checkProfile(changed, clean), /differ outside/)
+  assert.throws(() => inspectProfile('invalid'), /^Error: Cannot validate the HarmonyOS project profile\./)
+})
 
 test('Default Hvigor target points to the Stage entry for HarmonyOS API 12+', () => {
+  const profile = checkProfile(inspectProfile(read('build-profile.json5')), indexedProfile())
   const product = profile.app.products.find(product => product.name === 'default')
-  assert.equal(product.runtimeOS, 'HarmonyOS')
-  assert.equal(product.compatibleSdkVersion, '5.0.0(12)')
+  assert.ok(product?.runtimeOS === 'HarmonyOS')
+  assert.ok(product.compatibleSdkVersion === '5.0.0(12)')
   assert.ok(profile.app.buildModeSet.some(mode => mode.name === 'debug'))
   const module = profile.modules.find(module => module.name === entry.name)
-  assert.equal(module.srcPath, './entry')
+  assert.ok(module?.srcPath === './entry')
   assert.ok(module.targets.some(target =>
     target.name === 'default' && target.applyToProducts.includes(product.name)))
   const moduleProfile = json('entry/build-profile.json5')
@@ -34,15 +93,13 @@ test('Default Hvigor target points to the Stage entry for HarmonyOS API 12+', ()
   assert.equal(json('entry/oh-package.json5').name, entry.name)
 })
 
-test('Test build is separate, unsigned and uses only approved capabilities', () => {
-  assert.equal(app.bundleName, 'com.fengkao.timetable.harmony')
-  // Stage versionName must contain only numbers and periods. OHPM retains the test suffix.
-  assert.match(app.versionName, /^\d+\.\d+\.\d+$/)
+test('The Stage app uses the registered bundle, release version and approved capabilities', () => {
+  assert.equal(app.bundleName, 'nishi.harmon.zznu')
+  assert.equal(app.versionName, '1.3.2')
+  assert.equal(app.versionCode, 55)
+  // Internal OHPM package metadata retains the test suffix.
   assert.equal(app.versionName + '-test', json('oh-package.json5').version)
   assert.equal(app.versionName + '-test', json('entry/oh-package.json5').version)
-  assert.ok(Number.isSafeInteger(app.versionCode) && app.versionCode > 0)
-  assert.equal(profile.app.signingConfigs?.length ?? 0, 0, 'Keep local IDE signing settings out of source control.')
-  assert.ok(profile.app.products.every(product => !product.signingConfig))
   assert.deepEqual(entry.requestPermissions.map(item => item.name).sort(), [
     'ohos.permission.INTERNET', 'ohos.permission.PUBLISH_AGENT_REMINDER'
   ])

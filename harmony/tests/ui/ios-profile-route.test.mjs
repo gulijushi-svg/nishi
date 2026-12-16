@@ -18,15 +18,16 @@ const part = (text, first, last) => {
   return text.slice(i,j);
 };
 
-test('iOS Profile exposes the actual teaching form, guarded Web import, and original sync route', () => {
+test('iOS Profile exposes the actual teaching form, guarded Web import, and iOS data preferences', () => {
   assert.match(profileHome, /title:\s*'教务系统'[\s\S]{0,280}this\.open\('teaching'\)/);
-  assert.match(profileHome, /title:\s*'同步与数据'[\s\S]{0,180}this\.open\('sync'\)/);
+  assert.match(profileHome, /'离线演示模式'[\s\S]*this\.onDemo\(enabled\)/);
+  assert.match(profileHome, /'清除本地缓存'[\s\S]*this\.clearCaches\(\)/);
   assert.match(profile, /IOSProfileHome\(\{/);
   assert.match(profile, /target:\s*string\)\s*=>\s*this\.openProfileHome\(target\)/);
   assert.match(profile, /TeachingLoginScreen\(\{ firstRun: false,/);
   assert.match(profile, /\.bindSheet\(this\.nativeForm, this\.teachingSheet\(\),/);
-  assert.match(profile, /await\s+importTeachingWebSchedule\(ctx,\s*raw,\s*year,\s*term\)/);
-  assert.match(profile, /await\s+syncTeaching\(/);
+  assert.match(profile, /this\.actionRow\(learning \? '同步学习通课表与通知' : '登录或重新同步教务'/);
+  assert.match(profile, /await signOutTeaching\(ctx\)/);
   assert.match(login, /NativeTeachingForm\(\{/);
   assert.match(login, /await\s+importTeachingWebSchedule\(/);
 });

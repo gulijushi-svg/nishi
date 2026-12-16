@@ -74,12 +74,12 @@ export struct ScheduleWeek {
   }
 
   private dotX(): number {
-    const index: number = this.days().findIndex((day: DayPlan) => day.date === this.today)
+    const index: number = this.days().findIndex((day: DayPlan) => day.isToday)
     return index < 0 ? -8 : Math.max(0, index * this.gridWidth / this.days().length - 3.5)
   }
 
   private isActive(c: Course): boolean {
-    return !this.arranging && this.displayedCurrentWeek && this.plan[c.day - 1]?.date === this.today &&
+    return !this.arranging && this.displayedCurrentWeek && (this.plan[c.day - 1]?.isToday ?? false) &&
       this.nowMinutes >= this.book.starts[c.first - 1] && this.nowMinutes < this.book.ends[c.last - 1]
   }
 
@@ -156,36 +156,36 @@ export struct ScheduleWeek {
       Text(CN_DAYS[day.day - 1])
         .fontSize(11)
         .fontWeight(FontWeight.Medium)
-        .fontColor(day.date === this.today && this.displayedCurrentWeek ?
+        .fontColor(day.isToday && this.displayedCurrentWeek ?
           $r('app.color.nishi_ios_sched_blue_ink') : $r('app.color.nishi_ios_sched_secondary'))
       Text(Number(day.date.slice(8)).toString())
         .fontSize(this.metrics().weekDateFont)
-        .fontWeight(day.date === this.today && this.displayedCurrentWeek ? FontWeight.Bold : FontWeight.Medium)
-        .fontColor(day.date === this.today && this.displayedCurrentWeek ?
+        .fontWeight(day.isToday && this.displayedCurrentWeek ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(day.isToday && this.displayedCurrentWeek ?
           Color.White : $r('app.color.nishi_ios_sched_secondary'))
         .width(this.metrics().weekDateWidth)
         .height(this.metrics().weekDate)
         .borderRadius(this.metrics().weekDate / 2)
         .textAlign(TextAlign.Center)
-        .backgroundColor(day.date === this.today && this.displayedCurrentWeek ?
+        .backgroundColor(day.isToday && this.displayedCurrentWeek ?
           $r('app.color.nishi_ios_sched_blue_filled') : Color.Transparent)
     }
     .layoutWeight(1)
     .constraintSize({ minHeight: Math.max(38, this.metrics().dayHeader - 12) })
     .justifyContent(FlexAlign.Center)
     .accessibilityGroup(true)
-    .accessibilityText(day.date + '，' + CN_DAYS[day.day - 1] + (day.date === this.today ? '，今天' : ''))
+    .accessibilityText(day.date + '，' + CN_DAYS[day.day - 1] + (day.isToday ? '，今天' : ''))
   }
 
   @Builder
   private courseText(course: Course) {
     Text(course.name)
-      .fontSize(11)
+      .fontSize(this.gridWidth / this.days().length < 48 ? 10 : 11)
       .fontColor(this.ink(course).title)
       .fontWeight(FontWeight.Medium)
       .textAlign(TextAlign.Start)
       .width('100%')
-      .maxLines(Math.max(3, Math.ceil(this.fontScale * 3)))
+      .maxLines(course.last > course.first ? 4 : 2)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
     if (course.place) {
       Text(course.place)
@@ -228,7 +228,7 @@ export struct ScheduleWeek {
       .height((Math.min(this.periodCount(), group.last) - group.first + 1) * this.rowHeight() - 4)
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .padding(4)
+      .padding({ left: 3, right: 3, top: 4, bottom: 4 })
       .borderRadius(8)
       .border({
         width: group.courses.length > 1 ? 1 : (this.isActive(group.courses[0]) ? 1.5 : 0.5),
@@ -306,7 +306,7 @@ export struct ScheduleWeek {
       .width('100%')
       .height(this.rowHeight() * this.periodCount())
       .padding({ left: 2, right: 2 })
-      .hitTestBehavior(HitTestMode.Transparent)
+      .hitTestBehavior(this.arranging ? HitTestMode.None : HitTestMode.Default)
     }
     .layoutWeight(1)
     .height(this.rowHeight() * this.periodCount())
@@ -324,7 +324,7 @@ export struct ScheduleWeek {
         .textAlign(TextAlign.Center)
       ForEach(this.days(), (day: DayPlan) => {
         this.weekday(day)
-      }, (day: DayPlan) => day.date)
+      }, (day: DayPlan) => day.date + ':' + (day.isToday ? '1' : '0') + ':' + (this.displayedCurrentWeek ? '1' : '0'))
     }
     .width('100%')
     .constraintSize({ minHeight: this.metrics().dayHeader })
@@ -398,8 +398,7 @@ export struct ScheduleWeek {
             this.gestureGhost = undefined
             if (this.arranging && value) this.onDraft(this.dragIndex, value)
           })
-          .onActionCancel(() => { this.gestureGhost = undefined }),
-        GestureMask.IgnoreInternal
+          .onActionCancel(() => { this.gestureGhost = undefined })
       )
     }
     .width('100%')
@@ -414,11 +413,12 @@ export struct ScheduleWeek {
           Column() {
             this.periodRows()
             if (!this.arranging) {
-              Blank().height(112)
+              Blank().height(16)
             }
           }
           .width('100%')
         }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .width('100%')
         .layoutWeight(1)
         .align(Alignment.Top)

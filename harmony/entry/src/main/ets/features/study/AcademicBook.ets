@@ -25,6 +25,7 @@ function verifyRecord(row: AcademicRecord): void {
   if (strings.some((value: string): boolean => typeof value !== 'string') || row.key === '' || row.title === '') {
     throw new Error('INVALID_RECORD')
   }
+  if (row.score !== undefined && (!Number.isFinite(row.score) || row.score < 0 || row.score > 100)) throw new Error('INVALID_SCORE')
   if (row.credit !== '' && !/^\d{1,3}(?:\.\d{1,6})?$/.test(row.credit)) throw new Error('INVALID_CREDIT')
   if (row.point !== '' && !/^\d{1,2}(?:\.\d{1,6})?$/.test(row.point)) throw new Error('INVALID_POINT')
 }
@@ -114,7 +115,7 @@ export function clearSet(book: AcademicBook, set: AcademicData): AcademicBook {
 
 export function markNotice(book: AcademicBook, kind: string, key: string, action: string): AcademicBook {
   if (kind !== 'notices' && kind !== 'news') throw new Error('INVALID_KIND')
-  if (!['read', 'archive', 'restore', 'readAll', 'archiveRead'].includes(action)) throw new Error('INVALID_ACTION')
+  if (!['read', 'unread', 'archive', 'restore', 'readAll', 'archiveRead'].includes(action)) throw new Error('INVALID_ACTION')
   const next: AcademicBook = JSON.parse(JSON.stringify(book)) as AcademicBook
   const set: AcademicData | undefined = next.sets.find((data: AcademicData): boolean => data.kind === kind)
   if (set === undefined) throw new Error('STALE_SET')
@@ -124,7 +125,8 @@ export function markNotice(book: AcademicBook, kind: string, key: string, action
     if (action !== 'readAll' && action !== 'archiveRead' && row.key !== key) return
     if (action === 'archive' || action === 'archiveRead') row.archived = true
     if (action === 'restore') row.archived = false
-    row.unread = false
+    if (action === 'unread') row.unread = true
+    else row.unread = false
     updated = true
   })
   if (!updated) throw new Error('NO_RECORD')
@@ -175,5 +177,23 @@ export function importDigest(book: AcademicBook): ImportDigest {
 export function clearImports(book: AcademicBook): AcademicBook {
   const next: AcademicBook = new AcademicBook()
   next.revision = book.revision + 1
+  return next
+}
+
+/** One durable revision for the whole response. Preserve unrelated terms and local read flags. */
+export function mergeSchoolResults(book: AcademicBook, results: AcademicData[]): AcademicBook {
+  if (results.length === 0) throw new Error('EMPTY_RESPONSE')
+  let next: AcademicBook = book
+  for (const incoming of results) {
+    if (!['grades', 'exams', 'news', 'selected', 'overview'].includes(incoming.kind)) throw new Error('UNKNOWN_KIND')
+    next = replaceSet(next, incoming)
+  }
+  next.revision = book.revision + 1
+  next.sets.sort((a: AcademicData, b: AcademicData): number => {
+    if (a.kind === 'grades' && b.kind === 'grades') return b.year * 3 + b.semester - a.year * 3 - a.semester
+    if (a.kind === 'grades') return -1
+    if (b.kind === 'grades') return 1
+    return 0
+  })
   return next
 }

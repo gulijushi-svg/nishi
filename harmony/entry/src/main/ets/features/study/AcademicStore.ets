@@ -15,8 +15,25 @@ function disk(context: common.Context, owner?: string): StudyDisk {
 }
 
 let activeCommit: Promise<AcademicBook> | undefined = undefined
+// This owner is never eligible for the real account's Preferences database.
+export const DEMO_OWNER: string = 'offline-demo'
+let preview: string | undefined = undefined
+let lastDemoRevision: number = 0
+
+function publishAcademicChange(): void {
+  // Each provider has a separate disk revision. Observers need a process-wide sequence.
+  AppStorage.setOrCreate<number>('nishiAcademicRevision', (AppStorage.get<number>('nishiAcademicRevision') ?? 0) + 1)
+}
+
+export function setDemoAcademics(book?: AcademicBook): void {
+  if (book === undefined) { preview = undefined; return }
+  const snapshot = decodeAcademics(encodeAcademics(book))
+  snapshot.revision = ++lastDemoRevision
+  preview = encodeAcademics(snapshot)
+}
 
 export async function readAcademics(context: common.Context, owner?: string): Promise<AcademicBook> {
+  if (owner === DEMO_OWNER) return decodeAcademics(preview ?? '')
   if (owner !== undefined && !verifiedOwner(owner)) return new AcademicBook()
   if (activeCommit !== undefined) {
     try {
@@ -36,13 +53,20 @@ async function commit(drive: StudyDisk, raw: string, revision: number): Promise<
 }
 
 export async function saveAcademics(context: common.Context, book: AcademicBook, owner?: string): Promise<AcademicBook> {
+  if (owner === DEMO_OWNER) {
+    if (preview === undefined || decodeAcademics(preview).revision + 1 !== book.revision) throw new Error('STALE_SET')
+    preview = encodeAcademics(book)
+    lastDemoRevision = book.revision
+    publishAcademicChange()
+    return decodeAcademics(preview)
+  }
   if (owner !== undefined && !verifiedOwner(owner)) throw new Error('SESSION_REQUIRED')
   if (activeCommit !== undefined) throw new Error('STUDY_BUSY')
   const pending: Promise<AcademicBook> = commit(disk(context, owner), encodeAcademics(book), book.revision)
   activeCommit = pending
   try {
     const stored: AcademicBook = await pending
-    AppStorage.setOrCreate<number>('nishiAcademicRevision', stored.revision)
+    publishAcademicChange()
     return stored
   } finally {
     activeCommit = undefined

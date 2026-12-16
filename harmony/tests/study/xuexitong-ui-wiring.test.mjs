@@ -13,8 +13,8 @@ const session = read('features/study/XuexitongSession.ets')
 
 test('the learning tab is a real, submittable Xuexitong form, not a disabled placeholder', () => {
   assert.match(login, /import \{ xuexitongHelp \} from '\.\.\/study\/XuexitongClient'/)
-  assert.match(login, /import \{ xuexitongSignIn, xuexitongSignOut \} from '\.\.\/study\/XuexitongSession'/)
-  assert.match(login, /await xuexitongSignIn\(this\.xxtAccount, this\.xxtPassword\)/)
+  assert.match(login, /import \{ xuexitongSignIn \} from '\.\.\/study\/XuexitongSession'/)
+  assert.match(login, /await xuexitongSignIn\(this\.xxtAccount, this\.xxtPassword, ctx\)/)
   // Credentials are only handed to the protocol layer; no synthetic logged-in state is written here.
   assert.doesNotMatch(login, /setOrCreate<boolean>\('nishiXuexitongConnected', true\)/)
   assert.doesNotMatch(login, /当前鸿蒙版暂未接通学习通/)
@@ -23,7 +23,7 @@ test('the learning tab is a real, submittable Xuexitong form, not a disabled pla
   assert.match(form, /onChange\(\(value: string\) => \{ this\.xxtAccount = value \}\)/)
   assert.match(form, /onChange\(\(value: string\) => \{ this\.xxtPassword = value \}\)/)
   assert.doesNotMatch(form, /\.enabled\(false\)/)
-  assert.match(form, /\.enabled\(!this\.working\(\)\)\.onClick\(\(\) => this\.submitXuexitong\(\)\)/)
+  assert.match(form, /\.enabled\(!this\.working\(\) && this\.xxtAccount\.trim\(\) !== '' && this\.xxtPassword !== ''\)\s*\.onClick\(\(\) => this\.submitXuexitong\(\)\)/)
   assert.match(login, /this\.feedback = xuexitongHelp\(code\)/)
 })
 
@@ -34,12 +34,12 @@ test('a verified Xuexitong session satisfies the login gate and feeds the notice
   // Both NoticeCenter instances get a real loader; NoticeCenter itself requires connected+owner.
   assert.equal((index.match(/loadNotices: \(\) => this\.xuexitongNotices\(\)/g) ?? []).length, 2)
   assert.match(index, /return await loadXuexitongSessionNotices\(2\)/)
-  assert.match(notice, /this\.connected && this\.loadNotices !== undefined && this\.owner !== ''/)
+  assert.match(notice, /this\.connected\(\) && this\.loadNotices !== undefined && this\.owner\(\) !== ''/)
   assert.match(notice, /xuexitongHelp\(code\)/)
 })
 
 test('only a server-confirmed login marks the session connected; logout clears it', () => {
-  const signIn = session.slice(session.indexOf('export async function xuexitongSignIn'), session.indexOf('export function xuexitongSignOut'))
+  const signIn = session.slice(session.indexOf('export async function xuexitongSignIn'), session.indexOf('export async function xuexitongSignOut'))
   const loginAt = signIn.indexOf('await client.login(name, password)')
   const connectedAt = signIn.indexOf("setOrCreate<boolean>('nishiXuexitongConnected', true)")
   assert.ok(loginAt >= 0 && connectedAt > loginAt, 'connected flag must be set after login resolves')
@@ -48,8 +48,12 @@ test('only a server-confirmed login marks the session connected; logout clears i
   assert.match(session, /throw new Error\('SESSION_REQUIRED'\)/)
 })
 
-test('profile -> 学习通账户 opens the real login screen instead of the old not-connected hint', () => {
-  assert.match(index, /onService: \(target: string\) => \{\s*if \(target === 'xuexitong'\) this\.xuexitongLoginOpen = true\s*\}/)
-  assert.match(index, /this\.xuexitongLoginOpen\) \{\s*TeachingLoginScreen\(\{ firstRun: false, learningOnly: true,/)
-  assert.match(index, /if \(this\.xuexitongLoginOpen\) \{\s*if \(this\.teachingLoginWorking\) return true\s*this\.xuexitongLoginOpen = false\s*return true\s*\}/)
+test('Profile opens the iOS sync sheet and guards logout and dismissal', () => {
+  const profile = read('features/profile/ProfilePage.ets')
+  assert.match(profile, /'同步学习通课表与通知'[\s\S]{0,90}this\.presentLogin\(learning\)/)
+  assert.match(profile, /learningOnly: this\.learningForm/)
+  assert.match(profile, /await xuexitongSignOut\(ctx\)/)
+  assert.match(profile, /if \(this\.nativeFormBusy\) return/)
+  assert.match(session, /await client\.login[\s\S]*await client\.fetchFullSchedule\(\)[\s\S]*await replaceAcademicSchedule[\s\S]*await loadXuexitongNotices[\s\S]*await saveAcademics/)
+  assert.match(session, /await clearProviderSchedule\(context, 'learning'\)/)
 })

@@ -38,6 +38,8 @@ export const XUEXITONG_RESPONSE: string = 'XUEXITONG_RESPONSE'
 /** User-facing message for the classified error codes. Never includes account/password. */
 export function xuexitongHelp(code: string): string {
   switch (code) {
+    case 'XUEXITONG_EMPTY': return '已登录，但没有解析到课程。原课表已保留，请稍后再同步。'
+    case 'XUEXITONG_SAVE': return '未能保存学习通课表，原课表已保留，请稍后重试。'
     case XUEXITONG_INVALID_INPUT: return '请输入学习通账号和密码'
     case XUEXITONG_NETWORK: return '连接学习通失败，请检查网络后重试'
     case XUEXITONG_LOGIN_FAILED: return '学习通账号或密码不正确'

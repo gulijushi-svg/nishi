@@ -17,8 +17,8 @@ test('iOS detail uses an actual native dismissible sheet, current device identit
   assert.match(swift, /\.sheet\(isPresented: \$showDetail/)
   assert.match(swift, /\.sheet\(item: \$openedOrder/)
   assert.match(wash, /\.bindSheet\(this\.washSheetOpen, this\.washSheet\(\)/)
-  assert.match(wash, /shouldDismiss: \(action: SheetDismiss\) => \{ if \(!this\.reviewOpen\) action\.dismiss\(\) \}/)
-  assert.match(wash, /this\.snapshot\?\.detail\?\.goodsId !== goodsId/)
+  assert.match(wash, /shouldDismiss: \(action: SheetDismiss\) => \{ if \(!this\.reviewOpen && !this\.paying\) action\.dismiss\(\) \}/)
+  assert.match(wash, /this\.detailId !== goodsId \|\| detail\.goodsId !== goodsId/)
   assert.match(wash, /if \(!this\.active \|\| this\.reviewOpen/)
   assert.match(wash, /this\.closeWashSheet\(\)[\s\S]{0,137}nishiContinueTab/)
 })
@@ -32,14 +32,16 @@ test('an order renders only fields from its current unique record; list price is
   assert.match(wash, /this\.receiptRow\('标价', this\.displayedPrice\(order\.markPrice\)\)/)
   assert.match(wash, /!book\.ordersOutdated/)
   assert.match(wash, /book\.orders\.filter\(\(row: WashOrder\): boolean => row\.id === order\.id\)\.length === 1/)
-  assert.doesNotMatch(wash, /receiptRow\('(?:完成|时长|明细)'/)
-  assert.match(wash, /未读取到明细、完成时间或时长/)
+  assert.match(wash, /if \(order\.finish !== ''\) this\.receiptRow\('完成', order\.finish\)/)
+  assert.match(wash, /if \(order\.minutes > 0\) this\.receiptRow\('时长'/)
+  assert.match(wash, /if \(order\.lines\.length > 0\)/)
+  assert.match(wash, /receiptFor\(order, receipt\)/)
 })
 
 test('stepper uses real offered counts, skips duplicate quantities, reaches zero and never estimates price', () => {
   const code = cut(wash, '  private choice(', '  private toggle(')
     .replaceAll('  private ', '  ')
-    + cut(wash, '  private nextAddonIndex(', '  @Builder\n  private stepButton').replaceAll('  private ', '  ')
+    + cut(wash, '  private nextAddonIndex(', '  @Builder\n  private quantity').replaceAll('  private ', '  ')
   const logic = new Function('WashChoice','addonCopies','changeChoice',
     stripTypeScriptTypes(`class Step { choices: WashChoice[] = []; ${code} }`) + '\nreturn Step;')(
       model.WashChoice, model.addonCopies, model.changeChoice
@@ -56,10 +58,29 @@ test('stepper uses real offered counts, skips duplicate quantities, reaches zero
   assert.match(wash, /this\.displayedPrice\(group\.variants\[this\.shownAddonIndex\(group\)\]\.price\)/)
 })
 
-test('review continues to use only real SKU or port tier and blocks every payment action', () => {
+test('timed detail starts unselected, preserves valid duration across ports, covers keys and drops stale @Builder params', () => {
+  assert.match(swift, /selectedPortID = available\?\.skuId\s+selectedMinutes = nil/)
+  assert.match(swift, /if enabledWashTier\(port, minutes: selectedMinutes \?\? -1\) == nil \{\s+selectedMinutes = nil/)
+  assert.match(wash, /const port = initialTimedPort\(detail\)\s+this\.portId = port !== undefined \? port\.id : 0\s+this\.minutes = 0/)
+  assert.match(wash, /this\.portId = mode\.id\s+this\.minutes = preserveTimedMinutes\(mode, this\.minutes\)/)
+  assert.match(wash, /washTierKey\(this\.portId, tier, this\.minutes === tier\.time\)/)
+  assert.doesNotMatch(wash, /private stepButton\(|private tierList\(|private sheetTitle\(label:|private note\(label:/)
+  assert.match(wash, /private sheetTitle\(\)/)
+  assert.match(wash, /private timed\(\)/)
+  assert.match(wash, /private modes\(\)/)
+  assert.match(wash, /CampusScanGate/)
+  assert.match(wash, /const preservingScan = this\.scanGate\.deactivate\(\)/)
+})
+
+test('review uses only real SKU or port tiers and cannot order before the cashier is ready', () => {
   assert.match(wash, /this\.currentDetail\(\) !== detail/)
-  assert.match(wash, /reviewWash\(detail, mode, minutes, this\.choices, this\.simple\)/)
-  assert.match(wash, /secondaryButton: \{ value: '确认下单并去支付', enabled: false, action: \(\) => \{\} \}/)
+  assert.match(wash, /prepareReview\(detail, mode, minutes, this\.choices, this\.simple\)/)
+  assert.match(wash, /secondaryButton: \{ value: '确认下单并去支付', action:/)
   assert.doesNotMatch(wash, /openLink\(|startAbility\(|https?:\/\/|fetch\(/)
-  assert.match(wash, /当前版本不能下单、支付或启动设备/)
+  const confirm = cut(wash, '  private async confirm(', '  private port(')
+  assert.ok(confirm.indexOf('if (this.demo)') < confirm.indexOf('await loadCashier()'))
+  assert.match(confirm, /await loadCashier\(\)[\s\S]+washCheckout\.confirm\(/)
+  assert.match(source('WashPayment.ets'), /DEBUG \|\| !deviceInfo\.abiList\.includes\('arm64'\)/)
+  assert.match(source('WashPayment.ets'), /await import\('@cashier_alipay\/cashiersdk'\)/)
+  assert.doesNotMatch(source('WashPayment.ets'), /console\.|hilog\./)
 })

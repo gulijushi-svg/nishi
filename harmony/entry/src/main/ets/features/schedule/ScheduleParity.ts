@@ -2,13 +2,14 @@
 // No native services: browser-free unit tests use this same presentation logic.
 import {
   Course, ScheduleData, DayPlan, DAY_LABELS, dayOfWeek,
-  periodStart, periodEnd, weekStartISO, teachingDay, teachingWeek, weeklyPlan
+  periodStart, periodEnd, weekStartISO, weekDisplayStartISO, teachingDateFor, teachingWeek, weeklyPlan
 } from './ScheduleModel'
 
 export const MODES: string[] = ['日程', '月历', '周课表']
 export const CN_MONTHS: string[] = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月']
 export const CN_DAYS: string[] = ['一', '二', '三', '四', '五', '六', '日']
 export const PERIODS: number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+export const AGENDA_DAYS: number = 14
 const HUES: number[] = [0, 25, 50, 85, 130, 165, 195, 225, 265, 300, 330, 355]
 const LIGHT: number[] = [0.39, 0.32, 0.26, 0.25, 0.27, 0.26, 0.29, 0.40, 0.42, 0.36, 0.38, 0.39]
 const DAY: number = 86400000
@@ -33,12 +34,12 @@ export function shortDate(date: string): string {
 }
 
 export function weekDateRange(book: ScheduleData, week: number): string {
-  const first: string = weekStartISO(book, week)
+  const first: string = weekDisplayStartISO(book, week)
   return shortDate(first) + '—' + shortDate(isoAfter(first, 6))
 }
 
 export function alignWeekday(book: ScheduleData, week: number, focus: string): string {
-  return isoAfter(weekStartISO(book, week), teachingDay(book, focus) - 1)
+  return teachingDateFor(book, week, dayOfWeek(focus))
 }
 
 export function timeChinese(value: string): string {
@@ -155,33 +156,31 @@ export function paletteForWeek(courses: Course[]): Map<string, CoursePaint> {
   return result
 }
 
-/** Tree preserves first visible date, and does not invent teaching week 1. */
-export function agendaDays(book: ScheduleData, anchor: string): DayPlan[] {
+/** iOS AgendaListView window: 14 consecutive civil days starting at anchor; never fabricates week 1 on vacation. */
+export function agendaDays(book: ScheduleData, anchor: string, span: number = AGENDA_DAYS, today: string = anchor): DayPlan[] {
   if (!validDate(anchor)) return []
-  const last: string = isoAfter(weekStartISO(book, book.termWeeks), 6)
-  const count: number = Math.max(1, Math.min(MAX_DAYS,
-    Math.floor((Date.parse(last + 'T00:00:00Z') - Date.parse(anchor + 'T00:00:00Z')) / DAY) + 1))
+  const count: number = Math.max(1, Math.min(MAX_DAYS, Math.trunc(span)))
   const days: DayPlan[] = []
   let week: number = -1
   let plan: DayPlan[] = []
   for (let i: number = 0; i < count; i++) {
     const date: string = isoAfter(anchor, i)
     const current: number = teachingWeek(book, date)
-    const wd: number = current > 0 ? teachingDay(book, date) : dayOfWeek(date)
+    const wd: number = dayOfWeek(date)
+    const item: DayPlan = new DayPlan()
+    item.date = date
+    item.day = wd
+    item.isToday = date === today
     if (current > 0) {
       if (current !== week) {
-        plan = weeklyPlan(book, current, anchor)
+        plan = weeklyPlan(book, current, today)
         week = current
       }
-      const item: DayPlan = plan[wd - 1]
-      item.courses = item.courses.slice().sort(courseOrder)
-      days.push(item)
-    } else {
-      const empty: DayPlan = new DayPlan()
-      empty.date = date
-      empty.day = wd
-      days.push(empty)
+      const source: DayPlan = plan[wd - 1]
+      item.courses = source.courses.slice().sort(courseOrder)
+      item.conflicts = source.conflicts.slice()
     }
+    days.push(item)
   }
   return days
 }
@@ -212,10 +211,13 @@ export function searchDate(book: ScheduleData, course: Course, today: string): s
   let prior: string = ''
   for (let week: number = 1; week <= book.termWeeks; week++) {
     const plan: DayPlan[] = weeklyPlan(book, week, today)
-    for (const day of plan) {
+    const weekStart: string = weekStartISO(book, week)
+    for (let offset: number = 0; offset < 7; offset++) {
+      const date: string = isoAfter(weekStart, offset)
+      const day: DayPlan = plan[dayOfWeek(date) - 1]
       if (day.courses.some((c: Course) => c.id === course.id)) {
-        if (day.date >= today) return day.date
-        if (!prior) prior = day.date
+        if (date >= today) return date
+        if (!prior) prior = date
       }
     }
   }

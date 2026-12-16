@@ -1,14 +1,7 @@
 import { AcademicData, AcademicRecord } from './AcademicData'
 import { XuexitongClient, XuexitongNotice, xuexitongCategoryLabel } from './XuexitongClient'
 
-/**
- * Optional bridge from the new XuexitongClient protocol to the existing NoticeCenter
- * model (AcademicData / AcademicRecord). Pure data shaping: no network, no storage.
- *
- * The existing NoticeCenter.loadNotices hook expects AcademicData with rows that
- * LearningParser's coursework()/courseChanges() understand. This module provides
- * the missing adapter only; wiring it in pages/Index.ets remains a UI-hook task.
- */
+/** Project provider notices into the local, account-scoped inbox without persisting external links. */
 
 function firstMatch(regex: RegExp, text: string): string {
   const match: RegExpExecArray | null = regex.exec(text)
@@ -70,7 +63,7 @@ export function xuexitongNoticeData(notices: XuexitongNotice[], received: number
   return data
 }
 
-/** One-call convenience for a future hook; does not itself touch AppStorage. */
+/** Fetch and project notifications. The session layer owns connection state. */
 export async function loadXuexitongNotices(client: XuexitongClient, maxPages: number = 2): Promise<AcademicData> {
   return xuexitongNoticeData(await client.fetchNotices(maxPages))
 }

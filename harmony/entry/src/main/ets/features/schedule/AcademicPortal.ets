@@ -182,7 +182,9 @@ export struct AcademicPortal {
       const code: string = error instanceof Error ? error.message : ''
       this.message = code === 'SESSION_REQUIRED' || code === 'SESSION_CHANGED' ?
         '登录已失效，请重新登录' : code === 'TIMETABLE_TERM_REQUIRED' ?
-          '请先打开课表页并选择学期' : '未读取到数据，请确认已登录。原有记录未改动。'
+          '请先打开课表页并选择学期' : code === 'TERM_MISMATCH' ?
+            '教务返回的学期与所选学期不一致，原课表未修改。' : code === 'WEB_OWNER_MISMATCH' ?
+              '教务返回的学号不一致，原课表未修改。' : '未读取到数据，请确认已登录。原有记录未改动。'
     } finally {
       if (this.alive && token === this.epoch) this.querying = false
     }

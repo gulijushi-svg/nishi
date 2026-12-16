@@ -1,9 +1,17 @@
-import { ProviderTransport } from '../../core/net/TransportModel'
-import { ElectricityRoom, ElectricitySnapshot, WashDevice, WashSnapshot, serviceTab } from './ServiceParityModel'
+import { demoCampus, demoWater, demoWash, demoElectricity } from './ServiceDemo'
+import {
+  electricityAccount, electricityData, lookupElectricity, preferredElectricityRoomId, preferredWaterDevice,
+  serviceActive, serviceGeneration, washClient, waterClient, withCampusAccount
+} from './ServiceSession'
+import { WaterWashError } from './WaterWashClient'
+import {
+  ElectricityRoom, ElectricitySnapshot, WashDevice, WashSnapshot, formatElectricityRoomTitle, resolveElectricityRoom,
+  serviceTab
+} from './ServiceParityModel'
 import { ElectricityParity } from './ElectricityParity'
 import { WashParity } from './WashParity'
 import { WaterParity } from './WaterParity'
-import { WaterDevice, loadWaterDevices } from './WaterParityRead'
+import { WaterDevice } from './WaterParityRead'
 import { IOSIconBadge, IOSInlineNavigationBar, IOSLargeTitle, IOSStatusPill } from '../../ui/ios/IOSVisuals'
 
 /** SwiftUI ServicesEntryView order and visual structure. Detail components own all real service actions. */
@@ -12,11 +20,16 @@ export struct ServicesPage {
   @Prop @Watch('destinationChanged') destination: string = ''
   @Prop embedded: boolean = false
   @Prop @Watch('pageActive') active: boolean = true
-  @Prop @Watch('accountChanged') sessionEpoch: number = 0
-  waterTransport: ProviderTransport | undefined = undefined
-  washSnapshot: WashSnapshot | undefined = undefined
-  electricitySnapshot: ElectricitySnapshot | undefined = undefined
-  onRefresh: (() => Promise<void>) | undefined = undefined
+  @StorageProp('nishiDemoMode') @Watch('modeChanged') demo: boolean = false
+  @StorageProp('nishiDemoCacheCleared') @Watch('accountChanged') demoCleared: boolean = false
+  @StorageProp('nishiCampusRevision') @Watch('accountChanged') revision: number = 0
+  @StorageProp('nishiElectricityRoomId') @Watch('accountChanged') storedRoomId: string = ''
+  @StorageProp('nishiWashConnected') washConnected: boolean = false
+  @StorageProp('nishiWaterConnected') waterConnected: boolean = false
+  @State private washSnapshot: WashSnapshot | undefined = undefined
+  @State private electricitySnapshot: ElectricitySnapshot | undefined = undefined
+  @State private selectedRoomId: string = ''
+  @State private balance: string = ''
   @StorageProp('nishiServiceEditing') serviceEditing: boolean = false
   @StorageProp('nishiServiceBack') @Watch('requestBack') backSignal: number = 0
   @StorageProp('nishiFontScale') textScale: number = 1
@@ -24,6 +37,7 @@ export struct ServicesPage {
   @State private busy: boolean = false
   @State private problem: string = ''
   @State private water: WaterDevice[] = []
+  @State private waterStatus: string = ''
   @State private visible: boolean = false
   private alive: boolean = false
   private request: number = 0
@@ -33,7 +47,7 @@ export struct ServicesPage {
     this.alive = true
     this.tab = this.destination === '' ? (this.embedded ? 'water' : '') : serviceTab(this.destination)
     this.publishNested()
-    this.pageActive()
+    this.accountChanged()
   }
 
   aboutToDisappear(): void {
@@ -48,15 +62,29 @@ export struct ServicesPage {
 
   private pageActive(): void {
     this.publishNested()
-    if (this.active && this.tab === '' && this.water.length === 0 && this.alive) this.refreshSummaries()
+    if (this.active && this.tab === '' && this.alive) this.refreshSummaries(false)
+  }
+
+  private modeChanged(): void {
+    this.request++
+    this.busy = false
+    this.problem = ''
+    this.water = []
+    this.waterStatus = ''
+    this.washSnapshot = undefined
+    this.balance = ''
+    this.accountChanged()
   }
 
   private accountChanged(): void {
-    this.request++
-    this.water = []
-    this.busy = false
-    this.problem = ''
-    this.pageActive()
+    this.electricitySnapshot = this.demo ? (this.demoCleared ? undefined : demoElectricity()) : electricityData()
+    this.selectedRoomId = this.demo ? demoCampus.electricityRoomId : preferredElectricityRoomId()
+    if (!this.washConnected && !this.demo) {
+      this.washSnapshot = undefined
+      this.balance = ''
+    }
+    if (!this.waterConnected && !this.demo) { this.water = []; this.waterStatus = '' }
+    if (!this.busy) this.pageActive()
   }
 
   private destinationChanged(): void {
@@ -80,29 +108,110 @@ export struct ServicesPage {
     if (next === this.tab || this.serviceEditing) return
     this.tab = next
     this.publishNested()
-    this.scroll.scrollEdge(Edge.Top)
+    if (next === '') this.pageActive()
   }
 
-  private async refreshSummaries(): Promise<void> {
-    if (this.busy || !this.alive || !this.active || (this.waterTransport === undefined && this.onRefresh === undefined)) return
-    const token = ++this.request
-    const epoch = this.sessionEpoch
+  private async refreshSummaries(manual: boolean = true): Promise<void> {
+    if (this.busy || !this.alive || !this.active) return
+    if (this.demo) {
+      this.electricitySnapshot = this.demoCleared ? undefined : demoElectricity()
+      this.selectedRoomId = demoCampus.electricityRoomId
+      this.water = demoWater()
+      this.waterStatus = '可用'
+      this.washSnapshot = demoWash()
+      this.balance = '28.50'
+      this.problem = ''
+      return
+    }
+    const tick = ++this.request
+    const isCurrent = (): boolean => this.alive && tick === this.request && !this.demo
     this.busy = true
     this.problem = ''
+    const issues: string[] = []
     try {
-      if (this.onRefresh !== undefined) await this.onRefresh()
-      if (this.waterTransport !== undefined) {
-        const rows = await loadWaterDevices(this.waterTransport)
-        if (token === this.request && epoch === this.sessionEpoch && this.alive) this.water = rows
+      if (manual && electricityAccount()) {
+        try {
+          await lookupElectricity(electricityAccount(), preferredElectricityRoomId())
+          if (isCurrent()) {
+            this.electricitySnapshot = electricityData()
+            this.selectedRoomId = preferredElectricityRoomId()
+          }
+        } catch (error) {
+          if ((error as Error)?.message !== 'ACCOUNT_CHANGED' && (error as Error)?.message !== 'DEMO_MODE') {
+            issues.push('电费')
+          }
+        }
       }
-    } catch {
-      if (token === this.request && this.alive) {
-        this.water = []
-        this.problem = '校园服务暂时无法刷新，请稍后再试。'
+      if (!isCurrent()) return
+      if (serviceActive('water')) {
+        const waterGen = serviceGeneration('water')
+        try {
+          const devices = await withCampusAccount('water', (token: string) => waterClient.fetchDevices(token))
+          if (isCurrent() && serviceGeneration('water') === waterGen) {
+            this.water = devices.map(device => new WaterDevice(device.id, device.name))
+            this.waterStatus = '待刷新'
+            const selected = this.preferredDevice()
+            if (selected) {
+              const status = await withCampusAccount('water', (token: string) => waterClient.deviceStatus(token, selected.id))
+              if (isCurrent() && serviceGeneration('water') === waterGen) {
+                this.waterStatus = status.available ? '可用' : status.offline ? '离线' : status.disabled ? '停用' : '使用中'
+              }
+            }
+          }
+        } catch (error) {
+          if ((error as Error)?.message !== 'ACCOUNT_CHANGED' && (error as Error)?.message !== 'DEMO_MODE') {
+            issues.push('喝水')
+          }
+        }
+      }
+      if (!isCurrent()) return
+      if (serviceActive('wash')) {
+        const washGen = serviceGeneration('wash')
+        try {
+          let nextBalance = ''
+          try {
+            const user = await withCampusAccount('wash', (token: string) => washClient.validateSession(token))
+            if (isCurrent() && serviceGeneration('wash') === washGen) nextBalance = user.balance
+          } catch (error) {
+            if ((error as Error)?.message === 'ACCOUNT_CHANGED' || (error as Error)?.message === 'DEMO_MODE' ||
+              (error instanceof WaterWashError && error.kind === 'session')) {
+              throw error as Error
+            }
+          }
+          if (isCurrent() && serviceGeneration('wash') === washGen) {
+            const devices = await withCampusAccount('wash', (token: string) => washClient.latestUsed(token))
+            if (isCurrent() && serviceGeneration('wash') === washGen) {
+              this.balance = nextBalance
+              const snapshot = new WashSnapshot()
+              snapshot.devices = devices.map(device => {
+                const item = new WashDevice()
+                item.goodsId = device.goodsId
+                item.goodsName = device.goodsName
+                item.workStatus = device.workStatus
+                return item
+              })
+              this.washSnapshot = snapshot
+            }
+          }
+        } catch (error) {
+          if ((error as Error)?.message !== 'ACCOUNT_CHANGED' && (error as Error)?.message !== 'DEMO_MODE') {
+            issues.push('洗衣')
+          }
+        }
       }
     } finally {
-      if (token === this.request && this.alive) this.busy = false
+      if (this.alive && tick === this.request) {
+        this.busy = false
+        if (!this.demo) {
+          this.problem = issues.length ? issues.join('、') + '暂时无法刷新，请稍后再试。' : ''
+        }
+      }
     }
+  }
+
+  private preferredDevice(): WaterDevice | undefined {
+    const id = this.demo ? demoCampus.selected : preferredWaterDevice()
+    return this.water.find((row: WaterDevice): boolean => row.id === id) ?? this.water[0]
   }
 
   private title(id: string): string {
@@ -112,7 +221,7 @@ export struct ServicesPage {
   }
 
   private room(): ElectricityRoom | undefined {
-    return this.electricitySnapshot?.rooms[0]
+    return resolveElectricityRoom(this.electricitySnapshot, this.selectedRoomId)
   }
 
   private machine(): WashDevice | undefined {
@@ -123,31 +232,32 @@ export struct ServicesPage {
     if (id === 'electricity') return this.room() === undefined ? '搜索楼栋并绑定房间' :
       (this.electricitySnapshot?.offline === true ? '宿舍余电 · 缓存' : '宿舍余电')
     if (id === 'water') return this.water.length === 0 ? '短信登录后绑定饮水机' : '常用饮水设备'
+    if (this.balance !== '') return '余额 ' + this.balance + ' 元'
     return this.machine() === undefined ? '短信登录后扫码洗衣' : '最近使用的洗衣机'
   }
 
   private primary(id: string): string {
     if (id === 'electricity') {
       const expected = this.room()?.name
-      return expected === undefined ? '尚未绑定宿舍' :
-        expected.trim().replace(/房间$/, '').split('_').filter((part: string) => part.trim().length > 0).join(' · ')
+      return expected === undefined ? '尚未绑定宿舍' : formatElectricityRoomTitle(expected)
     }
-    if (id === 'water') return this.water.length === 0 ? '尚未绑定饮水机' : this.water[0].name
-    return this.machine()?.goodsName ?? '尚未登录洗衣账户'
+    if (id === 'water') return this.preferredDevice()?.name ?? '尚未绑定饮水机'
+    return this.machine()?.goodsName ?? (this.washConnected ? '暂无最近使用的洗衣机' : '尚未登录洗衣账户')
   }
 
   private status(id: string): string {
-    if (id === 'water') return this.water.length === 0 ? '去绑定' : '查看设备'
+    if (id === 'water') return this.water.length === 0 ? '去绑定' : this.waterStatus
     if (id === 'electricity') {
       const room = this.room()
       if (room === undefined) return '去绑定'
       if (this.electricitySnapshot?.offline === true) return '缓存'
-      return room.power === '供电' || room.power === '断电' ? room.power : '状态待刷新'
+      if (room.power === '供电' || room.power === '正常供电') return '供电'
+      return room.power === '断电' ? '断电' : '状态待刷新'
     }
     const device = this.machine()
-    if (device === undefined) return '去登录'
+    if (device === undefined) return this.washConnected ? '查看设备' : '去登录'
     if (device.runningUntil > Date.now()) return '使用中'
-    return device.workStatus === 10 ? '空闲' : '查看设备'
+    return device.workStatus === 10 ? '空闲' : '使用中'
   }
 
   private remaining(id: string): string {
@@ -194,9 +304,10 @@ export struct ServicesPage {
       if (this.remaining(id).length > 0) Text(this.remaining(id)).fontSize(17).fontWeight(FontWeight.Bold).fontColor(ink)
       IOSStatusPill({
         text: this.status(id),
-        tint: this.status(id) === '空闲' || this.status(id) === '供电' ? $r('app.color.nishi_ios_green') : ink,
-        back: this.status(id) === '空闲' || this.status(id) === '供电' ? $r('app.color.nishi_ios_green_soft') :
-          $r('app.color.nishi_ios_surface')
+        tint: ['空闲', '供电', '可用'].includes(this.status(id)) ? $r('app.color.nishi_ios_green') :
+          (this.status(id) === '断电' ? $r('app.color.nishi_ios_red') : ink),
+        back: ['空闲', '供电', '可用'].includes(this.status(id)) ? $r('app.color.nishi_ios_green_soft') :
+          (this.status(id) === '断电' ? $r('app.color.nishi_ios_red_soft') : $r('app.color.nishi_ios_surface'))
       })
     }
   }
@@ -207,11 +318,15 @@ export struct ServicesPage {
       Column({ space: 16 }) {
         Row() {
           Blank().layoutWeight(1)
+          Row() {
+            if (this.demo) Text('演示').fontSize(12).fontWeight(600).fontColor($r('app.color.nishi_ios_indigo'))
+              .padding({ left: 14, right: 6 })
           Stack() {
             if (this.busy) LoadingProgress().width(19).height(19)
             else Image($r('app.media.nishi_ios_refresh')).width(22).height(22).accessibilityLevel('no')
-          }.width(45).height(45).borderRadius(23).backgroundColor($r('app.color.nishi_ios_card'))
-            .enabled(!this.busy && (this.waterTransport !== undefined || this.onRefresh !== undefined))
+          }.width(45).height(45)
+          }.borderRadius(23).backgroundColor($r('app.color.nishi_ios_card'))
+            .enabled(!this.busy)
             .accessibilityText(this.busy ? '正在刷新校园服务' : '刷新校园服务')
             .onClick(() => { this.refreshSummaries() })
         }.width('100%')
@@ -225,7 +340,8 @@ export struct ServicesPage {
         if (this.problem.length > 0) Text(this.problem).fontSize(14).fontColor($r('app.color.nishi_ios_secondary'))
       }.width('100%').constraintSize({ maxWidth: 650 }).alignItems(HorizontalAlign.Start)
         .padding({ left: 16, right: 16, top: 5, bottom: 28 })
-    }.width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
+    }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
   }
 
   /** The pushed screen uses the original iOS destination, not the longer hub card name. */
@@ -245,15 +361,16 @@ export struct ServicesPage {
       Scroll() {
         Column() {
           if (this.tab === 'water') {
-            WaterParity({ transport: this.waterTransport, sessionEpoch: this.sessionEpoch, active: this.active && this.visible })
+            WaterParity({ active: this.active && this.visible })
           } else if (this.tab === 'wash') {
-            WashParity({ snapshot: this.washSnapshot, active: this.active && this.visible })
+            WashParity({ active: this.active && this.visible })
           } else {
-            ElectricityParity({ snapshot: this.electricitySnapshot, active: this.active && this.visible })
+            ElectricityParity({ active: this.active && this.visible })
           }
         }.width('100%').constraintSize({ maxWidth: 650 }).alignItems(HorizontalAlign.Start)
           .padding({ left: 16, right: 16, top: 8, bottom: 28 })
-      }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
+      }
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
     }.width('100%').height('100%')
   }
 

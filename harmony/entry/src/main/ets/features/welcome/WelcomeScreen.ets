@@ -1,14 +1,21 @@
 import { IOSIconBadge } from '../../ui/ios/IOSVisuals'
+import {
+  WelcomePagerEffect, clampWelcomePage, resolveWelcomeContinue, resolveWelcomeSwipe
+} from './WelcomeState'
 
 /** iOS AuthEntryView.swift (v1.3.2) three-page welcome, replicated for HarmonyOS.
  * Page 0: calendar.badge.clock / 课表与上课进度; page 1: graduationcap.fill / 成绩、考试与待办;
- * page 2: bolt.fill / 水电与校园洗衣. Bottom: 继续 (or 开始使用 on last page) + 跳过引导.
+ * page 2: bolt.fill / 水电与校园洗衣. Supports horizontal left/right swipe via Swiper,
+ * staying in sync with progress dots, primary 继续/开始使用 button, and host back navigation.
  * The account form lives on the next state (step 3): TeachingLoginScreen firstRun. */
 @Component
 export struct WelcomeScreen {
-  @Prop page: number = 0
+  @Prop @Watch('syncExternalPage') page: number = 0
   onContinue: () => void = () => {}
+  onPrevious: (() => void) | undefined = undefined
   onSkip: () => void = () => {}
+  @State private activePage: number = 0
+  private swiperController: SwiperController = new SwiperController()
 
   private titles: string[] = ['课表与上课进度', '成绩、考试与待办', '水电与校园洗衣']
   private messages: string[] = [
@@ -20,12 +27,50 @@ export struct WelcomeScreen {
   private tints: ResourceColor[] = [$r('app.color.nishi_ios_accent'), $r('app.color.nishi_ios_indigo'), $r('app.color.nishi_ios_orange')]
   private backs: ResourceColor[] = [$r('app.color.nishi_ios_accent_soft'), $r('app.color.nishi_ios_indigo_soft'), $r('app.color.nishi_ios_orange_soft')]
 
+  aboutToAppear(): void {
+    this.activePage = clampWelcomePage(this.page)
+  }
+
+  private syncExternalPage(): void {
+    const incoming: number = clampWelcomePage(this.page)
+    if (incoming !== this.activePage) {
+      this.activePage = incoming
+      this.swiperController.changeIndex(incoming, true)
+    }
+  }
+
   private current(): number {
-    return Number.isInteger(this.page) && this.page >= 0 && this.page < 3 ? this.page : 0
+    return clampWelcomePage(this.activePage)
   }
 
   private primaryLabel(): string {
     return this.current() === 2 ? '开始使用' : '继续'
+  }
+
+  private applyEffect(effect: WelcomePagerEffect, animateSwiper: boolean): void {
+    const target: number = clampWelcomePage(effect.page)
+    if (target !== this.activePage) {
+      this.activePage = target
+      if (animateSwiper) this.swiperController.changeIndex(target, true)
+    }
+    if (effect.action === 'continue') this.onContinue()
+    else if (effect.action === 'previous' && this.onPrevious !== undefined) this.onPrevious()
+    else if (effect.action === 'skip') this.onSkip()
+  }
+
+  private handlePageChanged(index: number): void {
+    const effect: WelcomePagerEffect = resolveWelcomeSwipe(this.activePage, index, this.page)
+    this.applyEffect(effect, false)
+  }
+
+  private selectPage(index: number): void {
+    const effect: WelcomePagerEffect = resolveWelcomeSwipe(this.activePage, index, this.page)
+    this.applyEffect(effect, true)
+  }
+
+  private handleContinue(): void {
+    const effect: WelcomePagerEffect = resolveWelcomeContinue(this.activePage, this.page)
+    this.applyEffect(effect, true)
   }
 
   @Builder
@@ -35,7 +80,8 @@ export struct WelcomeScreen {
         Circle().width(item === this.current() ? 8 : 7).height(item === this.current() ? 8 : 7)
           .fill(item === this.current() ? $r('app.color.nishi_ios_accent') : $r('app.color.nishi_ios_tertiary'))
           .accessibilityLevel('no')
-      }, (item: number): string => item.toString())
+          .onClick(() => this.selectPage(item))
+      }, (item: number): string => item.toString() + ':' + (item === this.current() ? '1' : '0'))
     }.justifyContent(FlexAlign.Center).accessibilityText('第 ' + (this.current() + 1) + ' 页，共 3 页')
   }
 
@@ -44,29 +90,46 @@ export struct WelcomeScreen {
       Text('欢迎').fontSize(34).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
         .width('100%').padding({ left: 24, right: 24, top: 16 })
 
-      Column() {
-        Blank().layoutWeight(1)
-        Column({ space: 22 }) {
-          IOSIconBadge({ icon: this.icons[this.current()], tint: this.tints[this.current()],
-            back: this.backs[this.current()], badgeSize: 84 })
-          Column({ space: 8 }) {
-            Text(this.titles[this.current()]).fontSize(22).fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.nishi_ios_ink')).textAlign(TextAlign.Center).width('100%')
-            Text(this.messages[this.current()]).fontSize(17).lineHeight(24).textAlign(TextAlign.Center)
-              .fontColor($r('app.color.nishi_ios_secondary')).width('100%').padding({ left: 12, right: 12 })
-          }.width('100%')
-        }.width('100%').padding({ left: 28, right: 28 }).alignItems(HorizontalAlign.Center)
+      Swiper(this.swiperController) {
+        ForEach([0, 1, 2], (idx: number) => {
+          Column() {
+            Blank().layoutWeight(1)
+            Column({ space: 22 }) {
+              IOSIconBadge({
+                icon: this.icons[idx],
+                tint: this.tints[idx],
+                back: this.backs[idx],
+                badgeSize: 84
+              })
+              Column({ space: 8 }) {
+                Text(this.titles[idx]).fontSize(22).fontWeight(FontWeight.Bold)
+                  .fontColor($r('app.color.nishi_ios_ink')).textAlign(TextAlign.Center).width('100%')
+                Text(this.messages[idx]).fontSize(17).lineHeight(24).textAlign(TextAlign.Center)
+                  .fontColor($r('app.color.nishi_ios_secondary')).width('100%').padding({ left: 12, right: 12 })
+              }.width('100%')
+            }.width('100%').padding({ left: 28, right: 28 }).alignItems(HorizontalAlign.Center)
+            Blank().layoutWeight(1)
+          }.width('100%').height('100%')
+        }, (idx: number): string => idx.toString())
+      }
+      .index(this.activePage)
+      .loop(false)
+      .autoPlay(false)
+      .indicator(false)
+      .disableSwipe(false)
+      .duration(240)
+      .width('100%')
+      .layoutWeight(1)
+      .onChange((index: number) => this.handlePageChanged(index))
 
-        Column() { this.pageDots() }.width('100%').margin({ top: 20 })
-        Blank().layoutWeight(2)
-      }.width('100%').layoutWeight(1)
+      Column() { this.pageDots() }.width('100%').padding({ top: 8, bottom: 20 })
 
       Column({ space: 10 }) {
         Button({ type: ButtonType.Normal }) {
           Text(this.primaryLabel()).fontSize(17).fontWeight(FontWeight.Medium).fontColor(Color.White)
             .width('100%').textAlign(TextAlign.Center).padding({ top: 12, bottom: 12 })
         }.width('100%').constraintSize({ minHeight: 50 }).borderRadius(12)
-          .backgroundColor($r('app.color.nishi_ios_accent')).onClick(() => this.onContinue())
+          .backgroundColor($r('app.color.nishi_ios_accent')).onClick(() => this.handleContinue())
         Button({ type: ButtonType.Normal }) {
           Text('跳过引导').fontSize(15).fontColor($r('app.color.nishi_ios_secondary'))
             .width('100%').textAlign(TextAlign.Center)

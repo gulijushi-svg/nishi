@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit'
 import { COURSE_NOTE_PHOTOS_LIMIT, StudyBook, StudyEntry, copyEntry, photoRefs, removeEntry, saveEntry, setPhotoRefs } from './StudyModel'
-import { commitStudyBook } from './StudyStore'
+import { assertNotebookScope, commitStudyBook, demoNotebookActive } from './StudyStore'
 import { removeStudyPhoto, writeStudyPhoto } from './StudyPhoto'
 import { cancelStudyReminder, publishStudyReminder } from './StudyReminders'
 
@@ -13,9 +13,16 @@ export class StudyChange {
 // entry are durable. Cleanup compensates only resources created by this edit.
 export async function changeStudyEntry(ctx: common.Context, before: StudyBook, row: StudyEntry,
   deleting: boolean, newPhotoUri: string = '', morePhotos: string[] = []): Promise<StudyChange> {
+  assertNotebookScope(before)
   const id: number = row.id === 0 ? before.nextId : row.id
   const old: StudyEntry | undefined = before.entries.find((item: StudyEntry): boolean => item.id === id)
   const result: StudyChange = new StudyChange()
+  if (demoNotebookActive()) {
+    if (newPhotoUri !== '' || morePhotos.length > 0) throw new Error('PHOTO_SAVE_FAILED')
+    result.book = await commitStudyBook(ctx, deleting ? removeEntry(before, row) : saveEntry(before, row))
+    if (!deleting && row.alarmAt > 0) result.warning = '离线演示不会发送系统提醒'
+    return result
+  }
   const staged: string[] = []
   let alarm: number = -1
   let incoming: StudyBook = before

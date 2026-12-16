@@ -5,8 +5,9 @@ const notice = readFileSync(new URL('../../entry/src/main/ets/features/study/Not
 const swift = readFileSync(new URL('../../../ios/NishiApp/Features/Notices/NoticesEntryView.swift', import.meta.url), 'utf8')
 test('iOS task order and distinctions are applied to existing filtered/paginated records', () => {
   for (const label of ['待完成','已完成','已截止']) assert.ok(swift.includes(label), label)
-  assert.deepEqual([...notice.matchAll(/this\.taskGroup\('([^']+)', this\.taskRows\('\1'\)\)/g)].map(m=>m[1]),
+  assert.deepEqual([...notice.matchAll(/this\.taskGroup\('([^']+)'\)/g)].map(m=>m[1]),
     ['待完成','已完成','已截止'])
+  assert.match(notice, /ForEach\(this\.taskRows\(label\)/, 'observe group membership inside the builder')
   assert.match(notice, /if \(this\.done\(row\.key\)\) return '已完成'/)
   assert.match(notice, /row\.status === '已截止' \? '已截止' : '待完成'/)
   assert.match(notice, /this\.todoRows\.slice\(0, this\.shown\)\.filter/)

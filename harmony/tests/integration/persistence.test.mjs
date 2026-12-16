@@ -14,7 +14,7 @@ beforeEach(() => {
 })
 
 // Persistence adapters mirror pending vs. committed writes, and allow injecting an I/O failure.
-globalThis.AppStorage = { setOrCreate: (key, value) => revisions.set(key, value) }
+globalThis.AppStorage = { get: key => revisions.get(key), setOrCreate: (key, value) => revisions.set(key, value) }
 const memory = {
   fileIo: {
     OpenMode: { CREATE: 1, WRITE_ONLY: 2, TRUNC: 4 },
@@ -231,7 +231,8 @@ test('verified academic exam data never crosses accounts, terms, or the private 
   await assert.rejects(fetchAcademic(feed, 'exams', term), /TERM_MISMATCH/)
   assert.deepEqual(await readStudyBook(context), saved)
   assert.deepEqual(await readAcademics(context, teaching), stored)
-  assert.equal(revisions.get('nishiAcademicRevision'), stored.revision)
+  assert.equal(stored.revision, 1)
+  assert.equal(revisions.get('nishiAcademicRevision'), 2, 'two owner writes each notify observers')
 })
 
 test('school-session changes and invalid owners cannot create an authenticated dataset', async () => {
