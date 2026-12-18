@@ -145,6 +145,7 @@ class DemoActivity : ComponentActivity() {
                 "water", "water-login" -> 0
                 "wash", "wash-login" -> 1
                 "electricity" -> 2
+                "express" -> 3
                 else -> null
             }
             if (screen == "welcome") {

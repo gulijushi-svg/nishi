@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
         Thread {
             runCatching { com.fengkao.timetable.widget.ServiceWidgetUpdater.updateAll(this) }
         }.start()
+        SfKeepAliveScheduler.touchIfNeeded(this)
     }
 
     /** 桌面 Widget、学习通通知，以及 PU 口袋活动分享链接/文本分享。 */
