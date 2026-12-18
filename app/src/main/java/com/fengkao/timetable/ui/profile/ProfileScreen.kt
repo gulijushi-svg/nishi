@@ -233,7 +233,7 @@ fun ProfileScreen(
                         AccountItem(
                             "快递账号",
                             Icons.Outlined.LocalShipping,
-                            if (expressConnected == 0) "淘宝 · 拼多多 · 京东 · 顺丰 · 如意邻里" else "已连接 $expressConnected 个平台",
+                            if (expressConnected == 0) "淘宝 · 拼多多 · 顺丰" else "已连接 $expressConnected 个平台",
                             expressConnected > 0,
                             false,
                             { go(ProfilePage.EXPRESS) },

@@ -2,7 +2,7 @@ package com.fengkao.timetable.data.pickup.model
 
 /** 平台枚举（README §4.3 逐字对齐） */
 enum class Platform(val label: String) {
-    PDD("拼多多"), TAOBAO("淘宝"), JD("京东"), SF("顺丰"), RYLL("如意邻里")
+    PDD("拼多多"), TAOBAO("淘宝"), SF("顺丰")
 }
 
 /** 平台登录凭据（落盘前由 CredentialStore 加密） */

@@ -17,7 +17,6 @@ class PickupParseTest {
     @Test fun skipsPhoneNumberWhenLookingForWaybill() {
         val raw = "收件人 13800138000 单号 YT1234567890123"
         assertEquals("YT1234567890123", WaybillNumbers.extract(raw))
-        assertTrue(WaybillNumbers.isRyll("YT1234567890123"))
     }
 
     @Test fun extractsGuidedPickupCodeAndStation() {

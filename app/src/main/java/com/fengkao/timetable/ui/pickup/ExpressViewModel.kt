@@ -48,9 +48,8 @@ data class ExpressUiState(
     val lastSearchedNo: String? = null,              // 最近一次提取出的干净单号（供一键跳转菜鸟查件）
     val searchNotice: String? = null,                 // 查不到/未接入提示
     val searchResult: PickupCode? = null,             // 查到的取件码
-    val searchDetail: com.fengkao.timetable.data.pickup.platform.ryll.RyllOrderDetail? = null, // 如意邻里查件详情+轨迹
     val needSuffixFor: String? = null,                // 需输入手机后4位验证的单号
-    val needSuffixPlatform: Platform? = null,         // 尾号验证目标平台（顺丰 / 如意邻里）
+    val needSuffixPlatform: Platform? = null,         // 尾号验证目标平台（顺丰）
     val searchSuggestLogin: Boolean = false,          // 未查到且存在未登录平台时引导去登录
     // 短信取件码（本地提取，非平台数据）
     val smsPickups: List<com.fengkao.timetable.data.pickup.sms.SmsCodeExtractor.SmsPickup> = emptyList(),
@@ -110,7 +109,7 @@ class ExpressViewModel constructor(
                 prevCaptured = curCaptured
                 // 登录或退出任意快递平台后立即绕过 30s 节流刷新，避免切回「校园生活」仍停在旧状态
                 lastRefreshAt = 0L
-                if (creds.keys.any { it == Platform.SF || it == Platform.TAOBAO || it == Platform.PDD || it == Platform.RYLL }) {
+                if (creds.keys.any { it in PACKAGE_PLATFORMS }) {
                     refresh(force = true)
                 } else {
                     _ui.value = _ui.value.copy(
@@ -136,14 +135,13 @@ class ExpressViewModel constructor(
         _ui.value = _ui.value.copy(
             lastSearchedNo = null,
             searchResult = null,
-            searchDetail = null,
             searchNotice = null,
             searchSuggestLogin = false,
         )
     }
 
     /**
-     * 拉取各平台包裹列表 + 跟踪单状态合并（顺丰+淘宝+拼多多+如意邻里，各自独立容错）。
+     * 拉取各平台包裹列表 + 跟踪单状态合并（顺丰、淘宝、拼多多，各自独立容错）。
      * v1.0.10：四平台并行拉取（PDD 内部 2s 翻页/0.8s 源间限频延迟只约束自身协程，原样保留），
      * 每个平台完成即流式上屏（先到先显示，首屏从「最慢平台」变「最快平台」）；
      * 全部完成后收尾跑完整流程（去重+互补补码+跟踪单补查）再上屏一次。
@@ -159,14 +157,12 @@ class ExpressViewModel constructor(
         lastRefreshAt = now
         val silent = !force && _ui.value.stations.isNotEmpty()
         val creds = sessionRepo.credentials.value
-        val loggedIn = creds.keys.filter {
-            it == Platform.SF || it == Platform.TAOBAO || it == Platform.PDD || it == Platform.RYLL
-        }.toSet()
+        val loggedIn = creds.keys.filter { it in PACKAGE_PLATFORMS }.toSet()
         if (loggedIn.isEmpty()) {
-            _ui.value = ExpressUiState(error = "请先在「校园服务账户 → 快递账号」登录顺丰/淘宝/拼多多/如意邻里")
+            _ui.value = ExpressUiState(error = "请先在「校园服务账户 → 快递账号」登录顺丰、淘宝或拼多多")
             return
         }
-        _ui.value = _ui.value.copy(loading = !silent, error = null, partialError = null, loggedInPlatforms = loggedIn, searchResult = null, searchDetail = null, searchNotice = null)
+        _ui.value = _ui.value.copy(loading = !silent, error = null, partialError = null, loggedInPlatforms = loggedIn, searchResult = null, searchNotice = null)
         viewModelScope.launch {
             inFlight = true
             try {
@@ -175,7 +171,7 @@ class ExpressViewModel constructor(
                 val rateLimitedPlatforms = java.util.Collections.synchronizedSet(mutableSetOf<Platform>())
                 // 短信取件码与平台拉取并行（本地提取，独立容错不干扰平台流程）
                 launch { runCatching { scanSmsQuiet() } }
-                // 四平台并行：独立协程独立容错；单平台完成即发布部分数据上屏
+                // 三个平台并行：独立协程独立容错；单平台完成即发布部分数据上屏
                 coroutineScope {
                     for (platform in PLATFORM_ORDER) {
                         val cred = creds[platform] ?: continue
@@ -280,39 +276,6 @@ class ExpressViewModel constructor(
                                 trackedItems += it2
                                 trackedCache[no] = it2
                             }
-                        }
-                    }
-                    Platform.RYLL -> {
-                        // 必须带 token：mobileCheck 验证态绑定会话，无 token 详情永远不出取件码段
-                        val d = lookupRyllDetail(no, cred.token)
-                        if (d == null) {
-                            // 查无此单 → 移除跟踪
-                            tracked.remove(no)
-                            trackedCache.remove(no)
-                        } else {
-                            // 签收 → 已签收分区；在架 → 待取件；其余 → 运输中
-                            val status = when {
-                                d.statusName.contains("签收") -> ExpressStatus.PICKED
-                                d.atStation -> ExpressStatus.WAIT_PICKUP
-                                else -> ExpressStatus.UNKNOWN
-                            }
-                            val item = ExpressItem(
-                                id = no,
-                                platform = Platform.RYLL,
-                                // 驿站名：详情解析出的真名 → 状态文案兜底（此前只显示"已到代收点"）
-                                station = d.stationName?.takeIf { it.isNotBlank() }
-                                    ?: d.statusName.ifBlank { "如意邻里" },
-                                stationAddress = null,
-                                trackingNo = no,
-                                pickupCode = d.pickupCode?.takeIf { it.isNotBlank() },
-                                summary = d.receiverName?.let { "收 $it" },
-                                status = status,
-                                arrivedAt = null,
-                                fetchDeadline = null,
-                                raw = null,
-                            )
-                            trackedItems += item
-                            trackedCache[no] = item
                         }
                     }
                     else -> {
@@ -767,9 +730,9 @@ class ExpressViewModel constructor(
     /**
      * 三层漏斗查件：
      * 0) 本地秒查：先匹配当前包裹列表与短信取件码，有真码直接毫秒展示；
-     * 1) 全并行查：并发查询所有已登录渠道（淘宝/拼多多/如意邻里带 token，SF 单追加顺丰），
+     * 1) 全并行查：并发查询已登录的淘宝、拼多多，顺丰单再查顺丰，
      *    命中后立即写入跟踪并同步到下方列表；
-     * 2) 智能尾号验证：未出码但属于顺丰单号或如意邻里已到驿站时，自动弹出手机后 4 位验证卡。
+     * 2) 智能尾号验证：未出码但属于顺丰单号时，弹出手机后 4 位验证卡。
      */
     fun lookupByTrackingNo(
         rawInput: String,
@@ -779,7 +742,6 @@ class ExpressViewModel constructor(
         if (no.length < 6) {
             _ui.value = _ui.value.copy(
                 searchResult = null,
-                searchDetail = null,
                 needSuffixFor = null,
                 needSuffixPlatform = null,
                 searchSuggestLogin = false,
@@ -794,7 +756,6 @@ class ExpressViewModel constructor(
             lastSearchedNo = no,
             searchResult = null,
             searchNotice = null,
-            searchDetail = null,
             needSuffixFor = null,
             needSuffixPlatform = null,
             searchSuggestLogin = false,
@@ -833,7 +794,6 @@ class ExpressViewModel constructor(
 
         val creds = sessionRepo.credentials.value
         val isSf = WaybillNumbers.isSf(no)
-        val isRyllNo = WaybillNumbers.isRyll(no)
 
         viewModelScope.launch {
             _ui.value = _ui.value.copy(searching = true)
@@ -847,15 +807,11 @@ class ExpressViewModel constructor(
                 if (tbCred == null) unlogged += "淘宝"
                 val pddCred = creds[Platform.PDD]
                 if (pddCred == null) unlogged += "拼多多"
-                val ryllCred = creds[Platform.RYLL]
-                if (ryllCred == null) unlogged += "如意邻里"
 
-                // ===== 第 1 层：已登录渠道全并行查询（如意邻里带 token，YT 单未登录也可查公开轨迹） =====
                 var sfCode: PickupCode? = null
                 var tbItem: ExpressItem? = null
                 var tbCode: PickupCode? = null
                 var pddCode: PickupCode? = null
-                var ryllDetail: com.fengkao.timetable.data.pickup.platform.ryll.RyllOrderDetail? = null
 
                 coroutineScope {
                     val sfDef = sfCred?.let { c ->
@@ -904,28 +860,16 @@ class ExpressViewModel constructor(
                                 .getOrNull()
                         }
                     }
-                    val ryllDef = if (ryllCred != null || isRyllNo) {
-                        checked += "如意邻里"
-                        async { lookupRyllDetail(no, ryllCred?.token) }
-                    } else null
-
                     sfCode = sfDef?.await()?.takeIf { it.code.isNotBlank() && !isFakePickupCode(it.code) }
                     tbItem = tbDef?.await()
                     tbCode = tbItem?.pickupCode
                         ?.takeIf { it.isNotBlank() && !isFakePickupCode(it) }
                         ?.let { PickupCode(no, Platform.TAOBAO, it) }
                     pddCode = pddDef?.await()?.takeIf { it.code.isNotBlank() && !isFakePickupCode(it.code) }
-                    ryllDetail = ryllDef?.await()
                 }
 
-                val ryllCode = ryllDetail?.pickupCode
-                    ?.takeIf { it.isNotBlank() && !isFakePickupCode(it) }
-                    ?.let { PickupCode(no, Platform.RYLL, it) }
-
-                val bestCode = sfCode ?: tbCode ?: pddCode ?: ryllCode
-                val signed = (ryllDetail != null &&
-                    (ryllDetail!!.status.contains("SIGN", true) || ryllDetail!!.statusName.contains("签收"))) ||
-                    (bestCode?.platform == Platform.TAOBAO && tbItem?.status == ExpressStatus.PICKED)
+                val bestCode = sfCode ?: tbCode ?: pddCode
+                val signed = bestCode?.platform == Platform.TAOBAO && tbItem?.status == ExpressStatus.PICKED
 
                 if (bestCode != null) {
                     if (!signed) addTracked(no, bestCode.platform)
@@ -935,7 +879,6 @@ class ExpressViewModel constructor(
                         platform = bestCode.platform,
                         station = when {
                             fromTb && !tbItem?.station.isNullOrBlank() -> tbItem!!.station
-                            !ryllDetail?.stationName.isNullOrBlank() -> ryllDetail!!.stationName!!
                             !localItem?.station.isNullOrBlank() -> localItem!!.station
                             else -> "跟踪单号"
                         },
@@ -943,9 +886,7 @@ class ExpressViewModel constructor(
                         trackingNo = no,
                         pickupCode = bestCode.code,
                         pickupCodeSource = bestCode.platform,
-                        summary = (if (fromTb) tbItem?.summary else null)
-                            ?: localItem?.summary
-                            ?: ryllDetail?.receiverName?.let { "收 $it" },
+                        summary = (if (fromTb) tbItem?.summary else null) ?: localItem?.summary,
                         status = if (signed) ExpressStatus.PICKED else ExpressStatus.WAIT_PICKUP,
                         arrivedAt = (if (fromTb) tbItem?.arrivedAt else null) ?: localItem?.arrivedAt,
                         fetchDeadline = localItem?.fetchDeadline,
@@ -956,7 +897,6 @@ class ExpressViewModel constructor(
                     _ui.value = _ui.value.copy(
                         searching = false,
                         searchResult = bestCode,
-                        searchDetail = ryllDetail,
                         searchNotice = "来自${platformLabel(bestCode.platform)} · 已加入下方列表",
                     )
                     onFinished(no, true)
@@ -981,64 +921,13 @@ class ExpressViewModel constructor(
                     return@launch
                 }
 
-                // 未拿到取件码但拿到了如意邻里轨迹详情
-                if (ryllDetail != null) {
-                    val d = ryllDetail!!
-                    val status = when {
-                        signed -> ExpressStatus.PICKED
-                        d.atStation -> ExpressStatus.WAIT_PICKUP
-                        else -> ExpressStatus.IN_TRANSIT
-                    }
-                    if (!signed) addTracked(no, Platform.RYLL)
-                    upsertIntoCurrentLists(
-                        ExpressItem(
-                            id = no,
-                            platform = Platform.RYLL,
-                            station = d.stationName?.takeIf { it.isNotBlank() } ?: d.statusName.ifBlank { "如意邻里" },
-                            stationAddress = null,
-                            trackingNo = no,
-                            pickupCode = null,
-                            summary = d.receiverName?.let { "收 $it" },
-                            status = status,
-                            arrivedAt = null,
-                            fetchDeadline = null,
-                            raw = null,
-                        ),
-                    )
-                    val needRyllSuffix = d.atStation && ryllCred != null
-                    _ui.value = _ui.value.copy(
-                        searching = false,
-                        searchDetail = d,
-                        needSuffixFor = if (needRyllSuffix) no else null,
-                        needSuffixPlatform = if (needRyllSuffix) Platform.RYLL else null,
-                        searchSuggestLogin = d.atStation && ryllCred == null,
-                        searchNotice = when {
-                            needRyllSuffix -> "已到驿站但需验证收件手机后 4 位获取取件码"
-                            d.atStation && ryllCred == null -> "已到驿站，请先登录如意邻里或淘宝/拼多多获取取件码"
-                            else -> null
-                        },
-                    )
-                    onFinished(no, true)
-                    return@launch
-                }
-
-                // ===== 第 2 层：无取件码且无详情 → 判断是否引导尾号验证 =====
+                // ===== 第 2 层：无取件码 → 顺丰引导尾号验证 =====
                 if (isSf && sfCred != null) {
                     _ui.value = _ui.value.copy(
                         searching = false,
                         needSuffixFor = no,
                         needSuffixPlatform = Platform.SF,
                         searchNotice = "顺丰列表未命中，可输入收件手机后 4 位验证查询",
-                    )
-                    onFinished(no, false)
-                    return@launch
-                }
-                if (isRyllNo && ryllCred != null) {
-                    _ui.value = _ui.value.copy(
-                        searching = false,
-                        needSuffixFor = no,
-                        needSuffixPlatform = Platform.RYLL,
-                        searchNotice = "暂未直接出码，可尝试验证收件手机后 4 位查询",
                     )
                     onFinished(no, false)
                     return@launch
@@ -1066,20 +955,6 @@ class ExpressViewModel constructor(
         }
     }
 
-    /** 如意邻里查件（纯查询不置 state，调用方合并展示；null=查无此单/网络异常；带 token 复用 mobileCheck 验证态） */
-    private suspend fun lookupRyllDetail(
-        no: String,
-        token: String? = null,
-    ): com.fengkao.timetable.data.pickup.platform.ryll.RyllOrderDetail? {
-        val adapter = adapters.getValue(Platform.RYLL) as com.fengkao.timetable.data.pickup.platform.ryll.RyllAdapter
-        return try {
-            adapter.queryOrderDetail(no, token)
-        } catch (e: Exception) {
-            PickupLog.e("Express", "lookup $no: 如意邻里 queryOrderDetail 失败", e)
-            null
-        }
-    }
-
     private suspend fun setResult(no: String, code: PickupCode?) {
         _ui.value = if (code != null) {
             _ui.value.copy(searching = false, searchResult = code)
@@ -1088,11 +963,7 @@ class ExpressViewModel constructor(
         }
     }
 
-    /**
-     * 单号 + 手机后4位验证查询：
-     * YT 单 → 如意邻里 mobileCheck（验证态绑定 token 会话）后重查详情出码；
-     * 其他 → 顺丰 v2/getWaybillPickupCode（逐驿站尝试）。
-     */
+    /** 顺丰单号 + 手机后 4 位验证查询。 */
     fun lookupWithSuffix(suffix: String) {
         val no = _ui.value.needSuffixFor ?: return
         val s = suffix.trim()
@@ -1100,8 +971,7 @@ class ExpressViewModel constructor(
             _ui.value = _ui.value.copy(searchNotice = "请输入 4 位数字手机尾号")
             return
         }
-        val plat = _ui.value.needSuffixPlatform
-            ?: if (WaybillNumbers.isSf(no)) Platform.SF else Platform.RYLL
+        val plat = Platform.SF
         val cred = sessionRepo.credentials.value[plat] ?: run {
             _ui.value = _ui.value.copy(
                 searchNotice = "请先在「校园服务账户 → 快递账号」登录${platformLabel(plat)}",
@@ -1112,26 +982,20 @@ class ExpressViewModel constructor(
         _ui.value = _ui.value.copy(searching = true, searchNotice = null, searchSuggestLogin = false)
         viewModelScope.launch {
             try {
-                val code = if (plat == Platform.RYLL) {
-                    (adapters.getValue(Platform.RYLL) as com.fengkao.timetable.data.pickup.platform.ryll.RyllAdapter)
-                        .fetchPickupCodeWithTail(cred, no, s)
-                } else {
-                    (adapters.getValue(Platform.SF) as com.fengkao.timetable.data.pickup.platform.sf.SfAdapter)
-                        .fetchPickupCodeWithSuffix(cred, no, s)
-                }
+                val code = (adapters.getValue(Platform.SF) as com.fengkao.timetable.data.pickup.platform.sf.SfAdapter)
+                    .fetchPickupCodeWithSuffix(cred, no, s)
                 if (code != null) {
                     addTracked(no, plat)
                     upsertIntoCurrentLists(
                         ExpressItem(
                             id = no,
                             platform = plat,
-                            station = _ui.value.searchDetail?.stationName?.takeIf { it.isNotBlank() }
-                                ?: platformLabel(plat),
+                            station = platformLabel(plat),
                             stationAddress = null,
                             trackingNo = no,
                             pickupCode = code.code,
                             pickupCodeSource = plat,
-                            summary = _ui.value.searchDetail?.receiverName?.let { "收 $it" },
+                            summary = null,
                             status = ExpressStatus.WAIT_PICKUP,
                             arrivedAt = null,
                             fetchDeadline = null,
@@ -1171,7 +1035,6 @@ class ExpressViewModel constructor(
             searchNotice = null,
             needSuffixFor = null,
             needSuffixPlatform = null,
-            searchDetail = null,
             searchSuggestLogin = false,
         )
     }
@@ -1179,9 +1042,7 @@ class ExpressViewModel constructor(
     private fun platformLabel(p: Platform) = when (p) {
         Platform.SF -> "顺丰"
         Platform.TAOBAO -> "淘宝"
-        Platform.JD -> "京东"
         Platform.PDD -> "拼多多"
-        Platform.RYLL -> "如意邻里"
     }
 
     private companion object {
@@ -1202,9 +1063,10 @@ class ExpressViewModel constructor(
         const val DELETED_MAX = 300
 
         /** 并行拉取的平台集合（顺序仅决定展示合并次序，不决定耗时） */
-        val PLATFORM_ORDER = listOf(Platform.SF, Platform.TAOBAO, Platform.PDD, Platform.RYLL)
+        val PACKAGE_PLATFORMS = setOf(Platform.SF, Platform.TAOBAO, Platform.PDD)
+        val PLATFORM_ORDER = listOf(Platform.SF, Platform.TAOBAO, Platform.PDD)
 
         /** 无码待取件互补查询顺序：淘宝优先（multiOneSearch 轻量）、PDD 较重（54001 限频）靠后 */
-        val FALLBACK_ORDER = listOf(Platform.TAOBAO, Platform.PDD, Platform.RYLL, Platform.SF)
+        val FALLBACK_ORDER = listOf(Platform.TAOBAO, Platform.PDD, Platform.SF)
     }
 }

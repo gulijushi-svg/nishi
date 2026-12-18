@@ -11,8 +11,6 @@ object WaybillNumbers {
     private val GENERIC = Regex("[A-Z0-9]{10,20}")
     private val PHONE_11 = Regex("^1[3-9]\\d{9}$")
     private val SF = Regex("^SF\\d{12,15}$")
-    /** 圆通单号。如意邻里对应圆通妈妈驿站。 */
-    private val RYLL = Regex("^YT\\d{13}$")
 
     fun extract(raw: String): String {
         val upper = raw.trim().uppercase()
@@ -26,6 +24,4 @@ object WaybillNumbers {
     }
 
     fun isSf(no: String): Boolean = SF.matches(no)
-
-    fun isRyll(no: String): Boolean = RYLL.matches(no)
 }

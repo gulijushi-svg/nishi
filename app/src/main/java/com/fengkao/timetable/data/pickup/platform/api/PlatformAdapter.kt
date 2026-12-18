@@ -9,7 +9,7 @@ import com.fengkao.timetable.data.pickup.model.PickupCode
 
 /** 登录方式（README §4.1） */
 enum class LoginMode {
-    /** 京东/顺丰/拼多多——内嵌 YYB-GO 库扫码登录微信 → GetCode → code 换平台登录态 */
+    /** 顺丰/拼多多——内嵌扫码或协议登录换平台登录态 */
     REMOTE_SERVICE,
 
     /** 淘宝——App 内输入手机号+短信验证码，协议直调 */

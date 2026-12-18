@@ -107,7 +107,7 @@
             android:exported="false"
             android:label="宿舍电费" />
 
-        <!-- 快递平台登录验证：透明页承载京东/顺丰风控 WebView -->
+        <!-- 快递平台登录验证：透明页承载顺丰极验 WebView -->
         <activity
             android:name=".ui.pickup.CaptchaActivity"
             android:exported="false"

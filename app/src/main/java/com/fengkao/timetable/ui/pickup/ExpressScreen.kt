@@ -302,7 +302,7 @@ fun ExpressScreen(
                         }
                     }
 
-                    val hasSearchFeedback = ui.searchResult != null || ui.searchDetail != null || ui.searchNotice != null
+                    val hasSearchFeedback = ui.searchResult != null || ui.searchNotice != null
                     if (hasSearchFeedback) {
                         Spacer(Modifier.height(10.dp))
                         Row(
@@ -355,10 +355,6 @@ fun ExpressScreen(
                             }
                         }
                     }
-                    ui.searchDetail?.let { d ->
-                        Spacer(Modifier.height(8.dp))
-                        RyllDetailCard(d)
-                    }
                     ui.searchNotice?.let { notice ->
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -409,13 +405,9 @@ fun ExpressScreen(
                 }
             }
 
-            // 手机后4位验证（顺丰不在列表 / 如意邻里已到站但缺码时自动弹出）
+            // 手机后 4 位验证（顺丰不在列表时弹出）
             ui.needSuffixFor?.let { no ->
-                val platLabel = when (ui.needSuffixPlatform) {
-                    com.fengkao.timetable.data.pickup.model.Platform.SF -> "顺丰"
-                    com.fengkao.timetable.data.pickup.model.Platform.RYLL -> "如意邻里"
-                    else -> ""
-                }
+                val platLabel = "顺丰"
                 Spacer(Modifier.height(10.dp))
                 Card(
                     Modifier.fillMaxWidth(),
@@ -1116,107 +1108,6 @@ private fun ExpressItemRow(
 
 private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
 private fun fmtTime(ms: Long): String = timeFmt.format(Date(ms))
-
-/** 如意邻里查件详情卡（orderDetailByWayBillNo，2026-09-29 实测）：状态 + 收寄件 + 轨迹时间线 */
-@Composable
-private fun RyllDetailCard(d: com.fengkao.timetable.data.pickup.platform.ryll.RyllOrderDetail) {
-    var expanded by remember { mutableStateOf(false) }
-    Card(
-        Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    d.mailNo,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    d.statusName.ifBlank { "查询成功" },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (d.atStation) PickupBrand.Indigo else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                listOfNotNull(
-                    "${d.fromCity.orEmpty()} → ${d.toCity.orEmpty()}".ifBlank { null },
-                    d.senderName?.let { "寄 $it" },
-                    d.receiverName?.let { "收 $it" },
-                ).joinToString("  ·  "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            d.stationName?.takeIf { it.isNotBlank() }?.let {
-                Text(
-                    "驿站 $it",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = PickupBrand.Indigo,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            d.pickupCode?.takeIf { it.isNotBlank() }?.let {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "取件码 $it",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    color = PickupBrand.Indigo,
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(6.dp))
-            // 轨迹区限高（约 6 条），超出窗口内上下滑动（外层整个页面不跟着撑长）
-            val tracks = if (expanded) d.tracks else d.tracks.take(3)
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = if (expanded) 320.dp else Dp.Unspecified),
-            ) {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    tracks.forEach { t ->
-                        Column(Modifier.padding(vertical = 4.dp)) {
-                            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    t.opName.orEmpty(),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    t.opTime.orEmpty(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            t.description?.takeIf { it.isNotBlank() }?.let {
-                                Text(
-                                    it,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            if (d.tracks.size > 3) {
-                TextButton(onClick = { expanded = !expanded }) {
-                    Text(if (expanded) "收起轨迹" else "展开全部 ${d.tracks.size} 条轨迹")
-                }
-            }
-        }
-    }
-}
-
 /**
  * 详情弹窗内容：商品图/平台色图标 + 商品名 + 单号（点击复制）+ 状态 +
  * 收寄信息 + 轨迹时间线；加载中骨架屏，结果 120ms 淡入。

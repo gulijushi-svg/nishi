@@ -23,9 +23,6 @@ data class MineUiState(
     val message: String? = null,          // 操作结果提示（Toast/内联）
     val smsSent: Boolean = false,         // 淘宝验证码已发送
     val busy: Boolean = false,
-    // ---- 京东短信验证码登录（prepare → 滑块 WebView 截 vt → sendSms → verify）----
-    val jdCaptchaUrl: String? = null,     // 非空时弹出滑块验证 WebView
-    val jdSmsSent: Boolean = false,       // 短信验证码已发送（可输入验证码登录）
     // ---- 顺丰短信验证码登录（官方小程序链路，去 YYB，sf.md §2.5）----
     val sfSmsSent: Boolean = false,       // 短信验证码已发送（可输入验证码登录）
     val sfGeetestOpen: Boolean = false,   // 顺丰极验滑块弹窗开启中（发码前先过验证，errorCode 70000）
@@ -39,9 +36,6 @@ data class MineUiState(
     val pddQuiz: com.fengkao.timetable.data.pickup.platform.pdd.PddQrClient.QuizQuestion? = null, // type=101 知识验证题（原生弹窗作答）
     val pddQuizOrder: Int = 1,            // challenge_verify 的 question_order_number，提交后 +1
     val pddQuizMsg: String? = null,       // 答题反馈（答错提示等）
-    // ---- 如意邻里短信验证码登录（图形码 + 短信码，README §3.2）----
-    val ryllVcodeBase64: String? = null,  // 图形验证码 PNG（base64 data URL，Compose 直接解码显示）
-    val ryllSmsSent: Boolean = false,     // 短信验证码已发送（可输入验证码登录）
     // ---- 淘宝多账号选择（手机号绑定多个淘宝账号时，原生弹窗选择后收尾登录）----
     val tbAccounts: List<com.fengkao.timetable.data.pickup.platform.taobao.TbAccountOption> = emptyList(),
     // ---- 淘宝 iv 风控页 / 完整网页版登录兜底 ----
@@ -53,7 +47,6 @@ data class MineUiState(
 /**
  * 「我的」页 VM：
  * - 淘宝：短信协议登录（sendSmsCode → loginWithSmsCode）
- * - 京东：手机号+短信验证码协议直连登录（prepare→滑块 WebView 截 vt→sendSms→verify）；兜底粘贴 pt_key/pin
  * - 顺丰：短信验证码登录官方小程序链路（发码前过极验 v4 滑块拿 gt 四件套；登录态 suuid → 静态段永久本地出码，sf.md §2.5）；兜底粘贴 YJY-Auth
  * - 拼多多：扫码登录（AUTH_LOGIN 二维码存相册→拼多多 App 相册识别；54002 二次验证 Text 原生输码/其余 WebView 官方页；不踢 App 下线）
  * 启动时 restore 凭据并逐平台 checkAlive。
@@ -568,105 +561,6 @@ class PickupAccountViewModel constructor(
         _state.value = _state.value.copy(tbAccounts = emptyList(), message = "已取消，可重新发送验证码")
     }
 
-    // ---------- 京东：短信验证码登录（主链路，jd.md §2.2.2）----------
-
-    /** 步骤1：准备短信登录 → 成功弹出滑块验证 WebView */
-    fun jdPrepareSms(phone: String) {
-        if (phone.length != 11) {
-            _state.value = _state.value.copy(message = "请输入 11 位手机号")
-            return
-        }
-        viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, message = null, jdSmsSent = false)
-            try {
-                val adapter = adapters.getValue(Platform.JD) as com.fengkao.timetable.data.pickup.platform.jd.JdAdapter
-                val url = adapter.prepareSmsLogin(phone)
-                _state.value = _state.value.copy(busy = false, jdCaptchaUrl = url)
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "jd prepareSms failed", e)
-                _state.value = _state.value.copy(busy = false, message = "准备失败：${e.message}")
-            }
-        }
-    }
-
-    /** 步骤2：滑块验证成功回调 → 截获 vt → sendlogincode 发短信 */
-    fun jdOnCaptchaResult(dataJson: String) {
-        viewModelScope.launch {
-            try {
-                val root = org.json.JSONObject(dataJson)
-                // 桥回传的是 postMessage 的 data 字段：{"type":"captcha_result","status":"success",
-                // "data":{"success":true,...,"vt":"..."}}；层层兜底取 vt
-                val vt = root.optString("vt").ifEmpty {
-                    root.optJSONObject("data")?.optString("vt").orEmpty()
-                }.ifEmpty {
-                    root.optJSONObject("data")?.optJSONObject("data")?.optString("vt").orEmpty()
-                }
-                if (vt.isEmpty()) {
-                    _state.value = _state.value.copy(jdCaptchaUrl = null, message = "验证未通过，请重试")
-                    return@launch
-                }
-                _state.value = _state.value.copy(busy = true)
-                val adapter = adapters.getValue(Platform.JD) as com.fengkao.timetable.data.pickup.platform.jd.JdAdapter
-                adapter.sendSmsWithVt(vt)
-                _state.value = _state.value.copy(
-                    busy = false, jdCaptchaUrl = null, jdSmsSent = true, message = "验证码已发送",
-                )
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "jd sendSms failed", e)
-                _state.value = _state.value.copy(
-                    busy = false, jdCaptchaUrl = null, message = "发送验证码失败：${e.message}",
-                )
-            }
-        }
-    }
-
-    fun jdDismissCaptcha() {
-        _state.value = _state.value.copy(jdCaptchaUrl = null)
-    }
-
-    /** 步骤3：提交短信验证码，dophonelogin 拿 pt_key */
-    fun jdVerifySms(smsCode: String) {
-        if (smsCode.isBlank()) {
-            _state.value = _state.value.copy(message = "请输入短信验证码")
-            return
-        }
-        viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, message = null)
-            try {
-                val adapter = adapters.getValue(Platform.JD) as com.fengkao.timetable.data.pickup.platform.jd.JdAdapter
-                val cred = adapter.verifySmsCode(smsCode)
-                session.upsert(cred)
-                _state.value = _state.value.copy(busy = false, jdSmsSent = false, message = "京东登录成功")
-                refreshLoginStates()
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "jd verifySms failed", e)
-                _state.value = _state.value.copy(busy = false, message = "登录失败：${e.message}")
-            }
-        }
-    }
-
-    // ---------- 京东：粘贴 Cookie ----------
-
-    fun loginJd(ptKey: String, pin: String) {
-        if (ptKey.isBlank() || pin.isBlank()) {
-            _state.value = _state.value.copy(message = "pt_key 与 pin 均必填")
-            return
-        }
-        viewModelScope.launch {
-            try {
-                val cred = adapters.getValue(Platform.JD).let { adapter ->
-                    @Suppress("UNCHECKED_CAST")
-                    (adapter as com.fengkao.timetable.data.pickup.platform.jd.JdAdapter).loginWithCookie(ptKey.trim(), pin.trim())
-                }
-                session.upsert(cred)
-                _state.value = _state.value.copy(message = "京东凭据已保存")
-                refreshLoginStates()
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(message = "保存失败：${e.message}")
-            }
-        }
-    }
-
     // ---------- 顺丰：短信验证码登录（官方小程序链路，去 YYB，sf.md §2.5；发码前先过极验 v4）----------
 
     /** 步骤1：校验手机号并弹出极验滑块（服务端 errorCode 70000 = 发码必须携带 gt 四件套） */
@@ -763,74 +657,6 @@ class PickupAccountViewModel constructor(
                 refreshLoginStates()
             } catch (e: Exception) {
                 _state.value = _state.value.copy(message = "保存失败：${e.message}")
-            }
-        }
-    }
-
-    // ---------- 如意邻里：图形码 + 短信验证码登录（README §3.2，三步全在 RyllAdapter）----------
-
-    /** 步骤①：取图形验证码（randValue 存 adapter 单例内，UI 显示图片并让用户输 4 位图形码） */
-    fun ryllFetchVcode() {
-        viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, message = null)
-            try {
-                val adapter = adapters.getValue(Platform.RYLL) as com.fengkao.timetable.data.pickup.platform.ryll.RyllAdapter
-                val v = adapter.fetchVcode()
-                _state.value = _state.value.copy(busy = false, ryllVcodeBase64 = v.base64Png)
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "ryll vcode failed", e)
-                _state.value = _state.value.copy(busy = false, message = "获取图形码失败：${e.message}")
-            }
-        }
-    }
-
-    /** 步骤②：图形码 + 手机号发短信；图形码错误时自动刷新图形码让用户重试 */
-    fun ryllSendSms(phone: String, captchaCode: String) {
-        if (phone.length != 11) {
-            _state.value = _state.value.copy(message = "请输入 11 位手机号")
-            return
-        }
-        if (captchaCode.isBlank()) {
-            _state.value = _state.value.copy(message = "请输入图形验证码")
-            return
-        }
-        viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, message = null)
-            try {
-                val adapter = adapters.getValue(Platform.RYLL) as com.fengkao.timetable.data.pickup.platform.ryll.RyllAdapter
-                adapter.sendSms(phone, captchaCode)
-                _state.value = _state.value.copy(busy = false, ryllSmsSent = true, message = "验证码已发送")
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "ryll sendSms failed", e)
-                // 图形码错误 → 自动换一张，清空已输图形码
-                _state.value = _state.value.copy(busy = false, message = "发送失败：${e.message}（已刷新图形码）")
-                ryllFetchVcode()
-            }
-        }
-    }
-
-    /** 步骤③：短信码登录；成功后凭据含静态 PIN（永久本地出码） */
-    fun ryllLogin(smsCode: String) {
-        if (smsCode.isBlank()) {
-            _state.value = _state.value.copy(message = "请输入短信验证码")
-            return
-        }
-        viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, message = null)
-            try {
-                val adapter = adapters.getValue(Platform.RYLL) as com.fengkao.timetable.data.pickup.platform.ryll.RyllAdapter
-                val cred = adapter.loginWithSms(smsCode)
-                session.upsert(cred)
-                _state.value = _state.value.copy(
-                    busy = false,
-                    ryllSmsSent = false,
-                    message = if (cred.extra.containsKey("pin")) "如意邻里登录成功（静态码已本地缓存）"
-                    else "如意邻里登录成功",
-                )
-                refreshLoginStates()
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "ryll login failed", e)
-                _state.value = _state.value.copy(busy = false, message = "登录失败：${e.message}")
             }
         }
     }

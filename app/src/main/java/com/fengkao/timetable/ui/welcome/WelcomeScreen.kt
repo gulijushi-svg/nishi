@@ -169,7 +169,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                             subtitle = when (page) {
                                 "water" -> "使用慧生活798账户，登录后可绑定饮水设备。"
                                 "wash" -> "使用手机号和短信验证码登录，扫码即可查看洗衣机与历史订单。"
-                                "express" -> "登录顺丰、淘宝、拼多多或如意邻里后，可汇总包裹和取件码。京东可登录，包裹列表尚未接入。"
+                                "express" -> "登录顺丰、淘宝或拼多多后，可汇总包裹和取件码。"
                                 "xuexitong" -> "登录后可导入学习通课表，并自动汇总作业、签到与课程公告。"
                                 else -> if (current == WelcomeStep.READY && !main.loggedIn)
                                     "偏好已保存，接下来登录教务账户即可查看课程。" else current.subtitle
@@ -206,7 +206,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                                 wash.loggedIn, wash.busy) { service = "wash" }
                                             SettingsDivider()
                                             SetupAccountItem("快递账号", Icons.Outlined.LocalShipping,
-                                                if (expressConnected == 0) "淘宝 · 拼多多 · 京东 · 顺丰 · 如意邻里" else "已连接 $expressConnected 个平台",
+                                                if (expressConnected == 0) "淘宝 · 拼多多 · 顺丰" else "已连接 $expressConnected 个平台",
                                                 expressConnected > 0, false) { service = "express" }
                                             SettingsDivider()
                                             SetupAccountItem("学习通账户", Icons.Outlined.Notifications,

@@ -16,7 +16,7 @@ import android.widget.TextView
 import com.fengkao.timetable.data.pickup.platform.api.PickupLog
 
 /**
- * 京东滑块验证原生 Activity（2026-10-21）。
+ * 快递登录验证原生 Activity。顺丰极验滑块在这里打开。
  * 背景：本设备上 Compose 容器（BottomSheet/Dialog + AndroidView）内的 WebView DOM 渲染
  * 完整但渲染进程不出帧（涂红实验截图仍白）。改用纯 View 体系 Activity 承载 WebView
  * ——与老版本及普通 App 的 WebView 环境一致。

@@ -74,8 +74,6 @@ fun PickupAccountScreen(vm: PickupAccountViewModel = viewModel(factory = PickupV
 
     var phone by remember { mutableStateOf("") }
     var smsCode by remember { mutableStateOf("") }
-    var jdPtKey by remember { mutableStateOf("") }
-    var jdPin by remember { mutableStateOf("") }
     var sfToken by remember { mutableStateOf("") }
 
     // 当前展开登录表单的平台（默认淘宝）
@@ -230,89 +228,6 @@ fun PickupAccountScreen(vm: PickupAccountViewModel = viewModel(factory = PickupV
                     }
                 }
 
-                Platform.JD -> {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("京东 · 短信验证码登录", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "手机号 + 短信验证码协议直连登录（滑块验证后发码）；pt_key 有效期约 1 年",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = phone,
-                                onValueChange = { phone = it },
-                                label = { Text("手机号") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Button(
-                                onClick = { vm.jdPrepareSms(phone) },
-                                enabled = !state.busy && phone.length == 11,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("获取验证码") }
-                            if (state.jdSmsSent) {
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedTextField(
-                                    value = smsCode,
-                                    onValueChange = { smsCode = it },
-                                    label = { Text("短信验证码") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Button(
-                                    onClick = { vm.jdVerifySms(smsCode) },
-                                    enabled = !state.busy && smsCode.isNotBlank(),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text("登录") }
-                            }
-                            state.jdCaptchaUrl?.let { url ->
-                                // 2026-10-21：本设备 Compose 容器内 WebView 不出帧，改用
-                                // 纯 View 原生 Activity 承载滑块，结果经静态回调回传 VM
-                                val ctx = androidx.compose.ui.platform.LocalContext.current
-                                LaunchedEffect(url) {
-                                    CaptchaActivity.onResult = { json ->
-                                        if (json == null) vm.jdDismissCaptcha() else vm.jdOnCaptchaResult(json)
-                                    }
-                                    ctx.startActivity(android.content.Intent(ctx, CaptchaActivity::class.java).putExtra(CaptchaActivity.EXTRA_URL, url))
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            var showJdPaste by remember { mutableStateOf(false) }
-                            TextButton(onClick = { showJdPaste = !showJdPaste }) {
-                                Text(if (showJdPaste) "收起粘贴登录" else "粘贴 pt_key/pin 兜底")
-                            }
-                            if (showJdPaste) {
-                                OutlinedTextField(
-                                    value = jdPtKey,
-                                    onValueChange = { jdPtKey = it },
-                                    label = { Text("pt_key") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(
-                                        value = jdPin,
-                                        onValueChange = { jdPin = it },
-                                        label = { Text("pin") },
-                                        modifier = Modifier.weight(1f),
-                                        singleLine = true,
-                                    )
-                                    Button(
-                                        onClick = { vm.loginJd(jdPtKey, jdPin) },
-                                        enabled = !state.busy,
-                                    ) { Text("保存") }
-                                }
-                            }
-                            LogoutRow(state.loginStates[Platform.JD]) { vm.logout(Platform.JD) }
-                        }
-                    }
-                }
-
                 Platform.SF -> {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
@@ -404,83 +319,6 @@ fun PickupAccountScreen(vm: PickupAccountViewModel = viewModel(factory = PickupV
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text("扫码登录") }
                             LogoutRow(state.loginStates[Platform.PDD]) { vm.logout(Platform.PDD) }
-                        }
-                    }
-                }
-
-                Platform.RYLL -> {
-                    var ryllCaptcha by remember { mutableStateOf("") }
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("如意邻里（圆通）· 短信验证码登录", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "发短信需先输图形验证码，用于读取如意邻里驿站快递",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = phone,
-                                onValueChange = { phone = it },
-                                label = { Text("手机号") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            // 图形验证码：点图换一张（发短信前置，README §3.2）
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                state.ryllVcodeBase64?.let { dataUrl ->
-                                    val bmp = remember(dataUrl) { decodeDataUrlBitmap(dataUrl) }
-                                    if (bmp != null) {
-                                        Image(
-                                            bitmap = bmp.asImageBitmap(),
-                                            contentDescription = "图形验证码",
-                                            modifier = Modifier
-                                                .width(132.dp)
-                                                .height(44.dp)
-                                                .androidClickable { vm.ryllFetchVcode() },
-                                        )
-                                    } else {
-                                        Text("图形码解码失败", style = MaterialTheme.typography.bodySmall)
-                                    }
-                                } ?: run {
-                                    OutlinedButton(
-                                        onClick = { vm.ryllFetchVcode() },
-                                        enabled = !state.busy,
-                                    ) { Text("获取图形码") }
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                OutlinedTextField(
-                                    value = ryllCaptcha,
-                                    onValueChange = { ryllCaptcha = it },
-                                    label = { Text("图形验证码") },
-                                    modifier = Modifier.weight(1f),
-                                    singleLine = true,
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Button(
-                                onClick = { vm.ryllSendSms(phone, ryllCaptcha) },
-                                enabled = !state.busy && phone.length == 11 && ryllCaptcha.isNotBlank(),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("发送短信验证码") }
-                            if (state.ryllSmsSent) {
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedTextField(
-                                    value = smsCode,
-                                    onValueChange = { smsCode = it },
-                                    label = { Text("短信验证码") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Button(
-                                    onClick = { vm.ryllLogin(smsCode) },
-                                    enabled = !state.busy && smsCode.isNotBlank(),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text("登录") }
-                            }
-                            LogoutRow(state.loginStates[Platform.RYLL]) { vm.logout(Platform.RYLL) }
                         }
                     }
                 }
@@ -780,15 +618,3 @@ private fun LogoutRow(ls: com.fengkao.timetable.data.pickup.model.PlatformLoginS
         TextButton(onClick = onLogout) { Text("登出该账号") }
     }
 }
-
-/** data:image/png;base64 → Bitmap（如意邻里图形验证码显示用） */
-private fun decodeDataUrlBitmap(dataUrl: String): android.graphics.Bitmap? = try {
-    val bytes = Base64.decode(dataUrl.substringAfter("base64,", ""), Base64.DEFAULT)
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-} catch (_: Exception) {
-    null
-}
-
-/** clickable 的简易别名（避免与 material3 语义冲突的私有扩展） */
-private fun Modifier.androidClickable(onClick: () -> Unit): Modifier =
-    this.clickable(onClick = onClick)

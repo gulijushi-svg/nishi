@@ -44,13 +44,13 @@ object AggFormats {
 
     /**
      * V1 —— 竖线分隔拼接（最直观）
-     * 格式：AGG1|P:<PDD内容>|T:<淘宝内容>|J:<京东内容>|S:<顺丰内容>
+     * 格式：AGG1|P:<PDD内容>|T:<淘宝内容>|S:<顺丰内容>
      * 仅当内容不含 | 时可无损还原。
      */
     object V1Pipe : AggFormat {
         override val name = "V1 竖线拼接"
-        override val desc = "AGG1|P:xxx|T:xxx|J:xxx|S:xxx"
-        private val letter = mapOf(Platform.PDD to 'P', Platform.TAOBAO to 'T', Platform.JD to 'J', Platform.SF to 'S')
+        override val desc = "AGG1|P:xxx|T:xxx|S:xxx"
+        private val letter = mapOf(Platform.PDD to 'P', Platform.TAOBAO to 'T', Platform.SF to 'S')
         override fun encode(codes: Map<Platform, String>): String =
             codes.entries.joinToString("|", prefix = "AGG1") { "${letter[it.key]}:${it.value}" }
     }

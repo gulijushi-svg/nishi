@@ -4,11 +4,9 @@ import android.content.Context
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.storage.CredentialStore
 import com.fengkao.timetable.data.pickup.platform.api.PlatformAdapter
-import com.fengkao.timetable.data.pickup.platform.jd.JdAdapter
 import com.fengkao.timetable.data.pickup.platform.pdd.PddAdapter
 import com.fengkao.timetable.data.pickup.platform.pdd.PddAntiContent
 import com.fengkao.timetable.data.pickup.platform.pdd.PddQrClient
-import com.fengkao.timetable.data.pickup.platform.ryll.RyllAdapter
 import com.fengkao.timetable.data.pickup.platform.sf.SfAdapter
 import com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter
 
@@ -37,22 +35,18 @@ object PickupGraph {
 
     val pdd: PddAdapter by lazy { PddAdapter(antiContent) }
     val taobao: TaobaoAdapter by lazy { TaobaoAdapter() }
-    val jd: JdAdapter by lazy { JdAdapter() }
     val sf: SfAdapter by lazy {
         SfAdapter(onCookieRefreshed = { newCookie ->
             session.updateTokenQuietly(Platform.SF, newCookie)
         })
     }
-    val ryll: RyllAdapter by lazy { RyllAdapter() }
 
     val registry: PlatformRegistry by lazy {
         PlatformRegistry(
             mapOf<Platform, PlatformAdapter>(
                 Platform.PDD to pdd,
                 Platform.TAOBAO to taobao,
-                Platform.JD to jd,
                 Platform.SF to sf,
-                Platform.RYLL to ryll,
             ),
         )
     }
