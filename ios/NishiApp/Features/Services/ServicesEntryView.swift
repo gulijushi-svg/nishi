@@ -1,4 +1,4 @@
-// CURSOR-OWNED: campus services hub for electricity, drinking water, and laundry.
+// CURSOR-OWNED: campus services hub for electricity, drinking water, laundry, and express pickup.
 import NishiCore
 import SwiftUI
 
@@ -20,6 +20,7 @@ public struct ServicesEntryView: View {
                     electricityCard
                     waterCard
                     washCard
+                    pickupCard
                     if let statusMessage {
                         NishiBanner(text: statusMessage, tint: NishiTheme.inkSecondary)
                     }
@@ -132,6 +133,25 @@ public struct ServicesEntryView: View {
             )
         }
         .buttonStyle(.plain)
+    }
+
+    private var pickupCard: some View {
+        NavigationLink {
+            PickupServiceView()
+        } label: {
+            ServiceHubCard(
+                systemName: "shippingbox.fill",
+                tint: NishiTheme.signalIndigo,
+                title: "快递取件",
+                subtitle: "拼多多、菜鸟、淘宝",
+                primary: "取件码和快递列表",
+                value: nil,
+                capsule: "去取件",
+                capsuleTint: NishiTheme.signalIndigo
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("services.pickup")
     }
 
     private func washSubtitle(hasDevice: Bool) -> String {
