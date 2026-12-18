@@ -22,6 +22,16 @@ object PickupVmFactories {
         }
     }
 
+    fun identity(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            IdCodeViewModel(
+                PickupGraph.registry,
+                PickupGraph.session,
+                PickupGraph.appContextOrNull() ?: error("PickupGraph 未初始化"),
+            )
+        }
+    }
+
     fun mine(): ViewModelProvider.Factory = viewModelFactory {
         initializer {
             PickupAccountViewModel(

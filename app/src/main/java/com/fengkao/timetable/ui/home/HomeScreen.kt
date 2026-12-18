@@ -86,7 +86,7 @@ import com.fengkao.timetable.ui.grades.AcademicToolsViewModel
 import com.fengkao.timetable.ui.grades.GradeViewModel
 import com.fengkao.timetable.ui.grades.GradesActivity
 import com.fengkao.timetable.ui.navigation.LocalPageActive
-import com.fengkao.timetable.ui.pickup.ExpressScreen
+import com.fengkao.timetable.ui.pickup.ExpressHub
 import com.fengkao.timetable.ui.pickup.PickupAccountScreen
 import com.fengkao.timetable.ui.pocket.PocketHomeCard
 import com.fengkao.timetable.ui.pocket.PocketScreen
@@ -614,7 +614,7 @@ internal fun HomeServicePage(
                     val electricityModel: ElectricityViewModel = viewModel()
                     ElectricityScreen(electricityModel)
                 }
-                else -> ExpressScreen(embedded = true, onOpenAccounts = { manageExpress = true })
+                else -> ExpressHub(embedded = true, onOpenAccounts = { manageExpress = true })
             }
         }
     }

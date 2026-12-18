@@ -54,7 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.ui.electricity.ElectricityScreen
 import com.fengkao.timetable.ui.electricity.ElectricityViewModel
-import com.fengkao.timetable.ui.pickup.ExpressScreen
+import com.fengkao.timetable.ui.pickup.ExpressHub
 import com.fengkao.timetable.ui.pickup.PickupAccountScreen
 import com.fengkao.timetable.ui.glass.GlassElevation
 import com.fengkao.timetable.ui.glass.liquidGlassSurface
@@ -142,7 +142,7 @@ fun ServiceScreen(
                         val electricityModel: ElectricityViewModel = viewModel()
                         ElectricityScreen(electricityModel)
                     }
-                    else -> ExpressScreen(embedded = true, onOpenAccounts = { manageExpress = true })
+                    else -> ExpressHub(embedded = true, onOpenAccounts = { manageExpress = true })
                 }
             }
         }
