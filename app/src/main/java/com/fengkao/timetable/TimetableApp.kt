@@ -73,12 +73,15 @@ class TimetableApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.fengkao.timetable.util.AppLog.init(this)
+        com.fengkao.timetable.data.pickup.PickupGraph.init(this)
         container = AppContainer(this)
         // 进程刚起来时把笔记提醒排上：闹钟被系统清掉（强停/重启）后也能恢复
         // 读的是几十条的小 JSON，仍放后台线程，避免拖慢冷启动首帧
         Thread { runCatching { com.fengkao.timetable.notify.NoteReminders.reschedule(this) } }.start()
         ElectricityNotifier.ensureChannel(this)
         Thread { runCatching { ElectricityAlertScheduler.ensure(this) } }.start()
+        SfKeepAliveScheduler.ensure(this)
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

@@ -149,6 +149,10 @@ dependencies {
 
     // 网络与序列化
     implementation(libs.okhttp)
+    implementation(libs.okhttp.logging)
+    implementation(libs.androidx.security.crypto)
+    implementation(libs.zxing.core)
+    implementation(libs.coil.compose)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.jsoup)
     implementation(libs.quickie.bundled)
