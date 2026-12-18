@@ -1,6 +1,7 @@
 package com.fengkao.timetable.data.pickup
 
 import com.fengkao.timetable.data.pickup.model.WaybillNumbers
+import com.fengkao.timetable.data.pickup.platform.sf.SfAdapter
 import com.fengkao.timetable.data.pickup.sms.SmsCodeExtractor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -8,6 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PickupParseTest {
+    @Test fun sfIdentityCodeUsesCampusEpochAndStaticSegment() {
+        assertEquals("150610521ACS2853414300", SfAdapter.build(1_640_010_000L + 150_610_521L, "2853414300"))
+    }
+
     @Test fun extractsPrefixedWaybillFromCopiedMessage() {
         val raw = "您的顺丰包裹已到达，运单号 SF1234567890123，请及时取件。"
         assertEquals("SF1234567890123", WaybillNumbers.extract(raw))

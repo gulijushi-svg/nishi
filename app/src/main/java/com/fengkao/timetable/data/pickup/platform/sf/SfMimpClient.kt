@@ -114,7 +114,43 @@ internal class SfMimpClient(
         }
     }
 
-    // ============ ③ 待取快递列表（sf.md §5.3，2026-09-30 实测） ============
+    // ============ ③ 身份码（sf.md §4.4） ============
+
+    /**
+     * POST MIMP createIdentityCode（固定密钥签名 + 全量 Cookie），body {}。
+     * 成功返回 obj 身份码字符串，形如 150610521ACS2853414300。
+     */
+    suspend fun createIdentityCode(cookieHeader: String): String = withContext(Dispatchers.IO) {
+        val ts = System.currentTimeMillis()
+        val signature = SfSigner.md5Hex("token=$MIMP_SECRET&timestamp=$ts&sysCode=$MIMP_SYS_CODE")
+        val req = Request.Builder()
+            .url(MIMP_CREATE_IDENTITY_CODE)
+            .post("{}".toRequestBody(JSON_MEDIA))
+            .header("User-Agent", UA)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("timestamp", ts.toString())
+            .header("signature", signature)
+            .header("sysCode", MIMP_SYS_CODE)
+            .header("channel", MIMP_CHANNEL)
+            .header("platform", MIMP_PLATFORM)
+            .header("Origin", MIMP_ORIGIN)
+            .header("Referer", MIMP_REFERER)
+            .header("Cookie", cookieHeader)
+            .build()
+        val env = exec(req, cookieHeader)
+        val code = (env["obj"] as? JsonPrimitive)?.contentOrNull
+        if (env.optBool("success") == true && !code.isNullOrBlank()) return@withContext code
+        PickupLog.w("SF", "createIdentityCode 失败：${env.toString().take(300)}")
+        val errCode = env.optStr("errorCode").orEmpty().trim()
+        val errMsg = (env.optStr("errorMessage") ?: env.optStr("message")).orEmpty().trim()
+        val isAuthExpired = errCode.uppercase() in AUTH_EXPIRED_CODES ||
+            AUTH_EXPIRED_KEYWORDS.any { errMsg.contains(it, ignoreCase = true) } ||
+            (errCode.isBlank() && errMsg.isBlank())
+        if (isAuthExpired) throw PlatformError.NeedRelogin(Platform.SF)
+        throw PlatformError.ParseFailed(Platform.SF, "顺丰身份码获取失败：${errMsg.ifBlank { errCode }}")
+    }
+
+    // ============ ④ 待取快递列表（sf.md §5.3，2026-09-30 实测） ============
 
     /**
      * POST MIMP queryStudentWaittingWaybill（固定密钥签名 + 全量 Cookie），body {}。

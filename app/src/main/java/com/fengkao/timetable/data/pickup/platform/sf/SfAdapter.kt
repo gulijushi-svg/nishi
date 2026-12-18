@@ -111,7 +111,7 @@ class SfAdapter constructor(
      */
     override suspend fun loginWithSmsCode(phone: String, smsCode: String): Credential {
         val cookieHeader = mimp.loginByMobile(phone, smsCode)
-        return Credential(
+        val cred = Credential(
             platform,
             cookieHeader,
             buildMap {
@@ -120,6 +120,19 @@ class SfAdapter constructor(
             },
             System.currentTimeMillis(),
         )
+        return try {
+            cred.copy(extra = cred.extra + ("staticSeg" to mintStaticSeg(cookieHeader)))
+        } catch (_: Exception) {
+            cred
+        }
+    }
+
+    /** Cookie → createIdentityCode，取 ACS 后 10 位静态段。之后身份码按本地公式生成。 */
+    suspend fun mintStaticSeg(cookieHeader: String): String {
+        val code = mimp.createIdentityCode(cookieHeader)
+        val seg = code.substringAfter(ACS, "")
+        if (seg.length != 10) throw PlatformError.ParseFailed(platform, "身份码结构异常：缺少 10 位静态段")
+        return seg
     }
 
     /**
@@ -147,6 +160,38 @@ class SfAdapter constructor(
     override fun loginUrl(): String = ""
 
     override fun detectLoginSuccess(req: CapturedRequest, cookies: Map<String, String>): Credential? = null
+
+    override suspend fun fetchIdentityCode(cred: Credential): IdentityCode {
+        cred.extra["staticSeg"]?.takeIf { it.length == 10 }?.let { return localIdentityCode(it) }
+        if (cred.extra["mimp"] == "1" && cred.token.isNotBlank()) {
+            return IdentityCode(
+                platform = platform,
+                type = CodeType.BARCODE,
+                content = mimp.createIdentityCode(cred.token),
+                expireAt = System.currentTimeMillis() + REFRESH_PERIOD_MS,
+            )
+        }
+        val data = fetchIdCodeRaw(cred)
+            ?: throw PlatformError.ParseFailed(platform, "credentialPerson 响应缺 data")
+        return IdentityCode(
+            platform = platform,
+            type = CodeType.BARCODE,
+            content = data,
+            expireAt = System.currentTimeMillis() + REFRESH_PERIOD_MS,
+        )
+    }
+
+    private suspend fun fetchIdCodeRaw(cred: Credential): String? {
+        val env = call(cred.token, "POST", PATH_CREDENTIAL_PERSON, buildJsonObject { })
+        return (requireData(env) as? JsonPrimitive)?.contentOrNull
+    }
+
+    private fun localIdentityCode(staticSeg: String) = IdentityCode(
+        platform = platform,
+        type = CodeType.BARCODE,
+        content = build(System.currentTimeMillis() / 1000, staticSeg),
+        expireAt = System.currentTimeMillis() + REFRESH_PERIOD_MS,
+    )
 
     // ============ 登录态校验（sf.md §4.1） ============
 
