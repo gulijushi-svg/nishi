@@ -718,6 +718,9 @@ class PddAdapter constructor(
         /** 单件轨迹（pdd.md §6.3，=track 页 trackDetail；参数不全报 1000 非法参数） */
         const val API_SHIPPING_TRACK = "/api/express/dsd/trackbox/shipping/track"
 
+        /** 投递信息中用方头括号标记的驿站名。 */
+        val STATION_BRACKET_REGEX = Regex("【([^】]+)】")
+
         /** track_desc 投递到站语境（揽收/中转/运输语境的【网点】不作为驿站名） */
         val STATION_DELIVERY_CONTEXT = Regex("投递|派送|代收|驿站|放至|存放")
 

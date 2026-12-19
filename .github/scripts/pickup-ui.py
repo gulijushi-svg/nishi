@@ -111,6 +111,28 @@ def check_installation():
     print("Distinct UIDs, release and cloud cold start, login navigation OK")
 
 
+def check_account_forms():
+    launch(TEST)
+    tap("识别设置")
+    has("开启短信识别")
+    has("开启通知识别")
+    has("跨平台补查")
+    shot("15-recognition-options")
+    tap("完成")
+    tap("账号")
+    has("使用淘宝网页登录")
+    tap("顺丰")
+    has("顺丰 · 短信验证码登录")
+    has("获取验证码")
+    shot("16-sf-login")
+    tap("拼多多")
+    has("扫码登录")
+    shot("17-pdd-login")
+    tap("返回快递")
+    has("包裹")
+    print("Permission opt-ins and all three account forms OK")
+
+
 def check_sms():
     shell("appops", "set", "com.android.shell", "WRITE_SMS", "allow")
     try:
@@ -225,6 +247,35 @@ def check_binding():
     print("Unbound guidance and local-only input OK")
 
 
+def check_parcel_detail():
+    shell("pm", "clear", DEMO)
+    launch(DEMO, "--es", "screen", "express-sample")
+    has("A-12-0345")
+    tap("虚构包裹 · 离线演示")
+    has("演示包裹已到达东门驿站")
+    shot("18-parcel-detail")
+    shell("input", "keyevent", "BACK")
+    has("A-12-0345")
+    field = next(n for n in nodes() if n["class"] == "android.widget.EditText")
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", field["bounds"]))
+    shell("input", "tap", (x1+x2)//2, (y1+y2)//2)
+    time.sleep(0.65)
+    shell("input", "text", "DEMO10000002")
+    tap("查询")
+    has("取件码（DEMO10000002）· 点击复制")
+    has("A-12-0345")
+    shot("19-local-lookup")
+    tap("关闭查询结果")
+    tap("已取出")
+    has("暂无待取件包裹")
+    tap("已签收")
+    has("DEMO10000002")
+    assert not find("A-12-0345")
+    launch(DEMO, "--es", "screen", "express-sample")
+    has("暂无待取件包裹")
+    print("Parcel details, exact local lookup and collected status on restart OK")
+
+
 def check_large_font():
     shell("pm", "clear", DEMO)
     shell("settings", "put", "system", "font_scale", "1.4")
@@ -240,7 +291,7 @@ def check_large_font():
 
 
 failures = []
-for check in [check_installation, check_sms, check_codes, check_binding, check_large_font]:
+for check in [check_installation, check_account_forms, check_sms, check_codes, check_binding, check_parcel_detail, check_large_font]:
     try:
         print("Running", check.__name__)
         check()
