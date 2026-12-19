@@ -2,25 +2,72 @@ package com.fengkao.timetable.data.pickup.platform.taobao
 
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
-import com.fengkao.timetable.data.pickup.platform.api.PickupLog
+import com.fengkao.timetable.data.pickup.platform.api.acceptsLoginUrl
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import java.io.IOException
 
-/**
- * 淘宝 PC 短信协议登录（docs/platform/taobao/taobao.md §3.4，逐请求移植 taobao/js/protocol_login.js）。
- *
- * 链路：
- *   1. GET  havanaone/login/login.htm?bizName=taobao          → 种 Cookie + 从 HTML 解析 _csrf
- *   2. POST havanaone/loginLegacy/sms/sendSms.do              → {"smsToken":"sm2_xxx"}（验证码发到手机）
- *   3. POST havanaone/loginLegacy/sms/login.do                → {"loginResult":"success"}，
- *      Set-Cookie 落全套登录态（含 httpOnly cookie2/unb/skt/sg/_l_g_/tracknick）
- *
- * 实测约束（§3.4）：
- * - 接口无 baxia 反爬：ua / umidToken 传空串即可，无滑块/验证码图片；
- * - smsToken 分钟级时效，send 与 login 必须同一会话（Cookie 连续）；
- * - _csrf 会话级、从登录页 HTML 解析，禁止写死。
- */
+/** 对外只给固定提示。平台响应、跳转参数、手机号和 Cookie 不进入日志或提示。 */
+internal enum class TaobaoLoginIssue(val prompt: String) {
+    CODE_FORMAT("请输入收到的 4 位数字验证码"),
+    CODE_EXPIRED("短信验证码已过期，请重新获取"),
+    CODE_INVALID("验证码未通过，请核对最近收到的短信"),
+    RATE_LIMIT("淘宝限制了请求次数，请稍后再试"),
+    SESSION_EXPIRED("本次登录已过期，请重新登录"),
+    ACCOUNT_SELECTION("请通过淘宝网页登录选择账号"),
+    VERIFY_ON_WEB("请通过淘宝网页登录完成安全验证"),
+    INCOMPLETE("短信登录未完成授权，请改用淘宝网页登录"),
+    UNSUPPORTED_RESPONSE("无法识别淘宝登录响应，请改用网页登录"),
+    SAVE_FAILED("本机无法保存登录信息，请检查设备存储和屏幕锁"),
+}
+
+internal class TaobaoLoginException(val issue: TaobaoLoginIssue) : Exception(issue.name)
+
+private fun reject(issue: TaobaoLoginIssue): Nothing = throw TaobaoLoginException(issue)
+
+/** 读取短信接口的新旧响应。只解析约定的对象层级，交由 JSON 解码处理转义。 */
+private class SmsReply(body: String) {
+    private val root = try {
+        Json.parseToJsonElement(body) as? JsonObject ?: reject(TaobaoLoginIssue.UNSUPPORTED_RESPONSE)
+    } catch (_: IllegalArgumentException) {
+        reject(TaobaoLoginIssue.UNSUPPORTED_RESPONSE)
+    }
+    private val records = buildList {
+        add(root)
+        for (field in listOf("content", "data")) {
+            val obj = root[field] as? JsonObject ?: continue
+            add(obj)
+            (obj["data"] as? JsonObject)?.let { add(it) }
+        }
+    }
+
+    fun field(key: String): String? = records.firstNotNullOfOrNull {
+        (it[key] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+    }
+
+    fun checkError() {
+        val message = field("titleMsg") ?: field("errorMsg") ?: field("message").orEmpty()
+        val failed = records.any { item ->
+            item["hasError"]?.let { (it as? JsonPrimitive)?.contentOrNull } == "true" ||
+                (item["success"] as? JsonPrimitive)?.contentOrNull == "false"
+        } || field("loginResult") in listOf("fail", "error") || field("errorMsg") != null ||
+            (field("titleMsg") != null && field("loginResult") != "success" && field("redirectUrl") == null)
+        if (!failed) return
+        reject(when {
+            listOf("安全验证", "安全校验", "人机验证", "滑块", "风险").any { it in message } -> TaobaoLoginIssue.VERIFY_ON_WEB
+            listOf("频繁", "次数", "上限").any { it in message } -> TaobaoLoginIssue.RATE_LIMIT
+            "过期" in message || "失效" in message -> TaobaoLoginIssue.CODE_EXPIRED
+            "校验码" in message || "验证码" in message -> TaobaoLoginIssue.CODE_INVALID
+            else -> TaobaoLoginIssue.INCOMPLETE
+        })
+    }
+}
+
 /** 多账号候选项（multiAccountSelect 页 mutiAccountDOS 逐对象解析） */
 data class TbAccountOption(
     val uniqId: String,
@@ -55,16 +102,6 @@ internal class TaobaoLoginClient(private val http: OkHttpClient) {
     /** sendSms.do 返回的 smsToken（sm2_ 前缀） */
     var smsToken: String = ""
         private set
-
-    /** 调试导出：登录链路会话中间态全貌（_csrf / smsToken / 会话 Cookie） */
-    fun debugDump(): String = buildString {
-        appendLine("csrf=$csrf")
-        appendLine("smsToken=$smsToken")
-        appendLine("cookies=${cookies.header()}")
-        if (pendingAccounts.isNotEmpty()) {
-            appendLine("pendingAccounts=${pendingAccounts.map { "${it.nick}(${it.uniqId})" }}")
-        }
-    }
 
     /** 当前会话 Cookie 头（风控 WebView 预置注入用） */
     fun cookieHeader(): String = cookies.header()
@@ -101,28 +138,17 @@ internal class TaobaoLoginClient(private val http: OkHttpClient) {
             .add("countryCode", "CN")
             .add("codeLength", "4")
             .build()
-        val body = post(SEND_SMS_URL, form).body
-        // 频率限制等业务拒绝（hasError=false 但 titleMsg 有内容，2026-10-22 真机实测：
-        // {"titleMsg":"获取次数已达上限，请24小时后再试","resultCode":100}）→ 直接提示
-        Regex("\"titleMsg\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)?.let { msg ->
-            throw PlatformError.ParseFailed(Platform.TAOBAO, "发送验证码失败：$msg")
-        }
-        // 与 Node 脚本同款正则提取，容忍响应结构差异
-        smsToken = Regex("\"smsToken\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
-            ?: throw PlatformError.ParseFailed(
-                Platform.TAOBAO,
-                "sendSms.do 未返回 smsToken：${body.take(200)}",
-            )
+        val reply = SmsReply(post(SEND_SMS_URL, form).body)
+        reply.checkError()
+        smsToken = reply.field("smsToken") ?: reject(TaobaoLoginIssue.UNSUPPORTED_RESPONSE)
     }
 
     /** 步骤 3：POST sms/login.do 完成登录（§3.4 步骤 3 / protocol_login.js Step 4）。
      *  直接成功 → Done（Cookie 已落 store）；redirect 到 multiAccountSelect → NeedSelectAccount
      *  （手机号绑定多个淘宝账号，服务端要求先选账号才下发登录态）。 */
     suspend fun login(phone: String, smsCode: String): SmsLoginOutcome {
-        check(smsToken.isNotEmpty()) { "smsToken 缺失：sendSmsCode 未执行或会话已丢失" }
-        if (!Regex("^\\d{4}$").matches(smsCode)) {
-            throw PlatformError.ParseFailed(Platform.TAOBAO, "验证码须为 4 位数字（codeLength=4）")
-        }
+        if (smsToken.isEmpty()) reject(TaobaoLoginIssue.SESSION_EXPIRED)
+        if (smsCode.length != 4 || !smsCode.all { it in '0'..'9' }) reject(TaobaoLoginIssue.CODE_FORMAT)
         val form = FormBody.Builder()
             .apply { commonFields().forEach { (k, v) -> add(k, v) } }
             .add("loginId", phone)
@@ -134,65 +160,62 @@ internal class TaobaoLoginClient(private val http: OkHttpClient) {
             .add("keepLogin", "false")
             .add("contextToken", "")
             .build()
-        val body = post(LOGIN_URL, form).body
-
-        // 成功判定双格式兼容（2026-09-29 真机实测出现新版 havana 响应）：
-        // - 旧格式 {"loginResult":"success",...}
-        // - 新格式 {"hasError":false,"content":{...}}（无 loginResult 字段）
-        // 最终以 cookie2/unb 登录态 Cookie 是否落地为准（下方加固判定）
-        val loginResult = Regex("\"loginResult\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
-        val hasError = Regex("\"hasError\"\\s*:\\s*(true|false)").find(body)?.groupValues?.get(1)
-        if (loginResult != "success" && hasError != "false") {
-            throw PlatformError.ParseFailed(
-                Platform.TAOBAO,
-                "登录被拒（loginResult=${loginResult ?: "-"} hasError=${hasError ?: "-"} body=${body.take(200)}）",
-            )
+        val response = post(LOGIN_URL, form)
+        val next = if (response.code in 300..399) {
+            response.location ?: reject(TaobaoLoginIssue.INCOMPLETE)
+        } else {
+            val reply = SmsReply(response.body)
+            reply.checkError()
+            val redirect = reply.field("redirectUrl")
+            if (redirect == null && reply.field("loginResult") != "success" &&
+                reply.field("hasError") != "false" && reply.field("success") != "true"
+            ) reject(TaobaoLoginIssue.UNSUPPORTED_RESPONSE)
+            redirect
         }
-        // 异步收尾分支：
-        // - iv 校验：redirectUrl=login_check.htm?havana_iv_token=... → GET 落地完整登录态（2026-09-29）
-        // - 多账号：redirectUrl=multiAccountSelect.htm?contextToken=... → 解析候选账号，
-        //   由 UI 弹原生选择弹窗，用户选中后 selectAccount(uniqId) 收尾（2026-10-22）
-        val redirectUrl = Regex("\"redirectUrl\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)?.replace("\\/", "/")
-        if (redirectUrl != null) {
-            if (redirectUrl.contains("multiAccountSelect.htm")) {
-                parseAccountSelectPage(redirectUrl)
+        if (next != null) {
+            val url = resolveLoginPage(LOGIN_URL, next)
+            if (url.substringBefore('?').endsWith("/multiAccountSelect.htm")) {
+                parseAccountSelectPage(url)
                 return SmsLoginOutcome.NeedSelectAccount(pendingAccounts)
             }
-            // iv 校验：逐跳跟随收 Set-Cookie；若 200 落地身份验证页（ivModel，
-            // 2026-10-22 真机实测风控触发）→ 返回 RiskCheck 交 WebView 人工过验证，
-            // 放行后登录在 WebView 内完成，由 mergeWebviewCookies 合并收尾
-            var ivCur: String = redirectUrl
-            repeat(5) {
-                val cur = ivCur
-                val r = taobaoGetNoRedirect(http, cur, cookies.header(), LOGIN_PAGE_URL, LOGIN_UA)
-                cookies.store(r.setCookies)
-                val l = r.location
-                if (r.code in 300..399 && !l.isNullOrBlank()) {
-                    ivCur = java.net.URI(cur).resolve(l).toString()
-                    return@repeat
-                }
-                if (r.body.contains("window.ivModel") || r.body.contains("list_strategy_tpl")) {
-                    PickupLog.d("TB", "smsLogin: iv verification page (200) url=$cur")
-                    return SmsLoginOutcome.RiskCheck(cur)
-                }
+            followLoginPages(url)?.let { return SmsLoginOutcome.RiskCheck(it) }
+        }
+        requireSession()
+        return SmsLoginOutcome.Done(cookies)
+    }
+
+    private fun requireSession() {
+        if (cookies["cookie2"].isNullOrBlank() || cookies["unb"].isNullOrBlank()) {
+            reject(TaobaoLoginIssue.INCOMPLETE)
+        }
+    }
+
+    private fun resolveLoginPage(base: String, next: String): String {
+        val url = base.toHttpUrlOrNull()?.resolve(next)
+        if (url == null || !Platform.TAOBAO.acceptsLoginUrl(url)) reject(TaobaoLoginIssue.VERIFY_ON_WEB)
+        return url.toString()
+    }
+
+    /** 短信登录和选账号使用同一套跳转处理。遇到安全验证交给用户，终点页面只访问一次。 */
+    private suspend fun followLoginPages(start: String): String? {
+        var url = start
+        val visited = mutableSetOf<String>()
+        repeat(5) {
+            if (!visited.add(url)) reject(TaobaoLoginIssue.VERIFY_ON_WEB)
+            if (url.substringBefore('?').contains("/iv/verify_modes")) return url
+            val result = taobaoGetNoRedirect(http, url, cookies.header(), LOGIN_PAGE_URL, LOGIN_UA)
+            cookies.store(result.setCookies)
+            if (result.code in 300..399) {
+                url = resolveLoginPage(url, result.location ?: reject(TaobaoLoginIssue.INCOMPLETE))
                 return@repeat
             }
+            if (result.code !in 200..299) reject(TaobaoLoginIssue.VERIFY_ON_WEB)
+            if ("window.ivModel" in result.body || "list_strategy_tpl" in result.body ||
+                "/iv/verify_modes" in result.body) return url
+            val next = LOGIN_CHECK_URL.find(result.body)?.value ?: return null
+            url = resolveLoginPage(url, next)
         }
-
-        // 业务拒绝提示（hasError=false/success=true 但 titleMsg 有内容：校验码已失效、频率上限等）
-        Regex("\"titleMsg\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)?.let { msg ->
-            throw PlatformError.ParseFailed(Platform.TAOBAO, "登录失败：$msg")
-        }
-
-        // 成功加固判定（文档 §3.3）：cookie2 与 unb 必须同时非空；
-        // 失败时附完整响应体与已落地 Cookie（2026-09-29 新版 havana 异步登录排查）
-        if (cookies["cookie2"].isNullOrBlank() || cookies["unb"].isNullOrBlank()) {
-            throw PlatformError.ParseFailed(
-                Platform.TAOBAO,
-                "登录响应 success 但 Cookie 缺 cookie2/unb 登录态 | cookies=${cookies.header()} | body=$body",
-            )
-        }
-        return SmsLoginOutcome.Done(cookies)
+        reject(TaobaoLoginIssue.VERIFY_ON_WEB)
     }
 
     /** 多账号选择中间态（NeedSelectAccount 后非空，selectAccount 消费） */
@@ -227,13 +250,12 @@ internal class TaobaoLoginClient(private val http: OkHttpClient) {
             )
         }.toList()
         if (accounts.isEmpty()) {
-            throw PlatformError.ParseFailed(Platform.TAOBAO, "选账号页未解析到候选账号: ${page.take(300)}")
+            reject(TaobaoLoginIssue.ACCOUNT_SELECTION)
         }
         selectReturnUrl = Regex("\"returnUrl\"\\s*:\\s*\"([^\"]+)\"").find(page)
             ?.groupValues?.get(1)?.replace("\\/", "/")
-            ?: throw PlatformError.ParseFailed(Platform.TAOBAO, "选账号页未解析到 returnUrl")
+            ?: reject(TaobaoLoginIssue.ACCOUNT_SELECTION)
         pendingAccounts = accounts
-        PickupLog.d("TB", "multi-account: ${accounts.size} candidates, returnUrl=$selectReturnUrl")
     }
 
     /**
@@ -243,79 +265,17 @@ internal class TaobaoLoginClient(private val http: OkHttpClient) {
      * 弹 WebView 让用户手动过风控；放行后重试本方法即可直接落登录态（浏览器实测）。
      */
     suspend fun selectAccount(uniqId: String): SelectOutcome {
-        check(selectReturnUrl.isNotEmpty()) { "无待选账号会话：请先完成短信登录" }
-        var url = if (selectReturnUrl.contains("?")) "$selectReturnUrl&uniqId=$uniqId" else "$selectReturnUrl?uniqId=$uniqId"
-        var lastCode = 0
-        var lastBody = ""
-        repeat(5) {
-            val resp = taobaoGetNoRedirect(http, url, cookies.header(), LOGIN_PAGE_URL, LOGIN_UA)
-            cookies.store(resp.setCookies)
-            lastCode = resp.code
-            lastBody = resp.body
-            val loc = resp.location
-            if (resp.code in 300..399 && !loc.isNullOrBlank()) {
-                url = java.net.URI(url).resolve(loc).toString()
-                // 302 直达风控页 → 不再跟随，交 WebView（注意：login_check.htm 是 iv 校验非风控，继续跟）
-                if (url.contains("iv/verify_modes")) {
-                    PickupLog.d("TB", "selectAccount: risk check required (302) url=$url")
-                    return SelectOutcome.RiskCheck(url)
-                }
-                return@repeat
-            }
-            // 200 落地页即风控页（页面自检/自动续登场景）→ 交 WebView
-            if (url.contains("iv/verify_modes") || lastBody.contains("/iv/verify_modes")) {
-                PickupLog.d("TB", "selectAccount: risk check required (200) url=$url")
-                return SelectOutcome.RiskCheck(url)
-            }
-            // 200 "Loading..." 落地页：JS 跳转到 iv 二次校验（login_check.htm?havana_iv_token=...，
-            // 2026-10-22 真机实测多账号收尾必现）——unb/skt 登录态在该跳 Set-Cookie 落地，必须跟随
-            val ivUrl = Regex("https://passport\\.taobao\\.com/iv/[^\"'\\s]+havana_iv_token=[A-Za-z0-9\\-_]+")
-                .find(lastBody)?.value
-            if (ivUrl != null) {
-                PickupLog.d("TB", "selectAccount: follow iv check: $ivUrl")
-                var ivCur: String = ivUrl
-                repeat(5) {
-                    val cur = ivCur
-                    val r = taobaoGetNoRedirect(http, cur, cookies.header(), LOGIN_PAGE_URL, LOGIN_UA)
-                    cookies.store(r.setCookies)
-                    lastCode = r.code
-                    lastBody = r.body
-                    val l = r.location
-                    if (r.code in 300..399 && !l.isNullOrBlank()) {
-                        ivCur = java.net.URI(ivCur).resolve(l).toString()
-                        // iv 链中途被要求风控 → 交 WebView
-                        if (ivCur.contains("iv/verify_modes")) {
-                            PickupLog.d("TB", "selectAccount: risk check required (in iv chain) url=$ivCur")
-                            return SelectOutcome.RiskCheck(ivCur)
-                        }
-                        return@repeat
-                    }
-                    // iv 200 落地页含 ivModel（身份验证选择页，需用户操作，2026-10-22 真机实测）
-                    // → 交 WebView 人工过验证；放行后登录在 WebView 内完成，由
-                    // mergeWebviewCookies 合并收尾（contextToken 已消费，重试会报校验码失效）
-                    if (lastBody.contains("window.ivModel") || lastBody.contains("list_strategy_tpl")) {
-                        PickupLog.d("TB", "selectAccount: iv verification page (200) url=$cur")
-                        return SelectOutcome.RiskCheck(ivCur)
-                    }
-                    return@repeat
-                }
-            }
-            PickupLog.d("TB", "selectAccount done: uniqId=$uniqId HTTP=$lastCode cookies=${cookies.header()}")
-            // 收尾成功判定：cookie2 与 unb 必须同时落地
-            if (cookies["cookie2"].isNullOrBlank() || cookies["unb"].isNullOrBlank()) {
-                throw PlatformError.ParseFailed(
-                    Platform.TAOBAO,
-                    "选账号收尾后 Cookie 仍缺 cookie2/unb | HTTP=$lastCode uniqId=$uniqId cookies=${cookies.header()} body=${lastBody.take(300)}",
-                )
-            }
-            pendingAccounts = emptyList()
-            selectReturnUrl = ""
-            return SelectOutcome.Done(cookies)
+        if (selectReturnUrl.isBlank() || pendingAccounts.none { it.uniqId == uniqId }) {
+            reject(TaobaoLoginIssue.SESSION_EXPIRED)
         }
-        throw PlatformError.ParseFailed(
-            Platform.TAOBAO,
-            "选账号收尾重定向超 5 跳 | uniqId=$uniqId cookies=${cookies.header()} body=${lastBody.take(300)}",
-        )
+        val url = resolveLoginPage(LOGIN_PAGE_URL, selectReturnUrl)
+            .toHttpUrlOrNull()?.newBuilder()?.addQueryParameter("uniqId", uniqId)?.build()
+            ?: reject(TaobaoLoginIssue.ACCOUNT_SELECTION)
+        followLoginPages(url.toString())?.let { return SelectOutcome.RiskCheck(it) }
+        requireSession()
+        pendingAccounts = emptyList()
+        selectReturnUrl = ""
+        return SelectOutcome.Done(cookies)
     }
 
     /** 登录页公共字段（H5 入口形态，对拍 taobao/js/test_h5_login.js；ua/umidToken 可为空） */
@@ -355,21 +315,17 @@ internal class TaobaoLoginClient(private val http: OkHttpClient) {
 
     /** POST + 收 Set-Cookie + 非 2xx 归一 NetworkError（登录链路统一手机 UA） */
     private suspend fun post(url: String, form: FormBody): TaobaoHttpResponse {
-        val resp = taobaoPost(http, url, form, cookies.header(), LOGIN_PAGE_URL, "https://login.m.taobao.com", LOGIN_UA)
+        val resp = taobaoPost(http.newBuilder().followRedirects(false).build(), url, form, cookies.header(), LOGIN_PAGE_URL, "https://login.m.taobao.com", LOGIN_UA)
         cookies.store(resp.setCookies)
-        if (resp.code !in 200..299) {
+        if (resp.code == 429) reject(TaobaoLoginIssue.RATE_LIMIT)
+        if (resp.code !in 200..299 && !(url == LOGIN_URL && resp.code in 300..399)) {
             throw PlatformError.NetworkError(Platform.TAOBAO, IOException("登录接口 HTTP ${resp.code}"))
         }
         return resp
     }
 
     private companion object {
-        /**
-         * 2026-09-29 真机实测：PC 入口（login.taobao.com + bizEntrance=taobao_pc）被 havana 风控
-         * 判定为无指纹客户端 → resultCode 100 强制 iv 二次校验（纯协议无法过）。
-         * H5 入口（login.m.taobao.com + taobao_h5 + 手机 UA）实测 login.do 一次直落完整登录态
-         * （unb/cookie2/skt 等全 Set-Cookie），无 iv。Node 对拍脚本 taobao/js/test_h5_login.js。
-         */
+        val LOGIN_CHECK_URL = Regex("""https://passport\.taobao\.com/iv/[^"'\s]+havana_iv_token=[A-Za-z0-9\-_]+""")
         const val LOGIN_UA: String =
             "Mozilla/5.0 (Linux; Android 6.0; Nexus 5 Build/MRA58N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
 

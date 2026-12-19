@@ -10,10 +10,10 @@ import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
 import com.fengkao.timetable.data.pickup.model.PickupCode
 import com.fengkao.timetable.data.pickup.model.TrackPoint
-import com.fengkao.timetable.data.pickup.platform.api.PickupLog
 import com.fengkao.timetable.data.pickup.platform.api.CapturedRequest
 import com.fengkao.timetable.data.pickup.platform.api.LoginMode
 import com.fengkao.timetable.data.pickup.platform.api.PlatformAdapter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -39,17 +39,8 @@ import java.util.concurrent.TimeUnit
 /**
  * 拼多多（多多驿站）适配器。
  *
- * 登录链路（2026-09-29 全链 Node 直调实测，彻底去 YYB）：PHONE_CODE 协议短信登录——
- * 发码 POST /proxy/api/api/sigerus/mobile/code/request → 登录 POST /proxy/api/api/sigerus/login_mobile
- * （body 带 anti_content，App 隐藏 WebView 生成）→ 响应 access_token（有效期约 1 年，
- * 与微信 OAuth 链路同一套 token，station/package 实测 200）。无滑块、Cookie 非必需。
- * YYB 微信 code 兑换链路（pdd.md §1/§4）保留为兜底（remoteLogin/exchangeLoginCookie 不删）。
- *
- * 业务链路不变：accesstoken 头 + anti-content 头（App 隐藏 WebView 生成）+
- * POST proxy/api/api/express_trackbox/station/package。
- *
- * 身份码链路（暂不接）：POST proxy/api/.../generate_identification_code 除 accesstoken 外还需
- * anti-content 头（~330 字符，jsdom 生成，pdd.md §3）——fetchIdentityCode 保持 Mock。
+ * 扫码登录由 PddQrClient 处理。身份码和包裹从已登录账号实时查询，
+ * 快递助手和多多驿站的结果按单号合并。
  */
 class PddAdapter constructor(
     private val antiContent: PddAntiContent, // 隐藏 WebView 生成 anti-content（:app 提供）
@@ -66,7 +57,6 @@ class PddAdapter constructor(
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(false)
-            .addInterceptor(com.fengkao.timetable.data.pickup.platform.api.NetDebug.interceptor)
             .build()
     }
 
@@ -108,8 +98,7 @@ class PddAdapter constructor(
         if (accessToken.isNullOrBlank()) {
             throw PlatformError.ParseFailed(
                 platform,
-                "weixin/login 兑换失败：http=${snapshot.httpCode} location=${snapshot.location} " +
-                    "cookieKeys=${cookies.keys} body=${snapshot.body.take(200)}",
+                "登录失败（HTTP ${snapshot.httpCode}）",
             )
         }
         val extra = buildMap {
@@ -155,6 +144,8 @@ class PddAdapter constructor(
     private suspend fun postLogin(api: String, phone: String, code: String?): JsonObject = requestGate.withLock {
         val ac = try {
             antiContent.generate()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw PlatformError.ParseFailed(platform, "anti-content 生成失败：${e.message}")
         }
@@ -188,7 +179,7 @@ class PddAdapter constructor(
         val env = try {
             json.parseToJsonElement(text).jsonObject
         } catch (_: Exception) {
-            throw PlatformError.ParseFailed(platform, "响应非 JSON：${text.take(120)}")
+            throw PlatformError.ParseFailed(platform, "响应非 JSON")
         }
         val errCode = env.str("error_code")
         if (errCode != null && errCode != "0") {
@@ -217,7 +208,7 @@ class PddAdapter constructor(
         // 业务接口探测（pdd.md §0）：error_code 40001 = session 超时
         return try {
             postApi(cred, API_STATION_PACKAGE, "{}").str("error_code") != "40001"
-        } catch (_: Exception) {
+        } catch (_: PlatformError.NeedRelogin) {
             false
         }
     }
@@ -227,7 +218,7 @@ class PddAdapter constructor(
         val env = postApi(cred, API_IDENTIFICATION_CODE, """{"entry_source":"DD"}""")
         val result = env.obj("result")
         val code = result?.str("identification_code")
-            ?: throw PlatformError.ParseFailed(platform, "身份码响应缺 identification_code：$env")
+            ?: throw PlatformError.ParseFailed(platform, "未获取到身份码，请稍后刷新")
         val rawExpire = result.optLong("expire_mills")?.takeIf { it > 0 }
         // 实测 expire_mills 返回的是剩余有效期毫秒（如 603000），而非 epoch 时间戳；直接当绝对时间会导致倒计时恒为 0:00 并反复触发自动刷新
         val expireAt = rawExpire?.let {
@@ -302,9 +293,10 @@ class PddAdapter constructor(
             }
         } catch (e: PlatformError.NeedRelogin) {
             throw e
-        } catch (t: Throwable) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Exception) {
             assistantErr = t
-            PickupLog.w(TAG, "快递助手列表失败（继续驿站源）：${t.message}", t)
         }
         delay(SOURCE_DELAY_MS) // 两源之间也留间隔，降低单平台请求频率
         // ② 多多驿站（门店在架实况）：重复单字段互补，新单追加
@@ -338,19 +330,16 @@ class PddAdapter constructor(
             }
         } catch (e: PlatformError.NeedRelogin) {
             throw e
-        } catch (t: Throwable) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Exception) {
             stationErr = t
-            PickupLog.w(TAG, "多多驿站列表失败（保留快递助手数据）：${t.message}", t)
         }
         if (out.isEmpty()) {
             // 任一源报错且最终未拿到任何包裹时向上抛出，避免把 54001 限频吞成「0 个快递」
             val err = assistantErr ?: stationErr
             if (err != null) throw err
         }
-        PickupLog.i(
-            TAG,
-            "拼多多拉取完成：共 ${out.size} 条，待取 ${out.count { it.status == ExpressStatus.WAIT_PICKUP }} 条，有码 ${out.count { !it.pickupCode.isNullOrBlank() }} 条",
-        )
         return out
     }
 
@@ -583,7 +572,7 @@ class PddAdapter constructor(
     /** YYB getCode 返回 JSON {"code","errMsg"} → 取 code；缺 code 抛 ParseFailed（附原文便于定位） */
     private fun extractWxCode(raw: String): String {
         val code = WX_CODE_REGEX.find(raw)?.groupValues?.get(1).orEmpty()
-        if (code.isBlank()) throw PlatformError.ParseFailed(platform, "YYB 取 code 失败：${raw.take(120)}")
+        if (code.isBlank()) throw PlatformError.ParseFailed(platform, "YYB 取 code 失败")
         return code
     }
 
@@ -601,7 +590,6 @@ class PddAdapter constructor(
         for ((idx, backoffMs) in RATE_LIMIT_BACKOFFS_MS.withIndex()) {
             // 写入全局冷却时间窗，防止身份码等其他 PDD 请求在退避期插队撞限流
             rateLimitCooldownUntilMs = System.currentTimeMillis() + backoffMs
-            PickupLog.w(TAG, "拼多多 $api 触发 54001 限频，退避 ${backoffMs}ms 重试（第 ${idx + 1} 次）")
             delay(backoffMs)
             env = postApiOnce(cred, api, body)
             if (env.str("error_code") != "54001") return env
@@ -615,6 +603,8 @@ class PddAdapter constructor(
         if (waitUntil > now) delay(waitUntil - now)
         val ac = try {
             antiContent.generate()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw PlatformError.ParseFailed(platform, "anti-content 生成失败：${e.message}")
         }
@@ -647,13 +637,12 @@ class PddAdapter constructor(
         val env = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
         if (env == null) {
             if (!isOk) throw PlatformError.NetworkError(platform, IOException("HTTP $httpCode"))
-            throw PlatformError.ParseFailed(platform, "响应非 JSON：${text.take(120)}")
+            throw PlatformError.ParseFailed(platform, "响应非 JSON")
         }
         val errCode = env.str("error_code")
         if (errCode == "40001") throw PlatformError.NeedRelogin(platform)
         if (errCode == "54001") return@withLock env
         if (errCode != null && errCode != "0") {
-            PickupLog.w(TAG, "拼多多 $api 返回错误：code=$errCode msg=${env.str("error_msg")} http=$httpCode")
             throw PlatformError.ParseFailed(platform, "${env.str("error_msg")} ($errCode)")
         }
         if (!isOk) throw PlatformError.NetworkError(platform, IOException("HTTP $httpCode"))
@@ -687,6 +676,8 @@ class PddAdapter constructor(
         requestGate.withLock {
             val ac = try {
                 antiContent.generate()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 null
             } ?: return@withLock null
@@ -752,7 +743,6 @@ class PddAdapter constructor(
     )
 
     private companion object {
-        const val TAG = "AggApp"
 
         /** 快递助手翻页间隔（54001 查询频率太快，2026-09-29 实测） */
         const val PAGE_DELAY_MS = 2200L

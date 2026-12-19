@@ -3,7 +3,11 @@ package com.fengkao.timetable.ui.pickup
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.provider.MediaStore
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
@@ -57,7 +61,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 拼多多扫码登录弹窗（2026-09-29 去短信登录，扫码不踢 App 下线）：
- * - 展示 AUTH_LOGIN 二维码（VM 3s 轮询，过期自动重刷），「保存到相册」→ 拼多多 App 扫一扫相册识别；
+ * - 展示 AUTH_LOGIN 二维码（VM 3s 轮询，过期自动重刷），「保存图片」→ 拼多多 App 扫一扫相册识别；
  * - 扫码确认后若触发 54002 二次验证：Text(短信码) 原生输码框直调协议（不展示官方页）；
  * - 其他验证类型由 VM 转 WebView 官方验证页（pddVerifyUrl），本弹窗自动关闭。
  */
@@ -75,28 +79,40 @@ fun PddQrLoginDialog(
     var smsCode by remember { mutableStateOf("") }
 
     // 二维码内容 → Bitmap（zxing core，与身份码条码渲染同库）
-    val qrBitmap: Bitmap? = remember(state.pddQrContent) {
-        state.pddQrContent?.let { content ->
-            try {
-                val size = 560
-                val matrix = QRCodeWriter().encode(
-                    content, BarcodeFormat.QR_CODE, size, size,
-                    mapOf(EncodeHintType.MARGIN to 2),
-                )
-                Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565).also { bmp ->
-                    for (x in 0 until size) for (y in 0 until size) {
-                        bmp.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
-                    }
+    val qrBitmap by androidx.compose.runtime.key(state.pddQrContent) {
+        androidx.compose.runtime.produceState<Bitmap?>(null) {
+            val content = state.pddQrContent ?: return@produceState
+            value = withContext(Dispatchers.Default) {
+                try {
+                    val size = 560
+                    val matrix = QRCodeWriter().encode(
+                        content, BarcodeFormat.QR_CODE, size, size,
+                        mapOf(EncodeHintType.MARGIN to 2),
+                    )
+                    matrix.toBitmap()
+                } catch (e: Exception) {
+                    null
                 }
-            } catch (e: Exception) {
-                null
             }
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    val saveImage = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        val image = qrBitmap
+        if (uri != null && image != null) scope.launch {
+            val saved = saveQrImage(context, image, uri)
+            Toast.makeText(context, if (saved) "已保存登录码，使用后请删除" else "保存图片失败", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = sheetState,
+        properties = androidx.compose.material3.ModalBottomSheetProperties(
+            securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn,
+        ),
+    ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -110,7 +126,7 @@ fun PddQrLoginDialog(
             )
             Spacer(Modifier.height(12.dp))
             // 进入二次验证（短信/答题）后不再显示登录二维码，聚焦验证操作
-            if (!state.pddSmsVerifySent && state.pddQuiz == null) {
+            if (!state.pddSmsVerifySent && state.pddQuiz == null && state.pddQrContent != null) {
                 qrBitmap?.let { bmp ->
                     Image(
                         bitmap = bmp.asImageBitmap(),
@@ -119,6 +135,7 @@ fun PddQrLoginDialog(
                         contentScale = ContentScale.Fit,
                     )
                     Spacer(Modifier.height(12.dp))
+                    Text("仅限本人扫码，请勿转发给他人。请选择本机保存，使用后请删除登录码。", style = MaterialTheme.typography.bodySmall)
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -128,7 +145,7 @@ fun PddQrLoginDialog(
                                 scope.launch {
                                     val ok = shareQrImage(context, bmp)
                                     if (!ok) {
-                                        Toast.makeText(context, "分享失败，请改用保存到相册", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "分享失败，请改用保存图片", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             },
@@ -136,17 +153,14 @@ fun PddQrLoginDialog(
                         ) { Text("分享二维码") }
                         androidx.compose.material3.OutlinedButton(
                             onClick = {
-                                scope.launch {
-                                    val ok = saveQrToGallery(context, bmp)
-                                    Toast.makeText(
-                                        context,
-                                        if (ok) "已保存到相册" else "保存到相册失败",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
+                                try {
+                                    saveImage.launch("pdd_login_QR.png")
+                                } catch (_: android.content.ActivityNotFoundException) {
+                                    Toast.makeText(context, "本机没有可用的文件管理器", Toast.LENGTH_SHORT).show()
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                        ) { Text("保存到相册") }
+                        ) { Text("保存图片") }
                     }
                 } ?: run {
                     Text("正在生成二维码…", style = MaterialTheme.typography.bodyMedium)
@@ -167,7 +181,7 @@ fun PddQrLoginDialog(
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = { onVerifySms(smsCode) },
-                    enabled = smsCode.isNotBlank(),
+                    enabled = smsCode.isNotBlank() && !state.busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("验证并登录") }
             }
@@ -293,9 +307,10 @@ private suspend fun shareQrImage(context: android.content.Context, bmp: Bitmap):
     withContext(Dispatchers.IO) {
         runCatching {
             val dir = File(context.cacheDir, "pdd_qr").apply { mkdirs() }
-            val file = File(dir, "pdd_login_qr.png")
+            dir.listFiles()?.forEach { if (it.isFile) it.delete() }
+            val file = File.createTempFile("login_", ".png", dir)
             file.outputStream().use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.pickup.files", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -309,15 +324,16 @@ private suspend fun shareQrImage(context: android.content.Context, bmp: Bitmap):
         }.getOrDefault(false)
     }
 
-/** 二维码存入系统相册（MediaStore Pictures），成功返回 true */
-private suspend fun saveQrToGallery(context: android.content.Context, bmp: Bitmap): Boolean =
+/** 由用户选择保存位置，Android 8 起均无需申请存储权限。 */
+private suspend fun saveQrImage(context: android.content.Context, bmp: Bitmap, uri: Uri): Boolean =
     withContext(Dispatchers.IO) {
         try {
-            val name = "pdd_login_qr_${System.currentTimeMillis()}.png"
-            MediaStore.Images.Media.insertImage(
-                context.contentResolver, bmp, name, "拼多多登录二维码",
-            ) != null
-        } catch (_: Exception) {
+            context.contentResolver.openOutputStream(uri)?.use { output ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, output)
+            } == true
+        } catch (_: java.io.IOException) {
+            false
+        } catch (_: SecurityException) {
             false
         }
     }

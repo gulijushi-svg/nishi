@@ -86,6 +86,7 @@ import com.fengkao.timetable.ui.grades.AcademicToolsViewModel
 import com.fengkao.timetable.ui.grades.GradeViewModel
 import com.fengkao.timetable.ui.grades.GradesActivity
 import com.fengkao.timetable.ui.navigation.LocalPageActive
+import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.ui.pickup.ExpressHub
 import com.fengkao.timetable.ui.pickup.PickupAccountScreen
 import com.fengkao.timetable.ui.pocket.PocketHomeCard
@@ -577,8 +578,10 @@ internal fun HomeServicePage(
     onBack: () -> Unit,
     waterContent: @Composable () -> Unit,
 ) {
-    var manageExpress by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = manageExpress) { manageExpress = false }
+    var accountPlatform by rememberSaveable { mutableStateOf<Platform?>(null) }
+    val manageExpress = accountPlatform != null
+    val expressState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    BackHandler(enabled = manageExpress && LocalPageActive.current) { accountPlatform = null }
     val title = when {
         manageExpress -> "快递账号"
         index == 0 -> "喝水"
@@ -593,7 +596,7 @@ internal fun HomeServicePage(
             Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = if (manageExpress) ({ manageExpress = false }) else onBack) {
+            IconButton(onClick = if (manageExpress) ({ accountPlatform = null }) else onBack) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, if (manageExpress) "返回快递" else "返回首页", tint = InkDark)
             }
             Text(title, color = InkDark, fontSize = 25.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
@@ -605,7 +608,7 @@ internal fun HomeServicePage(
                         .padding(horizontal = 20.dp)
                         .padding(bottom = bottomBarClearance()),
                 ) {
-                    PickupAccountScreen()
+                    PickupAccountScreen(initialPlatform = accountPlatform ?: Platform.TAOBAO)
                 }
             } else when (index) {
                 0 -> waterContent()
@@ -614,7 +617,9 @@ internal fun HomeServicePage(
                     val electricityModel: ElectricityViewModel = viewModel()
                     ElectricityScreen(electricityModel)
                 }
-                else -> ExpressHub(embedded = true, onOpenAccounts = { manageExpress = true })
+                else -> expressState.SaveableStateProvider("express") {
+                    ExpressHub(embedded = true, onOpenAccounts = { accountPlatform = it })
+                }
             }
         }
     }

@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.activity.compose.BackHandler
+import com.fengkao.timetable.ui.navigation.LocalPageActive
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.ui.electricity.ElectricityScreen
 import com.fengkao.timetable.ui.electricity.ElectricityViewModel
+import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.ui.pickup.ExpressHub
 import com.fengkao.timetable.ui.pickup.PickupAccountScreen
 import com.fengkao.timetable.ui.glass.GlassElevation
@@ -90,11 +92,13 @@ fun ServiceScreen(
     initialService: Int? = null,
     onBack: (() -> Unit)? = null,
 ) {
-    var manageExpress by rememberSaveable { mutableStateOf(false) }
+    var accountPlatform by rememberSaveable { mutableStateOf<Platform?>(null) }
+    val manageExpress = accountPlatform != null
     LaunchedEffect(initialService) {
         if (initialService != null) ServiceSelection.index = initialService.coerceIn(0, 3)
     }
-    BackHandler(enabled = manageExpress) { manageExpress = false }
+    val expressState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    BackHandler(enabled = manageExpress && LocalPageActive.current) { accountPlatform = null }
     val backdrop = rememberLayerBackdrop()
     Box(Modifier.fillMaxSize()) {
         // 折射源只包含页面底色：分段栏用它做玻璃垫层，避免和自身内容互相采样。
@@ -104,13 +108,13 @@ fun ServiceScreen(
                 Modifier.fillMaxWidth().padding(start = 4.dp, end = 20.dp, top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (onBack != null) {
-                    IconButton(onClick = onBack) {
+                if (manageExpress || onBack != null) {
+                    IconButton(onClick = { if (manageExpress) accountPlatform = null else onBack?.invoke() }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = InkDark)
                     }
                 }
                 Text(
-                    "校园服务",
+                    if (manageExpress) "快递账号" else "校园服务",
                     modifier = Modifier.padding(start = if (onBack == null) 16.dp else 2.dp, top = 4.dp, bottom = 4.dp),
                     fontSize = 34.sp,
                     fontWeight = FontWeight.Bold,
@@ -120,7 +124,7 @@ fun ServiceScreen(
             }
             ServiceSwitcher(
                 selected = ServiceSelection.index,
-                onSelect = { ServiceSelection.index = it },
+                onSelect = { accountPlatform = null; ServiceSelection.index = it },
                 backdrop = backdrop,
                 modifier = Modifier.padding(horizontal = 20.dp).padding(top = 16.dp, bottom = 10.dp),
             )
@@ -131,7 +135,7 @@ fun ServiceScreen(
                             .padding(horizontal = 16.dp)
                             .padding(bottom = bottomBarClearance()),
                     ) {
-                        PickupAccountScreen()
+                        PickupAccountScreen(initialPlatform = accountPlatform ?: Platform.TAOBAO)
                     }
                 } else when (ServiceSelection.index) {
                     // 服务子页直接切换，避免同时组合两个页面；切换栏自身仍有弹簧位移动画。
@@ -142,7 +146,9 @@ fun ServiceScreen(
                         val electricityModel: ElectricityViewModel = viewModel()
                         ElectricityScreen(electricityModel)
                     }
-                    else -> ExpressHub(embedded = true, onOpenAccounts = { manageExpress = true })
+                    else -> expressState.SaveableStateProvider("express") {
+                        ExpressHub(embedded = true, onOpenAccounts = { accountPlatform = it })
+                    }
                 }
             }
         }

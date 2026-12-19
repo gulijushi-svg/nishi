@@ -16,6 +16,11 @@ on:
       - "**/*.md"
       - "docs/**"
   workflow_dispatch:
+    inputs:
+      pickup:
+        description: Build and verify the standalone parcel pickup APK
+        type: boolean
+        default: false
 
 concurrency:
   group: android-${{ github.ref }}
@@ -26,6 +31,7 @@ permissions:
 
 jobs:
   build:
+    if: ${{ !inputs.pickup }}
     name: unit tests + debug/release build
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -90,4 +96,53 @@ jobs:
         with:
           name: nishi-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+
+  pickup:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pickup }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare Android tools
+        run: |
+          sed -i 's@mirrors.cloud.tencent.com/gradle/@services.gradle.org/distributions/@' gradle/wrapper/gradle-wrapper.properties
+          sed -i '/maven.aliyun.com/d' settings.gradle.kts
+          chmod +x gradlew
+      - name: Run Android unit tests
+        run: ./gradlew --max-workers=2 -PpickupCloud=true :app:testDebugUnitTest :app:testQaUnitTest :app:testPickupUnitTest --continue
+      - name: Build standalone pickup APK and offline demo
+        run: ./gradlew --max-workers=2 -PpickupCloud=true :app:assemblePickup :app:assembleDemo
+      - name: Verify package identity, signatures and demo isolation
+        run: bash .github/scripts/verify-pickup.sh
+      - name: Upload verified test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nishi-pickup-apk
+          path: build/pickup-artifact/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload offline UI fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: nishi-pickup-demo
+          path: app/build/outputs/apk/demo/*.apk
+          if-no-files-found: error
+          retention-days: 3
+      - name: Check generic QA and release variants
+        run: ./gradlew --max-workers=2 :app:assembleQa :app:assembleRelease
+      - name: Collect unit test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pickup-test-reports
+          path: app/build/test-results/*UnitTest/TEST-*.xml
+          if-no-files-found: ignore
           retention-days: 7

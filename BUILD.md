@@ -42,9 +42,17 @@ adb shell am start -n com.fengkao.timetable.demo/com.fengkao.timetable.demo.Demo
 
 演示包拥有独立 applicationId（com.fengkao.timetable.demo），使用生产界面与虚构数据，移除了联网权限。安装后从桌面打开「泥石 · 演示」即可免登录进入首页。点「喝水」可试用选择设备、输入编号绑定和模拟启动。
 
-通过 ADB 启动时，screen 可选 welcome、login、water、water-login、wash、wash-login、electricity、learning、grades、profile。重新选择页面前先结束演示 Activity 或停止演示包，避免旧页面状态保留。
+通过 ADB 启动时，screen 可选 welcome、login、water、water-login、wash、wash-login、electricity、learning、grades、profile、express-sample。重新选择页面前先结束演示 Activity 或停止演示包，避免旧页面状态保留。
 
 截图显示示例数据，只用于介绍功能。演示包不要作为正式服务安装包发布。
+
+## 快递取件专项测试
+
+运行 `./gradlew :app:assemblePickup` 生成 `app/build/outputs/apk/pickup/app-pickup.apk`。桌面名称「泥石·快递测试」，包名 `com.fengkao.timetable.pickupqa`，使用本机调试证书签名，能与正式版和通用 QA 包共存。打开后直达快递页，左上角返回可进入普通首次设置。此包会联网，直接复用实际快递服务，不包含演示账号。不要作为正式版发布。
+
+在 GitHub Actions 的 Android Build & Unit Tests 中手动选中 pickup，可运行三种构建类型的单元测试并下载 nishi-pickup-apk。云端包使用独立包名 com.fengkao.timetable.pickupqa.cloud 和临时调试证书，桌面名「泥石·快递云测」。可以与正式版和本机快递测试包共存。不同云端任务的证书可能不同，请勿用它覆盖正式版。
+
+如需验证界面，可以运行 `./gradlew :app:assembleDemo`，安装演示包后以 `--es screen express-sample` 启动 `DemoActivity`。可追加 --ez unbound true 查看菜鸟待认证状态。三个平台的包裹及四个入口的码都是本地虚构样本，无法取件。正式版和快递专项包不包含此入口。运行 `./gradlew :app:testPickupUnitTest` 可检查登录、账号切换、短信识别、查询与码值刷新。
 
 ## Widget 适配
 

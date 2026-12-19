@@ -63,7 +63,7 @@ import kotlin.random.Random
  *   （§4.3 建议的 3 分钟周期服务端对齐由调用方按需触发，适配器内不强制）
  */
 class SfAdapter constructor(
-    onCookieRefreshed: ((String) -> Unit)? = null,
+    onCookieRefreshed: ((String, String) -> Unit)? = null,
 ) : PlatformAdapter {
 
     override val platform = Platform.SF
@@ -74,9 +74,9 @@ class SfAdapter constructor(
     private val json = Json.Default
 
     private val http = OkHttpClient.Builder()
+        .followRedirects(false) // 携带账号信息的接口请求不向跳转目标重发
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
-        .addInterceptor(com.fengkao.timetable.data.pickup.platform.api.NetDebug.interceptor)
         .build()
 
     /** MIMP H5 独立登录直连客户端（新主链路，sf.md §2.5/§4.4） */
@@ -345,7 +345,7 @@ class SfAdapter constructor(
      * 正确尾号 + 待取件 → pickupCode；B_100/101/102 → null。
      */
     suspend fun fetchPickupCodeWithSuffix(cred: Credential, billCode: String, mobileSuffix: String): PickupCode? {
-        if (billCode.isBlank() || mobileSuffix.length != 4) return null
+        if (cred.extra["mimp"] == "1" || billCode.isBlank() || mobileSuffix.length != 4) return null
         // 收集列表里出现过的 stationId（2 页足够）
         val stationIds = linkedSetOf<String>()
         for (page in 1..2) {

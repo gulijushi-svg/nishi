@@ -2,7 +2,6 @@ package com.fengkao.timetable.data.pickup.platform.sf
 
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
-import com.fengkao.timetable.data.pickup.platform.api.PickupLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -35,7 +34,7 @@ import java.io.IOException
  */
 internal class SfMimpClient(
     private val http: OkHttpClient,
-    private val onCookieRefreshed: ((String) -> Unit)? = null,
+    private val onCookieRefreshed: ((String, String) -> Unit)? = null,
 ) {
 
     private val json = Json.Default
@@ -89,11 +88,6 @@ internal class SfMimpClient(
             val env = parseJson(text)
             mimpBizCheck(env, "登录失败")
             val setCookies = r.headers("Set-Cookie")
-            val objKeys = (env["obj"] as? JsonObject)?.keys?.joinToString(",").orEmpty()
-            PickupLog.i(
-                "SF",
-                "loginByMobile 成功：cookies=[${describeSetCookies(setCookies)}] envKeys=${env.keys.joinToString(",")} objKeys=$objKeys",
-            )
             // 逐条收 Set-Cookie（首段 kv），过滤掉已失效/空值项后与浏览器 Cookie 形态对齐
             val cookies = linkedMapOf<String, String>()
             for (sc in setCookies) {
@@ -140,7 +134,6 @@ internal class SfMimpClient(
         val env = exec(req, cookieHeader)
         val code = (env["obj"] as? JsonPrimitive)?.contentOrNull
         if (env.optBool("success") == true && !code.isNullOrBlank()) return@withContext code
-        PickupLog.w("SF", "createIdentityCode 失败：${env.toString().take(300)}")
         val errCode = env.optStr("errorCode").orEmpty().trim()
         val errMsg = (env.optStr("errorMessage") ?: env.optStr("message")).orEmpty().trim()
         val isAuthExpired = errCode.uppercase() in AUTH_EXPIRED_CODES ||
@@ -177,7 +170,6 @@ internal class SfMimpClient(
             .build()
         val env = exec(req, cookieHeader)
         if (env.optBool("success") == true) return@withContext env["obj"] as? JsonArray ?: JsonArray(emptyList())
-        PickupLog.w("SF", "queryStudentWaittingWaybill 失败：${env.toString().take(300)}")
         val errCode = env.optStr("errorCode").orEmpty().trim()
         val errMsg = (env.optStr("errorMessage") ?: env.optStr("message")).orEmpty().trim()
         val isAuthExpired = errCode.uppercase() in AUTH_EXPIRED_CODES ||
@@ -239,42 +231,24 @@ internal class SfMimpClient(
             throw PlatformError.NetworkError(Platform.SF, e)
         }
         resp.use { r ->
-            if (r.code == 401) throw PlatformError.NeedRelogin(Platform.SF)
+            val loginRedirect = r.isRedirect && r.header("Location")?.let { target ->
+                r.request.url.resolve(target)?.encodedPath?.contains("login", ignoreCase = true)
+            } == true
+            if (r.code == 401 || loginRedirect) throw PlatformError.NeedRelogin(Platform.SF)
             if (!r.isSuccessful) throw PlatformError.NetworkError(Platform.SF, IOException("HTTP ${r.code}"))
             val setCookies = r.headers("Set-Cookie")
             val bodyText = r.body?.string().orEmpty()
             val redirectedToLogin = r.request.url.encodedPath.contains("login", ignoreCase = true)
             if (redirectedToLogin || bodyText.trimStart().startsWith("<")) {
-                PickupLog.w("SF", "MIMP 响应跳转登录/HTML：http=${r.code} url=${r.request.url}")
                 throw PlatformError.NeedRelogin(Platform.SF)
             }
             val env = parseJson(bodyText)
             if (currentCookieHeader != null && env.optBool("success") == true && setCookies.isNotEmpty()) {
                 val merged = mergeSetCookies(currentCookieHeader, setCookies)
-                PickupLog.i(
-                    "SF",
-                    "MIMP 响应携带 Set-Cookie：[${describeSetCookies(setCookies)}]，merged=${merged != null}",
-                )
-                merged?.let { onCookieRefreshed?.invoke(it) }
+                merged?.let { onCookieRefreshed?.invoke(currentCookieHeader, it) }
             }
             return env
         }
-    }
-
-    /** 提取 Set-Cookie 名称与生命周期属性用于脱敏诊断（严禁输出任何 Cookie 值） */
-    private fun describeSetCookies(setCookies: List<String>): String {
-        if (setCookies.isEmpty()) return ""
-        return setCookies.mapNotNull { sc ->
-            val parts = sc.split(";").map { it.trim() }.filter { it.isNotEmpty() }
-            val name = parts.firstOrNull()?.substringBefore('=')?.trim().orEmpty()
-            if (name.isEmpty()) return@mapNotNull null
-            val ttlAttrs = parts.drop(1).filter { attr ->
-                attr.startsWith("Max-Age=", ignoreCase = true) ||
-                    attr.startsWith("Expires=", ignoreCase = true)
-            }
-            val desc = if (ttlAttrs.isEmpty()) "session" else ttlAttrs.joinToString(",")
-            "$name($desc)"
-        }.joinToString(", ")
     }
 
     /** 判断服务端是否下发了立即删除 Cookie 的指令（Max-Age<=0 或 Expires=1970） */
@@ -324,7 +298,7 @@ internal class SfMimpClient(
     private fun parseJson(text: String): JsonObject {
         if (text.isBlank()) throw PlatformError.ParseFailed(Platform.SF, "空响应体")
         return json.parseToJsonElement(text) as? JsonObject
-            ?: throw PlatformError.ParseFailed(Platform.SF, "响应非 JSON 对象：${text.take(120)}")
+            ?: throw PlatformError.ParseFailed(Platform.SF, "响应非 JSON 对象")
     }
 
     companion object {

@@ -17,7 +17,9 @@ object PickupVmFactories {
             ExpressViewModel(
                 PickupGraph.registry,
                 PickupGraph.session,
-                PickupGraph.appContextOrNull() ?: error("PickupGraph 未初始化"),
+                com.fengkao.timetable.data.pickup.storage.DeviceExpressStore(
+                    PickupGraph.appContextOrNull() ?: error("PickupGraph 未初始化"),
+                ),
             )
         }
     }
@@ -27,7 +29,6 @@ object PickupVmFactories {
             IdCodeViewModel(
                 PickupGraph.registry,
                 PickupGraph.session,
-                PickupGraph.appContextOrNull() ?: error("PickupGraph 未初始化"),
             )
         }
     }

@@ -1,7 +1,8 @@
 package com.fengkao.timetable.data.pickup.platform.taobao
 
+import com.fengkao.timetable.data.pickup.platform.api.acceptsLoginUrl
+import java.io.IOException
 import com.fengkao.timetable.data.pickup.model.CodeType
-import com.fengkao.timetable.data.pickup.platform.api.PickupLog
 import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.ExpressDetail
 import com.fengkao.timetable.data.pickup.model.ExpressItem
@@ -21,6 +22,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -42,15 +44,18 @@ import java.util.concurrent.TimeUnit
  *   httpOnly Cookie（Node/WebView 读不到的限制不存在），登录态存于 Credential.token 原样携带。
  *   若线上报 FAIL_SYS_ILLEGAL_ACCESS（网关要求页面上下文 lib.mtop），需降级 WebView 注入方案（§5.4.1）。
  */
-class TaobaoAdapter constructor() : PlatformAdapter {
+class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
     override val platform = Platform.TAOBAO
     override val loginMode = LoginMode.PHONE_CODE
 
     private val http = OkHttpClient.Builder()
+        .addNetworkInterceptor { chain ->
+            if (!platform.acceptsLoginUrl(chain.request().url)) throw IOException("淘宝登录地址无效")
+            chain.proceed(chain.request())
+        }
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
-        .addInterceptor(com.fengkao.timetable.data.pickup.platform.api.NetDebug.interceptor) // debug 包请求日志（淘宝登录链路重点）
         .build()
 
     private val mtop = TaobaoMtopClient(http)
@@ -58,12 +63,6 @@ class TaobaoAdapter constructor() : PlatformAdapter {
     /** 短信登录会话（_csrf + smsToken + 会话 Cookie），sendSmsCode 建立后由 loginWithSmsCode 消费 */
     @Volatile
     private var loginSession: TaobaoLoginClient? = null
-
-    /** 调试导出：淘宝短信登录链路中间态（未发起时明确标注） */
-    fun debugSessionDump(): String {
-        val s = loginSession ?: return "loginSession=null（本次启动尚未发起淘宝短信登录）"
-        return s.debugDump()
-    }
 
     /** 短信验证码登录结果：直接成功（Done）或多账号需选择（NeedSelect） */
     sealed class SmsLoginResult {
@@ -75,7 +74,7 @@ class TaobaoAdapter constructor() : PlatformAdapter {
     /** 短信验证码登录：多账号返回 NeedSelect；命中身份验证页返回 RiskCheck（会话保留，WebView 收尾） */
     suspend fun smsLogin(phone: String, smsCode: String): SmsLoginResult {
         val session = loginSession
-            ?: throw PlatformError.ParseFailed(Platform.TAOBAO, "请先调用 sendSmsCode 发送验证码")
+            ?: throw TaobaoLoginException(TaobaoLoginIssue.SESSION_EXPIRED)
         pendingPhone = phone
         return when (val out = session.login(phone, smsCode)) {
             is SmsLoginOutcome.Done -> {
@@ -103,7 +102,7 @@ class TaobaoAdapter constructor() : PlatformAdapter {
     /** 用户选中账号后收尾：continue.htm 落最终登录态 Cookie → Credential；命中风控页返回 RiskCheck */
     suspend fun selectAccount(uniqId: String): SelectResult {
         val session = loginSession
-            ?: throw PlatformError.ParseFailed(Platform.TAOBAO, "登录会话已失效，请重新发送验证码")
+            ?: throw TaobaoLoginException(TaobaoLoginIssue.SESSION_EXPIRED)
         return when (val out = session.selectAccount(uniqId)) {
             is SelectOutcome.Done -> {
                 loginSession = null
@@ -129,15 +128,13 @@ class TaobaoAdapter constructor() : PlatformAdapter {
     suspend fun completeRiskCheck(webviewCookieHeader: String): Credential {
         val session = loginSession
             ?: run {
-                PickupLog.e("TB", "riskcheck complete: loginSession already null (context consumed/expired)")
                 throw PlatformError.ParseFailed(Platform.TAOBAO, "登录会话已失效，请重新发送验证码")
             }
         val cookies = session.mergeWebviewCookies(webviewCookieHeader)
         if (cookies["cookie2"].isNullOrBlank() || cookies["unb"].isNullOrBlank()) {
-            PickupLog.e("TB", "riskcheck complete: cookie missing after merge | cookies=${cookies.header()}")
             throw PlatformError.ParseFailed(
                 Platform.TAOBAO,
-                "风控放行后 Cookie 仍缺 cookie2/unb | cookies=${cookies.header()}",
+                "未能确认淘宝登录，请重新登录",
             )
         }
         loginSession = null
@@ -150,7 +147,6 @@ class TaobaoAdapter constructor() : PlatformAdapter {
         } catch (e: PlatformError.NeedRelogin) {
             false
         }
-        PickupLog.d("TB", "riskcheck complete: unb=${cookies["unb"]} probe(alive)=$alive")
         if (!alive) {
             throw PlatformError.ParseFailed(
                 Platform.TAOBAO,
@@ -178,7 +174,6 @@ class TaobaoAdapter constructor() : PlatformAdapter {
         } catch (_: PlatformError.NeedRelogin) {
             false
         }
-        PickupLog.d("TB", "webview full login complete: unb=${cookies["unb"]} probe(alive)=$alive")
         if (!alive) {
             throw PlatformError.ParseFailed(Platform.TAOBAO, "网页登录态校验失败，请在弹窗内完成登录后重试")
         }
@@ -203,6 +198,8 @@ class TaobaoAdapter constructor() : PlatformAdapter {
 
     /** 发送短信验证码：§3.4 步骤 1+2（GET login.htm 取 _csrf → POST sendSms.do），会话态暂存单例内存 */
     override suspend fun sendSmsCode(phone: String) {
+        loginSession = null
+        pendingPhone = ""
         val client = TaobaoLoginClient(http)
         client.openLoginPage()
         client.sendSms(phone)
@@ -255,18 +252,21 @@ class TaobaoAdapter constructor() : PlatformAdapter {
         }
     }
 
+    /** 只在用户选择「菜鸟」时查询，绑定和验证由官方页面处理。 */
+    override suspend fun fetchCainiaoOutbound(cred: Credential): IdentityCode {
+        require(cred.platform == Platform.TAOBAO)
+        val requestedAt = System.currentTimeMillis()
+        val response = mtop.request(
+            cred, "mtop.cainiao.nbpickup.identitycode.get", "1.0",
+            """{"appName":"GUOGUO","verifyVersion":"V2"}""",
+        )
+        return CainiaoIdentity.parse(response, requestedAt)
+    }
+
     /** 身份码（§5.2 直调 mtop）：mtop.cainiao.pickup.identity.getIdentityMessage（v=1.0，data={}）。
      *  返回 XNST 前缀动态码（每次调用不同、无静态段），码内容为字符串 → 本地 ZXing 渲染 QR；
      *  响应无显式时效字段，按页面行为取 180s 级刷新周期。 */
     override suspend fun fetchIdentityCode(cred: Credential): IdentityCode {
-        val nick = runCatching {
-            java.net.URLDecoder.decode(cred.extra["tracknick"].orEmpty(), "UTF-8")
-        }.getOrDefault(cred.extra["tracknick"].orEmpty())
-        PickupLog.i(
-            "TB",
-            "fetchIdentityCode start nick=${nick.ifBlank { "-" }} unb=${cred.extra["unb"].orEmpty().ifBlank { "-" }} " +
-                "hasTk=${!cred.extra["_m_h5_tk"].isNullOrBlank()}",
-        )
         val json = mtop.request(cred, API_IDENTITY_MESSAGE, "1.0", "{}")
         // 响应结构（§5.2 脱敏样例）：data.data.{identityCode, accountName, phone}
         val content = (((json["data"] as? JsonObject)?.get("data") as? JsonObject)
@@ -274,10 +274,8 @@ class TaobaoAdapter constructor() : PlatformAdapter {
             ?.content
             ?.takeIf { it.isNotBlank() }
             ?: run {
-                PickupLog.w("TB", "fetchIdentityCode missing field data=${json["data"]?.toString()?.take(300)}")
                 throw PlatformError.ParseFailed(Platform.TAOBAO, "身份码响应缺 identityCode 字段")
             }
-        PickupLog.i("TB", "fetchIdentityCode ok len=${content.length} prefix=${content.take(4)}***")
         return IdentityCode(
             platform = platform,
             type = CodeType.QR,
@@ -297,14 +295,12 @@ class TaobaoAdapter constructor() : PlatformAdapter {
     override suspend fun fetchExpressList(cred: Credential, page: Int): List<ExpressItem> {
         if (page > 1) return emptyList()
         val byNo = linkedMapOf<String, ExpressItem>()
-        var anySuccess = false
         var lastErr: Throwable? = null
         // 覆盖校园驿站(XY)、普通菜鸟驿站(YZ)与全站(XN)，避免只拉 XY 漏掉账号下其余包裹
         for (stationType in STATION_TYPES) {
             try {
                 for (p in 1..LIST_MAX_PAGES) {
                     val batch = fetchStationPage(cred, stationType, p)
-                    anySuccess = true
                     var addedNew = false
                     for (item in batch) {
                         val no = item.trackingNo ?: continue
@@ -320,17 +316,14 @@ class TaobaoAdapter constructor() : PlatformAdapter {
                 }
             } catch (e: PlatformError.NeedRelogin) {
                 throw e
-            } catch (t: Throwable) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Exception) {
                 lastErr = t
-                PickupLog.w("TB", "菜鸟站点类型 $stationType 拉取失败（继续其他站点）：${t.message}", t)
             }
         }
-        if (!anySuccess && lastErr != null) throw lastErr
+        if (byNo.isEmpty() && lastErr != null) throw lastErr
         val out = byNo.values.toList()
-        PickupLog.i(
-            "TB",
-            "菜鸟拉取完成：共 ${out.size} 条，待取 ${out.count { it.status == ExpressStatus.WAIT_PICKUP }} 条，有码 ${out.count { !it.pickupCode.isNullOrBlank() }} 条",
-        )
         return out
     }
 

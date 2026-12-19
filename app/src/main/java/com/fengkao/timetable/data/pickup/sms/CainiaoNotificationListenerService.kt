@@ -31,9 +31,7 @@ class CainiaoNotificationListenerService : NotificationListenerService() {
             "com.cainiao.wireless",
             "com.taobao.taobao",
             "com.xunmeng.pinduoduo",
-            "com.jingdong.app.mall",
             "com.sf.activity",
-            "com.fcbox.hivebox",
         )
 
         fun isEnabled(ctx: Context): Boolean {

@@ -38,7 +38,9 @@ android {
         ndk {
             // debug 保留 x86_64 以便跑模拟器；release 只发 arm64-v8a 真机包。
             // （不能和 splits.abi 同时配置，AGP 会直接报冲突，所以这里按 task 名动态选。）
-            val isRelease = gradle.startParameter.taskNames.any { it.contains("Release") || it.contains("Qa") }
+            val isRelease = gradle.startParameter.taskNames.any {
+                it.contains("Release") || it.contains("Qa") || it.contains("Pickup")
+            }
             abiFilters.addAll(
                 if (isRelease) listOf("arm64-v8a")
                 else listOf("arm64-v8a", "x86_64")
@@ -95,6 +97,16 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
+        // 独立于正式版和通用 PR 测试包。仅此变体的桌面入口直接进入快递页。
+        create("pickup") {
+            initWith(getByName("qa"))
+            // 云端使用临时调试证书。区分包名，保留之前本机试装包的数据。
+            val cloud = providers.gradleProperty("pickupCloud").orNull == "true"
+            applicationIdSuffix = if (cloud) ".pickupqa.cloud" else ".pickupqa"
+            versionNameSuffix = "-pickup-test"
+            manifestPlaceholders["appName"] = if (cloud) "泥石·快递云测" else "泥石·快递测试"
+            matchingFallbacks += listOf("release")
+        }
     }
 
     // 注：ABI 分包（splits.abi）与 defaultConfig.ndk.abiFilters 互斥，不能并存。
@@ -149,7 +161,6 @@ dependencies {
 
     // 网络与序列化
     implementation(libs.okhttp)
-    implementation(libs.okhttp.logging)
     implementation(libs.androidx.security.crypto)
     implementation(libs.zxing.core)
     implementation(libs.coil.compose)
@@ -162,6 +173,7 @@ dependencies {
     implementation(libs.converter.gson)
     implementation(libs.alipaysdk.android)
     testImplementation(libs.junit)
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.json.test)
 }

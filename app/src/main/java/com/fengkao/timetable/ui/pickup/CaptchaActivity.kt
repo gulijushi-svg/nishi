@@ -6,36 +6,34 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.fengkao.timetable.data.pickup.model.Platform
+import com.fengkao.timetable.data.pickup.platform.api.acceptsLoginUrl
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.fengkao.timetable.data.pickup.platform.api.PickupLog
 
-/**
- * 快递登录验证原生 Activity。顺丰极验滑块在这里打开。
- * 背景：本设备上 Compose 容器（BottomSheet/Dialog + AndroidView）内的 WebView DOM 渲染
- * 完整但渲染进程不出帧（涂红实验截图仍白）。改用纯 View 体系 Activity 承载 WebView
- * ——与老版本及普通 App 的 WebView 环境一致。
- * 结果通过静态回调 [onResult] 回传：null=用户关闭；非 null=AndroidCaptcha 桥 JSON。
- */
+/** 顺丰验证结果只由当前 Activity 的本地顶层页面返回。 */
 class CaptchaActivity : Activity() {
-
     companion object {
-        const val EXTRA_URL = "url"
-        /** true=本地 assets 页（顺丰极验 sf_geetest.html，需 AssetLoader + 极验 JSONP 代理） */
-        const val EXTRA_ASSET = "asset"
-        var onResult: ((String?) -> Unit)? = null
+        const val RESULT_DATA = "captcha_result"
+        private const val ORIGIN = "https://appassets.androidplatform.net"
     }
+
+    private var page: WebView? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val url = intent.getStringExtra(EXTRA_URL) ?: return finish()
-        val ctx = this
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            android.widget.Toast.makeText(this, "请更新系统 WebView 后重试", android.widget.Toast.LENGTH_LONG).show()
+            return finish()
+        }
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val dm = resources.displayMetrics
         val dp = dm.density
 
@@ -64,84 +62,33 @@ class CaptchaActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding((24 * dp).toInt(), 0, (24 * dp).toInt(), (8 * dp).toInt())
         }
-        val isAsset = intent.getBooleanExtra(EXTRA_ASSET, false)
-        // 顺丰极验：gt4.js 要求正常 https origin（file:// 跨域被拒），assets 映射为 https
-        val assetLoader = if (isAsset) {
-            androidx.webkit.WebViewAssetLoader.Builder()
-                .addPathHandler("/assets/", androidx.webkit.WebViewAssetLoader.AssetsPathHandler(this))
-                .build()
-        } else {
-            null
-        }
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
         val webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.userAgentString = settings.userAgentString.replace("; wv", "")
-            addJavascriptInterface(
-                object {
-                    @JavascriptInterface
-                    fun onCaptcha(dataJson: String) {
-                        runOnUiThread {
-                            PickupLog.d("AggApp", "jd captcha result: ${dataJson.take(200)}")
-                            onResult?.invoke(dataJson)
-                            onResult = null
-                            finish()
-                        }
-                    }
-                },
-                "AndroidCaptcha",
-            )
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            WebViewCompat.addWebMessageListener(this, "AndroidCaptcha", setOf(ORIGIN)) { view, message, _, mainFrame, _ ->
+                if (!mainFrame || isFinishing || !Platform.SF.acceptsLoginUrl(view.url.orEmpty())) {
+                    return@addWebMessageListener
+                }
+                val result = message.data?.takeIf { it.length in 1..16_384 } ?: return@addWebMessageListener
+                setResult(RESULT_OK, Intent().putExtra(RESULT_DATA, result))
+                finish()
+            }
             webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(
-                    view: WebView,
-                    request: android.webkit.WebResourceRequest,
-                ): android.webkit.WebResourceResponse? {
-                    assetLoader?.shouldInterceptRequest(request.url)?.let { return it }
-                    // 极验 register/verify 走 JSONP 脚本，本 WebView 环境下响应被 ORB 拦截且
-                    // gt4 不回调 onError → 页面永久空白。原生代发请求绕过 ORB（顺丰资产页模式）。
-                    val host = request.url.host ?: return null
-                    if (request.method == "GET" &&
-                        (host.endsWith("gcaptcha4.geetest.com") || host.endsWith("gstatic.geetest.com"))
-                    ) {
-                        return try {
-                            val u = request.url.toString()
-                            val conn = java.net.URL(u).openConnection() as java.net.HttpURLConnection
-                            conn.connectTimeout = 8000
-                            conn.readTimeout = 8000
-                            conn.requestMethod = request.method
-                            val code = conn.responseCode
-                            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.readBytes()
-                            PickupLog.w("SfGeetest", "proxy $code ${u.take(90)}")
-                            if (body == null) return null
-                            android.webkit.WebResourceResponse(
-                                conn.contentType?.substringBefore(';') ?: "text/javascript",
-                                "utf-8", java.io.ByteArrayInputStream(body),
-                            )
-                        } catch (e: Exception) {
-                            PickupLog.w("SfGeetest", "proxy fail: $e")
-                            null
-                        }
-                    }
-                    return null
-                }
+                override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean =
+                    request.isForMainFrame && !Platform.SF.acceptsLoginUrl(request.url.toString())
 
-                override fun onPageFinished(view: WebView, u: String) {
-                    if (!isAsset) view.evaluateJavascript(INJECT_JS, null)
-                }
+                override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest) =
+                    assetLoader.shouldInterceptRequest(request.url)
             }
-            webChromeClient = object : WebChromeClient() {
-                override fun onConsoleMessage(msg: android.webkit.ConsoleMessage): Boolean {
-                    PickupLog.d("AggApp", "jd captcha console[${msg.messageLevel()}] ${msg.message()}")
-                    return true
-                }
-            }
-            if (isAsset) {
-                // cache-buster：确保 assets/sf_geetest.html 更新后 WebView 不用旧缓存
-                loadUrl("https://appassets.androidplatform.net/assets/sf_geetest.html?v=${System.currentTimeMillis()}")
-            } else {
-                loadUrl(url)
-            }
+            loadUrl("$ORIGIN/assets/sf_geetest.html")
         }
+        page = webView
         card.addView(header)
         card.addView(subtitle)
         card.addView(
@@ -164,33 +111,13 @@ class CaptchaActivity : Activity() {
         setContentView(root)
     }
 
-    override fun finish() {
-        // 用户直接关闭时也通知空结果，避免上层状态卡住
-        onResult?.let { cb -> cb(null); onResult = null }
-        super.finish()
-    }
-
-    override fun onBackPressed() {
-        super.onBackPressed()
-    }
-
-    private fun finishWithNull() {
-        onResult?.invoke(null)
-        onResult = null
-    }
-
-    /** 防止 onResult 与 finish 重复回调：finish 里已处理 */
-    @Deprecated("Deprecated in Java")
     override fun onDestroy() {
+        page?.let { view ->
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            view.stopLoading()
+            view.destroy()
+        }
+        page = null
         super.onDestroy()
     }
 }
-
-private const val INJECT_JS =
-    "try{window.__CAP_VT=null;" +
-        "window.wx={miniProgram:{postMessage:function(m){" +
-        "try{window.__CAP_MSG=m;" +
-        "if(m&&m.data&&m.data.data&&m.data.data.vt)window.__CAP_VT=m.data.data.vt;" +
-        "window.AndroidCaptcha&&window.AndroidCaptcha.onCaptcha(JSON.stringify(m&&m.data))" +
-        "}catch(e){}}," +
-        "navigateBack:function(){}}};}catch(e){}"

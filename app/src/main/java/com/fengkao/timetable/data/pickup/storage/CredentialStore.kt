@@ -1,7 +1,6 @@
 package com.fengkao.timetable.data.pickup.storage
 
 import android.content.Context
-import android.util.Base64
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import org.json.JSONObject
@@ -10,17 +9,19 @@ import org.json.JSONObject
  * 凭据加密落盘（README §3.2 :core:storage）。
  * Keystore 主密钥 + EncryptedSharedPreferences；值序列化为 JSON（token + extra）。
  */
-class CredentialStore(context: Context) {
+class CredentialStore(private val context: Context) : PickupCredentialStore {
 
-    private val prefs = EncryptedSharedPreferences.create(
-        context,
-        "agg_credentials",
-        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-    )
+    private val prefs by lazy {
+        EncryptedSharedPreferences.create(
+            context,
+            "agg_credentials",
+            MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
+    }
 
-    fun save(cred: SavedCredential) {
+    override fun save(cred: SavedCredential) {
         val json = JSONObject().apply {
             put("token", cred.token)
             put("capturedAt", cred.capturedAt)
@@ -31,7 +32,9 @@ class CredentialStore(context: Context) {
         prefs.edit().putString(cred.platform, json.toString()).apply()
     }
 
-    fun load(platform: String): SavedCredential? = try {
+    override fun load(platform: String): SavedCredential? = try {
+        // 首次使用前，首页读取账号数无需初始化 Keystore 或创建密钥。
+        if (context.getSharedPreferences("agg_credentials", Context.MODE_PRIVATE).all.isEmpty()) return null
         val raw = prefs.getString(platform, null) ?: return null
         val json = JSONObject(raw)
         val extraJson = json.optJSONObject("extra") ?: JSONObject()
@@ -46,7 +49,7 @@ class CredentialStore(context: Context) {
         null
     }
 
-    fun clear(platform: String) {
+    override fun clear(platform: String) {
         prefs.edit().remove(platform).apply()
     }
 }
@@ -58,5 +61,8 @@ data class SavedCredential(
     val capturedAt: Long,
 )
 
-/** Base64 工具（调试展示用，不用于安全） */
-fun b64(s: String): String = Base64.encodeToString(s.toByteArray(), Base64.NO_WRAP)
+interface PickupCredentialStore {
+    fun save(cred: SavedCredential)
+    fun load(platform: String): SavedCredential?
+    fun clear(platform: String)
+}

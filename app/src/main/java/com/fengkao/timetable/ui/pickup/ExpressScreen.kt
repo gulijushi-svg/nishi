@@ -12,6 +12,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -60,6 +66,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -76,6 +84,7 @@ import com.fengkao.timetable.ui.pickup.PickupBrand
 import com.fengkao.timetable.ui.theme.bottomBarClearance
 import com.fengkao.timetable.data.pickup.model.ExpressDetail
 import com.fengkao.timetable.data.pickup.model.ExpressItem
+import com.fengkao.timetable.data.pickup.sms.SmsCodeExtractor
 import com.fengkao.timetable.data.pickup.model.ExpressStatus
 import com.fengkao.timetable.data.pickup.model.TrackPoint
 import java.text.SimpleDateFormat
@@ -93,10 +102,16 @@ fun ExpressScreen(
     viewModel: ExpressViewModel = viewModel(factory = PickupVmFactories.express()),
     embedded: Boolean = false,
     onOpenAccounts: (() -> Unit)? = null,
+    pasteOnly: Boolean = false,
+    onEndPaste: () -> Unit = {},
 ) {
     val ui by viewModel.ui.collectAsState()
-    var waybillInput by remember { mutableStateOf("") }
-    var suffixInput by remember { mutableStateOf("") }
+    val compact = LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.15f
+    var waybillInput by remember(pasteOnly) { mutableStateOf("") }
+    val pickupFocus = remember { FocusRequester() }
+    val pastedPickup = remember(waybillInput) { SmsCodeExtractor.extract(waybillInput, System.currentTimeMillis()) }
+    var confirmPickup by remember { mutableStateOf<SmsCodeExtractor.SmsPickup?>(null) }
+    var suffixInput by remember(ui.needSuffixFor) { mutableStateOf("") }
     var deleteTargetItem by remember { mutableStateOf<ExpressItem?>(null) }
     var deleteTargetSms by remember { mutableStateOf<com.fengkao.timetable.data.pickup.sms.SmsCodeExtractor.SmsPickup?>(null) }
     val toast = rememberToast()
@@ -106,6 +121,14 @@ fun ExpressScreen(
         val raw = waybillInput
         if (raw.isBlank() || ui.searching) return
         focusManager.clearFocus()
+        if (pastedPickup != null) {
+            confirmPickup = pastedPickup
+            return
+        }
+        if (pasteOnly) {
+            toast("未识别出完整取件码，请粘贴包含取件码的通知")
+            return
+        }
         val extracted = viewModel.extractTrackingNo(raw)
         if (extracted.isNotEmpty() && extracted != raw.trim().uppercase()) {
             waybillInput = extracted
@@ -119,11 +142,10 @@ fun ExpressScreen(
         }
     }
 
-    // 每次进入本页自动刷新（VM 内 30s 节流 + 静默合并）；短信权限改为用户点「开启」时按需申请
+    // 只在可见时刷新。系统权限由「识别设置」中的明确操作触发。
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val expressPrefs = remember(ctx) {
-        ctx.getSharedPreferences("express_tracked", android.content.Context.MODE_PRIVATE)
-    }
+    var showOptions by remember { mutableStateOf(false) }
+    val active = com.fengkao.timetable.ui.navigation.LocalPageActive.current
     var hasSmsPerm by remember {
         mutableStateOf(
             androidx.core.content.ContextCompat.checkSelfPermission(
@@ -131,21 +153,17 @@ fun ExpressScreen(
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED,
         )
     }
-    var bannerDismissed by remember {
-        mutableStateOf(expressPrefs.getBoolean("sms_banner_dismissed", false))
-    }
     var hasNotifListener by remember {
         mutableStateOf(com.fengkao.timetable.data.pickup.sms.CainiaoNotificationListenerService.isEnabled(ctx))
     }
-    var notifBannerDismissed by remember {
-        mutableStateOf(expressPrefs.getBoolean("notif_banner_dismissed", false))
-    }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, active) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+            if (active && event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasSmsPerm = com.fengkao.timetable.data.pickup.sms.SmsCodeExtractor.hasReadSmsPermission(ctx)
                 hasNotifListener = com.fengkao.timetable.data.pickup.sms.CainiaoNotificationListenerService.isEnabled(ctx)
                 viewModel.loadSmsPickups()
+                viewModel.refresh()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -156,13 +174,61 @@ fun ExpressScreen(
     ) { granted ->
         hasSmsPerm = granted
         if (granted) {
-            viewModel.refresh(force = true)
-            viewModel.loadSmsPickups()
+            viewModel.scanSms()
         }
     }
-    LaunchedEffect(Unit) {
-        viewModel.loadSmsPickups()
-        viewModel.refresh()
+    confirmPickup?.let { pickup ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmPickup = null },
+            title = { Text("加入本机待取件？") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(pickup.code, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    val location = listOf(pickup.carrier, pickup.station).filter { it.isNotBlank() }.distinct()
+                    if (location.isNotEmpty()) Text(location.joinToString(" · "))
+                    pickup.trackingNo?.let { Text("运单号 $it") }
+                    Text("仅在本机保留识别结果，最多 7 天。不会保存原文或联网查询。")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    toast(viewModel.addLocalPickup(pickup))
+                    onEndPaste()
+                    waybillInput = ""
+                    confirmPickup = null
+                }) { Text("确认添加") }
+            },
+            dismissButton = { TextButton(onClick = { confirmPickup = null }) { Text("取消") } },
+        )
+    }
+    if (showOptions) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showOptions = false },
+            title = { Text("取件码识别") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("开启后，在本机提取近 3 天的短信取件码。识别结果最多保存 7 天，不保存短信原文。")
+                    OutlinedButton(onClick = {
+                        if (hasSmsPerm) {
+                            viewModel.scanSms()
+                            showOptions = false
+                        } else {
+                            permLauncher.launch(android.Manifest.permission.READ_SMS)
+                        }
+                    }) { Text(if (hasSmsPerm) "重新扫描短信" else "开启短信识别") }
+                    Text("系统通知权限允许读取所有通知。泥石仅识别菜鸟、淘宝、拼多多和顺丰的快递通知。")
+                    OutlinedButton(onClick = {
+                        com.fengkao.timetable.data.pickup.sms.CainiaoNotificationListenerService.openSettings(ctx)
+                    }) { Text(if (hasNotifListener) "管理通知读取权限" else "开启通知识别") }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("跨平台补查", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                        androidx.compose.material3.Switch(checked = ui.crossLookup, onCheckedChange = viewModel::setCrossLookup)
+                    }
+                    Text("开启后，待取件包裹缺少取件码时，会将运单号发给其他已登录的快递平台查询。")
+                }
+            },
+            confirmButton = { TextButton(onClick = { showOptions = false }) { Text("完成") } },
+        )
     }
 
     Column(
@@ -191,6 +257,7 @@ fun ExpressScreen(
                             fontSize = 13.sp,
                         )
                     }
+                    TextButton(onClick = { showOptions = true }) { Text("识别设置") }
                     IconButton(onClick = { viewModel.refresh(force = true) }, enabled = !ui.loading) {
                         if (ui.loading) {
                             CircularProgressIndicator(
@@ -220,11 +287,18 @@ fun ExpressScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "待取件、在途与已签收",
+                        when {
+                            ui.loggedInPlatforms.isEmpty() -> if (compact) "本机" else "本机取件码"
+                            compact -> "已连 ${ui.loggedInPlatforms.size} 个"
+                            else -> "已连接 ${ui.loggedInPlatforms.size} 个平台"
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 13.sp,
                     )
+                    TextButton(onClick = { showOptions = true }) { Text("识别设置") }
                     if (onOpenAccounts != null) {
                         TextButton(
                             onClick = onOpenAccounts,
@@ -255,455 +329,400 @@ fun ExpressScreen(
                 Spacer(Modifier.height(16.dp))
             }
 
-            // ============ 运单号查询卡 ============
-            Card(
-                Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = waybillInput,
-                            onValueChange = { waybillInput = it },
-                            modifier = Modifier.weight(1f),
-                            label = { Text("运单号（支持粘贴整段物流/短信）") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
-                            trailingIcon = if (waybillInput.isNotEmpty()) {
-                                {
-                                    IconButton(onClick = { waybillInput = "" }) {
-                                        Icon(Icons.Filled.Close, "清空", Modifier.size(18.dp))
-                                    }
-                                }
-                            } else null,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Button(
-                            onClick = { submitSearch() },
-                            enabled = waybillInput.isNotBlank() && !ui.searching,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PickupBrand.Indigo),
-                        ) {
-                            if (ui.searching) {
-                                CircularProgressIndicator(
-                                    Modifier.size(18.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                )
-                            } else {
-                                Icon(Icons.Filled.Search, null, Modifier.size(18.dp))
-                            }
-                            Spacer(Modifier.width(4.dp))
-                            Text("查询")
-                        }
-                    }
-
-                    val hasSearchFeedback = ui.searchResult != null || ui.searchNotice != null
-                    if (hasSearchFeedback) {
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                "查询结果",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            IconButton(
-                                onClick = { viewModel.clearSearch() },
-                                modifier = Modifier.size(28.dp),
-                            ) {
-                                Icon(
-                                    Icons.Filled.Close,
-                                    "关闭查询结果",
-                                    Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    ui.searchResult?.let { code ->
-                        val copy = rememberCopy()
-                        Spacer(Modifier.height(6.dp))
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-                                .clickable { copy(code.code) }
-                                .padding(12.dp),
-                        ) {
-                            Column {
-                                Text(
-                                    "取件码（${code.expressId}）· 点击复制",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    code.code,
-                                    fontSize = 30.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = PickupBrand.Indigo,
-                                )
-                            }
-                        }
-                    }
-                    ui.searchNotice?.let { notice ->
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            notice,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (ui.searchResult == null && !ui.lastSearchedNo.isNullOrBlank()) {
-                        val copy = rememberCopy()
-                        val searchNo = ui.lastSearchedNo!!
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(
-                                onClick = {
-                                    copy(searchNo)
-                                    val launch = ctx.packageManager.getLaunchIntentForPackage("com.cainiao.wireless")
-                                    if (launch != null) {
-                                        launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        ctx.startActivity(launch)
-                                    } else {
-                                        toast("已复制单号，本机未安装菜鸟 App")
-                                    }
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            ) {
-                                Text("复制单号并打开菜鸟查件", fontSize = 12.sp)
-                            }
-                            if (ui.searchSuggestLogin && onOpenAccounts != null) {
-                                TextButton(
-                                    onClick = onOpenAccounts,
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                ) {
-                                    Text("登录更多平台", fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    } else if (ui.searchSuggestLogin && onOpenAccounts != null) {
-                        Spacer(Modifier.height(4.dp))
-                        TextButton(
-                            onClick = onOpenAccounts,
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                        ) {
-                            Text("登录更多平台")
-                        }
-                    }
-                }
-            }
-
-            // 手机后 4 位验证（顺丰不在列表时弹出）
-            ui.needSuffixFor?.let { no ->
-                val platLabel = "顺丰"
-                Spacer(Modifier.height(10.dp))
-                Card(
-                    Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-                ) {
-                    Column(Modifier.padding(start = 14.dp, top = 4.dp, end = 4.dp, bottom = 14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "验证${platLabel}收件手机后 4 位查询 $no",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(onClick = viewModel::dismissSuffix) {
-                                Icon(Icons.Filled.Close, "收回", Modifier.size(18.dp))
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = suffixInput,
-                                onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) suffixInput = it },
-                                modifier = Modifier.weight(1f),
-                                label = { Text("手机后4位") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(
-                                    onSearch = {
-                                        if (suffixInput.length == 4 && !ui.searching) {
-                                            focusManager.clearFocus()
-                                            viewModel.lookupWithSuffix(suffixInput)
-                                        }
-                                    },
-                                ),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Button(
-                                onClick = {
-                                    focusManager.clearFocus()
-                                    viewModel.lookupWithSuffix(suffixInput)
-                                },
-                                enabled = suffixInput.length == 4 && !ui.searching,
-                                shape = RoundedCornerShape(12.dp),
-                            ) { Text("验证查询") }
-                        }
-                    }
-                }
-            }
-
-            if (!hasSmsPerm && !bannerDismissed) {
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "开启短信识别，自动提取驿站取件码",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        onClick = { permLauncher.launch(android.Manifest.permission.READ_SMS) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text("开启", color = PickupBrand.Indigo, fontWeight = FontWeight.Medium)
-                    }
-                    IconButton(
-                        onClick = {
-                            bannerDismissed = true
-                            expressPrefs.edit().putBoolean("sms_banner_dismissed", true).apply()
-                        },
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Close,
-                            "关闭短信识别提示",
-                            Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            if (!hasNotifListener && !notifBannerDismissed) {
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "开启通知读取，自动捕获菜鸟 App 推送取件码",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        onClick = { com.fengkao.timetable.data.pickup.sms.CainiaoNotificationListenerService.openSettings(ctx) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text("去开启", color = PickupBrand.Indigo, fontWeight = FontWeight.Medium)
-                    }
-                    IconButton(
-                        onClick = {
-                            notifBannerDismissed = true
-                            expressPrefs.edit().putBoolean("notif_banner_dismissed", true).apply()
-                        },
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Close,
-                            "关闭菜鸟通知识别提示",
-                            Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            if (!ui.partialError.isNullOrBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        ui.partialError.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (onOpenAccounts != null && ui.partialError.orEmpty().contains("重新登录")) {
-                        TextButton(
-                            onClick = onOpenAccounts,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        ) {
-                            Text("去登录", fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            // ============ 三分段控件（与身份码页同风格：浅灰轨道 + 选中白底浮起 + 数量角标）============
-            SegmentTabs(
-                current = ui.tab,
-                counts = mapOf(
-                    ExpressTab.WAIT to ui.stations.sumOf { it.items.size } + ui.smsPickups.count { it.id !in ui.smsPickedIds },
-                    ExpressTab.TRANSIT to ui.inTransit.sumOf { it.items.size },
-                    ExpressTab.PICKED to ui.picked.sumOf { it.items.size },
-                ),
-                onSelect = viewModel::setTab,
-            )
-
-            Spacer(Modifier.height(4.dp))
-
-            // ============ 分段包裹列表（按驿站分组；待取件分区首组前并入短信识别的取件码） ============
-            val smsWaiting = if (ui.tab == ExpressTab.WAIT) {
-                ui.smsPickups.filterNot { it.id in ui.smsPickedIds }
-            } else {
-                emptyList()
+            val localItems = when (ui.tab) {
+                ExpressTab.WAIT -> ui.smsPickups.filterNot { it.id in ui.smsPickedIds }
+                ExpressTab.PICKED -> ui.smsPickups.filter { it.id in ui.smsPickedIds }
+                ExpressTab.TRANSIT -> emptyList()
             }
             val groups = when (ui.tab) {
                 ExpressTab.WAIT -> ui.stations
                 ExpressTab.TRANSIT -> ui.inTransit
                 ExpressTab.PICKED -> ui.picked
             }
-            when {
-                ui.loading && groups.isEmpty() && smsWaiting.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = PickupBrand.Indigo)
-                }
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = if (embedded) bottomBarClearance() else 24.dp),
+            ) {
+                item(key = "controls") {
+                    Column {
+                        // ============ 运单号查询卡 ============
+                        Card(
+                            Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        ) {
+                            Column(Modifier.padding(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = waybillInput,
+                                        onValueChange = { waybillInput = it },
+                                        modifier = Modifier.weight(1f).focusRequester(pickupFocus),
+                                        label = { Text(if (pasteOnly) "取件通知" else if (compact) "单号或短信" else "运单号或取件短信", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
+                                        trailingIcon = if (waybillInput.isNotEmpty()) {
+                                            {
+                                                IconButton(onClick = { waybillInput = "" }) {
+                                                    Icon(Icons.Filled.Close, "清空", Modifier.size(18.dp))
+                                                }
+                                            }
+                                        } else null,
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Button(
+                                        onClick = { submitSearch() },
+                                        enabled = waybillInput.isNotBlank() && !ui.searching,
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = if (compact) 12.dp else 18.dp, vertical = 10.dp),
+                                    ) {
+                                        if (ui.searching) {
+                                            CircularProgressIndicator(
+                                                Modifier.size(18.dp),
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            if (pastedPickup == null && !pasteOnly) Icon(Icons.Filled.Search, null, Modifier.size(18.dp))
+                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (pastedPickup != null || pasteOnly) "添加" else "查询")
+                                    }
+                                }
 
-                ui.error != null && groups.isEmpty() && smsWaiting.isEmpty() -> Column(
-                    Modifier.fillMaxWidth().padding(top = 32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(ui.error ?: "未知错误", color = MaterialTheme.colorScheme.error)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (onOpenAccounts != null) {
-                            Button(onClick = onOpenAccounts, shape = RoundedCornerShape(12.dp)) { Text("登录快递账号") }
-                        }
-                        OutlinedButton(onClick = { viewModel.refresh(force = true) }, shape = RoundedCornerShape(12.dp)) { Text("重试") }
-                    }
-                }
-
-                groups.isEmpty() && smsWaiting.isEmpty() -> Column(
-                    Modifier.fillMaxWidth().padding(top = 36.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        when (ui.tab) {
-                            ExpressTab.WAIT -> "暂无待取件包裹"
-                            ExpressTab.TRANSIT -> "暂无运输中包裹"
-                            ExpressTab.PICKED -> "暂无已签收包裹"
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (onOpenAccounts != null) {
-                        Spacer(Modifier.height(10.dp))
-                        TextButton(onClick = onOpenAccounts) {
-                            Text("登录快递账号")
-                        }
-                    }
-                }
-
-                else -> LazyColumn(contentPadding = PaddingValues(bottom = if (embedded) bottomBarClearance() else 24.dp)) {
-                    // 短信识别组（仅待取件分区）：无站点信息时归入「短信识别」组名
-                    if (smsWaiting.isNotEmpty()) {
-                        item(key = "header_${ui.tab.name}_sms") {
-                            Row(
-                                Modifier.padding(top = 16.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Filled.LocationOn, null, Modifier.size(18.dp), tint = PickupBrand.Indigo,
-                                )
-                                Spacer(Modifier.width(4.dp))
+                                androidx.compose.runtime.LaunchedEffect(pasteOnly) {
+                                    if (pasteOnly) pickupFocus.requestFocus()
+                                }
                                 Text(
-                                    "短信 / 通知识别",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "来自本机短信与菜鸟通知 · 自动识别",
+                                    if (pastedPickup != null) "已识别取件码，确认后仅保存在本机"
+                                    else if (pasteOnly) "长按粘贴含取件码的通知。仅在本机识别，无需短信权限。"
+                                    else "粘贴短信可在本机识别取件码。查件仅发送运单号给已登录的平台。",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 8.dp),
                                 )
+                                if (pasteOnly) TextButton(onClick = onEndPaste) { Text("返回单号查询") }
+                                val hasSearchFeedback = !pasteOnly && (ui.searchResult != null || ui.searchNotice != null)
+                                if (hasSearchFeedback) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            "查询结果",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        IconButton(
+                                            onClick = { viewModel.clearSearch() },
+                                            modifier = Modifier.size(28.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Close,
+                                                "关闭查询结果",
+                                                Modifier.size(16.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                ui.searchResult?.let { code ->
+                                    val copy = rememberCopy()
+                                    Spacer(Modifier.height(6.dp))
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                                            .clickable { copy(code.code) }
+                                            .padding(12.dp),
+                                    ) {
+                                        Column {
+                                            Text(
+                                                "取件码（${code.expressId}）· 点击复制",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Text(
+                                                code.code,
+                                                fontSize = 30.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = PickupBrand.Indigo,
+                                            )
+                                        }
+                                    }
+                                }
+                                ui.searchNotice?.let { notice ->
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        notice,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (ui.searchResult == null && !ui.lastSearchedNo.isNullOrBlank()) {
+                                    val copy = rememberCopy()
+                                    val searchNo = ui.lastSearchedNo!!
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                copy(searchNo)
+                                                if (!ctx.openPickupApp(StationPage.CAINIAO.appPackage)) {
+                                                    toast("已复制单号，未能打开菜鸟 App")
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        ) {
+                                            Text("复制单号并打开菜鸟查件", fontSize = 12.sp)
+                                        }
+                                        if (ui.searchSuggestLogin && onOpenAccounts != null) {
+                                            TextButton(
+                                                onClick = onOpenAccounts,
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            ) {
+                                                Text("登录更多平台", fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                } else if (ui.searchSuggestLogin && onOpenAccounts != null) {
+                                    Spacer(Modifier.height(4.dp))
+                                    TextButton(
+                                        onClick = onOpenAccounts,
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    ) {
+                                        Text("登录更多平台")
+                                    }
+                                }
                             }
                         }
-                        items(smsWaiting, key = { "sms_${it.id}" }) { p ->
-                            SmsPickupRow(
-                                p = p,
-                                onPicked = {
-                                    viewModel.markSmsPicked(p.id)
-                                    toast("已标记已取")
-                                },
-                                onDelete = {
-                                    deleteTargetSms = p
-                                },
-                            )
+
+                        // 手机后 4 位验证（顺丰不在列表时弹出）
+                        ui.needSuffixFor?.let { no ->
+                            val platLabel = "顺丰"
+                            Spacer(Modifier.height(10.dp))
+                            Card(
+                                Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.medium,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                            ) {
+                                Column(Modifier.padding(start = 14.dp, top = 4.dp, end = 4.dp, bottom = 14.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            "验证${platLabel}收件手机后 4 位查询 $no",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(onClick = viewModel::dismissSuffix) {
+                                            Icon(Icons.Filled.Close, "收回", Modifier.size(18.dp))
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedTextField(
+                                            value = suffixInput,
+                                            onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) suffixInput = it },
+                                            modifier = Modifier.weight(1f),
+                                            label = { Text("手机后4位") },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(12.dp),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                            keyboardActions = KeyboardActions(
+                                                onSearch = {
+                                                    if (suffixInput.length == 4 && !ui.searching) {
+                                                        focusManager.clearFocus()
+                                                        viewModel.lookupWithSuffix(suffixInput)
+                                                    }
+                                                },
+                                            ),
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Button(
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                viewModel.lookupWithSuffix(suffixInput)
+                                            },
+                                            enabled = suffixInput.length == 4 && !ui.searching,
+                                            shape = RoundedCornerShape(12.dp),
+                                        ) { Text("验证查询") }
+                                    }
+                                }
+                            }
                         }
-                    }
-                    groups.forEach { group ->
-                        item(key = "header_${ui.tab.name}_${group.stationName}") {
+
+                        if (!ui.partialError.isNullOrBlank()) {
+                            Spacer(Modifier.height(8.dp))
                             Row(
-                                Modifier.padding(top = 16.dp, bottom = 6.dp),
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    Icons.Filled.LocationOn,
-                                    null,
-                                    Modifier.size(18.dp),
-                                    tint = PickupBrand.Indigo,
-                                )
-                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    group.stationName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground,
+                                    ui.partialError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                if (onOpenAccounts != null && ui.partialError.orEmpty().contains("重新登录")) {
+                                    TextButton(
+                                        onClick = onOpenAccounts,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Text("去登录", fontWeight = FontWeight.Medium)
+                                    }
+                                }
                             }
                         }
-                        items(group.items, key = { "pkg_${ui.tab.name}_${it.id}" }) { item ->
-                            ExpressItemRow(
-                                item = item,
-                                showPickedAction = ui.tab != ExpressTab.PICKED, // 待取件/运输中均可手动标记已取出
-                                onPicked = {
-                                    viewModel.markPicked(item)
-                                    toast("已移入已签收")
+
+                        Spacer(Modifier.height(10.dp))
+
+                        // ============ 三分段控件（与身份码页同风格：浅灰轨道 + 选中白底浮起 + 数量角标）============
+                        SegmentTabs(
+                            current = ui.tab,
+                            counts = mapOf(
+                                ExpressTab.WAIT to ui.stations.sumOf { it.items.size } + ui.smsPickups.count { it.id !in ui.smsPickedIds },
+                                ExpressTab.TRANSIT to ui.inTransit.sumOf { it.items.size },
+                                ExpressTab.PICKED to ui.picked.sumOf { it.items.size } + ui.smsPickups.count { it.id in ui.smsPickedIds },
+                            ),
+                            onSelect = viewModel::setTab,
+                        )
+
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
+                item(key = "status") {
+                    when {
+                        ui.loading && groups.isEmpty() && localItems.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = PickupBrand.Indigo)
+                        }
+
+                        ui.error != null && groups.isEmpty() && localItems.isEmpty() -> Column(
+                            Modifier.fillMaxWidth().padding(top = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(ui.error ?: "未知错误", color = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (onOpenAccounts != null) {
+                                    Button(onClick = onOpenAccounts, shape = RoundedCornerShape(12.dp)) { Text("登录快递账号") }
+                                }
+                                OutlinedButton(onClick = { viewModel.refresh(force = true) }, shape = RoundedCornerShape(12.dp)) { Text("重试") }
+                            }
+                        }
+
+                        groups.isEmpty() && localItems.isEmpty() -> Column(
+                            Modifier.fillMaxWidth().padding(top = 36.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Icon(Icons.Outlined.Inventory2, null, Modifier.size(44.dp), MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                when (ui.tab) {
+                                    ExpressTab.WAIT -> "暂无待取件包裹"
+                                    ExpressTab.TRANSIT -> "暂无运输中包裹"
+                                    ExpressTab.PICKED -> "暂无已签收包裹"
                                 },
-                                onClick = { viewModel.loadDetail(item) },
-                                onLongClick = { deleteTargetItem = item },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (ui.loggedInPlatforms.isEmpty() && onOpenAccounts != null) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    if (ui.tab == ExpressTab.WAIT) "登录快递账号同步包裹，或粘贴取件短信直接添加。"
+                                    else "登录快递账号后可查看包裹进度。",
+                                    textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(16.dp))
+                                Button(onClick = onOpenAccounts, shape = RoundedCornerShape(14.dp)) { Text("登录快递账号") }
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+                if (localItems.isNotEmpty()) {
+                    item(key = "local_${ui.tab.name}_sms") {
+                        Row(
+                            Modifier.padding(top = 16.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.LocationOn, null, Modifier.size(18.dp), tint = PickupBrand.Indigo,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "本机取件码",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "最多保留 7 天",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    item { Spacer(Modifier.height(24.dp)) }
+                    items(localItems, key = { "sms_${it.id}" }) { p ->
+                        SmsPickupRow(
+                            p = p,
+                            picked = ui.tab == ExpressTab.PICKED,
+                            onPicked = {
+                                viewModel.markSmsPicked(p.id)
+                                toast("已标记已取")
+                            },
+                            onDelete = {
+                                deleteTargetSms = p
+                            },
+                        )
+                    }
                 }
+                groups.forEach { group ->
+                    item(key = "header_${ui.tab.name}_${group.stationName}") {
+                        Row(
+                            Modifier.padding(top = 16.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.LocationOn,
+                                null,
+                                Modifier.size(18.dp),
+                                tint = PickupBrand.Indigo,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                group.stationName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                    }
+                    items(group.items, key = { "pkg_${ui.tab.name}_${it.platform}_${it.trackingNo ?: it.id}" }) { item ->
+                        ExpressItemRow(
+                            item = item,
+                            showPickedAction = ui.tab != ExpressTab.PICKED, // 待取件/运输中均可手动标记已取出
+                            onPicked = {
+                                viewModel.markPicked(item)
+                                toast("已移入已签收")
+                            },
+                            onClick = { viewModel.loadDetail(item) },
+                            onLongClick = { deleteTargetItem = item },
+                        )
+                    }
+                }
+                item { Spacer(Modifier.height(24.dp)) }
             }
         }
     }
@@ -714,8 +733,8 @@ fun ExpressScreen(
             onDismissRequest = { deleteTargetItem = null },
             title = { Text("删除包裹") },
             text = {
-                val no = target.trackingNo ?: target.id
-                Text("确认将运单 $no 从列表中删除？（如之后重新查询该单号会自动恢复）")
+                val no = target.trackingNo
+                Text(if (no.isNullOrBlank()) "确认从列表中删除此包裹？" else "确认删除运单 $no？重新查询该单号可恢复。")
             },
             confirmButton = {
                 TextButton(
@@ -734,7 +753,7 @@ fun ExpressScreen(
     deleteTargetSms?.let { target ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { deleteTargetSms = null },
-            title = { Text("删除短信取件码") },
+            title = { Text("删除本机取件码") },
             text = { Text("确认删除取件码 ${target.code}？") },
             confirmButton = {
                 TextButton(
@@ -818,16 +837,25 @@ private fun rememberCopy(): (String) -> Unit {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     return { text ->
         val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("code", text))
-        android.widget.Toast.makeText(ctx, "已复制：$text", android.widget.Toast.LENGTH_SHORT).show()
+        val clip = android.content.ClipData.newPlainText("取件信息", text)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            clip.description.extras = android.os.PersistableBundle().apply {
+                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        cm.setPrimaryClip(clip)
+        if (android.os.Build.VERSION.SDK_INT < 33) {
+            android.widget.Toast.makeText(ctx, "已复制", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 }
 
-/** 短信识别取件码卡片（样式对齐 ExpressItemRow）：快递首字图标 + 取件码大字 + 快递公司/站点/时间/短信摘要 */
+/** 短信识别取件码卡片（样式对齐 ExpressItemRow）：快递首字图标 + 取件码大字 + 快递公司/站点/时间/运单号 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SmsPickupRow(
     p: com.fengkao.timetable.data.pickup.sms.SmsCodeExtractor.SmsPickup,
+    picked: Boolean,
     onPicked: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -837,7 +865,7 @@ private fun SmsPickupRow(
             .fillMaxWidth()
             .padding(vertical = 5.dp)
             .combinedClickable(
-                onClick = { copy(p.code) },
+                onClick = { if (!picked) copy(p.code) },
                 onLongClick = onDelete,
             ),
         shape = MaterialTheme.shapes.medium,
@@ -877,7 +905,7 @@ private fun SmsPickupRow(
                                 .background(PickupBrand.Indigo.copy(alpha = 0.12f), RoundedCornerShape(50))
                                 .padding(horizontal = 10.dp, vertical = 3.dp),
                         ) {
-                            Text("待取件", style = MaterialTheme.typography.labelSmall, color = PickupBrand.Indigo)
+                            Text(if (picked) "已取出" else "待取件", style = MaterialTheme.typography.labelSmall, color = PickupBrand.Indigo)
                         }
                     }
                     p.station.takeIf { it.isNotBlank() }?.let {
@@ -893,45 +921,64 @@ private fun SmsPickupRow(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            // 短信原文摘要（展示更多信息；点击复制取件码）
-            Text(
-                p.content,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable { copy(p.content) },
+            p.trackingNo?.let { no ->
+                Text("运单号 $no", style = MaterialTheme.typography.bodySmall, modifier = Modifier.clickable { copy(no) })
+                Spacer(Modifier.height(6.dp))
+            }
+            PickupFooter(
+                code = p.code.takeUnless { picked },
+                info = fmtTime(p.receivedAt),
+                onPicked = onPicked.takeUnless { picked },
+                onDelete = onDelete,
             )
-            Spacer(Modifier.height(6.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+        }
+    }
+}
+
+/** 长码、窄屏和大字号下将码值与操作分行，给每个按钮保留完整触控区域。 */
+@Composable
+private fun PickupFooter(
+    code: String?,
+    info: String?,
+    onPicked: (() -> Unit)?,
+    onDelete: (() -> Unit)? = null,
+) {
+    if (code == null && info.isNullOrBlank() && onPicked == null && onDelete == null) return
+    val copy = rememberCopy()
+    val scale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = code != null && (maxWidth < 305.dp || scale > 1.15f || code.length > 11)
+        Column {
+            if (stacked) {
                 Text(
-                    fmtTime(p.receivedAt),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    code, modifier = Modifier.fillMaxWidth().clickable { copy(code) }.padding(vertical = 4.dp),
+                    color = PickupBrand.Indigo, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+                    fontSize = 23.sp, lineHeight = 30.sp,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        p.code,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.clickable { copy(p.code) },
-                        color = PickupBrand.Indigo,
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    if (!stacked && code != null) Text(
+                        code, modifier = Modifier.clickable { copy(code) }.padding(vertical = 3.dp),
+                        fontSize = 23.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace, color = PickupBrand.Indigo,
                     )
-                    TextButton(
-                        onClick = onPicked,
-                        modifier = Modifier.height(30.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                    ) {
-                        Text("已取出", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = onDelete, Modifier.size(24.dp)) {
-                        Icon(Icons.Filled.Close, "删除", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    if (!info.isNullOrBlank()) Text(
+                        info, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (onPicked != null) TextButton(
+                    onClick = onPicked,
+                    colors = ButtonDefaults.textButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Outlined.CheckCircle, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("已取出", style = MaterialTheme.typography.labelMedium)
+                }
+                if (onDelete != null) IconButton(onClick = onDelete) {
+                    Icon(Icons.Filled.Close, "删除", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -954,7 +1001,6 @@ private fun ExpressItemRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val copy = rememberCopy()
     Card(
         Modifier
             .fillMaxWidth()
@@ -1002,7 +1048,7 @@ private fun ExpressItemRow(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            item.trackingNo.orEmpty(),
+                            item.trackingNo?.takeIf(String::isNotBlank) ?: "${item.platform.label}包裹",
                             fontFamily = FontFamily.Monospace,
                             fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -1055,53 +1101,15 @@ private fun ExpressItemRow(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    item.arrivedAt?.let { "入仓 " + fmtTime(it) } ?: "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item.pickupCode?.let {
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                it,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.clickable { copy(it) },
-                                color = PickupBrand.Indigo,
-                            )
-                            // 互补查询命中时标注取件码来源渠道（如「来自淘宝」）
-                            item.pickupCodeSource?.let { src ->
-                                Text(
-                                    "来自${src.label}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                    // 「已取出」：待取件分区内一键移入已签收（小号灰字，避免喧宾夺主）
-                    if (showPickedAction) {
-                        TextButton(
-                            onClick = onPicked,
-                            modifier = Modifier.height(30.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                        ) {
-                            Text(
-                                "已取出",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
+            val info = listOfNotNull(
+                item.arrivedAt?.let { "入仓 " + fmtTime(it) },
+                item.pickupCodeSource?.let { "来自${it.label}" },
+            ).joinToString(" · ")
+            PickupFooter(
+                code = item.pickupCode?.takeIf { item.status == ExpressStatus.WAIT_PICKUP },
+                info = info,
+                onPicked = onPicked.takeIf { showPickedAction },
+            )
         }
     }
 }

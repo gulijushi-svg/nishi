@@ -16,24 +16,15 @@
   <div class="tip" id="tip">正在加载验证，请稍候…</div>
   <div id="cap"></div>
 </div>
-<script>
-function L(m){ console.log(m); }
-window.onerror = function (msg, src, line) { L('JSERR: ' + msg + ' @' + src + ':' + line); };
-
-// 心跳：若日志里 hb 停在 0，说明 WebView JS 定时器被挂起（环境问题，与极验无关）
-var hbN = 0;
-setInterval(function(){ hbN++; L('hb ' + hbN); }, 2000);
-</script>
 <script src="https://static.geetest.com/v4/gt4.js"
-        onload="L('gt4js loaded')"
-        onerror="L('GT4JS LOAD FAILED')"></script>
+        onerror="document.getElementById('tip').textContent='验证加载失败，请返回后重试'"></script>
 <script>
 // MIMP H5 极验 v4 captchaId（sf.md §2.5：MIMP 独立登录链路，sendValidCode 强制极验；
 // 与顺丰小程序的 fadae7813ed2b90d59031c524f809095 不同且四件套绑定 captcha_id 不可混用）
 var CAPTCHA_ID = 'd6ee898c223af2b2374447d5af25d51b';
 
 function report(result) {
-  window.AndroidCaptcha && window.AndroidCaptcha.onCaptcha(JSON.stringify({
+  window.AndroidCaptcha && window.AndroidCaptcha.postMessage(JSON.stringify({
     lot_number: result.lot_number,
     captcha_output: result.captcha_output,
     pass_token: result.pass_token,
@@ -47,27 +38,23 @@ var attempt = 0, ready = false, captchaObj = null;
 
 function tryInit() {
   attempt++;
-  L('initGeetest4 attempt #' + attempt);
   initGeetest4({ captchaId: CAPTCHA_ID, product: 'bind' }, function (cap) {
     captchaObj = cap;
     cap.onReady(function () {
       ready = true;
-      L('onReady -> showCaptcha');
       cap.showCaptcha();
     });
-    cap.onSuccess(function () { L('onSuccess'); report(cap.getValidate()); });
-    cap.onClose(function () { L('onClose'); });
-    cap.onFail(function (e) { L('onFail: ' + JSON.stringify(e || {})); });
+    cap.onSuccess(function () { report(cap.getValidate()); });
+    cap.onClose(function () { window.AndroidCaptcha.postMessage('{}'); });
     cap.onError(function (e) {
-      L('geetest onError: ' + String(e && e.msg || e));
-      window.AndroidCaptcha && window.AndroidCaptcha.onCaptcha(JSON.stringify({error: String(e && e.msg || e)}));
+      window.AndroidCaptcha && window.AndroidCaptcha.postMessage(JSON.stringify({error: String(e && e.msg || e)}));
     });
   });
 }
 
 function retryLoop() {
   if (ready || attempt >= 4) {
-    if (!ready) { document.getElementById('tip').textContent = '验证加载失败，请关闭后重试'; L('give up'); }
+    if (!ready) { document.getElementById('tip').textContent = '验证加载失败，请关闭后重试'; }
     return;
   }
   setTimeout(function () {
@@ -78,8 +65,7 @@ function retryLoop() {
   }, 5000);
 }
 
-tryInit();
-retryLoop();
+if (typeof initGeetest4 === "function") { tryInit(); retryLoop(); }
 </script>
 </body>
 </html>

@@ -31,7 +31,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
-import com.fengkao.timetable.data.pickup.platform.api.PickupLog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -60,35 +59,35 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.pickup.model.Platform
 
-/**
- * 「我的」页（2026-09-29 布局重构）：
- * - 顶部一行 4 个平台登录态卡片（点击切换下方展开对应渠道的登录表单）；
- * - 登录表单区：手机号+验证码协议登录为主，兜底粘贴入口折叠；
- * - 平台登录态总览卡片（各平台协议直连登录/兜底粘贴）。
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 按入口预选当前快递平台。手机号和验证码仅在当前表单中保留。 */
 @Composable
-fun PickupAccountScreen(vm: PickupAccountViewModel = viewModel(factory = PickupVmFactories.mine())) {
+fun PickupAccountScreen(
+    vm: PickupAccountViewModel = viewModel(factory = PickupVmFactories.mine()),
+    initialPlatform: Platform = Platform.TAOBAO,
+) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
 
-    var phone by remember { mutableStateOf("") }
-    var smsCode by remember { mutableStateOf("") }
-    var sfToken by remember { mutableStateOf("") }
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(initialPlatform) { mutableStateOf(initialPlatform) }
+    var taobaoPhone by remember { mutableStateOf(state.smsSentTo) }
+    var sfPhone by remember(state.sfSavedMobile) { mutableStateOf(state.sfSmsSentTo.ifBlank { state.sfSavedMobile }) }
+    var smsCode by remember(expanded, state.smsSentTo, state.sfSmsSentTo) { mutableStateOf("") }
+    var sfToken by remember(expanded) { mutableStateOf("") }
 
-    // 当前展开登录表单的平台（默认淘宝）
-    var expanded by remember { mutableStateOf(Platform.TAOBAO) }
-
+    val captcha = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val json = result.data?.getStringExtra(CaptchaActivity.RESULT_DATA)
+        if (result.resultCode == android.app.Activity.RESULT_OK && json != null) {
+            vm.sfOnCaptchaResult(json)
+        } else {
+            vm.sfDismissCaptcha()
+        }
+    }
     LaunchedEffect(state.message) {
         state.message?.let {
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
             vm.consumeMessage()
-        }
-    }
-
-    LaunchedEffect(expanded, state.sfSavedMobile) {
-        if (expanded == Platform.SF && phone.isBlank() && state.sfSavedMobile.isNotBlank()) {
-            phone = state.sfSavedMobile
         }
     }
 
@@ -97,9 +96,9 @@ fun PickupAccountScreen(vm: PickupAccountViewModel = viewModel(factory = PickupV
         Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-            // ===== 顶部：5 平台登录态总览（点击展开对应登录表单）=====
+            // ===== 顶部：3 平台登录态总览（点击展开对应登录表单）=====
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Platform.entries.forEach { p ->
+                ID_CODE_PLATFORMS.forEach { p ->
                     val ls = state.loginStates[p]
                     val selected = expanded == p
                     val accent = com.fengkao.timetable.ui.pickup.PickupBrand.PlatformColor[p]
@@ -108,7 +107,7 @@ fun PickupAccountScreen(vm: PickupAccountViewModel = viewModel(factory = PickupV
                     val cardShape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
                     Card(
                         onClick = {
-                            if (expanded != p) {
+                            if (expanded != p && !state.busy) {
                                 expanded = p
                                 smsCode = ""
                             }
@@ -173,142 +172,171 @@ fun PickupAccountScreen(vm: PickupAccountViewModel = viewModel(factory = PickupV
                     }
                 }
             }
-            OutlinedButton(
+            if (state.loginStates.values.any { it.loggedIn || it.needRelogin }) OutlinedButton(
                 onClick = { vm.refreshLoginStates(force = true) },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("重新检查所有登录态") }
+            ) { Text("刷新登录状态") }
 
             // ===== 展开的平台登录表单 =====
             when (expanded) {
                 Platform.TAOBAO -> {
-                    Card(Modifier.fillMaxWidth()) {
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(Modifier.padding(16.dp)) {
-                            Text("淘宝（菜鸟驿站）· 短信登录", style = MaterialTheme.typography.titleMedium)
+                            Text("淘宝与菜鸟驿站", style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(6.dp))
                             Text(
-                                "输入手机号获取短信验证码，协议直连登录",
+                                "共用淘宝账号。使用热点时，一键登录可能显示开热点的号码，请确认是本人的收件账号。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = phone,
-                                onValueChange = { phone = it },
-                                label = { Text("手机号") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = smsCode,
-                                    onValueChange = { smsCode = it },
-                                    label = { Text("验证码") },
-                                    modifier = Modifier.weight(1f),
-                                    singleLine = true,
-                                )
-                                Button(
-                                    onClick = { vm.sendTaobaoSms(phone) },
-                                    enabled = !state.busy,
-                                ) { Text("获取验证码") }
-                            }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(12.dp))
                             Button(
-                                onClick = { vm.loginTaobao(smsCode) },
-                                enabled = !state.busy && state.smsSent && smsCode.isNotBlank(),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("登录") }
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedButton(
-                                onClick = { vm.openTaobaoWebLogin() },
+                                onClick = { smsCode = ""; vm.openTaobaoWebLogin() },
                                 enabled = !state.busy,
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text("网页版登录（安全验证异常时推荐）") }
-                            LogoutRow(state.loginStates[Platform.TAOBAO]) { vm.logout(Platform.TAOBAO) }
+                            ) { Text("使用淘宝网页登录") }
+                            state.tbError?.let { error ->
+                                Spacer(Modifier.height(6.dp))
+                                Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                            }
+                            var useSms by remember { mutableStateOf(state.smsSentTo.isNotEmpty()) }
+                            TextButton(onClick = { useSms = !useSms; smsCode = "" }, enabled = !state.busy) {
+                                Text(if (useSms) "收起短信登录" else "使用短信验证码登录")
+                            }
+                            if (useSms) {
+                                OutlinedTextField(
+                                    value = taobaoPhone,
+                                    enabled = !state.busy,
+                                    onValueChange = {
+                                        taobaoPhone = it.filter { ch -> ch in '0'..'9' }
+                                        smsCode = ""
+                                    },
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone,
+                                    ),
+                                    label = { Text("手机号") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = smsCode,
+                                        enabled = !state.busy,
+                                        onValueChange = { smsCode = it.trim() },
+                                        isError = smsCode.isNotBlank() && !validTaobaoCode(smsCode),
+                                        supportingText = if (smsCode.isNotBlank() && !validTaobaoCode(smsCode)) {
+                                            { Text("请输入 4 位数字") }
+                                        } else null,
+                                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                            keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
+                                        ),
+                                        label = { Text("4 位验证码") },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                    )
+                                    Button(
+                                        onClick = { smsCode = ""; vm.sendTaobaoSms(taobaoPhone) },
+                                        enabled = !state.busy,
+                                    ) { Text("获取验证码") }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Button(
+                                    onClick = { vm.loginTaobao(taobaoPhone, smsCode) },
+                                    enabled = state.canSubmitSms(expanded, taobaoPhone, smsCode),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(if (state.busy) "处理中…" else "短信登录") }
+                            }
+                            LogoutRow(state.loginStates[Platform.TAOBAO]) { vm.logout(Platform.TAOBAO); taobaoPhone = ""; smsCode = "" }
                         }
                     }
                 }
 
                 Platform.SF -> {
-                    Card(Modifier.fillMaxWidth()) {
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(Modifier.padding(16.dp)) {
                             Text("顺丰 · 短信验证码登录", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "发码前需过极验滑块，用于读取顺丰快递与取件码",
+                                "完成滑块验证后接收短信，可查看校园待取件和身份码。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Spacer(Modifier.height(8.dp))
                             OutlinedTextField(
-                                value = phone,
-                                onValueChange = { phone = it },
+                                value = sfPhone,
+                                enabled = !state.busy,
+                                onValueChange = {
+                                    sfPhone = it.filter { ch -> ch in '0'..'9' }
+                                    smsCode = ""
+                                },
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone,
+                                ),
                                 label = { Text("手机号") },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                             )
                             Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 OutlinedTextField(
                                     value = smsCode,
-                                    onValueChange = { smsCode = it },
+                                    enabled = !state.busy,
+                                    onValueChange = { smsCode = it.trim() },
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
+                                    ),
                                     label = { Text("验证码") },
                                     modifier = Modifier.weight(1f),
                                     singleLine = true,
                                 )
                                 Button(
-                                    onClick = { vm.sfStartCaptcha(phone) },
+                                    onClick = { smsCode = ""; vm.sfStartCaptcha(sfPhone) },
                                     enabled = !state.busy,
                                 ) { Text("获取验证码") }
                             }
                             Spacer(Modifier.height(8.dp))
                             Button(
-                                onClick = { vm.loginSfSms(smsCode) },
-                                enabled = !state.busy && state.sfSmsSent && smsCode.isNotBlank(),
+                                onClick = { vm.loginSfSms(sfPhone, smsCode) },
+                                enabled = state.canSubmitSms(expanded, sfPhone, smsCode),
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text("登录") }
+                            ) { Text(if (state.busy) "处理中…" else "登录") }
                             Spacer(Modifier.height(4.dp))
                             var showSfPaste by remember { mutableStateOf(false) }
                             TextButton(onClick = { showSfPaste = !showSfPaste }) {
-                                Text(if (showSfPaste) "收起粘贴登录" else "粘贴 YJY-Auth 兜底（旧驿收发链路）")
+                                Text(if (showSfPaste) "收起粘贴登录" else "其他登录方式")
                             }
                             if (showSfPaste) {
                                 OutlinedTextField(
                                     value = sfToken,
                                     onValueChange = { sfToken = it },
                                     label = { Text("YJY-Auth") },
+                                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Button(
-                                    onClick = { vm.loginSf(sfToken) },
+                                    onClick = { vm.loginSf(sfToken); sfToken = "" },
                                     enabled = !state.busy,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text("保存") }
                             }
-                            LogoutRow(state.loginStates[Platform.SF]) { vm.logout(Platform.SF) }
+                            LogoutRow(state.loginStates[Platform.SF]) { vm.logout(Platform.SF); sfPhone = ""; smsCode = ""; sfToken = "" }
                         }
                     }
-                    // 顺丰极验滑块：改用原生 Activity（Compose 容器内 WebView 不出帧），成功后自动发码
-                    val sfCtx = androidx.compose.ui.platform.LocalContext.current
                     LaunchedEffect(state.sfGeetestOpen) {
                         if (state.sfGeetestOpen) {
-                            CaptchaActivity.onResult = { json ->
-                                if (json == null) vm.sfDismissCaptcha() else vm.sfOnCaptchaResult(json)
-                            }
-                            sfCtx.startActivity(
-                                android.content.Intent(sfCtx, CaptchaActivity::class.java)
-                                    .putExtra(CaptchaActivity.EXTRA_URL, "")
-                                    .putExtra(CaptchaActivity.EXTRA_ASSET, true),
-                            )
+                            vm.sfCaptchaLaunched()
+                            captcha.launch(android.content.Intent(context, CaptchaActivity::class.java))
                         }
                     }
                 }
 
                 Platform.PDD -> {
-                    Card(Modifier.fillMaxWidth()) {
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(Modifier.padding(16.dp)) {
                             Text("拼多多（多多驿站）· 扫码登录", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "生成登录二维码保存到相册，拼多多 App 扫一扫相册识别（不踢 App 下线，token 约 1 年）",
+                                "在自己的另一台设备上展示二维码，用拼多多 App 扫码确认。请勿向他人发送登录二维码。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -343,7 +371,7 @@ fun PickupAccountScreen(vm: PickupAccountViewModel = viewModel(factory = PickupV
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { vm.tbSelectAccount(acc.uniqId) }
+                                        .clickable(enabled = !state.busy) { vm.tbSelectAccount(acc.uniqId) }
                                         .padding(vertical = 10.dp, horizontal = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -374,211 +402,14 @@ fun PickupAccountScreen(vm: PickupAccountViewModel = viewModel(factory = PickupV
                 )
             }
 
-            // 淘宝 iv 风控 WebView 弹窗（多账号收尾命中风控：用户手动过风控，
-            // 检测到登录态 Cookie（cookie2/unb）出现后自动重试协议收尾并关闭）
-            state.tbRiskUrl?.let { riskUrl ->
-                val fullLogin = state.tbRiskIsFullLogin
-                androidx.compose.runtime.key(riskUrl, fullLogin) {
-                val riskWebViewRef = remember { java.util.concurrent.atomic.AtomicReference<android.webkit.WebView?>(null) }
-                val disposedRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
-                val handler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
-                DisposableEffect(Unit) {
-                    onDispose {
-                        disposedRef.set(true)
-                        handler.removeCallbacksAndMessages(null)
-                        riskWebViewRef.getAndSet(null)?.let { wv ->
-                            runCatching {
-                                wv.stopLoading()
-                                wv.loadUrl("about:blank")
-                                wv.destroy()
-                            }
-                        }
-                    }
-                }
-                Dialog(
-                    onDismissRequest = { vm.tbDismissRiskCheck() },
-                    properties = DialogProperties(usePlatformDefaultWidth = false),
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth(0.95f)
-                            .fillMaxHeight(0.84f),
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 6.dp,
-                    ) {
-                        Column(Modifier.fillMaxSize()) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        if (fullLogin) "淘宝网页登录" else "安全验证",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        if (fullLogin) "在网页内完成淘宝登录（短信/密码/扫码），成功后将自动返回"
-                                        else "完成验证后自动返回；若页面空白或无选项，可点右上角「网页登录」",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (!fullLogin) {
-                                    TextButton(onClick = { vm.openTaobaoWebLogin() }) { Text("网页登录") }
-                                }
-                                TextButton(onClick = { riskWebViewRef.get()?.reload() }) { Text("刷新") }
-                                TextButton(onClick = { vm.tbDismissRiskCheck() }) { Text("关闭") }
-                            }
-                            HorizontalDivider()
-                            androidx.compose.ui.viewinterop.AndroidView(
-                                modifier = Modifier.fillMaxWidth().weight(1f),
-                                factory = { ctx ->
-                                    @android.annotation.SuppressLint("SetJavaScriptEnabled")
-                                    val wv = android.webkit.WebView(ctx).apply {
-                                        settings.javaScriptEnabled = true
-                                        settings.domStorageEnabled = true
-                                        settings.databaseEnabled = true
-                                        settings.useWideViewPort = true
-                                        settings.loadWithOverviewMode = true
-                                        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                                        settings.javaScriptCanOpenWindowsAutomatically = true
-                                        settings.mediaPlaybackRequiresUserGesture = false
-                                        // 保留真实 Chromium 大版本与 Sec-CH-UA 一致，只移除 WebView 标记避免被风控脚本拦截
-                                        settings.userAgentString = settings.userAgentString.replace("; wv", "")
-                                        isFocusable = true
-                                        isFocusableInTouchMode = true
-                                        requestFocus()
-
-                                        val cm = android.webkit.CookieManager.getInstance()
-                                        cm.setAcceptCookie(true)
-                                        cm.setAcceptThirdPartyCookies(this, true)
-                                        if (fullLogin) {
-                                            // 完整网页登录前先清理残留 Cookie，避免基线 unb 干扰完成检测
-                                            cm.removeAllCookies(null)
-                                            cm.flush()
-                                        } else {
-                                            // 预置会话 Cookie（保持服务端上下文，覆盖 www 与 login.m 域）
-                                            state.tbWebviewCookies.forEach { (u, c) -> cm.setCookie(u, c) }
-                                            cm.flush()
-                                        }
-
-                                        fun unbOf(ck: String): String? = Regex("(?:^|; )unb=([^;]*)").find(ck)?.groupValues?.get(1)
-                                        val baseline = if (fullLogin) "" else (cm.getCookie("https://www.taobao.com/") ?: "")
-                                        val baselineUnb = unbOf(baseline)
-                                        PickupLog.d("TB", "riskcheck webview open: fullLogin=$fullLogin riskUrl=$riskUrl")
-                                        PickupLog.d("TB", "riskcheck baseline cookie: unb=${baselineUnb ?: "-"} present=${baselineUnb != null}")
-                                        var checkRuns = 0
-                                        var pageLeftRisk = false
-                                        var passed = false
-                                        fun pass(why: String) {
-                                            if (disposedRef.get() || passed) return
-                                            passed = true
-                                            handler.removeCallbacksAndMessages(null)
-                                            val ck = cm.getCookie("https://www.taobao.com/") ?: ""
-                                            PickupLog.d("TB", "riskcheck PASSED ($why) after $checkRuns polls: unb=${unbOf(ck) ?: "-"}")
-                                            vm.tbRiskCheckPassed(ck)
-                                        }
-                                        val check = object : Runnable {
-                                            override fun run() {
-                                                if (disposedRef.get() || passed) return
-                                                checkRuns++
-                                                val ck = cm.getCookie("https://www.taobao.com/") ?: ""
-                                                val unb = unbOf(ck)
-                                                val hasCookie2 = Regex("(?:^|; )cookie2=").containsMatchIn(ck)
-                                                if (hasCookie2 && !unb.isNullOrBlank() && unb != baselineUnb) {
-                                                    pass("unb changed ${baselineUnb ?: "-"} -> $unb")
-                                                    return
-                                                }
-                                                if (!fullLogin && pageLeftRisk) {
-                                                    pass("page left risk domain")
-                                                    return
-                                                }
-                                                if (checkRuns % 10 == 1) {
-                                                    PickupLog.d("TB", "riskcheck waiting: poll#$checkRuns hasCookie2=$hasCookie2 unb=${unb ?: "-"} (baseline=${baselineUnb ?: "-"})")
-                                                }
-                                                handler.postDelayed(this, 1500)
-                                            }
-                                        }
-                                        webChromeClient = object : android.webkit.WebChromeClient() {
-                                            override fun onConsoleMessage(msg: android.webkit.ConsoleMessage): Boolean {
-                                                val text = msg.message()
-                                                if (msg.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR ||
-                                                    msg.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.WARNING ||
-                                                    text.contains("baxia", ignoreCase = true) ||
-                                                    text.contains("[iv]", ignoreCase = true)
-                                                ) {
-                                                    PickupLog.w("TB", "riskcheck console[${msg.messageLevel()}] $text @${msg.sourceId()}:${msg.lineNumber()}")
-                                                }
-                                                return true
-                                            }
-                                        }
-                                        webViewClient = object : android.webkit.WebViewClient() {
-                                            override fun shouldOverrideUrlLoading(
-                                                view: android.webkit.WebView,
-                                                request: android.webkit.WebResourceRequest,
-                                            ): Boolean {
-                                                val scheme = request.url.scheme?.lowercase()
-                                                if (scheme != "http" && scheme != "https") {
-                                                    PickupLog.w("TB", "riskcheck block non-http scheme: ${request.url}")
-                                                    return true
-                                                }
-                                                return false
-                                            }
-
-                                            override fun onReceivedError(
-                                                view: android.webkit.WebView,
-                                                request: android.webkit.WebResourceRequest,
-                                                error: android.webkit.WebResourceError,
-                                            ) {
-                                                PickupLog.w("TB", "riskcheck error code=${error.errorCode} desc=${error.description} url=${request.url}")
-                                            }
-
-                                            override fun onReceivedHttpError(
-                                                view: android.webkit.WebView,
-                                                request: android.webkit.WebResourceRequest,
-                                                errorResponse: android.webkit.WebResourceResponse,
-                                            ) {
-                                                PickupLog.w("TB", "riskcheck http=${errorResponse.statusCode} url=${request.url}")
-                                            }
-
-                                            override fun onPageFinished(view: android.webkit.WebView, url: String) {
-                                                if (disposedRef.get() || passed) return
-                                                PickupLog.d("TB", "riskcheck page finished: $url")
-                                                // 防止每次重定向或子页面加载都额外派生新轮询链
-                                                handler.removeCallbacks(check)
-                                                if (fullLogin) {
-                                                    val ck = cm.getCookie("https://www.taobao.com/") ?: ""
-                                                    val unb = unbOf(ck)
-                                                    val hasCookie2 = Regex("(?:^|; )cookie2=").containsMatchIn(ck)
-                                                    if (hasCookie2 && !unb.isNullOrBlank()) {
-                                                        pass("fullLogin page finished with cookie2/unb")
-                                                    } else {
-                                                        handler.postDelayed(check, 1200)
-                                                    }
-                                                } else if (url.contains("login.m.taobao.com") || url.contains("/iv/")) {
-                                                    handler.postDelayed(check, 1500)
-                                                } else {
-                                                    pageLeftRisk = true
-                                                    handler.postDelayed(check, 500)
-                                                }
-                                            }
-                                        }
-                                        loadUrl(riskUrl)
-                                        handler.postDelayed(check, 3000)
-                                    }
-                                    riskWebViewRef.set(wv)
-                                    wv
-                                },
-                                update = { riskWebViewRef.set(it) },
-                            )
-                        }
-                    }
-                }
-                }
+            state.tbRiskUrl?.let { url ->
+                WebViewLoginDialog(
+                    platform = Platform.TAOBAO,
+                    loginUrl = url,
+                    state = state,
+                    vm = vm,
+                    onDismiss = vm::tbDismissRiskCheck,
+                )
             }
 
             // 拼多多扫码登录弹窗（二维码展示 + 保存相册 + Text 二次验证原生输码）
@@ -591,30 +422,22 @@ fun PickupAccountScreen(vm: PickupAccountViewModel = viewModel(factory = PickupV
                 )
             }
 
-            // 拼多多二次验证：回到 App 内 WebView，但用 PC 桌面 Chrome UA（desktopUa）——
-            // 老版本扫码登录页即此配置且正常渲染；移动 UA 下 PDD 风控做渲染层隐藏（白屏）。
-            // Cookie 出现 PDDAccessToken 即自动落库；「收尾登录」按钮兜底。
             state.pddVerifyUrl?.let { url ->
                 WebViewLoginDialog(
-                    title = "拼多多 · 安全验证",
+                    platform = Platform.PDD,
                     loginUrl = url,
-                    checkSuccess = vm::pddDetectLogin,
-                    onCredential = vm::onPddWebViewCredential,
+                    state = state,
+                    vm = vm,
                     onDismiss = vm::pddDismissVerifyUrl,
-                    tip = null, // 动态显示页面提取的题目文字
-                    desktopUa = true,
-                    clearCookies = true,
-                    actionLabel = "页面已提示通过？点此收尾登录",
-                    onAction = vm::pddManualFinishVerify,
                 )
             }
     }
 }
 
-/** 已登录平台在表单底部展示「登出该账号」 */
+/** 已登录平台在表单底部展示「退出当前账号」 */
 @Composable
 private fun LogoutRow(ls: com.fengkao.timetable.data.pickup.model.PlatformLoginState?, onLogout: () -> Unit) {
     if (ls != null && (ls.loggedIn || ls.needRelogin)) {
-        TextButton(onClick = onLogout) { Text("登出该账号") }
+        TextButton(onClick = onLogout) { Text("退出当前账号") }
     }
 }

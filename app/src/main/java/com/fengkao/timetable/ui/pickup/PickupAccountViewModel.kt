@@ -8,10 +8,14 @@ import com.fengkao.timetable.data.pickup.SessionRepository
 import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformLoginState
-import com.fengkao.timetable.data.pickup.platform.api.PickupLog
+import com.fengkao.timetable.data.pickup.model.PlatformError
+import com.fengkao.timetable.data.pickup.platform.taobao.TaobaoLoginException
+import com.fengkao.timetable.data.pickup.platform.taobao.TaobaoLoginIssue
 import com.fengkao.timetable.data.pickup.platform.api.CapturedRequest
 import com.fengkao.timetable.data.pickup.platform.api.PlatformAdapter
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,10 +25,10 @@ import kotlinx.coroutines.launch
 data class MineUiState(
     val loginStates: Map<Platform, PlatformLoginState> = emptyMap(),
     val message: String? = null,          // 操作结果提示（Toast/内联）
-    val smsSent: Boolean = false,         // 淘宝验证码已发送
+    val smsSentTo: String = "",          // 淘宝本次发码的手机号
     val busy: Boolean = false,
     // ---- 顺丰短信验证码登录（官方小程序链路，去 YYB，sf.md §2.5）----
-    val sfSmsSent: Boolean = false,       // 短信验证码已发送（可输入验证码登录）
+    val sfSmsSentTo: String = "",        // 顺丰本次发码的手机号
     val sfGeetestOpen: Boolean = false,   // 顺丰极验滑块弹窗开启中（发码前先过验证，errorCode 70000）
     val sfSavedMobile: String = "",       // 已登录过的顺丰手机号，过期重登时自动回填
     // ---- 拼多多扫码登录（AUTH_LOGIN 扫码不踢 App 下线；54002 二次验证 Text 原生输码/其余 WebView 官方页）----
@@ -39,18 +43,25 @@ data class MineUiState(
     // ---- 淘宝多账号选择（手机号绑定多个淘宝账号时，原生弹窗选择后收尾登录）----
     val tbAccounts: List<com.fengkao.timetable.data.pickup.platform.taobao.TbAccountOption> = emptyList(),
     // ---- 淘宝 iv 风控页 / 完整网页版登录兜底 ----
+    val tbError: String? = null,
     val tbRiskUrl: String? = null,
     val tbRiskIsFullLogin: Boolean = false,
     val tbWebviewCookies: List<Pair<String, String>> = emptyList(), // (url, setCookie串) 预置注入
-)
+) {
+    fun canSubmitSms(platform: Platform, phone: String, code: String): Boolean {
+        if (busy || !isPickupMobile(phone) || code.isBlank()) return false
+        return when (platform) {
+            Platform.TAOBAO -> phone == smsSentTo && validTaobaoCode(code)
+            Platform.SF -> phone == sfSmsSentTo
+            Platform.PDD -> false
+        }
+    }
+}
 
-/**
- * 「我的」页 VM：
- * - 淘宝：短信协议登录（sendSmsCode → loginWithSmsCode）
- * - 顺丰：短信验证码登录官方小程序链路（发码前过极验 v4 滑块拿 gt 四件套；登录态 suuid → 静态段永久本地出码，sf.md §2.5）；兜底粘贴 YJY-Auth
- * - 拼多多：扫码登录（AUTH_LOGIN 二维码存相册→拼多多 App 相册识别；54002 二次验证 Text 原生输码/其余 WebView 官方页；不踢 App 下线）
- * 启动时 restore 凭据并逐平台 checkAlive。
- */
+internal fun validTaobaoCode(code: String) = code.length == 4 && code.all { it in '0'..'9' }
+
+private fun isPickupMobile(phone: String) = phone.length == 11 && phone.startsWith('1') && phone.all { it in '0'..'9' }
+
 class PickupAccountViewModel constructor(
     registry: PlatformRegistry,
     private val session: SessionRepository,
@@ -63,11 +74,7 @@ class PickupAccountViewModel constructor(
     private val _state = MutableStateFlow(MineUiState())
     val state: StateFlow<MineUiState> = _state.asStateFlow()
 
-    /** 淘宝协议登录的中间态（adapter 单例内暂存，这里只记录已发送） */
-    private var smsPhone: String = ""
-
-    /** 顺丰短信登录的中间态手机号（会话 suuid 由 adapter 单例内暂存） */
-    private var sfPhone: String = ""
+    private var captchaPhone = ""
 
     init {
         // 持续消费 SessionRepository 的共享登录态（凭据恢复已移至 SessionRepository 构造）
@@ -82,7 +89,7 @@ class PickupAccountViewModel constructor(
         viewModelScope.launch {
             session.credentials.collect { creds ->
                 val savedPhone = creds[Platform.SF]?.extra?.get("mobile").orEmpty()
-                if (savedPhone.isNotBlank() && savedPhone != _state.value.sfSavedMobile) {
+                if (savedPhone != _state.value.sfSavedMobile) {
                     _state.value = _state.value.copy(sfSavedMobile = savedPhone)
                 }
             }
@@ -98,39 +105,57 @@ class PickupAccountViewModel constructor(
         session.verifyAll(adapters, force = force)
     }
 
-    // ---------- WebView 短信登录（拼多多，去 YYB） ----------
-
-    /** WEBVIEW 登录页地址（PDD：mobile.yangkeduo.com/login.html） */
-    fun pddLoginUrl(): String = adapters.getValue(Platform.PDD).loginUrl()
-
     /** WebView cookie 判定（PDD：出现 PDDAccessToken 即成功） */
     fun pddDetectLogin(cookies: Map<String, String>): Credential? =
         adapters.getValue(Platform.PDD).detectLoginSuccess(CapturedRequest("", "GET", emptyMap()), cookies)
 
-    /** WebView 登录成功：保存凭据 + 刷新登录态总览 + 提示 */
-    fun saveWebViewCredential(cred: Credential) {
-        viewModelScope.launch {
-            session.upsert(cred)
-            _state.value = _state.value.copy(message = "${cred.platform.label}登录成功（WebView）")
-            refreshLoginStates()
+    private fun saveTaobao(credential: Credential) {
+        try {
+            session.upsert(credential)
+        } catch (_: Exception) {
+            throw TaobaoLoginException(TaobaoLoginIssue.SAVE_FAILED)
         }
+    }
+
+    private fun showTaobaoError(error: Exception, fallback: String) {
+        val issue = (error as? TaobaoLoginException)?.issue
+        val prompt = when (error) {
+            is TaobaoLoginException -> error.issue.prompt
+            is PlatformError.NetworkError -> "无法连接淘宝服务，请检查网络后重试"
+            is PlatformError.RateLimited -> TaobaoLoginIssue.RATE_LIMIT.prompt
+            is PlatformError.NeedRelogin -> TaobaoLoginIssue.SESSION_EXPIRED.prompt
+            else -> fallback
+        }
+        val reset = issue in setOf(
+            TaobaoLoginIssue.CODE_EXPIRED, TaobaoLoginIssue.SESSION_EXPIRED,
+            TaobaoLoginIssue.ACCOUNT_SELECTION, TaobaoLoginIssue.INCOMPLETE,
+            TaobaoLoginIssue.UNSUPPORTED_RESPONSE, TaobaoLoginIssue.VERIFY_ON_WEB,
+        )
+        _state.value = _state.value.copy(
+            busy = false, tbAccounts = emptyList(), tbRiskUrl = null, tbRiskIsFullLogin = false,
+            tbWebviewCookies = emptyList(), tbError = prompt,
+            smsSentTo = if (reset) "" else _state.value.smsSentTo,
+        )
     }
 
     // ---------- 淘宝：短信登录 ----------
 
     fun sendTaobaoSms(phone: String) {
-        if (phone.length != 11) {
+        if (_state.value.busy) return
+        if (!isPickupMobile(phone)) {
             _state.value = _state.value.copy(message = "请输入 11 位手机号")
             return
         }
-        smsPhone = phone
+        _state.value = _state.value.copy(smsSentTo = "")
         viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, message = null)
+            _state.value = _state.value.copy(busy = true, tbError = null, message = null)
             try {
                 adapters.getValue(Platform.TAOBAO).sendSmsCode(phone)
-                _state.value = _state.value.copy(busy = false, smsSent = true, message = "验证码已发送")
+                _state.value = _state.value.copy(busy = false, smsSentTo = phone, message = "验证码已发送")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _state.value = _state.value.copy(busy = false, message = "发送失败：${e.message}")
+                showTaobaoError(e, "未能发出短信，请尝试淘宝网页登录")
             }
         }
     }
@@ -146,7 +171,8 @@ class PickupAccountViewModel constructor(
 
     /** 打开扫码弹窗并启动 gen → 轮询 → authTicket → 二次验证分派 全流程 */
     fun startPddQrLogin() {
-        pddQrJob?.cancel()
+        if (_state.value.busy) return
+        dismissPddQr()
         _state.value = _state.value.copy(
             pddQrOpen = true, pddQrContent = null, pddQrHint = "正在生成二维码…",
             pddSmsVerifySent = false, pddVerifyUrl = null,
@@ -158,16 +184,16 @@ class PickupAccountViewModel constructor(
                     pddSecretKey = qr.secretKey
                     _state.value = _state.value.copy(
                         pddQrContent = qr.qrContent,
-                        pddQrHint = "拼多多不支持相册识别扫码，需要将二维码分享到电脑或其他设备，再用本机拼多多扫码",
+                        pddQrHint = "请用拼多多 App 扫码确认。仅在自己的设备上展示此码。",
                     )
                     // 轮询当前码（有效期实测 ~2 分钟；过期返回空串 → 重新 genQr）
                     val ticket = pollPddQr(qr.secretKey) ?: return@launch // 弹窗已关
                     if (ticket.isEmpty()) {
-                        _state.value = _state.value.copy(pddQrHint = "二维码已过期，正在刷新…")
+                        _state.value = _state.value.copy(pddQrContent = null, pddQrHint = "二维码已过期，正在刷新…")
                         continue@genLoop
                     }
                     pddTicket = ticket
-                    _state.value = _state.value.copy(pddQrHint = "已确认，正在换取登录态…")
+                    _state.value = _state.value.copy(pddQrContent = null, pddQrHint = "已确认，正在登录…")
                     when (val auth = pddQrClient.authTicket(pddTicket, qr.secretKey)) {
                         is com.fengkao.timetable.data.pickup.platform.pdd.PddQrClient.AuthResult.Ok -> {
                             onPddQrSuccess(auth.credential)
@@ -179,11 +205,11 @@ class PickupAccountViewModel constructor(
                         }
                     }
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "pdd qr login failed", e)
-                _state.value = _state.value.copy(pddQrOpen = false, message = "扫码登录失败：${e.message}")
+            } catch (_: Exception) {
+                clearQrSession()
+                _state.value = _state.value.copy(pddQrOpen = false, pddQrContent = null, pddQrHint = null, message = "扫码登录失败，请稍后重试")
             }
         }
     }
@@ -213,8 +239,10 @@ class PickupAccountViewModel constructor(
             val pre = pddQrClient.vcPreCk(vat)
             pddSalt = pre.salt
             type = pddQrClient.obtainCaptcha(vat, pre.salt)
-        } catch (e: Exception) {
-            PickupLog.e("AggApp", "pdd vc preCheck/obtain failed", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 如无法获取短信验证类型，继续显示平台提供的其他验证方式。
         }
         if (type in 1..3) {
             _state.value = _state.value.copy(
@@ -227,8 +255,9 @@ class PickupAccountViewModel constructor(
             // 2026-10-21 CDP 抓包实测协议，全程 API 无 WebView。
             val quiz = try {
                 pddQrClient.challengeCaptcha(vat, pddSalt)
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "pdd challengeCaptcha failed", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 null
             }
             if (quiz != null) {
@@ -250,8 +279,9 @@ class PickupAccountViewModel constructor(
                         return
                     }
                 }
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "pdd refresh vat failed, fallback to current vat", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 vat
             }
             _state.value = _state.value.copy(
@@ -264,8 +294,9 @@ class PickupAccountViewModel constructor(
 
     /** type=101 原生答题：提交所选选项 → 0=通过收尾 / 3002=答错自动取下一题 */
     fun pddAnswerQuiz(optionKeys: List<String>) {
+        if (_state.value.busy || !_state.value.pddQrOpen) return
         val q = _state.value.pddQuiz ?: return
-        viewModelScope.launch {
+        pddQrJob = viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, pddQuizMsg = null)
             try {
                 val code = pddQrClient.challengeVerify(
@@ -307,9 +338,10 @@ class PickupAccountViewModel constructor(
                         pddQuizMsg = "提交失败（code=$code），请重试",
                     )
                 }
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "pdd answer quiz failed", e)
-                _state.value = _state.value.copy(busy = false, pddQuizMsg = "提交失败：${e.message}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(busy = false, pddQuizMsg = "提交失败，请检查网络后重试")
             }
         }
     }
@@ -322,17 +354,17 @@ class PickupAccountViewModel constructor(
         val url = "https://mobile.yangkeduo.com/psnl_verification.html" +
             "?VerifyAuthToken=${q(pddVat)}&secret_key=${q(pddSecretKey)}" +
             "&ticket=${q(pddTicket)}&from=qr_code_login"
-        PickupLog.d("AggApp", "pdd verify page url: $url")
         return url
     }
 
     /** Text 二次验证：提交短信码 → userVerify → authTicket(status:1) 出 Cookie */
     fun pddVerifySms(code: String) {
+        if (_state.value.busy || !_state.value.pddQrOpen || !_state.value.pddSmsVerifySent) return
         if (code.isBlank()) {
             _state.value = _state.value.copy(message = "请输入短信验证码")
             return
         }
-        viewModelScope.launch {
+        pddQrJob = viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, message = null)
             try {
                 if (!pddQrClient.userVerify(pddVat, pddSalt, code)) {
@@ -349,19 +381,25 @@ class PickupAccountViewModel constructor(
                         )
                     }
                 }
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "pdd verifySms failed", e)
-                _state.value = _state.value.copy(busy = false, message = "验证失败：${e.message}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(busy = false, message = "验证失败，请检查网络后重试")
             }
         }
     }
 
     /** 非 Text 验证页通过后（WebView Cookie 出现 PDDAccessToken）的落库回调 */
     fun onPddWebViewCredential(cred: Credential) {
-        viewModelScope.launch {
-            session.upsert(cred)
-            _state.value = _state.value.copy(pddVerifyUrl = null, message = "拼多多登录成功")
-            refreshLoginStates()
+        if (_state.value.pddVerifyUrl == null || _state.value.busy) return
+        pddQrJob = viewModelScope.launch {
+            try {
+                onPddQrSuccess(cred)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(pddVerifyUrl = null, message = "无法保存登录信息，请重试")
+            }
         }
     }
 
@@ -370,7 +408,8 @@ class PickupAccountViewModel constructor(
      * App 端按页面 bundle 同参补发（PddQrClient.authTicket）。
      */
     fun pddManualFinishVerify() {
-        viewModelScope.launch {
+        if (_state.value.busy || _state.value.pddVerifyUrl == null) return
+        pddQrJob = viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, message = null)
             try {
                 when (val auth = pddQrClient.authTicket(pddTicket, pddSecretKey, pddVat, 1)) {
@@ -382,50 +421,63 @@ class PickupAccountViewModel constructor(
                         )
                     }
                 }
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "pdd manual finish failed", e)
-                _state.value = _state.value.copy(busy = false, message = "收尾失败：${e.message}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(busy = false, message = "收尾失败，请检查网络后重试")
             }
         }
     }
 
     fun pddDismissVerifyUrl() {
+        dismissPddQr()
         _state.value = _state.value.copy(pddVerifyUrl = null, message = "已取消验证，可重新扫码")
     }
 
     private suspend fun onPddQrSuccess(cred: Credential) {
+        if (!kotlin.coroutines.coroutineContext.isActive) return
         session.upsert(cred)
+        clearQrSession()
         _state.value = _state.value.copy(
             busy = false, // 成功路径必须复位，否则全局按钮一直灰
             pddQrOpen = false, pddQrContent = null, pddQrHint = null,
-            pddSmsVerifySent = false, pddQuiz = null, message = "拼多多登录成功",
+            pddSmsVerifySent = false, pddQuiz = null, pddVerifyUrl = null, message = "拼多多登录成功",
         )
         refreshLoginStates()
+    }
+
+    private fun clearQrSession() {
+        pddSecretKey = ""
+        pddTicket = ""
+        pddVat = ""
+        pddSalt = ""
     }
 
     /** 关闭扫码弹窗，取消轮询 */
     fun dismissPddQr() {
         pddQrJob?.cancel()
         pddQrJob = null
+        clearQrSession()
         _state.value = _state.value.copy(
             busy = false,
             pddQrOpen = false, pddQrContent = null, pddQrHint = null, pddSmsVerifySent = false, pddQuiz = null,
+            pddVerifyUrl = null, pddQuizMsg = null, pddQuizOrder = 1,
         )
     }
 
-    fun loginTaobao(smsCode: String) {
-        if (smsPhone.isEmpty()) {
+    fun loginTaobao(phone: String, smsCode: String) {
+        if (!_state.value.canSubmitSms(Platform.TAOBAO, phone, smsCode)) {
             _state.value = _state.value.copy(message = "请先获取验证码")
             return
         }
         viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, message = null)
+            _state.value = _state.value.copy(busy = true, tbError = null, message = null)
             try {
                 val adapter = adapters.getValue(Platform.TAOBAO) as com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter
-                when (val r = adapter.smsLogin(smsPhone, smsCode)) {
+                when (val r = adapter.smsLogin(phone, smsCode)) {
                     is com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter.SmsLoginResult.Done -> {
-                        session.upsert(r.cred)
-                        _state.value = _state.value.copy(busy = false, message = "淘宝登录成功")
+                        saveTaobao(r.cred)
+                        _state.value = _state.value.copy(busy = false, smsSentTo = "", message = "淘宝登录成功")
                         refreshLoginStates()
                     }
                     is com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter.SmsLoginResult.NeedSelect -> {
@@ -435,9 +487,10 @@ class PickupAccountViewModel constructor(
                     is com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter.SmsLoginResult.RiskCheck ->
                         enterTbRiskCheck(r.url)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                PickupLog.e("AggApp", "taobao login failed", e)
-                _state.value = _state.value.copy(busy = false, message = "登录失败：${e.message}")
+                showTaobaoError(e, "未能完成短信登录，请使用淘宝网页登录")
             }
         }
     }
@@ -446,33 +499,32 @@ class PickupAccountViewModel constructor(
     private var lastTbUniqId: String = ""
 
     fun tbSelectAccount(uniqId: String) {
+        if (_state.value.busy || _state.value.tbAccounts.none { it.uniqId == uniqId }) return
         lastTbUniqId = uniqId
         attemptSelectAccount()
     }
 
     private fun attemptSelectAccount() {
         viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, message = null)
+            _state.value = _state.value.copy(busy = true, tbError = null, message = null)
             try {
                 val adapter = adapters.getValue(Platform.TAOBAO) as com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter
                 when (val r = adapter.selectAccount(lastTbUniqId)) {
                     is com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter.SelectResult.Done -> {
-                        session.upsert(r.cred)
+                        saveTaobao(r.cred)
                         _state.value = _state.value.copy(
                             busy = false, tbAccounts = emptyList(), tbRiskUrl = null,
-                            tbWebviewCookies = emptyList(), message = "淘宝登录成功",
+                            tbWebviewCookies = emptyList(), smsSentTo = "", message = "淘宝登录成功",
                         )
                         refreshLoginStates()
                     }
                     is com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter.SelectResult.RiskCheck ->
                         enterTbRiskCheck(r.url)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                PickupLog.e("AggApp", "taobao selectAccount failed", e)
-                _state.value = _state.value.copy(
-                    busy = false, tbAccounts = emptyList(), tbRiskUrl = null,
-                    message = "账号登录失败：${e.message}（可重新发送验证码）",
-                )
+                showTaobaoError(e, "未能登录所选账号，请使用淘宝网页登录")
             }
         }
     }
@@ -490,7 +542,6 @@ class PickupAccountViewModel constructor(
                 "https://login.m.taobao.com/" to attrs,
             )
         }
-        PickupLog.i("AggApp", "taobao risk check: open webview url=$url presetCookieKeys=${rawPairs.joinToString(",") { it.substringBefore("=") }}")
         _state.value = _state.value.copy(
             busy = false,
             tbAccounts = emptyList(),
@@ -500,13 +551,14 @@ class PickupAccountViewModel constructor(
         )
     }
 
-    /** 直接以真实 WebView 打开淘宝登录页，绕过协议短信登录触发的空白安全验证页 */
+    /** 由淘宝官方页面完成手机号验证和账号选择。 */
     fun openTaobaoWebLogin() {
-        PickupLog.i("AggApp", "taobao web login: open full login webview")
+        if (_state.value.busy) return
         _state.value = _state.value.copy(
             busy = false,
             tbAccounts = emptyList(),
-            tbRiskUrl = "https://login.m.taobao.com/login.htm",
+            tbError = null, smsSentTo = "",
+            tbRiskUrl = adapters.getValue(Platform.TAOBAO).loginUrl(),
             tbRiskIsFullLogin = true,
             tbWebviewCookies = emptyList(),
             message = null,
@@ -521,7 +573,7 @@ class PickupAccountViewModel constructor(
             _state.value = _state.value.copy(tbRiskUrl = null, tbRiskIsFullLogin = false)
         } else return
         viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, message = null)
+            _state.value = _state.value.copy(busy = true, tbError = null, message = null)
             try {
                 val adapter = adapters.getValue(Platform.TAOBAO) as com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter
                 val cred = if (fullLogin) {
@@ -529,25 +581,21 @@ class PickupAccountViewModel constructor(
                 } else {
                     adapter.completeRiskCheck(webviewCookieHeader)
                 }
-                session.upsert(cred)
-                PickupLog.i("AggApp", "taobao risk/web check: completed ok unb=${cred.extra["unb"]} cookieLen=${cred.token.length}")
+                saveTaobao(cred)
                 _state.value = _state.value.copy(
-                    busy = false, tbRiskUrl = null, tbRiskIsFullLogin = false, tbWebviewCookies = emptyList(), message = "淘宝登录成功",
+                    busy = false, tbRiskUrl = null, tbRiskIsFullLogin = false, tbWebviewCookies = emptyList(), smsSentTo = "", message = "淘宝登录成功",
                 )
                 refreshLoginStates()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                PickupLog.e("AggApp", "taobao risk/web check complete failed", e)
-                _state.value = _state.value.copy(
-                    busy = false, tbRiskUrl = null, tbRiskIsFullLogin = false, tbWebviewCookies = emptyList(),
-                    message = "淘宝登录失败：${e.message}（可使用网页版登录重试）",
-                )
+                showTaobaoError(e, "淘宝未确认网页登录，请在官方页面完成验证后重试")
             }
         }
     }
 
     /** 关闭风控/网页登录 WebView 弹窗（放弃本次登录） */
     fun tbDismissRiskCheck() {
-        PickupLog.w("AggApp", "taobao risk check: dismissed by user before finishing")
         _state.value = _state.value.copy(
             tbRiskUrl = null,
             tbRiskIsFullLogin = false,
@@ -558,6 +606,7 @@ class PickupAccountViewModel constructor(
 
     /** 关闭多账号选择弹窗（取消登录） */
     fun tbDismissAccountSelect() {
+        if (_state.value.busy) return
         _state.value = _state.value.copy(tbAccounts = emptyList(), message = "已取消，可重新发送验证码")
     }
 
@@ -565,12 +614,13 @@ class PickupAccountViewModel constructor(
 
     /** 步骤1：校验手机号并弹出极验滑块（服务端 errorCode 70000 = 发码必须携带 gt 四件套） */
     fun sfStartCaptcha(phone: String) {
-        if (phone.length != 11) {
+        if (_state.value.busy) return
+        if (!isPickupMobile(phone)) {
             _state.value = _state.value.copy(message = "请输入 11 位手机号")
             return
         }
-        sfPhone = phone
-        _state.value = _state.value.copy(message = null, sfSmsSent = false, sfGeetestOpen = true)
+        captchaPhone = phone
+        _state.value = _state.value.copy(message = null, sfSmsSentTo = "", sfGeetestOpen = true)
     }
 
     /**
@@ -578,6 +628,12 @@ class PickupAccountViewModel constructor(
      * pass_token 一次性：任何失败（验证未过/发码失败）都关弹窗，重试需重新过滑块。
      */
     fun sfOnCaptchaResult(dataJson: String) {
+        val phone = captchaPhone
+        captchaPhone = ""
+        if (!isPickupMobile(phone) || _state.value.busy) {
+            _state.value = _state.value.copy(message = "请重新获取验证码")
+            return
+        }
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true)
             try {
@@ -593,51 +649,59 @@ class PickupAccountViewModel constructor(
                     return@launch
                 }
                 val adapter = adapters.getValue(Platform.SF) as com.fengkao.timetable.data.pickup.platform.sf.SfAdapter
-                adapter.sendSmsCode(sfPhone, gt)
+                adapter.sendSmsCode(phone, gt)
                 _state.value = _state.value.copy(
-                    busy = false, sfGeetestOpen = false, sfSmsSent = true, message = "验证码已发送",
+                    busy = false, sfGeetestOpen = false, sfSmsSentTo = phone, message = "验证码已发送",
                 )
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "sf sendSms failed", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 _state.value = _state.value.copy(
-                    busy = false, sfGeetestOpen = false, message = "发送失败：${e.message}",
+                    busy = false, sfGeetestOpen = false, message = "发送失败，请检查网络后重试",
                 )
             }
         }
     }
 
     fun sfDismissCaptcha() {
+        captchaPhone = ""
+        sfCaptchaLaunched()
+    }
+
+    fun sfCaptchaLaunched() {
         _state.value = _state.value.copy(sfGeetestOpen = false)
     }
 
     /** 步骤3：提交验证码 bindMember；成功后凭据含 staticSeg（永久）即本地出码，否则按 suuid 自动重试 */
-    fun loginSfSms(smsCode: String) {
-        if (sfPhone.isEmpty()) {
+    fun loginSfSms(phone: String, smsCode: String) {
+        if (!_state.value.canSubmitSms(Platform.SF, phone, smsCode)) {
             _state.value = _state.value.copy(message = "请先获取验证码")
             return
         }
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, message = null)
             try {
-                val cred = adapters.getValue(Platform.SF).loginWithSmsCode(sfPhone, smsCode)
+                val cred = adapters.getValue(Platform.SF).loginWithSmsCode(phone, smsCode)
                 session.upsert(cred)
-                com.fengkao.timetable.SfKeepAliveScheduler.onSfLoggedIn(appContext)
+                com.fengkao.timetable.SfKeepAliveScheduler.ensure(appContext)
                 _state.value = _state.value.copy(
                     busy = false,
-                    sfSmsSent = false,
+                    sfSmsSentTo = "",
                     message = "顺丰登录成功",
                 )
                 refreshLoginStates()
-            } catch (e: Exception) {
-                PickupLog.e("AggApp", "sf login failed", e)
-                _state.value = _state.value.copy(busy = false, message = "登录失败：${e.message}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(busy = false, message = "登录失败，请核对登录信息后重试")
             }
         }
     }
 
     // ---------- 顺丰：粘贴 YJY-Auth（旧驿收发链路兜底） ----------
 
-    fun loginSf(token: String, onSuccess: suspend (Credential) -> Unit = {}) {
+    fun loginSf(token: String) {
+        if (_state.value.busy) return
         val t = token.trim()
         if (t.isEmpty()) {
             _state.value = _state.value.copy(message = "请粘贴 YJY-Auth token")
@@ -653,23 +717,38 @@ class PickupAccountViewModel constructor(
                     capturedAt = System.currentTimeMillis(),
                 )
                 session.upsert(cred)
-                _state.value = _state.value.copy(message = "顺丰凭据已保存")
+                com.fengkao.timetable.SfKeepAliveScheduler.cancelIfInactive(appContext)
+                _state.value = _state.value.copy(sfSmsSentTo = "", message = "顺丰凭据已保存")
                 refreshLoginStates()
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(message = "保存失败：${e.message}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(message = "保存失败，请稍后重试")
             }
         }
     }
 
     fun logout(platform: Platform) {
-        if (platform == Platform.SF) {
-            com.fengkao.timetable.SfKeepAliveScheduler.cancel(appContext)
+        if (_state.value.busy) return
+        try {
+            if (platform == Platform.PDD) dismissPddQr()
+            session.clear(platform)
+        } catch (_: Exception) {
+            _state.value = _state.value.copy(message = "清除登录信息失败，请稍后重试")
+            return
         }
-        session.clear(platform)
+        if (platform == Platform.TAOBAO) {
+            lastTbUniqId = ""
+            _state.value = _state.value.copy(smsSentTo = "", tbError = null, tbAccounts = emptyList(), tbWebviewCookies = emptyList())
+        }
+        if (platform == Platform.SF) {
+            captchaPhone = ""
+            _state.value = _state.value.copy(sfSmsSentTo = "", sfSavedMobile = "")
+            com.fengkao.timetable.SfKeepAliveScheduler.cancelIfInactive(appContext)
+        }
         refreshLoginStates()
     }
 
-    // ---------- 调试日志导出（debug 包「我的」页入口） ----------
 
     fun consumeMessage() {
         _state.value = _state.value.copy(message = null)
@@ -681,7 +760,9 @@ class PickupAccountViewModel constructor(
         val json = String(java.util.Base64.getUrlDecoder().decode(padBase64(payload)))
         val m = Regex("\"exp\"\\s*:\\s*(\\d+)").find(json) ?: return null
         m.groupValues[1].toLong()
-    } catch (e: Exception) {
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
         null
     }
 

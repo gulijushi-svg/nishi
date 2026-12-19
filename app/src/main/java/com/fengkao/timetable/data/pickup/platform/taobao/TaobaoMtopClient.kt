@@ -3,8 +3,6 @@ package com.fengkao.timetable.data.pickup.platform.taobao
 import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
-import com.fengkao.timetable.data.pickup.platform.api.PickupLog
-import java.net.URLDecoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -33,8 +31,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class TaobaoMtopClient(private val http: OkHttpClient) {
 
-    /** _m_h5_tk 最新值缓存：key = Credential.token 哈希（登录态更换自动失效重取），value = (tk, tkEnc) */
-    private val tkCache = ConcurrentHashMap<Int, Pair<String, String?>>()
+    /** _m_h5_tk 最新值缓存：key = 本次登录时间（登录态更换自动失效重取），value = (tk, tkEnc) */
+    private val tkCache = ConcurrentHashMap<Long, Pair<String, String?>>()
 
     /**
      * mtop 标准调用：ret[0] 以 SUCCESS 开头返回完整响应 JSON；失败按 §4.4 归一：
@@ -42,7 +40,7 @@ internal class TaobaoMtopClient(private val http: OkHttpClient) {
      * 其余 FAIL_* → ParseFailed；HTTP/网络层失败 → NetworkError。
      */
     suspend fun request(cred: Credential, api: String, version: String, data: String): JsonObject {
-        val cacheKey = cred.token.hashCode()
+        val cacheKey = cred.capturedAt
         var retriedToken = false
         while (true) {
             val cachedTk: String? = tkCache[cacheKey]?.first
@@ -75,19 +73,12 @@ internal class TaobaoMtopClient(private val http: OkHttpClient) {
             val json = try {
                 Json.parseToJsonElement(resp.body).jsonObject
             } catch (e: Exception) {
-                throw PlatformError.ParseFailed(Platform.TAOBAO, "mtop 响应非 JSON：${resp.body.take(200)}")
+                throw PlatformError.ParseFailed(Platform.TAOBAO, "mtop 响应非 JSON")
             }
             val ret = (json["ret"] as? JsonArray)
                 ?.firstOrNull()
                 ?.let { it as? JsonPrimitive }?.content
                 .orEmpty()
-
-            if (api.contains("identity", ignoreCase = true)) {
-                val msg = "mtop identity api=$api ${accountSummary(cred)} ret=$ret body=${resp.body.take(300)}"
-                if (ret.startsWith("SUCCESS")) PickupLog.i("TB", msg) else PickupLog.w("TB", msg)
-            } else if (!ret.startsWith("SUCCESS") && "TOKEN_" !in ret) {
-                PickupLog.w("TB", "mtop failed api=$api ${accountSummary(cred)} ret=$ret body=${resp.body.take(220)}")
-            }
 
             return when {
                 ret.startsWith("SUCCESS") -> json
@@ -102,32 +93,13 @@ internal class TaobaoMtopClient(private val http: OkHttpClient) {
                 "LIMIT" in ret -> throw PlatformError.RateLimited(Platform.TAOBAO)
                 // waybill-5026：账号在菜鸟侧无用户档案（实测：登录态有效、列表接口正常，仅身份码被拒，
                 // 2026-10-23 真机日志复现）→ 需用户先在手机淘宝打开一次菜鸟驿站激活档案
-                "waybill-5026" in ret || "手淘用户不存在" in ret -> throw PlatformError.NeedActivate(
+                ret.contains("waybill-5026", ignoreCase = true) || "手淘用户不存在" in ret -> throw PlatformError.NeedActivate(
                     Platform.TAOBAO,
                     "淘宝账号在菜鸟驿站暂无档案，请先在手机淘宝激活菜鸟驿站",
                 )
-                "FAIL_SYS_ILLEGAL_ACCESS" in ret -> throw PlatformError.ParseFailed(
-                    Platform.TAOBAO,
-                    "$ret（网关拒绝直调，需降级 WebView 注入 lib.mtop 方案，见文档 §5.4.1）",
-                )
-                else -> throw PlatformError.ParseFailed(Platform.TAOBAO, "mtop 失败：$ret")
+                else -> throw PlatformError.ParseFailed(Platform.TAOBAO, "平台暂未提供可用数据")
             }
         }
-    }
-
-    private fun accountSummary(cred: Credential): String {
-        val store = TaobaoCookieStore.parse(cred.token)
-        val rawNick = cred.extra["tracknick"].orEmpty().ifBlank { store["tracknick"].orEmpty() }
-        val nick = runCatching { URLDecoder.decode(rawNick, "UTF-8") }.getOrDefault(rawNick)
-        val mobile = cred.extra["mobile"].orEmpty()
-        val maskedMobile = if (mobile.length >= 7) {
-            mobile.take(3) + "****" + mobile.takeLast(4)
-        } else {
-            mobile
-        }
-        val unb = cred.extra["unb"].orEmpty().ifBlank { store["unb"].orEmpty() }
-        val hasTk = !store["_m_h5_tk"].isNullOrBlank()
-        return "nick=${nick.ifBlank { "-" }} mobile=${maskedMobile.ifBlank { "-" }} unb=${unb.ifBlank { "-" }} hasTk=$hasTk"
     }
 
     /** Cookie 头 = Credential.token 全量 Cookie（含 httpOnly），叠加内存中最新的 _m_h5_tk/_m_h5_tk_enc */

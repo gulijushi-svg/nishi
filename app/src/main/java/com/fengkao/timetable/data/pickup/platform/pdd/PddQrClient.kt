@@ -3,7 +3,6 @@ package com.fengkao.timetable.data.pickup.platform.pdd
 import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
-import com.fengkao.timetable.data.pickup.platform.api.PickupLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -50,7 +49,6 @@ class PddQrClient constructor(
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(false)
-            .addInterceptor(com.fengkao.timetable.data.pickup.platform.api.NetDebug.interceptor)
             .build()
     }
 
@@ -92,11 +90,10 @@ class PddQrClient constructor(
             put("scene_data", JSONObject().put("app_id", QR_APP_ID))
         }
         val resp = post("api/cupid/query_qr_code", body, ac)
-        val env = parseJson(resp) ?: fail("query_qr_code 响应非 JSON：${resp.body.take(120)}")
+        val env = parseJson(resp) ?: fail("query_qr_code 响应非 JSON")
         val secretKey = env.optString("secret_key")
         val qrContent = env.optString("data")
         if (secretKey.isBlank() || qrContent.isBlank()) fail("query_qr_code 缺 secret_key/data：$env")
-        PickupLog.d(TAG, "genQr ok secret_key=$secretKey qr=${qrContent.take(80)}")
         return QrInfo(secretKey, qrContent)
     }
 
@@ -111,11 +108,9 @@ class PddQrClient constructor(
         val env = parseJson(resp) ?: return CheckResult.Waiting
         return when {
             env.optString("ticket").isNotBlank() -> {
-                PickupLog.d(TAG, "checkQr 拿到 ticket=${env.optString("ticket").take(24)}...")
                 CheckResult.Ticket(env.optString("ticket"))
             }
             env.optString("error_code") == "60020" -> {
-                PickupLog.d(TAG, "checkQr 60020 二维码过期")
                 CheckResult.Expired
             }
             else -> CheckResult.Waiting
@@ -143,7 +138,6 @@ class PddQrClient constructor(
         status?.let { body.put("status", it) }
         val resp = post("api/sigerus/auth/ticket", body, ac)
         val env = parseJson(resp)
-        PickupLog.d(TAG, "authTicket(vat=${vat != null},status=$status) http=${resp.body.take(300)} cookies=${parseCookieMap(resp.setCookies).keys}")
         // 成功判定：Set-Cookie 出现 PDDAccessToken（与 WebView detectLoginSuccess 同源）
         val cookies = parseCookieMap(resp.setCookies)
         val token = cookies["PDDAccessToken"]
@@ -159,7 +153,7 @@ class PddQrClient constructor(
             val vatNew = env?.optString("verify_auth_token").orEmpty()
             if (vatNew.isNotBlank()) return AuthResult.NeedVerify(vatNew)
         }
-        fail("auth/ticket 失败：${env?.optString("error_msg")} ($errCode) ${resp.body.take(500)}")
+        fail("auth/ticket 失败：${env?.optString("error_msg")} ($errCode)")
     }
 
     // ---------- 二次验证（Text 短信码；加密链路对齐页面 psnl_verification bundle）----------
@@ -183,9 +177,8 @@ class PddQrClient constructor(
             .put("a", rsaEncryptB64(String(key, Charsets.UTF_8)))
             .put("v", rsaEncryptB64(String(iv, Charsets.UTF_8)))
         val resp = post("api/phantom/vc_pre_ck", body, ac)
-        val outer = parseJson(resp) ?: fail("vc_pre_ck 响应非 JSON：${resp.body.take(120)}")
+        val outer = parseJson(resp) ?: fail("vc_pre_ck 响应非 JSON")
         val data = decryptResponse(outer, key, iv) ?: fail("vc_pre_ck 解密失败：$outer")
-        PickupLog.d(TAG, "vcPreCk resp=${data.toString().take(200)}")
         return PreCk(
             serverTime = data.optLong("server_time").takeIf { it > 0 },
             salt = data.optString("salt"),
@@ -209,10 +202,8 @@ class PddQrClient constructor(
         val outer = parseJson(resp) ?: return -1
         val data = decryptResponse(outer, key, iv) ?: return -1
         if (data.optInt("code", -1) != 0) {
-            PickupLog.w(TAG, "obtainCaptcha 非零 code=${data}")
             return -1
         }
-        PickupLog.d(TAG, "obtainCaptcha type=${data.optInt("type", -1)} raw=${data.toString().take(200)}")
         return data.optInt("type", -1)
     }
 
@@ -229,7 +220,6 @@ class PddQrClient constructor(
         val resp = post("api/phantom/user_verify", encryptBody(params, vat, key, iv), ac)
         val outer = parseJson(resp) ?: return false
         val data = decryptResponse(outer, key, iv) ?: return false
-        PickupLog.d(TAG, "userVerify resp=${data.toString().take(200)}")
         return data.optInt("code", -1) == 0
     }
 
@@ -250,7 +240,6 @@ class PddQrClient constructor(
         val resp = post("api/phantom/challenge_captcha", encryptBody(params, vat, key, iv), ac)
         val data = parseJson(resp)?.let { decryptResponse(it, key, iv) } ?: parseJson(resp)
         if (data == null || data.optInt("code", -1) != 0) {
-            PickupLog.w(TAG, "challengeCaptcha 失败 raw=${resp.body.take(200)}")
             return null
         }
         val opts = data.optJSONObject("options") ?: return null
@@ -265,7 +254,6 @@ class PddQrClient constructor(
             correctAnswerCnt = data.optInt("correct_answer_cnt", 1).coerceAtLeast(1),
             questionOrder = data.optInt("question_order", 0),
         )
-        PickupLog.d(TAG, "challengeCaptcha 题目 id=${q.questionId} style=${q.style} opts=${map.values}")
         return q
     }
 
@@ -293,7 +281,6 @@ class PddQrClient constructor(
         val resp = post("api/phantom/challenge_verify", body, ac)
         val data = parseJson(resp)
         val code = data?.optInt("code", -1) ?: -1
-        PickupLog.d(TAG, "challengeVerify qid=$questionId opts=$optionKeys order=$questionOrderNumber code=$code")
         return code
     }
 
@@ -400,7 +387,6 @@ class PddQrClient constructor(
     }
 
     private companion object {
-        const val TAG = "PddQr"
         const val SCENE = "AUTH_LOGIN"
 
         /** 登录页 bundle 硬编码 ct=512（qrCodeAppId） */

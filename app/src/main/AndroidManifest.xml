@@ -16,11 +16,12 @@
     <!-- 快递页仅在用户点「开启」后读取短信里的取件码，不上传 -->
     <uses-permission android:name="android.permission.READ_SMS" />
 
-    <!-- Android 11+ 包可见性：用于「去学习通」时判断官方 App 是否安装 -->
+    <!-- Android 11+ 包可见性：查询可供用户打开的官方应用 -->
     <queries>
         <package android:name="com.chaoxing.mobile" />
         <package android:name="com.xunmeng.pinduoduo" />
         <package android:name="com.cainiao.wireless" />
+        <package android:name="com.taobao.taobao" />
     </queries>
 
     <application
@@ -107,6 +108,17 @@
             android:exported="false"
             android:label="宿舍电费" />
 
+        <!-- 分享时只可临时读取本次的登录二维码。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.pickup.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/pickup_file_paths" />
+        </provider>
+
         <!-- 快递平台登录验证：透明页承载顺丰极验 WebView -->
         <activity
             android:name=".ui.pickup.CaptchaActivity"
@@ -130,18 +142,6 @@
             tools:replace="android:screenOrientation" />
         <activity android:name=".widget.ServiceWidgetActivity" android:exported="false" android:label="组件设备绑定" />
         <activity android:name=".widget.ServiceWidgetPreviewActivity" android:exported="false" android:label="生活服务组件" />
-
-        <!-- 顺丰会话保活；无登录凭据时闹钟会自己停掉 -->
-        <receiver
-            android:name=".SfKeepAliveReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.fengkao.timetable.SF_KEEP_ALIVE_TICK" />
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.TIME_SET" />
-                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
-            </intent-filter>
-        </receiver>
 
         <!-- 课程笔记提醒的精确闹钟回执（笔记到点发系统通知） -->
         <receiver

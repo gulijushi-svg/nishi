@@ -36,8 +36,8 @@ object PickupGraph {
     val pdd: PddAdapter by lazy { PddAdapter(antiContent) }
     val taobao: TaobaoAdapter by lazy { TaobaoAdapter() }
     val sf: SfAdapter by lazy {
-        SfAdapter(onCookieRefreshed = { newCookie ->
-            session.updateTokenQuietly(Platform.SF, newCookie)
+        SfAdapter(onCookieRefreshed = { previous, newCookie ->
+            session.updateTokenQuietly(Platform.SF, previous, newCookie)
         })
     }
 

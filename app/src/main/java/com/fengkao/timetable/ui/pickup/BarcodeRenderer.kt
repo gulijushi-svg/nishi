@@ -1,87 +1,58 @@
 package com.fengkao.timetable.ui.pickup
 
 import android.graphics.Bitmap
-import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.unit.sp
+import com.fengkao.timetable.data.pickup.model.CodeType
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
-import com.google.zxing.common.BitArray
+import com.google.zxing.MultiFormatWriter
 import com.google.zxing.common.BitMatrix
-import com.google.zxing.oned.Code128Writer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-object BarcodeRenderer {
-    private val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
-    }
+/** 不跨页面或账号缓存可直接使用的身份码。 */
+internal fun identityMatrix(content: String, type: CodeType): BitMatrix {
+    require(content.isNotBlank() && content.length <= 512)
+    val qr = type == CodeType.QR
+    require(qr || type == CodeType.BARCODE)
+    return MultiFormatWriter().encode(
+        content,
+        if (qr) BarcodeFormat.QR_CODE else BarcodeFormat.CODE_128,
+        1000, if (qr) 1000 else 300,
+        mapOf(EncodeHintType.MARGIN to if (qr) 4 else 20),
+    )
+}
 
-    fun render(content: String, width: Int = 1000, height: Int = 300): Bitmap? {
-        val key = "$content|$width|$height"
-        cache.get(key)?.let { return it }
-        return try {
-            val hints = mapOf(EncodeHintType.MARGIN to 10)
-            val matrix: BitMatrix = Code128Writer().encode(content, BarcodeFormat.CODE_128, width, height, hints)
-            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
-            val row = BitArray(width)
-            val pixels = IntArray(width * height)
-            var idx = 0
-            for (y in 0 until height) {
-                matrix.getRow(y, row)
-                for (x in 0 until width) {
-                    pixels[idx++] = if (row.get(x)) android.graphics.Color.BLACK else android.graphics.Color.WHITE
-                }
-            }
-            bmp.setPixels(pixels, 0, width, 0, 0, width, height)
-            cache.put(key, bmp)
-            bmp
-        } catch (_: Exception) {
-            null
-        }
+internal fun BitMatrix.toBitmap(): Bitmap {
+    val pixels = IntArray(width * height) {
+        if (get(it % width, it / width)) android.graphics.Color.BLACK else android.graphics.Color.WHITE
     }
-
-    fun cached(content: String, width: Int, height: Int): Bitmap? = cache.get("$content|$width|$height")
+    return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.RGB_565)
 }
 
 @Composable
-fun BarcodeImage(
-    content: String,
-    modifier: Modifier = Modifier,
-    width: Int = 1000,
-    height: Int = 300,
-    contentDescription: String? = null,
-    contentScale: ContentScale = ContentScale.Fit,
-) {
-    val key = "$content|$width|$height"
-    var bmp by remember(key) { mutableStateOf(BarcodeRenderer.cached(content, width, height)) }
-    var failed by remember(key) { mutableStateOf(false) }
-    LaunchedEffect(key) {
-        if (bmp == null) {
-            val rendered = withContext(Dispatchers.Default) { BarcodeRenderer.render(content, width, height) }
-            if (rendered != null) bmp = rendered else failed = true
+fun BarcodeImage(content: String, type: CodeType, modifier: Modifier, contentDescription: String) {
+    key(content, type) {
+        val result by produceState<Result<Bitmap>?>(null) {
+            value = withContext(Dispatchers.Default) { runCatching { identityMatrix(content, type).toBitmap() } }
         }
-    }
-    val image = bmp?.asImageBitmap()
-    if (image != null) {
-        Image(bitmap = image, contentDescription = contentDescription, contentScale = contentScale, modifier = modifier)
-    } else {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            if (failed) {
-                Text("条码渲染失败", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val image = result?.getOrNull()
+        if (image != null) {
+            Image(image.asImageBitmap(), contentDescription, modifier, filterQuality = FilterQuality.None)
+        } else {
+            Box(modifier, contentAlignment = Alignment.Center) {
+                if (result?.isFailure == true) Text("无法显示身份码，请刷新", color = Color.DarkGray)
             }
         }
     }

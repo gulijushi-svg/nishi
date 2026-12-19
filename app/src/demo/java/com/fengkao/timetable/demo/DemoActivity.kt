@@ -145,8 +145,11 @@ class DemoActivity : ComponentActivity() {
                 "water", "water-login" -> 0
                 "wash", "wash-login" -> 1
                 "electricity" -> 2
-                "express" -> 3
+                "express", "express-sample" -> 3
                 else -> null
+            }
+            if (screen == "express-sample") {
+                installPickupSample(this@DemoActivity, intent.getBooleanExtra("unbound", false))
             }
             if (screen == "welcome") {
                 container.settings.restartWelcome()

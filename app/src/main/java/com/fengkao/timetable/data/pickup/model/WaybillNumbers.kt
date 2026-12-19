@@ -1,27 +1,31 @@
 package com.fengkao.timetable.data.pickup.model
 
-/**
- * 从手输或整段物流/短信文案里抽出运单号。
- * 规则与快递页查询共用：优先主流前缀，避开 11 位手机号。
- */
+/** 只取完整单号，不能把手机号、整段短信或被截断的长串发给查询接口。 */
 object WaybillNumbers {
-    private val PREFIXED = Regex(
-        "\\b(?:SF|YT|JT|JD|ZTO|STO|YD|EMS|DB|KK|DPK|TT|YUNDA|JDVA|JDV|JDX|77|78)[A-Z0-9]{8,18}\\b",
+    private val prefixed = Regex(
+        "(?<![A-Z0-9])(?:SF|YT|JT|JD|ZTO|STO|YD|EMS|DB|KK|DPK|TT|YUNDA|JDVA|JDV|JDX|77|78)[A-Z0-9]{8,18}(?![A-Z0-9])",
     )
-    private val GENERIC = Regex("[A-Z0-9]{10,20}")
-    private val PHONE_11 = Regex("^1[3-9]\\d{9}$")
-    private val SF = Regex("^SF\\d{12,15}$")
+    private val labelled = Regex("(?:运单号|快递单号|物流单号|单号)\\s*[:：]?\\s*([A-Z0-9]{6,24})(?![A-Z0-9])")
+    private val generic = Regex("(?<![A-Z0-9])[A-Z0-9]{10,20}(?![A-Z0-9])")
+    private val manual = Regex("[A-Z0-9]{6,24}")
+    private val phone = Regex("(?:86)?1[3-9][0-9]{9}")
+    private val sf = Regex("SF[0-9]{12,15}")
+
+    private fun valid(value: String) = value.count(Char::isDigit) >= 6 && !phone.matches(value)
 
     fun extract(raw: String): String {
         val upper = raw.trim().uppercase()
-        if (upper.isEmpty()) return ""
-        PREFIXED.find(upper)?.let { return it.value }
-        val candidate = GENERIC.findAll(upper)
-            .map { it.value }
-            .firstOrNull { !PHONE_11.matches(it) }
-        if (candidate != null) return candidate
-        return upper.replace(Regex("[^A-Z0-9]"), "")
+        return extractFromMessage(upper)
+            ?: upper.takeIf { manual.matches(it) && valid(it) }
+            ?: generic.findAll(upper).map { it.value }.firstOrNull(::valid)
+            ?: ""
     }
 
-    fun isSf(no: String): Boolean = SF.matches(no)
+    fun extractFromMessage(text: String): String? {
+        val upper = text.uppercase()
+        return labelled.findAll(upper).map { it.groupValues[1] }.firstOrNull(::valid)
+            ?: prefixed.findAll(upper).map { it.value }.firstOrNull(::valid)
+    }
+
+    fun isSf(no: String): Boolean = sf.matches(no)
 }

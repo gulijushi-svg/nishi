@@ -82,7 +82,13 @@ https://github.com/Night-stars-1/wash 。本项目只保留洗衣业务，删除
 ## zzhouse666/nigong-HAUTers
 
 快递取件的平台适配、取件码汇总、短信/通知识别与账号登录流程来自
-https://github.com/zzhouse666/nigong-HAUTers （MIT）。泥石把它放进首页「快递」和「我的 → 校园服务账户 → 快递账号」，界面按泥石的服务页重排。身份码页没有带入。上游说明该能力参考 https://github.com/njpemo/MaShangQu-APP （MIT）。
+https://github.com/zzhouse666/nigong-HAUTers （MIT）。泥石把它放进首页「快递」和「我的 → 校园服务账户 → 快递账号」，界面按泥石的服务页重排。另接入顺丰、淘宝、拼多多的身份码展示，补充本机识别、账号隔离和刷新控制。上游说明该能力参考 https://github.com/njpemo/MaShangQu-APP （MIT）。
+
+菜鸟出库码与淘宝身份码的区分、有效期字段及官方页面地址参考下列公开项目。相关解析、校验和界面由泥石独立实现。
+- https://github.com/O96u/ParcelHelper
+- https://github.com/HotKids/pipi-deliveries
+- https://github.com/shynekoo/CampusKit
+
 
 MIT License
 
