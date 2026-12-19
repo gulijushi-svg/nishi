@@ -101,8 +101,7 @@ fun PickupAccountScreen(
                 ID_CODE_PLATFORMS.forEach { p ->
                     val ls = state.loginStates[p]
                     val selected = expanded == p
-                    val accent = com.fengkao.timetable.ui.pickup.PickupBrand.PlatformColor[p]
-                        ?: MaterialTheme.colorScheme.primary
+                    val accent = PickupBrand.color(p)
                     val greenGlow = Color(0xFF34C759)
                     val cardShape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
                     Card(

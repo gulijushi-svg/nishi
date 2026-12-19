@@ -50,7 +50,12 @@ adb shell am start -n com.fengkao.timetable.demo/com.fengkao.timetable.demo.Demo
 
 运行 `./gradlew :app:assemblePickup` 生成 `app/build/outputs/apk/pickup/app-pickup.apk`。桌面名称「泥石·快递测试」，包名 `com.fengkao.timetable.pickupqa`，使用本机调试证书签名，能与正式版和通用 QA 包共存。打开后直达快递页，左上角返回可进入普通首次设置。此包会联网，直接复用实际快递服务，不包含演示账号。不要作为正式版发布。
 
-在 GitHub Actions 的 Android Build & Unit Tests 中手动选中 pickup，可运行三种构建类型的单元测试并下载 nishi-pickup-apk。云端包使用独立包名 com.fengkao.timetable.pickupqa.cloud 和临时调试证书，桌面名「泥石·快递云测」。可以与正式版和本机快递测试包共存。不同云端任务的证书可能不同，请勿用它覆盖正式版。
+### 云端构建与验证
+
+1. 在 GitHub Actions 中打开 `Android Build & Unit Tests`，选择测试分支，勾选 `pickup`，将 `pickup_ui_run` 留空。任务运行 Debug、QA、Pickup 单元测试，检查包名、证书、启动入口、架构和演示数据隔离，另做 QA 及未签名 Release 构建检查。
+2. 下载 `nishi-pickup-apk`，解压得到 APK 和 SHA-256 校验文件。云端包名为 `com.fengkao.timetable.pickupqa.cloud`，桌面名为「泥石·快递云测」。它可以与正式版和本机快递测试包共存，账号和权限各自独立。不同构建可能使用不同的临时证书，签名冲突时只需处理旧的云测包。卸载会清除该包的数据。
+3. 要在云端复验界面，在同一工作流选择测试分支，将上次构建的数字运行编号填入 `pickup_ui_run`，取消勾选 `pickup`。此任务使用已构建的 APK，校验文件后和正式版 v1.3.2 一同安装到一次性 Android 15 模拟器。离线演示包仅保留 3 天，过期后需要先重新运行第 1 步。
+4. 在 `pickup-ui-results` 查看合成数据截图。云端不传入真实手机号、登录凭据或签名密钥。合成条码解码通过仅说明显示内容与样本一致，真实出码及取件仍取决于平台授权和驿站核验。
 
 如需验证界面，可以运行 `./gradlew :app:assembleDemo`，安装演示包后以 `--es screen express-sample` 启动 `DemoActivity`。可追加 --ez unbound true 查看菜鸟待认证状态。三个平台的包裹及四个入口的码都是本地虚构样本，无法取件。正式版和快递专项包不包含此入口。运行 `./gradlew :app:testPickupUnitTest` 可检查登录、账号切换、短信识别、查询与码值刷新。
 

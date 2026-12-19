@@ -219,8 +219,13 @@ def check_codes():
     assert "SECURE" in windows and "sbrt=1.0" in windows
     tap("全屏身份码")
     tap("拼多多")
-    assert_code("拼多多身份码", "PDD", "10-pdd")
-    print("All four identities, two Taobao formats, refresh and secure fullscreen OK")
+    before = assert_code("拼多多身份码", "PDD", "10-pdd")
+    assert "sbrt=1.0" not in shell("dumpsys", "window", "windows")
+    print("All four identities, two Taobao formats, refresh, secure fullscreen and brightness restore OK")
+    # The offline fixture expires after 60 seconds. Check actual on-screen replacement.
+    time.sleep(60)
+    assert before != assert_code("拼多多身份码", "PDD", "20-pdd-renewed")
+    print("Automatic barcode renewal after expiry OK")
 
 
 def check_binding():
@@ -283,11 +288,28 @@ def check_large_font():
     launch(DEMO, "--es", "screen", "express-sample")
     has("A-12-0345")
     has("已取出")
-    shot("13-narrow-parcel")
+    parcel = shot("13-narrow-parcel").convert("RGB")
+    # This sample uses dark mode. A dim navy foreground on the dark card would
+    # pass a text-only test, so check for bright glyphs in the actual code area.
+    bounds = has("A-12-0345", "text", DEMO)["bounds"]
+    region = parcel.crop(tuple(map(int, re.findall(r"\d+", bounds))))
+    def luminance(rgb):
+        values = [c / 255 for c in rgb]
+        linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in values]
+        return sum(a*b for a, b in zip(linear, (.2126, .7152, .0722)))
+
+    pixels = sorted(luminance(rgb) for rgb in region.getdata())
+    contrast = (pixels[-51] + .05) / (pixels[50] + .05)
+    print("Rendered shelf code contrast", round(contrast, 2))
+    assert contrast >= 4.5, "Low contrast shelf code"
     tap("身份码")
     tap("菜鸟")
     assert_code("菜鸟出库码", "CAINIAO", "14-narrow-code")
-    print("Narrow screen and large text OK")
+    labels = {n["text"]: n["bounds"] for n in nodes() if n["text"] in ("顺丰", "淘宝", "菜鸟", "拼多多")}
+    assert len(labels) == 4
+    rows = [int(re.findall(r"\d+", labels[label])[1]) for label in ("顺丰", "淘宝", "菜鸟", "拼多多")]
+    assert rows[0] == rows[1] < rows[2] == rows[3], "Expected a two-column selector"
+    print("Narrow screen, large text, code contrast and two-column layout OK")
 
 
 failures = []

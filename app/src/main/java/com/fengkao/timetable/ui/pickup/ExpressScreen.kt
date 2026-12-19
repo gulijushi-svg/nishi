@@ -80,7 +80,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
-import com.fengkao.timetable.ui.pickup.PickupBrand
 import com.fengkao.timetable.ui.theme.bottomBarClearance
 import com.fengkao.timetable.data.pickup.model.ExpressDetail
 import com.fengkao.timetable.data.pickup.model.ExpressItem
@@ -384,7 +383,7 @@ fun ExpressScreen(
                                         if (ui.searching) {
                                             CircularProgressIndicator(
                                                 Modifier.size(18.dp),
-                                                color = Color.White,
+                                                color = MaterialTheme.colorScheme.onPrimary,
                                                 strokeWidth = 2.dp,
                                             )
                                         } else {
@@ -455,7 +454,7 @@ fun ExpressScreen(
                                                 fontSize = 30.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 fontFamily = FontFamily.Monospace,
-                                                color = PickupBrand.Indigo,
+                                                color = MaterialTheme.colorScheme.primary,
                                             )
                                         }
                                     }
@@ -606,7 +605,7 @@ fun ExpressScreen(
                 item(key = "status") {
                     when {
                         ui.loading && groups.isEmpty() && localItems.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = PickupBrand.Indigo)
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         }
 
                         ui.error != null && groups.isEmpty() && localItems.isEmpty() -> Column(
@@ -660,7 +659,7 @@ fun ExpressScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                Icons.Filled.LocationOn, null, Modifier.size(18.dp), tint = PickupBrand.Indigo,
+                                Icons.Filled.LocationOn, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary,
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
@@ -701,7 +700,7 @@ fun ExpressScreen(
                                 Icons.Filled.LocationOn,
                                 null,
                                 Modifier.size(18.dp),
-                                tint = PickupBrand.Indigo,
+                                tint = MaterialTheme.colorScheme.primary,
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
@@ -826,7 +825,7 @@ private fun SegmentTabs(current: ExpressTab, counts: Map<ExpressTab, Int>, onSel
                         "$count",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (selected) PickupBrand.Indigo else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -863,6 +862,7 @@ private fun SmsPickupRow(
     onDelete: () -> Unit,
 ) {
     val copy = rememberCopy()
+    val title = p.carrier.ifBlank { p.station.ifBlank { "本机取件" } }
     Card(
         Modifier
             .fillMaxWidth()
@@ -882,36 +882,30 @@ private fun SmsPickupRow(
                     Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(PickupBrand.Indigo.copy(alpha = 0.12f)),
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        (p.carrier.ifBlank { "短信" }).first().toString(),
+                        title.first().toString(),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
-                        color = PickupBrand.Indigo,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            p.carrier.ifBlank { "未知快递" },
+                            title,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Box(
-                            Modifier
-                                .background(PickupBrand.Indigo.copy(alpha = 0.12f), RoundedCornerShape(50))
-                                .padding(horizontal = 10.dp, vertical = 3.dp),
-                        ) {
-                            Text(if (picked) "已取出" else "待取件", style = MaterialTheme.typography.labelSmall, color = PickupBrand.Indigo)
-                        }
+                        ParcelStatus(if (picked) ExpressStatus.PICKED else ExpressStatus.WAIT_PICKUP)
                     }
-                    p.station.takeIf { it.isNotBlank() }?.let {
+                    p.station.takeIf { it.isNotBlank() && it != title }?.let {
                         Spacer(Modifier.height(3.dp))
                         Text(
                             it,
@@ -955,7 +949,7 @@ private fun PickupFooter(
             if (stacked) {
                 Text(
                     code, modifier = Modifier.fillMaxWidth().clickable { copy(code) }.padding(vertical = 4.dp),
-                    color = PickupBrand.Indigo, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
                     fontSize = 23.sp, lineHeight = 30.sp,
                 )
             }
@@ -964,7 +958,7 @@ private fun PickupFooter(
                     if (!stacked && code != null) Text(
                         code, modifier = Modifier.clickable { copy(code) }.padding(vertical = 3.dp),
                         fontSize = 23.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace, color = PickupBrand.Indigo,
+                        fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.primary,
                     )
                     if (!info.isNullOrBlank()) Text(
                         info, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1019,7 +1013,7 @@ private fun ExpressItemRow(
         Column(Modifier.padding(14.dp)) {
             // ===== 头部行：商品图（无则平台色首字降级）+ 单号/状态 + 商品名 =====
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val accent = PickupBrand.PlatformColor[item.platform] ?: PickupBrand.Indigo
+                val accent = PickupBrand.color(item.platform)
                 val img = item.imageUrl
                 if (img != null) {
                     AsyncImage(
@@ -1045,61 +1039,35 @@ private fun ExpressItemRow(
                     }
                 }
                 Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                val compact = LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.15f
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             item.trackingNo?.takeIf(String::isNotBlank) ?: "${item.platform.label}包裹",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
+                            fontFamily = FontFamily.Monospace, fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurface,
-                            // 复制运单号仅在详情弹窗内可点，列表卡片纯展示
+                            maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        Spacer(Modifier.width(6.dp))
-                        val picked = item.status == ExpressStatus.WAIT_PICKUP
-                        val transit = item.status == ExpressStatus.IN_TRANSIT
-                        Box(
-                            Modifier
-                                .background(
-                                    when {
-                                        picked -> PickupBrand.Indigo.copy(alpha = 0.12f)
-                                        transit -> PickupBrand.Blue.copy(alpha = 0.12f)
-                                        else -> MaterialTheme.colorScheme.surfaceVariant
-                                    },
-                                    RoundedCornerShape(50),
-                                )
-                                .padding(horizontal = 10.dp, vertical = 3.dp),
-                        ) {
-                            Text(
-                                when (item.status) {
-                                    ExpressStatus.WAIT_PICKUP -> "待取件"
-                                    ExpressStatus.IN_TRANSIT -> "运输中"
-                                    ExpressStatus.PICKED -> "已取出"
-                                    ExpressStatus.TIMEOUT -> "超时"
-                                    ExpressStatus.UNKNOWN -> "未知"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = when {
-                                    picked -> PickupBrand.Indigo
-                                    transit -> PickupBrand.Blue
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
+                        if (!compact) {
+                            Spacer(Modifier.width(6.dp))
+                            ParcelStatus(item.status)
                         }
                     }
-                    // 商品名单行小字
-                    item.summary?.takeIf { it.isNotBlank() }?.let {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    val summary = item.summary?.takeIf { it.isNotBlank() }
+                    if (summary != null || compact) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (summary != null) {
+                                Text(
+                                    summary, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (compact) Spacer(Modifier.width(6.dp))
+                            }
+                            if (compact) ParcelStatus(item.status)
+                        }
                     }
                 }
             }
@@ -1115,6 +1083,26 @@ private fun ExpressItemRow(
             )
         }
     }
+}
+
+@Composable
+private fun ParcelStatus(status: ExpressStatus) {
+    val scheme = MaterialTheme.colorScheme
+    val active = status == ExpressStatus.WAIT_PICKUP || status == ExpressStatus.IN_TRANSIT
+    val label = when (status) {
+        ExpressStatus.WAIT_PICKUP -> "待取件"
+        ExpressStatus.IN_TRANSIT -> "运输中"
+        ExpressStatus.PICKED -> "已取出"
+        ExpressStatus.TIMEOUT -> "超时"
+        ExpressStatus.UNKNOWN -> "未知"
+    }
+    Text(
+        label, maxLines = 1, style = MaterialTheme.typography.labelSmall,
+        color = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        modifier = Modifier.background(
+            if (active) scheme.primaryContainer else scheme.surfaceVariant, RoundedCornerShape(50),
+        ).padding(horizontal = 10.dp, vertical = 3.dp),
+    )
 }
 
 private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
@@ -1133,7 +1121,7 @@ private fun ExpressDetailSheet(
     toast: (String) -> Unit,
 ) {
     val copy = rememberCopy()
-    val accent = PickupBrand.PlatformColor[item.platform] ?: PickupBrand.Indigo
+    val accent = PickupBrand.color(item.platform)
     Column(
         Modifier
             .fillMaxWidth()
@@ -1182,8 +1170,6 @@ private fun ExpressDetailSheet(
                         fontFamily = FontFamily.Monospace,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable { copy(it) },
                     )
                 }
@@ -1281,7 +1267,7 @@ private fun TrackTimeline(tracks: List<TrackPoint>) {
                         Modifier
                             .size(9.dp)
                             .clip(CircleShape)
-                            .background(if (index == 0) PickupBrand.Indigo else MaterialTheme.colorScheme.surfaceVariant),
+                            .background(if (index == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant),
                     )
                     if (index != tracks.lastIndex) {
                         Box(

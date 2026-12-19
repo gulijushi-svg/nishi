@@ -167,7 +167,7 @@ fun IdCodeScreen(
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // 按当前字号给最长的「拼多多」留出一行，窄屏切为两列。
-            val minTile = with(LocalDensity.current) { 45.sp.toDp() } + 10.dp
+            val minTile = (45f * LocalDensity.current.fontScale + 14f).dp
             val columns = if (maxWidth >= minTile * 4 + 24.dp) 4 else 2
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (row in IdentityEntry.entries.chunked(columns)) {
@@ -254,10 +254,12 @@ fun IdCodeScreen(
                                 onClick = { StationPage.CAINIAO.open(context) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
                             ) { Text("打开菜鸟") }
+                            Spacer(Modifier.height(6.dp))
                             OutlinedButton(
                                 onClick = { StationPage.TAOBAO.open(context) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
                             ) { Text("在淘宝打开菜鸟驿站") }
+                            Spacer(Modifier.height(8.dp))
                             Text(
                                 "返回泥石后自动重试。网页无法办理时，请在官方 App 中操作。",
                                 style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
@@ -306,10 +308,15 @@ fun IdCodeScreen(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         code.content,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            lineBreak = androidx.compose.ui.text.style.LineBreak.Heading,
+                        ),
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
-                        letterSpacing = 1.sp,
+                        lineHeight = 24.sp,
+                        letterSpacing = 0.5.sp,
                         color = Color(0xFF1A1B23),
                         textAlign = TextAlign.Center,
                     )
