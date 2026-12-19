@@ -40,9 +40,9 @@ def wait_for(fn, label, timeout=28):
 
 def nodes():
     raw = adb("exec-out", "uiautomator", "dump", "/dev/tty")
-    if b"</hierarchy>" not in raw:
+    if b"<hierarchy" not in raw or b"</hierarchy>" not in raw:
         return []
-    tree = ET.fromstring(raw[:raw.index(b"</hierarchy>") + 12])
+    tree = ET.fromstring(raw[raw.index(b"<hierarchy"):raw.index(b"</hierarchy>") + len(b"</hierarchy>")])
     return [x.attrib for x in tree.iter("node") if x.get("package") in (DEMO, TEST, BASE)]
 
 
@@ -114,12 +114,14 @@ def check_installation():
 def check_sms():
     shell("appops", "set", "com.android.shell", "WRITE_SMS", "allow")
     try:
+        # Newest first. The first visible Mark picked action must belong to A-12-0345.
+        now = int(shell("date", "+%s")) * 1000
         for i, body in enumerate([
-            "【菜鸟驿站】您的快递已入库，取件码5-23-4806",
             "【妈妈驿站】您的中通包裹已到，请凭A-12-0345取件",
+            "【菜鸟驿站】您的快递已入库，取件码5-23-4806",
             "您的登录验证码为487310，取件码555666",
         ]):
-            stamp = int(time.time()*1000) - 60_000 - i*500
+            stamp = now - 60_000 - i*5000
             response = shell("content", "insert", "--uri", "content://sms/inbox",
                              "--bind", "address:s:10000", "--bind", f"date:l:{stamp}",
                              "--bind", "read:i:1", "--bind", "body:s:" + body)
@@ -240,6 +242,7 @@ def check_large_font():
 failures = []
 for check in [check_installation, check_sms, check_codes, check_binding, check_large_font]:
     try:
+        print("Running", check.__name__)
         check()
     except Exception as error:
         import traceback

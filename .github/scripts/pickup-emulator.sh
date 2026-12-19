@@ -86,7 +86,7 @@ public class PasteFixture extends Activity {
     }
 }
 JAVA
-    javac -encoding UTF-8 -classpath "$platform" -d . PasteFixture.java
+    javac --release 17 -encoding UTF-8 -classpath "$platform" -d . PasteFixture.java
     "$tools/d8" --lib "$platform" --min-api 26 --output . test/nishi/clip/PasteFixture.class
     "$tools/aapt" package -f -M AndroidManifest.xml -I "$platform" -F clipboard.apk
     "$tools/aapt" add clipboard.apk classes.dex
