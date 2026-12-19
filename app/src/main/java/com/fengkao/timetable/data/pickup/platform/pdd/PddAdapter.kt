@@ -9,7 +9,9 @@ import com.fengkao.timetable.data.pickup.model.IdentityCode
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
 import com.fengkao.timetable.data.pickup.model.PickupCode
+import com.fengkao.timetable.data.pickup.model.PickupCodes
 import com.fengkao.timetable.data.pickup.model.TrackPoint
+import com.fengkao.timetable.data.pickup.model.WaybillNumbers
 import com.fengkao.timetable.data.pickup.platform.api.CapturedRequest
 import com.fengkao.timetable.data.pickup.platform.api.LoginMode
 import com.fengkao.timetable.data.pickup.platform.api.PlatformAdapter
@@ -47,6 +49,8 @@ class PddAdapter constructor(
 ) : PlatformAdapter {
 
     override val platform = Platform.PDD
+    // 两个来源已在本轮列表查询中读取，自动补查不应逐单重复拉取。
+    override suspend fun lookupAfterList(cred: Credential, expressId: String): PickupCode? = null
 
     /** 主链路已改为 PddQrClient 扫码登录（不踢 App 下线）；WEBVIEW 保留供二次验证官方页兜底检测 */
     override val loginMode = LoginMode.WEBVIEW
@@ -242,15 +246,18 @@ class PddAdapter constructor(
      */
     override suspend fun fetchExpressList(cred: Credential, page: Int): List<ExpressItem> {
         if (page > 1) return emptyList()
+        return readParcels(cred, requestedNo = null)
+    }
+
+    private suspend fun readParcels(cred: Credential, requestedNo: String?): List<ExpressItem> {
         val out = mutableListOf<ExpressItem>()
         var assistantErr: Throwable? = null
         var stationErr: Throwable? = null
         // ① 快递助手（全驿站聚合）
         try {
-            var offset = 0
-            var done = false
-            repeat(3) {
-                if (done) return@repeat
+            val pages = if (requestedNo == null) 3 else 5
+            for (page in 0 until pages) {
+                val offset = page * 20
                 val env = postApi(
                     cred,
                     API_ASSISTANT_LIST,
@@ -261,13 +268,12 @@ class PddAdapter constructor(
                 for (el in list) {
                     val t = el as? JsonObject ?: continue
                     // 待发货(100)单 tracking_number 为空串，跳过（无物流轨迹）
-                    val trackingNo = t.str("tracking_number")?.takeIf { it.isNotBlank() } ?: continue
+                    val trackingNo = t.str("tracking_number")?.trim()?.uppercase() ?: continue
+                    if (requestedNo != null && trackingNo != requestedNo) continue
                     if (out.any { it.trackingNo == trackingNo }) continue
                     val trackDesc = t.str("track_desc")
                     val statusDesc = t.str("status_type_desc")
-                    val statusCode = t.optLong("status_type")
-                    val code = extractPickCode(t) ?: trackDesc.extractPickupCodeFromDesc()
-                    val status = resolveAssistantStatus(statusCode, statusDesc, trackDesc, code)
+                    val (status, code) = pddPickup(t)
                     if (status != ExpressStatus.PICKED) pageHasUnpicked = true
                     out += ExpressItem(
                         id = trackingNo,
@@ -284,13 +290,18 @@ class PddAdapter constructor(
                         raw = t.toString(),
                     )
                 }
-                if (list.size < 20 || (offset > 0 && !pageHasUnpicked)) {
-                    done = true
-                } else {
-                    offset += 20
-                    delay(PAGE_DELAY_MS) // 54001 查询频率太快：翻页间隔
+                if (requestedNo != null && out.isNotEmpty()) {
+                    val match = out.first()
+                    if (match.status == ExpressStatus.PICKED || match.status == ExpressStatus.TIMEOUT ||
+                        match.pickupCode != null) return out
+                    break
                 }
+                if (list.size < 20 || (requestedNo == null && offset > 0 && !pageHasUnpicked)) break
+                if (page + 1 < pages) delay(PAGE_DELAY_MS)
             }
+        } catch (e: PlatformError.RateLimited) {
+            if (out.isEmpty()) throw e
+            return out
         } catch (e: PlatformError.NeedRelogin) {
             throw e
         } catch (e: CancellationException) {
@@ -310,9 +321,9 @@ class PddAdapter constructor(
                     val stationAddress = station.str("address")
                     for (trackEl in station.arr("combine_track_list")) {
                         val t = trackEl as? JsonObject ?: continue
-                        val trackingNo = t.str("tracking_number") ?: continue
-                        val stCode = extractPickCode(t)
-                        mergeStationPackage(out, t, trackingNo, stationName, stationAddress, stCode)
+                        val trackingNo = t.str("tracking_number")?.trim()?.uppercase() ?: continue
+                        if (requestedNo != null && trackingNo != requestedNo) continue
+                        mergeStationPackage(out, t, trackingNo, stationName, stationAddress)
                     }
                 }
                 // 兼容平铺返回的驿站包裹结构
@@ -320,11 +331,11 @@ class PddAdapter constructor(
                 for (key in flatKeys) {
                     for (el in result.arr(key)) {
                         val t = el as? JsonObject ?: continue
-                        val trackingNo = t.str("tracking_number") ?: continue
+                        val trackingNo = t.str("tracking_number")?.trim()?.uppercase() ?: continue
+                        if (requestedNo != null && trackingNo != requestedNo) continue
                         val stationName = t.str("company_name") ?: t.str("station_name") ?: t.str("address") ?: "多多驿站"
                         val stationAddress = t.str("address")
-                        val stCode = extractPickCode(t)
-                        mergeStationPackage(out, t, trackingNo, stationName, stationAddress, stCode)
+                        mergeStationPackage(out, t, trackingNo, stationName, stationAddress)
                     }
                 }
             }
@@ -335,7 +346,7 @@ class PddAdapter constructor(
         } catch (t: Exception) {
             stationErr = t
         }
-        if (out.isEmpty()) {
+        if (out.isEmpty() || (requestedNo != null && out.none { it.pickupCode != null })) {
             // 任一源报错且最终未拿到任何包裹时向上抛出，避免把 54001 限频吞成「0 个快递」
             val err = assistantErr ?: stationErr
             if (err != null) throw err
@@ -349,18 +360,23 @@ class PddAdapter constructor(
         trackingNo: String,
         stationName: String,
         stationAddress: String?,
-        stCode: String?,
     ) {
         val exist = out.firstOrNull { it.trackingNo == trackingNo }
+        val (reported, stCode) = pddPickup(t)
+        val status = when {
+            exist?.status == ExpressStatus.PICKED || reported == ExpressStatus.PICKED -> ExpressStatus.PICKED
+            exist?.status == ExpressStatus.TIMEOUT || reported == ExpressStatus.TIMEOUT -> ExpressStatus.TIMEOUT
+            else -> ExpressStatus.WAIT_PICKUP
+        }
         if (exist != null) {
             val idx = out.indexOf(exist)
             out[idx] = exist.copy(
-                pickupCode = exist.pickupCode?.takeIf { it.isNotBlank() } ?: stCode,
+                pickupCode = if (status == ExpressStatus.WAIT_PICKUP) exist.pickupCode ?: stCode else null,
                 station = stationName, // 驿站官方名比 track_desc 提取准
                 stationAddress = exist.stationAddress ?: stationAddress,
                 arrivedAt = exist.arrivedAt ?: t.str("operation_time")?.parseTime(),
                 // 驿站在架实况优先：运输中的单若已在架则视为待取
-                status = if (exist.status != ExpressStatus.PICKED) ExpressStatus.WAIT_PICKUP else exist.status,
+                status = status,
                 summary = exist.summary ?: t.str("shipping_name"),
                 imageUrl = exist.imageUrl ?: t.str("pic_url"),
             )
@@ -375,89 +391,20 @@ class PddAdapter constructor(
             pickupCode = stCode,
             summary = t.str("shipping_name"),
             imageUrl = t.str("pic_url"),
-            status = ExpressStatus.WAIT_PICKUP,
+            status = status,
             arrivedAt = t.str("operation_time")?.parseTime(),
             fetchDeadline = null,
             raw = t.toString(),
         )
     }
 
-    private fun extractPickCode(t: JsonObject): String? {
-        val raw = t.str("pick_code") ?: t.str("pickup_code") ?: t.str("verify_code") ?: return null
-        return raw.removePrefix(PICK_CODE_PREFIX).trimStart(':', '：', ' ').trim().takeIf { it.isNotBlank() }
-    }
-
-    private fun resolveAssistantStatus(
-        statusType: Long?,
-        statusDesc: String?,
-        trackDesc: String?,
-        pickupCode: String?,
-    ): ExpressStatus {
-        val desc = trackDesc.orEmpty()
-        val sDesc = statusDesc.orEmpty()
-        return when {
-            statusType == 500L || statusType == 50L || sDesc.contains("签收") || sDesc.contains("已取") -> ExpressStatus.PICKED
-            !pickupCode.isNullOrBlank() ||
-                statusType == 400L || statusType == 40L ||
-                sDesc.contains("待取") ||
-                desc.contains("待取") || desc.contains("代收") || desc.contains("驿站") ||
-                STATION_ARRIVE_REGEX.containsMatchIn(desc) -> ExpressStatus.WAIT_PICKUP
-            statusType == 200L || statusType == 20L || statusType == 300L || statusType == 30L -> ExpressStatus.IN_TRANSIT
-            else -> ExpressStatus.UNKNOWN
-        }
-    }
-
-    /**
-     * 取件码：①快递助手列表直出（全驿站覆盖，2026-09-29 实测 YT 妈妈驿站单出码
-     * 442-2-809），命中且有码直接返回、无码落驿站兜底；②驿站 station/package 直查。
-     * 注意：兜底绝不能调 fetchExpressList（会把快递助手重复拉一遍 → 54001 限频）。
-     */
+    /** 单件查找和列表共用状态、脱敏过滤与门店解析，命中已签收单不再尝试补码。 */
     override suspend fun fetchPickupCode(cred: Credential, expressId: String): PickupCode? {
-        if (expressId.isBlank()) return null
-        var hitAny = false
-        // ① 快递助手
-        runCatching {
-            var done = false
-            var offset = 0
-            repeat(5) {
-                if (hitAny || done) return@repeat
-                val env = postApi(
-                    cred,
-                    API_ASSISTANT_LIST,
-                    """{"offset":$offset,"count":20,"channel":"express","entry_source":"assistant_search","status_type":0,"query_type":0}""",
-                )
-                val list = env.obj("result")?.arr("track_info_list").orEmpty()
-                val hit = list.firstOrNull { (it as? JsonObject)?.str("tracking_number") == expressId } as? JsonObject
-                if (hit != null) {
-                    val code = hit.str("pick_code")?.removePrefix(PICK_CODE_PREFIX)?.trim()?.takeIf { it.isNotBlank() }
-                    if (code != null) return PickupCode(expressId, Platform.PDD, code)
-                    hitAny = true // 命中但无码 → 驿站兜底补码
-                    return@repeat
-                }
-                if (list.size < 20) {
-                    done = true
-                } else {
-                    offset += 20
-                    delay(PAGE_DELAY_MS) // 54001 查询频率太快：翻页间隔 2s
-                }
-            }
-        }
-        if (hitAny) delay(SOURCE_DELAY_MS)
-        // ② 驿站门店直查兜底
-        runCatching {
-            val env = postApi(cred, API_STATION_PACKAGE, """{"entry_source":"WX"}""")
-            val result = env.obj("result") ?: return@runCatching
-            for (el in result.arr("combine_list")) {
-                val station = el as? JsonObject ?: continue
-                for (trackEl in station.arr("combine_track_list")) {
-                    val t = trackEl as? JsonObject ?: continue
-                    if (t.str("tracking_number") != expressId) continue
-                    val code = t.str("pick_code")?.removePrefix(PICK_CODE_PREFIX)?.trim()?.takeIf { it.isNotBlank() }
-                    if (code != null) return PickupCode(expressId, Platform.PDD, code)
-                }
-            }
-        }
-        return null
+        if (!WaybillNumbers.isComplete(expressId)) return null
+        val no = expressId.uppercase()
+        val item = readParcels(cred, no).firstOrNull { it.trackingNo == no } ?: return null
+        if (item.status != ExpressStatus.WAIT_PICKUP) return null
+        return PickupCodes.match(PickupCode(no, platform, item.pickupCode ?: return null), no, platform)
     }
 
     /**
@@ -561,12 +508,6 @@ class PddAdapter constructor(
             STATION_BRACKET_REGEX.find(s)?.let { return it.groupValues[1].trim() }
         }
         return null
-    }
-
-    /** track_desc 中直接带有取件码文案时做正则兜底提取 */
-    private fun String?.extractPickupCodeFromDesc(): String? {
-        val s = this ?: return null
-        return DESC_PICK_CODE_REGEX.find(s)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
     }
 
     /** YYB getCode 返回 JSON {"code","errMsg"} → 取 code；缺 code 抛 ParseFailed（附原文便于定位） */
@@ -777,23 +718,11 @@ class PddAdapter constructor(
         /** 单件轨迹（pdd.md §6.3，=track 页 trackDetail；参数不全报 1000 非法参数） */
         const val API_SHIPPING_TRACK = "/api/express/dsd/trackbox/shipping/track"
 
-        /** track_desc 驿站名提取：「已投递...在【xxx】」/「已派送至【xxx】」 */
-        val STATION_BRACKET_REGEX = Regex("【([^】]+)】")
-
-        /** track_desc 驿站名提取：「已到达[妈妈驿站]珠海科技学院快递中心」 */
-        val STATION_ARRIVE_REGEX = Regex("到达\\[([^\\]]+)\\]([^，。\\s]{2,25})")
-
         /** track_desc 投递到站语境（揽收/中转/运输语境的【网点】不作为驿站名） */
         val STATION_DELIVERY_CONTEXT = Regex("投递|派送|代收|驿站|放至|存放")
 
         /** 身份码（2026-12-10 真机实测：entry_source:"DD" → dd 前缀码） */
         const val API_IDENTIFICATION_CODE = "/api/express_trackbox/generate_identification_code"
-
-        /** pick_code 前缀（"取件码 152-2-6010" → "152-2-6010"） */
-        const val PICK_CODE_PREFIX = "取件码"
-
-        /** track_desc 中提取取件码兜底 */
-        val DESC_PICK_CODE_REGEX = Regex("(?:取件码|取货码|提货码|取件凭据)[:：\\s]*([A-Za-z0-9-]{3,16})")
 
         /** 微信内置浏览器 UA（pdd.md §4.2.4：PC/手机微信 UA 均可） */
         const val WX_UA =
@@ -803,4 +732,29 @@ class PddAdapter constructor(
         /** getCode 返回 JSON 里的 code 字段 */
         val WX_CODE_REGEX = Regex("\"code\"\\s*:\\s*\"([^\"]+)\"")
     }
+}
+
+private val STATION_ARRIVE_REGEX = Regex("""到达\[([^\]]+)\]([^，。\s]{2,25})""")
+private val DESCRIPTION_CODE = Regex("""(?:取件码|取货码|提货码|取件凭据)[:：\s]*([A-Za-z0-9-]{3,16})(?![A-Za-z0-9*＊-])""")
+
+/** 已签收、已过期的物流历史里可能仍含原码。只从取件专用字段或明确文案读取。 */
+internal fun pddPickup(item: JsonObject): Pair<ExpressStatus, String?> {
+    fun field(key: String) = (item[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content?.trim()
+    val status = field("status_type")?.toLongOrNull()
+    val label = field("status_type_desc").orEmpty()
+    val desc = field("track_desc").orEmpty()
+    if (status == 500L || status == 50L || "已签收" in label || "已取" in label ||
+        "已取件" in desc || "已取出" in desc || "本人已签收" in desc) return ExpressStatus.PICKED to null
+    if ("已过期" in label || "已退回" in label || "超时退回" in desc) return ExpressStatus.TIMEOUT to null
+    val code = sequenceOf(field("pick_code"), field("pickup_code"), DESCRIPTION_CODE.find(desc)?.groupValues?.get(1))
+        .filterNotNull().map { it.removePrefix("取件码").trimStart(':', '：', ' ') }
+        .firstOrNull { PickupCodes.usable(it) && !it.equals(field("tracking_number"), ignoreCase = true) }
+    val state = when {
+        code != null || status == 400L || status == 40L || "待取" in label ||
+            "待取" in desc || "代收" in desc || "驿站" in desc ||
+            STATION_ARRIVE_REGEX.containsMatchIn(desc) -> ExpressStatus.WAIT_PICKUP
+        status == 200L || status == 20L || status == 300L || status == 30L -> ExpressStatus.IN_TRANSIT
+        else -> ExpressStatus.UNKNOWN
+    }
+    return state to code
 }

@@ -393,6 +393,50 @@ class PickupStateTest {
         }
     }
 
+    @Test fun neverAttachesAnotherWaybillAndStopsLookupOnRateLimit() = withMain {
+        val memory = MemoryStore()
+        val session = SessionRepository(memory, backgroundScope)
+        session.upsert(first)
+        session.upsert(Credential(pdd, "fake-pdd", capturedAt = 104))
+        val via = Adapter(sf)
+        via.list = { listOf(parcel("SF123456789012"), parcel("SF123456789013"), parcel("SF123456****")) }
+        val extra = Adapter(pdd)
+        extra.responseNo = "SF123456789099"
+        val vm = ExpressViewModel(registry(via, extra), session, memory)
+        try {
+            runCurrent()
+            vm.setCrossLookup(true)
+            runCurrent()
+            assertEquals(2, extra.queries)
+            assertTrue(vm.ui.value.stations.single().items.all { it.pickupCode == null })
+            extra.queryError = PlatformError.RateLimited(pdd)
+            vm.refresh(force = true)
+            runCurrent()
+            assertEquals(3, extra.queries)
+            assertTrue(vm.ui.value.stations.single().items.all { it.pickupCode == null })
+        } finally { vm.viewModelScope.cancel() }
+    }
+
+    @Test fun lookupIgnoresForeignResultsAndDoesNotStartTrackingThem() = withMain {
+        val memory = MemoryStore()
+        val session = SessionRepository(memory, backgroundScope)
+        session.upsert(Credential(tb, "fake-tb", capturedAt = 104))
+        session.upsert(Credential(pdd, "fake-pdd", capturedAt = 105))
+        val via = Adapter(tb).apply { responseNo = "YT123456789099" }
+        val extra = Adapter(pdd).apply { responseNo = "YT123456789098" }
+        val vm = ExpressViewModel(registry(via, extra), session, memory)
+        try {
+            runCurrent()
+            vm.lookupByTrackingNo("YT123456789012")
+            runCurrent()
+            assertNull(vm.ui.value.searchResult)
+            assertTrue(vm.ui.value.stations.isEmpty())
+            assertTrue(memory.read("tracked_nos").isEmpty())
+            assertEquals(1, via.queries)
+            assertEquals(1, extra.queries)
+        } finally { vm.viewModelScope.cancel() }
+    }
+
     @Test fun loginRequiresTheRightPhoneAndPlatform() {
         val state = MineUiState(smsSentTo = "13800000000", sfSmsSentTo = "13900000000")
         assertTrue(state.canSubmitSms(tb, state.smsSentTo, "0123"))
@@ -560,6 +604,7 @@ class PickupStateTest {
         override suspend fun fetchCainiaoOutbound(cred: Credential) = outbound(cred)
         var queries = 0
         var queryError: Exception? = null
+        var responseNo: String? = null
         var identityRequests = 0
         var probe: suspend () -> Boolean = { true }
         var identity: suspend () -> IdentityCode = { error("unexpected request") }
@@ -571,7 +616,7 @@ class PickupStateTest {
         override suspend fun fetchPickupCode(cred: Credential, expressId: String): PickupCode {
             queries++
             queryError?.let { throw it }
-            return PickupCode(expressId, platform, "1009")
+            return PickupCode(responseNo ?: expressId, platform, "1009")
         }
         override suspend fun fetchDetail(cred: Credential, item: ExpressItem) = detail(item)
         override suspend fun sendSmsCode(phone: String) = error("offline")

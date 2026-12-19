@@ -10,8 +10,10 @@ import com.fengkao.timetable.data.pickup.model.ExpressStatus
 import com.fengkao.timetable.data.pickup.model.IdentityCode
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PickupCode
+import com.fengkao.timetable.data.pickup.model.PickupCodes
 import com.fengkao.timetable.data.pickup.model.PlatformError
 import com.fengkao.timetable.data.pickup.model.TrackPoint
+import com.fengkao.timetable.data.pickup.model.WaybillNumbers
 import com.fengkao.timetable.data.pickup.platform.api.CapturedRequest
 import com.fengkao.timetable.data.pickup.platform.api.LoginMode
 import com.fengkao.timetable.data.pickup.platform.api.PlatformAdapter
@@ -316,6 +318,9 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
                 }
             } catch (e: PlatformError.NeedRelogin) {
                 throw e
+            } catch (e: PlatformError.RateLimited) {
+                if (byNo.isEmpty()) throw e
+                break
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Exception) {
@@ -346,36 +351,40 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
             val stationAddress = meta.str("stationAddress") ?: meta.str("address")
             for (pkgEl in collectPackages(station)) {
                 val pkg = pkgEl as? JsonObject ?: continue
-                val trackingNo = pkg.str("waybillNo") ?: continue
-                val status = pkg.str("status")
-                val picked = (status != null && status != STATUS_WAIT_PICKUP) ||
-                    pkg.str("signTime") != null ||
-                    pkg.str("pickedWaybill") == "true"
-                val code = pkg.str("pickupCode")?.takeIf { it != MASKED_PICKUP_CODE }
-                out += ExpressItem(
-                    id = trackingNo,
-                    platform = Platform.TAOBAO,
-                    station = stationName,
-                    stationAddress = stationAddress,
-                    trackingNo = trackingNo,
-                    pickupCode = code,
-                    summary = pkg.str("upCpCode")?.let { "承运：$it" },
-                    imageUrl = pkg.str("inStorePicUrl") ?: pkg.str("picUrl"),
-                    status = if (picked) ExpressStatus.PICKED else ExpressStatus.WAIT_PICKUP,
-                    arrivedAt = pkg.str("collectionTime")?.parseTime(),
-                    fetchDeadline = null,
-                    raw = pkg.toString(),
-                )
+                stationItem(pkg, stationName, stationAddress)?.let(out::add)
             }
         }
         return out
+    }
+
+    private fun stationItem(pkg: JsonObject, stationName: String, stationAddress: String?): ExpressItem? {
+        val no = pkg.str("waybillNo")?.trim()?.uppercase()?.takeIf(WaybillNumbers::isComplete) ?: return null
+        val status = pkg.str("status")
+        val picked = (status != null && status != STATUS_WAIT_PICKUP) ||
+            pkg.str("signTime")?.let { it != "0" } == true ||
+            pkg.str("pickedWaybill") in listOf("true", "1")
+        return ExpressItem(
+            id = no,
+            platform = Platform.TAOBAO,
+            station = pkg.str("stationName") ?: stationName,
+            stationAddress = pkg.str("stationAddress") ?: stationAddress,
+            trackingNo = no,
+            pickupCode = if (picked) null else pkg.str("pickupCode")?.trim()
+                ?.takeIf { PickupCodes.usable(it) && !it.equals(no, ignoreCase = true) },
+            summary = pkg.str("upCpCode")?.let { "承运：$it" },
+            imageUrl = pkg.str("inStorePicUrl") ?: pkg.str("picUrl"),
+            status = if (picked) ExpressStatus.PICKED else ExpressStatus.WAIT_PICKUP,
+            arrivedAt = pkg.str("collectionTime")?.parseTime(),
+            raw = pkg.toString(),
+        )
     }
 
     private fun mergeStationItem(a: ExpressItem, b: ExpressItem): ExpressItem {
         val main = if (!a.pickupCode.isNullOrBlank()) a else b
         val other = if (main === a) b else a
         return main.copy(
-            pickupCode = main.pickupCode ?: other.pickupCode,
+            pickupCode = if (a.status == ExpressStatus.PICKED || b.status == ExpressStatus.PICKED) null
+                else main.pickupCode ?: other.pickupCode,
             station = main.station.ifBlank { other.station },
             stationAddress = main.stationAddress ?: other.stationAddress,
             summary = main.summary ?: other.summary,
@@ -411,22 +420,32 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
         null
     }
 
-    /**
-     * 取件码（taobao.md §6/§6.3 v1.3 实测链路）：
-     * ① 列表直出：queryMultiStationPackages 主路径带完整 pickupCode，命中即返回、无需额外请求；
-     * ② 按运单号查兜底：multiOneSearch（实测关键字段 searchValue）确认包裹在站待取
-     *    （status="3"；"4"=已取不出列表；查无此单走业务码）→ 再调①列表拿完整码。
-     *    ⚠️ multiOneSearch 响应的 pickupCode 脱敏为 ***，绝不可直接采用，必须回列表获取。
-     */
-    /**
-     * 按运单号查菜鸟包裹（供单号查件直接补齐驿站、状态与未脱敏取件码）：
-     * ① 跨 XY/YZ/XN 站点翻页列表查找（直出完整 pickupCode）；
-     * ② 未命中时调用 multiOneSearch（stationType = XN），命中在站单若码脱敏为 ***，再回查对应站列表补码。
-     */
-    suspend fun lookupWaybill(cred: Credential, expressId: String): ExpressItem? {
-        if (expressId.isBlank()) return null
-        val listHit = findInStationList(cred, expressId, STATION_TYPES)
-        if (listHit != null && !listHit.pickupCode.isNullOrBlank()) return listHit
+    /** 搜索结果必须有相同的完整单号。多条匹配时，以已出库状态为准。 */
+    internal fun matchSearch(json: JsonObject, expressId: String): Pair<ExpressItem, String?>? {
+        if (!WaybillNumbers.isComplete(expressId)) return null
+        val responses = (((json["data"] as? JsonObject)?.get("data") as? JsonObject)
+            ?.get("pkgResultResps") as? JsonArray).orEmpty()
+        var match: ExpressItem? = null
+        var stationType: String? = null
+        for (response in responses) {
+            val station = response as? JsonObject ?: continue
+            val name = station.str("stationName") ?: "菜鸟驿站"
+            for (raw in (station["certainPickupWaybillList"] as? JsonArray).orEmpty()) {
+                val pkg = raw as? JsonObject ?: continue
+                if (!pkg.str("waybillNo")?.trim().equals(expressId, ignoreCase = true)) continue
+                val item = stationItem(pkg, name, station.str("stationAddress")) ?: continue
+                match = match?.let { mergeStationItem(it, item) } ?: item
+                stationType = stationType ?: pkg.str("stationType")?.takeIf { it in STATION_TYPES }
+            }
+        }
+        return match?.let { it to stationType }
+    }
+
+    /** 先查本人在站列表。若本轮已刷新列表，直接精查，必要时只复查返回的目标站。 */
+    suspend fun lookupWaybill(cred: Credential, expressId: String, listChecked: Boolean = false): ExpressItem? {
+        if (!WaybillNumbers.isComplete(expressId)) return null
+        val listHit = if (listChecked) null else findInStationList(cred, expressId, STATION_TYPES)
+        if (listHit != null && (listHit.status == ExpressStatus.PICKED || listHit.pickupCode != null)) return listHit
 
         val searchHit = try {
             val ts = System.currentTimeMillis()
@@ -434,60 +453,26 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
                 """"traceId":"$ts-${randomTrace()}","stationCode":"POINT_0",""" +
                 """"searchKey":"ST_${ts}_POINT_0_${(0..999).random()}"}"""
             val json = mtop.request(cred, API_MULTI_ONE_SEARCH, "1.0", data)
-            val resps = (((json["data"] as? JsonObject)?.get("data") as? JsonObject)
-                ?.get("pkgResultResps") as? JsonArray).orEmpty()
-            var matched: Pair<String, JsonObject>? = null
-            for (respEl in resps) {
-                val respObj = respEl as? JsonObject ?: continue
-                val stationName = respObj.str("stationName") ?: "菜鸟驿站"
-                val pkgs = (respObj["certainPickupWaybillList"] as? JsonArray).orEmpty()
-                    .mapNotNull { it as? JsonObject }
-                val hit = pkgs.firstOrNull { pkg ->
-                    val w = pkg.str("waybillNo")
-                    w == null || w.equals(expressId, ignoreCase = true)
-                }
-                if (hit != null) {
-                    matched = stationName to hit
-                    break
-                }
-            }
-            matched
+            matchSearch(json, expressId)
         } catch (e: PlatformError.ParseFailed) {
             null
         } ?: return listHit
 
-        val (stationName, pkg) = searchHit
-        val trackingNo = pkg.str("waybillNo") ?: expressId
-        val pkgStatus = pkg.str("status")
-        val picked = (pkgStatus != null && pkgStatus != STATUS_WAIT_PICKUP) ||
-            pkg.str("signTime") != null ||
-            pkg.str("pickedWaybill") == "true"
-        var code = pkg.str("pickupCode")?.takeIf { it != MASKED_PICKUP_CODE }
-        var resolvedHit: ExpressItem? = null
-        if (code == null && !picked) {
-            val preferredTypes = listOfNotNull(pkg.str("stationType")) + STATION_TYPES
-            resolvedHit = findInStationList(cred, trackingNo, preferredTypes.distinct())
-            code = resolvedHit?.pickupCode
-        }
-        return resolvedHit ?: ExpressItem(
-            id = trackingNo,
-            platform = Platform.TAOBAO,
-            station = pkg.str("stationName") ?: stationName,
-            stationAddress = pkg.str("stationAddress"),
-            trackingNo = trackingNo,
-            pickupCode = code,
-            summary = pkg.str("upCpCode")?.let { "承运：$it" },
-            imageUrl = pkg.str("inStorePicUrl") ?: pkg.str("picUrl"),
-            status = if (picked) ExpressStatus.PICKED else ExpressStatus.WAIT_PICKUP,
-            arrivedAt = pkg.str("collectionTime")?.parseTime(),
-            fetchDeadline = null,
-            raw = pkg.toString(),
-        )
+        val (hit, stationType) = searchHit
+        if (hit.status != ExpressStatus.WAIT_PICKUP || hit.pickupCode != null || stationType == null) return hit
+        return findInStationList(cred, expressId, listOf(stationType)) ?: hit
     }
 
-    override suspend fun fetchPickupCode(cred: Credential, expressId: String): PickupCode? {
-        val code = lookupWaybill(cred, expressId)?.pickupCode ?: return null
-        return PickupCode(expressId, Platform.TAOBAO, code)
+    override suspend fun fetchPickupCode(cred: Credential, expressId: String): PickupCode? =
+        codeFor(lookupWaybill(cred, expressId), expressId)
+
+    override suspend fun lookupAfterList(cred: Credential, expressId: String): PickupCode? =
+        codeFor(lookupWaybill(cred, expressId, listChecked = true), expressId)
+
+    internal fun codeFor(item: ExpressItem?, no: String): PickupCode? {
+        if (item?.status != ExpressStatus.WAIT_PICKUP || item.platform != platform) return null
+        val result = PickupCode(item.trackingNo ?: return null, platform, item.pickupCode ?: return null)
+        return PickupCodes.match(result, no, platform)
     }
 
     /** 跨站点类型翻页查找完整取件码与站点元信息 */
@@ -498,20 +483,22 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
     ): ExpressItem? {
         var fallback: ExpressItem? = null
         for (stationType in stationTypes) {
-            runCatching {
+            try {
                 val seen = mutableSetOf<String>()
                 for (page in 1..PICKUP_PROBE_PAGES) {
                     val batch = fetchStationPage(cred, stationType, page)
                     if (batch.isEmpty()) break
-                    val hit = batch.firstOrNull { (it.trackingNo ?: it.id).equals(expressId, ignoreCase = true) }
+                    val hit = batch.filter { it.trackingNo.equals(expressId, ignoreCase = true) }
+                        .reduceOrNull(::mergeStationItem)
                     if (hit != null) {
-                        if (!hit.pickupCode.isNullOrBlank()) return hit
+                        if (hit.status == ExpressStatus.PICKED || hit.pickupCode != null) return hit
                         fallback = fallback ?: hit
+                        break
                     }
                     if (!seen.addAll(batch.mapNotNull { it.trackingNo })) break
                 }
-            }.onFailure { e ->
-                if (e is PlatformError.NeedRelogin) throw e
+            } catch (_: PlatformError.ParseFailed) {
+                // 仅忽略不支持的站点类型。登录失效、限流、取消与网络错误继续交给上层。
             }
         }
         return fallback
@@ -579,9 +566,6 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
 
         /** status 枚举（§6.3 双样本实测）："3"=待取件（在站） */
         private const val STATUS_WAIT_PICKUP = "3"
-
-        /** multiOneSearch 响应取件码脱敏标记（***），不可直接采用 */
-        private const val MASKED_PICKUP_CODE = "***"
 
         /** 快递列表每页条数 / 翻页上限 */
         private const val PAGE_SIZE = 20

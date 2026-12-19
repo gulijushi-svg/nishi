@@ -9,10 +9,12 @@ import com.fengkao.timetable.data.pickup.model.IdentityCode
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
 import com.fengkao.timetable.data.pickup.model.PickupCode
+import com.fengkao.timetable.data.pickup.model.PickupCodes
 import com.fengkao.timetable.data.pickup.model.TrackPoint
 import com.fengkao.timetable.data.pickup.platform.api.CapturedRequest
 import com.fengkao.timetable.data.pickup.platform.api.LoginMode
 import com.fengkao.timetable.data.pickup.platform.api.PlatformAdapter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -122,6 +124,8 @@ class SfAdapter constructor(
         )
         return try {
             cred.copy(extra = cred.extra + ("staticSeg" to mintStaticSeg(cookieHeader)))
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             cred
         }
@@ -294,8 +298,9 @@ class SfAdapter constructor(
             for (rec in records) {
                 val o = rec as? JsonObject ?: continue
                 o.optStr("stationId")?.let(stationIds::add)
-                if (o.optStr("billCode") == expressId) {
-                    o.optStr("pickupCode")?.let { code -> return PickupCode(expressId, Platform.SF, code) } // 列表直出
+                if (o.optStr("billCode").equals(expressId, ignoreCase = true)) {
+                    if (o.isCollected()) return null
+                    sfPickup(o, expressId)?.let { return it }
                 }
             }
         }
@@ -307,8 +312,8 @@ class SfAdapter constructor(
             })
             val bizCode = env.optStr("code")
             if (bizCode != null && bizCode in WAYBILL_MISS_CODES) continue
-            val code = (requireData(env) as? JsonObject)?.optStr("pickupCode")
-            if (!code.isNullOrBlank()) return PickupCode(expressId, Platform.SF, code)
+            val data = requireData(env) as? JsonObject ?: continue
+            sfPickup(data, expressId)?.let { return it }
         }
         return null
     }
@@ -317,10 +322,9 @@ class SfAdapter constructor(
     private fun mapExpress(o: JsonObject): ExpressItem {
         val billCode = o.optStr("billCode").orEmpty()
         val state = o.optStr("state")
-        val outTime = o.optLong("outTime")
         val status = when {
-            state == "wait_out_warehouse" -> ExpressStatus.WAIT_PICKUP // 待取件
-            state == "already_out_warehouse" || outTime != null -> ExpressStatus.PICKED // 已出库（辅以 outTime 判定）
+            o.isCollected() -> ExpressStatus.PICKED
+            state == "wait_out_warehouse" -> ExpressStatus.WAIT_PICKUP
             else -> ExpressStatus.UNKNOWN
         }
         return ExpressItem(
@@ -329,7 +333,7 @@ class SfAdapter constructor(
             station = o.optStr("stationName").orEmpty(),
             stationAddress = null,               // 接口不提供（§5.1）
             trackingNo = billCode,
-            pickupCode = o.optStr("pickupCode"), // 列表直出，无需二次查询（§5.1）
+            pickupCode = sfPickup(o, billCode)?.code,
             summary = null,                      // 接口不提供物品描述（§5.1）
             status = status,
             arrivedAt = o.optLong("inTime"),
@@ -352,7 +356,9 @@ class SfAdapter constructor(
             val env = call(cred.token, "POST", PATH_SEARCH_WAYBILL, searchWaybillBody(page))
             val records = (requireData(env) as? JsonObject)?.optArr("records") ?: break
             for (rec in records) {
-                (rec as? JsonObject)?.optStr("stationId")?.let(stationIds::add)
+                val record = rec as? JsonObject ?: continue
+                if (record.optStr("billCode").equals(billCode, ignoreCase = true) && record.isCollected()) return null
+                record.optStr("stationId")?.let(stationIds::add)
             }
             if (records.isEmpty()) break
         }
@@ -364,9 +370,8 @@ class SfAdapter constructor(
             })
             val bizCode = env.optStr("code")
             if (bizCode != null && bizCode in WAYBILL_MISS_CODES) continue // 该驿站无此单/尾号不符 → 换下一家
-            val data = requireData(env) as? JsonObject
-            val code = data?.optStr("pickupCode") ?: data?.optStr("code")
-            if (!code.isNullOrBlank()) return PickupCode(billCode, Platform.SF, code)
+            val data = requireData(env) as? JsonObject ?: continue
+            sfPickup(data, billCode)?.let { return it }
         }
         return null
     }
@@ -588,3 +593,14 @@ private fun JsonObject.optBool(key: String): Boolean? =
 
 private fun JsonObject.optArr(key: String): JsonArray? =
     this[key] as? JsonArray
+
+private fun JsonObject.isCollected(): Boolean =
+    optStr("state") == "already_out_warehouse" || (optLong("outTime") ?: 0) > 0
+
+/** 精查可能仅返回 pickupCode；含单号时必须严格匹配，不能把业务 code 当作取件码。 */
+internal fun sfPickup(item: JsonObject, requested: String): PickupCode? {
+    if (item.isCollected() || requested.isBlank()) return null
+    val no = if ("billCode" in item) item.optStr("billCode") ?: return null else requested
+    val code = item.optStr("pickupCode")?.trim() ?: return null
+    return PickupCodes.match(PickupCode(no, Platform.SF, code), requested, Platform.SF)
+}

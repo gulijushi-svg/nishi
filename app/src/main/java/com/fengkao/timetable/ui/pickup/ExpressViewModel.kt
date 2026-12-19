@@ -15,6 +15,7 @@ import com.fengkao.timetable.data.pickup.model.ExpressDetail
 import com.fengkao.timetable.data.pickup.model.ExpressItem
 import com.fengkao.timetable.data.pickup.model.ExpressStatus
 import com.fengkao.timetable.data.pickup.model.PickupCode
+import com.fengkao.timetable.data.pickup.model.PickupCodes
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
 import com.fengkao.timetable.data.pickup.model.WaybillNumbers
@@ -253,12 +254,11 @@ class ExpressViewModel constructor(
             }
             val cred = creds[plat] ?: continue
             if (plat in unavailable || (plat == Platform.SF && cred.extra["mimp"] == "1")) continue
-            // 拼多多的查件也会重新拉完整列表，同一轮无需重复查询。
-            if (plat == Platform.PDD) continue
+            if (!WaybillNumbers.isComplete(no)) continue
             try {
-                val code = adapters.getValue(plat).fetchPickupCode(cred, no)
+                val code = PickupCodes.match(adapters.getValue(plat).lookupAfterList(cred, no), no, plat)
                 currentCoroutineContext().ensureActive()
-                if (code == null || code.code.isBlank() || isFakePickupCode(code.code)) continue
+                if (code == null) continue
                 if (_tracked.value[no] != plat) continue
                 val item = ExpressItem(no, plat, "跟踪单号", trackingNo = no, pickupCode = code.code)
                 trackedItems += item
@@ -384,6 +384,7 @@ class ExpressViewModel constructor(
         skipPlatforms: Set<Platform> = emptySet(),
     ): List<ExpressItem> {
         val channels = loadPickupChannels()
+        val unavailable = skipPlatforms.toMutableSet()
         var channelsDirty = false
         val out = mutableListOf<ExpressItem>()
         val pickedIds = store.pickedIds()
@@ -394,15 +395,15 @@ class ExpressViewModel constructor(
             // 补码只针对无码待取件；运输中/已签收等直接透传（不对已签收单浪费跨平台查询）
             // 无码或伪码的待取件需要走互补查询；已有真实取件码的直接透传
             val hasRealCode = !item.pickupCode.isNullOrBlank() && !isFakePickupCode(item.pickupCode)
-            if (no == null || no in excluded || item.status != ExpressStatus.WAIT_PICKUP || hasRealCode) {
+            if (no == null || !WaybillNumbers.isComplete(no) || no in excluded || item.status != ExpressStatus.WAIT_PICKUP || hasRealCode) {
                 out += item
                 continue
             }
             val recorded = channels[no]
             val candidates = buildList {
-                if (recorded != null && recorded != item.platform && recorded !in skipPlatforms && creds.containsKey(recorded)) add(recorded)
+                if (recorded != null && recorded != item.platform && recorded !in unavailable && creds.containsKey(recorded)) add(recorded)
                 for (p in FALLBACK_ORDER) {
-                    if (p != item.platform && p != recorded && p !in skipPlatforms && creds.containsKey(p)) add(p)
+                    if (p != item.platform && p != recorded && p !in unavailable && creds.containsKey(p)) add(p)
                 }
             }
             var filled: ExpressItem? = null
@@ -410,15 +411,22 @@ class ExpressViewModel constructor(
                 currentCoroutineContext().ensureActive()
                 val code = try {
                     if (plat == Platform.SF && (!WaybillNumbers.isSf(no) || creds.getValue(plat).extra["mimp"] == "1")) continue
-                    adapters.getValue(plat).fetchPickupCode(creds.getValue(plat), no)
+                    val result = adapters.getValue(plat).lookupAfterList(creds.getValue(plat), no)
+                    PickupCodes.match(result, no, plat)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: PlatformError.RateLimited) {
+                    unavailable += plat
+                    null
                 } catch (e: PlatformError.NeedRelogin) {
+                    unavailable += plat
                     sessionRepo.markChecked(creds.getValue(plat), false)
                     null
                 } catch (e: Exception) {
                     currentCoroutineContext().ensureActive()
                     null // 单渠道失败不阻断，继续下一个
                 }
-                if (code != null && code.code.isNotBlank() && !isFakePickupCode(code.code)) {
+                if (code != null) {
                     filled = item.copy(pickupCode = code.code, pickupCodeSource = plat)
                     if (channels[no] != plat) {
                         channels[no] = plat
@@ -439,8 +447,7 @@ class ExpressViewModel constructor(
         _ui.value = _ui.value.copy(tab = tab)
     }
 
-    private fun isFakePickupCode(code: String): Boolean =
-        code.isBlank() || code.none(Char::isDigit) || code.any { it !in '0'..'9' && it !in 'a'..'z' && it !in 'A'..'Z' && it != '-' }
+    private fun isFakePickupCode(code: String): Boolean = !PickupCodes.usable(code)
 
     private fun ExpressItem.withoutCode(newStatus: ExpressStatus = status) =
         copy(status = newStatus, pickupCode = null, pickupCodeSource = null)
@@ -875,7 +882,7 @@ class ExpressViewModel constructor(
                                 if (adapter is com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter) {
                                     adapter.lookupWaybill(c, no)
                                 } else {
-                                    adapter.fetchPickupCode(c, no)?.let { code ->
+                                    PickupCodes.match(adapter.fetchPickupCode(c, no), no, Platform.TAOBAO)?.let { code ->
                                         ExpressItem(no, Platform.TAOBAO, "菜鸟驿站", trackingNo = no, pickupCode = code.code)
                                     }
                                 }
@@ -885,12 +892,11 @@ class ExpressViewModel constructor(
                     val pddDef = pddCred?.let { c ->
                         async { query(c) { adapters.getValue(Platform.PDD).fetchPickupCode(c, no) } }
                     }
-                    sfCode = sfDef?.await()?.takeIf { it.code.isNotBlank() && !isFakePickupCode(it.code) }
-                    tbItem = tbDef?.await()
-                    tbCode = tbItem?.pickupCode
-                        ?.takeIf { it.isNotBlank() && !isFakePickupCode(it) }
-                        ?.let { PickupCode(no, Platform.TAOBAO, it) }
-                    pddCode = pddDef?.await()?.takeIf { it.code.isNotBlank() && !isFakePickupCode(it.code) }
+                    sfCode = PickupCodes.match(sfDef?.await(), no, Platform.SF)
+                    tbItem = tbDef?.await()?.takeIf { it.trackingNo.equals(no, ignoreCase = true) }
+                    tbCode = tbItem?.takeIf { it.status == ExpressStatus.WAIT_PICKUP }?.pickupCode
+                        ?.let { PickupCodes.match(PickupCode(no, Platform.TAOBAO, it), no, Platform.TAOBAO) }
+                    pddCode = PickupCodes.match(pddDef?.await(), no, Platform.PDD)
                 }
 
                 currentCoroutineContext().ensureActive()
@@ -1005,8 +1011,9 @@ class ExpressViewModel constructor(
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             try {
-                val code = (adapters.getValue(Platform.SF) as com.fengkao.timetable.data.pickup.platform.sf.SfAdapter)
-                    .fetchPickupCodeWithSuffix(cred, no, s)?.takeUnless { isFakePickupCode(it.code) }
+                val result = (adapters.getValue(Platform.SF) as com.fengkao.timetable.data.pickup.platform.sf.SfAdapter)
+                    .fetchPickupCodeWithSuffix(cred, no, s)
+                val code = PickupCodes.match(result, no, plat)
                 currentCoroutineContext().ensureActive()
                 if (code != null) {
                     addTracked(no, plat)

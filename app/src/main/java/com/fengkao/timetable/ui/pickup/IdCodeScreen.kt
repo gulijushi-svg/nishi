@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import com.fengkao.timetable.BuildConfig
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -131,6 +134,16 @@ fun IdCodeScreen(
     val type = if (useBarcode) CodeType.BARCODE else state.code?.type ?: CodeType.BARCODE
     val lifecycleOwner = LocalLifecycleOwner.current
     val active = com.fengkao.timetable.ui.navigation.LocalPageActive.current
+    // 保护普通卡片及最近任务预览。无网络的演示包只展示不可用的样例，用于界面测试。
+    if (active && state.code != null && BuildConfig.BUILD_TYPE != "demo") {
+        DisposableEffect(context) {
+            val window = context.findActivity()?.window
+            val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
+            val added = window != null && (window.attributes.flags and secure) == 0
+            if (added) window?.addFlags(secure)
+            onDispose { if (added) window?.clearFlags(secure) }
+        }
+    }
     LaunchedEffect(lifecycleOwner, vm, active) {
         if (active) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.showWhileVisible() }
     }
@@ -152,38 +165,47 @@ fun IdCodeScreen(
                 TextButton(onClick = { onOpenAccounts(state.selected) }) { Text("管理账号", fontWeight = FontWeight.SemiBold) }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (entry in IdentityEntry.entries) {
-                val platform = entry.platform
-                val selected = entry == state.entry
-                val account = accounts[platform]
-                val scheme = MaterialTheme.colorScheme
-                val shape = RoundedCornerShape(14.dp)
-                Column(
-                    modifier = Modifier.weight(1f).clip(shape)
-                        .background(if (selected) scheme.primaryContainer else scheme.surface)
-                        .border(1.dp, if (selected) scheme.primary else scheme.outlineVariant, shape)
-                        .selectable(selected, role = Role.Tab, onClick = { vm.select(entry) })
-                        .padding(vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(entry.label, fontWeight = FontWeight.SemiBold, color = if (selected) scheme.primary else scheme.onSurface, fontSize = 15.sp)
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        when {
-                            account?.needRelogin == true -> "需重登"
-                            selected && state.needsActivation -> "待认证"
-                            entry == IdentityEntry.CAINIAO -> "用淘宝"
-                            account?.loggedIn == true -> "已登录"
-                            else -> "未登录"
-                        },
-                        color = when {
-                            account?.needRelogin == true -> scheme.error
-                            account?.loggedIn == true -> scheme.primary
-                            else -> scheme.onSurfaceVariant
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                    )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // 按当前字号给最长的「拼多多」留出一行，窄屏切为两列。
+            val minTile = with(LocalDensity.current) { 45.sp.toDp() } + 10.dp
+            val columns = if (maxWidth >= minTile * 4 + 24.dp) 4 else 2
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (row in IdentityEntry.entries.chunked(columns)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (entry in row) {
+                            val platform = entry.platform
+                            val selected = entry == state.entry
+                            val account = accounts[platform]
+                            val scheme = MaterialTheme.colorScheme
+                            val shape = RoundedCornerShape(14.dp)
+                            Column(
+                                modifier = Modifier.weight(1f).clip(shape)
+                                    .background(if (selected) scheme.primaryContainer else scheme.surface)
+                                    .border(1.dp, if (selected) scheme.primary else scheme.outlineVariant, shape)
+                                    .selectable(selected, role = Role.Tab, onClick = { vm.select(entry) })
+                                    .padding(vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(entry.label, fontWeight = FontWeight.SemiBold, color = if (selected) scheme.primary else scheme.onSurface, fontSize = 15.sp)
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    when {
+                                        account?.needRelogin == true -> "需重登"
+                                        selected && state.needsActivation -> "待认证"
+                                        entry == IdentityEntry.CAINIAO -> "用淘宝"
+                                        account?.loggedIn == true -> "已登录"
+                                        else -> "未登录"
+                                    },
+                                    color = when {
+                                        account?.needRelogin == true -> scheme.error
+                                        account?.loggedIn == true -> scheme.primary
+                                        else -> scheme.onSurfaceVariant
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

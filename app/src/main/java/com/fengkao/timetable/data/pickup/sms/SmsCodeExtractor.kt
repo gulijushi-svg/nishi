@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.content.SharedPreferences
+import com.fengkao.timetable.data.pickup.model.PickupCodes
 import com.fengkao.timetable.data.pickup.model.WaybillNumbers
 import kotlinx.coroutines.CancellationException
 import androidx.core.content.ContextCompat
@@ -207,11 +208,12 @@ object SmsCodeExtractor {
         """(?:取件码|提货码|凭码|出货码|取货码|取件密码)[\s:：为是【（(「“#]{0,6}([0-9A-Za-z][0-9A-Za-z-]{2,11})(?![0-9A-Za-z*＊-])""",
     )
     private val byCode = Regex("""凭\s*([0-9A-Za-z][0-9A-Za-z-]{2,11})\s*(?:取件|提货|取货)""")
-    private val segmented = Regex("""(?<![A-Za-z0-9-])(\d{1,2}-\d{1,3}-\d{2,6}|[A-Z]-?\d{2,3}-\d{2,6})(?![A-Za-z0-9-])""")
+    private val segmented = Regex("""(?<![A-Za-z0-9*＊-])(\d{1,3}-\d{1,3}-\d{2,6}|[A-Za-z]-?\d{1,3}-\d{2,6}|[A-Za-z]\d{1,2}-\d{1,3}-\d{2,6})(?![A-Za-z0-9*＊-])""")
     private val namedStation = Regex("菜鸟驿站|快递驿站|妈妈驿站|丰巢智能柜|多多驿站")
     private val stationName = Regex("""(?:[\u4e00-\u9fa5]{2,12}(?:驿站|快递点|代收点|便利店|智能柜))""")
     internal val verification = Regex("验证码|校验码|验证如下|动态码|登录码|安全码|动态密码|一次性密码|OTP", RegexOption.IGNORE_CASE)
-    private val plainCode = Regex("[0-9]{3,8}")
+    // 无「取件码」「凭…取件」等明确提示时，日期不能当作货架号。
+    private val calendarDate = Regex("""(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])-(?:19|20)[0-9]{2}""")
 
     private fun normalStation(name: String) = namedStation.find(name)?.value ?: name
 
@@ -231,10 +233,9 @@ object SmsCodeExtractor {
         val code = guided.find(text)?.groupValues?.get(1)
             ?: byCode.find(text)?.groupValues?.get(1)
             ?: if (carrier.isNotBlank() || station.isNotBlank() || "快递" in text || "包裹" in text) {
-                segmented.find(text)?.groupValues?.get(1)
+                segmented.findAll(text).map { it.value }.firstOrNull { !calendarDate.matches(it) }
             } else null
-        if (code == null || code.none(Char::isDigit) || code.endsWith('-') || "--" in code) return null
-        if (code.all(Char::isDigit) && !plainCode.matches(code)) return null
+        if (code == null || !PickupCodes.usable(code)) return null
         val number = WaybillNumbers.extractFromMessage(text)
         if (code.equals(number, ignoreCase = true)) return null
         return SmsPickup(makeId(code, station, date), code, carrier, station, number, date)

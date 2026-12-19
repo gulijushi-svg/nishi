@@ -63,6 +63,10 @@ interface PlatformAdapter {
     /** 快递列表（按页） */
     suspend fun fetchExpressList(cred: Credential, page: Int): List<ExpressItem>
 
+    /** 本轮已拉取列表，平台可跳过与列表相同的请求。 */
+    suspend fun lookupAfterList(cred: Credential, expressId: String): PickupCode? =
+        fetchPickupCode(cred, expressId)
+
     /** 单件快递取件码查询；查不到返回 null */
     suspend fun fetchPickupCode(cred: Credential, expressId: String): PickupCode?
 

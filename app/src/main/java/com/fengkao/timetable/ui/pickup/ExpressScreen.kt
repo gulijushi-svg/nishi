@@ -109,6 +109,9 @@ fun ExpressScreen(
     val compact = LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.15f
     var waybillInput by remember(pasteOnly) { mutableStateOf("") }
     val pickupFocus = remember { FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(viewModel, pasteOnly) {
+        if (pasteOnly) viewModel.clearSearch()
+    }
     val pastedPickup = remember(waybillInput) { SmsCodeExtractor.extract(waybillInput, System.currentTimeMillis()) }
     var confirmPickup by remember { mutableStateOf<SmsCodeExtractor.SmsPickup?>(null) }
     var suffixInput by remember(ui.needSuffixFor) { mutableStateOf("") }
