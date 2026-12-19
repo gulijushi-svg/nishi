@@ -133,6 +133,35 @@ def check_account_forms():
     print("Permission opt-ins and all three account forms OK")
 
 
+def check_paste_without_permissions():
+    # Exercise the installed cloud APK itself, signed out, before granting any permissions.
+    try:
+        launch(TEST)
+        has("暂无待取件包裹")
+        paste_fixture()
+        tap("添加")
+        has("加入本机待取件？")
+        tap("取消")
+        launch(TEST)
+        has("暂无待取件包裹")
+        assert not find("5-23-4806")
+        paste_fixture()
+        tap("添加")
+        has("加入本机待取件？")
+        tap("确认添加")
+        has("5-23-4806")
+        launch(TEST)
+        has("5-23-4806")
+        shot("21-no-permission")
+        tap("识别设置")
+        has("开启短信识别")
+        has("开启通知识别")
+        tap("完成")
+        print("Cancel, explicit paste, persistence and no permission requests OK")
+    finally:
+        assert "Success" in shell("pm", "clear", TEST)
+
+
 def check_sms():
     shell("appops", "set", "com.android.shell", "WRITE_SMS", "allow")
     try:
@@ -151,6 +180,9 @@ def check_sms():
                 raise AssertionError("Could not insert fixture message")
     finally:
         shell("appops", "set", "com.android.shell", "WRITE_SMS", "ignore")
+    launch(TEST)
+    has("暂无待取件包裹")
+    assert not find("A-12-0345"), "Read SMS before permission"
     shell("pm", "grant", TEST, "android.permission.READ_SMS")
     launch(TEST)
     has("5-23-4806")
@@ -313,7 +345,10 @@ def check_large_font():
 
 
 failures = []
-for check in [check_installation, check_account_forms, check_sms, check_codes, check_binding, check_parcel_detail, check_large_font]:
+for check in [
+    check_installation, check_account_forms, check_paste_without_permissions, check_sms,
+    check_codes, check_binding, check_parcel_detail, check_large_font,
+]:
     try:
         print("Running", check.__name__)
         check()

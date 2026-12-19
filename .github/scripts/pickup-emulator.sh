@@ -14,7 +14,11 @@ python3 -m venv .venv
 if [[ ! -w /dev/kvm ]]; then
     sudo chown "$USER" /dev/kvm
 fi
-image="system-images;android-35;google_apis;x86_64"
+case "${PICKUP_API:-}" in
+    30|35) ;;
+    *) echo "Expected a supported Android API level."; exit 1 ;;
+esac
+image="system-images;android-${PICKUP_API};google_apis;x86_64"
 sdkmanager --install "$image" platform-tools emulator > sdk.log || { tail -n 30 sdk.log; exit 1; }
 # Make the new command-line tools and emulator agree on the AVD directory.
 export ANDROID_USER_HOME="$HOME/.android"
@@ -50,6 +54,8 @@ adb shell settings put global transition_animation_scale 0
 adb shell wm size 810x1800
 adb shell wm density 315
 adb shell getprop ro.product.cpu.abilist
+adb shell getprop ro.build.version.release
+[[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$PICKUP_API" ]]
 adb install release.apk
 adb install Nishi-1.3.2-Pickup-Test.apk
 adb install app-demo.apk
