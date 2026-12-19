@@ -1,0 +1,251 @@
+"""Only for a fresh CI emulator. All parcels, SMS and barcodes are synthetic."""
+import io
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+from PIL import Image
+import zxingcpp
+
+if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("ANDROID_SERIAL") != "emulator-5554":
+    raise RuntimeError("This test is for the disposable cloud emulator only")
+
+BASE = "com.fengkao.timetable"
+TEST = BASE + ".pickupqa.cloud"
+DEMO = BASE + ".demo"
+SCREENS = Path("screens")
+SCREENS.mkdir(exist_ok=True)
+
+
+def adb(*args):
+    return subprocess.check_output(["adb", *map(str, args)], timeout=30)
+
+
+def shell(*args):
+    return adb("shell", *args).decode().strip()
+
+
+def wait_for(fn, label, timeout=28):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = fn()
+        if result:
+            return result
+        time.sleep(0.55)
+    raise AssertionError("Timeout waiting for " + label)
+
+
+def nodes():
+    raw = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+    if b"</hierarchy>" not in raw:
+        return []
+    tree = ET.fromstring(raw[:raw.index(b"</hierarchy>") + 12])
+    return [x.attrib for x in tree.iter("node") if x.get("package") in (DEMO, TEST, BASE)]
+
+
+def find(label, field=None, package=None):
+    for node in nodes():
+        if package and node.get("package") != package:
+            continue
+        if (node.get(field) == label if field else label in (node["text"], node["content-desc"])):
+            return node
+    return None
+
+
+def has(label, field=None, package=None):
+    return wait_for(lambda: find(label, field, package), label)
+
+
+def tap(label, field=None):
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", has(label, field)["bounds"]))
+    assert x2 > x1 and y2 > y1
+    shell("input", "tap", (x1+x2)//2, (y1+y2)//2)
+    time.sleep(0.5)
+
+
+def shot(name):
+    raw = adb("exec-out", "screencap", "-p")
+    (SCREENS / (name + ".png")).write_bytes(raw)
+    return Image.open(io.BytesIO(raw))
+
+
+def launch(package, *extras):
+    activity = {BASE: ".MainActivity", TEST: ".PickupTestActivity", DEMO: ".demo.DemoActivity"}[package]
+    shell("am", "force-stop", package)
+    report = shell("am", "start", "-W", "-n", package + "/" + BASE + activity, *extras)
+    assert "Status: ok" in report, report
+    wait_for(lambda: any(x["package"] == package for x in nodes()), package)
+
+
+def assert_code(label, platform, name, qr=False):
+    has(label, "content-desc", DEMO)
+    time.sleep(0.45)
+    codes = zxingcpp.read_barcodes(shot(name))
+    expected = zxingcpp.BarcodeFormat.QRCode if qr else zxingcpp.BarcodeFormat.Code128
+    matches = [b.text for b in codes if b.format == expected and b.text.startswith("DEMO-" + platform + "-NOT-VALID-")]
+    assert len(matches) == 1, "Missing or undecodable " + name
+    print("Decoded synthetic", name, expected)
+    return matches[0]
+
+
+def check_installation():
+    packages = shell("pm", "list", "packages", "-U", BASE)
+    mapping = dict(re.findall(r"package:([^ ]+) uid:(\d+)", packages))
+    assert len({mapping[k] for k in (BASE, TEST, DEMO)}) == 3
+    launch(BASE)
+    launch(TEST)
+    has("身份码", package=TEST)
+    shot("01-cloud-start")
+    tap("身份码")
+    tap("菜鸟")
+    tap("登录淘宝")
+    has("使用淘宝网页登录")
+    shot("02-login")
+    tap("使用短信验证码登录")
+    has("获取验证码")
+    tap("返回快递")
+    has("菜鸟")
+    print("Distinct UIDs, release and cloud cold start, login navigation OK")
+
+
+def check_sms():
+    shell("appops", "set", "com.android.shell", "WRITE_SMS", "allow")
+    try:
+        for i, body in enumerate([
+            "【菜鸟驿站】您的快递已入库，取件码5-23-4806",
+            "【妈妈驿站】您的中通包裹已到，请凭A-12-0345取件",
+            "您的登录验证码为487310，取件码555666",
+        ]):
+            stamp = int(time.time()*1000) - 60_000 - i*500
+            response = shell("content", "insert", "--uri", "content://sms/inbox",
+                             "--bind", "address:s:10000", "--bind", f"date:l:{stamp}",
+                             "--bind", "read:i:1", "--bind", "body:s:" + body)
+            if "Error" in response or "Exception" in response:
+                raise AssertionError("Could not insert fixture message")
+    finally:
+        shell("appops", "set", "com.android.shell", "WRITE_SMS", "ignore")
+    shell("pm", "grant", TEST, "android.permission.READ_SMS")
+    launch(TEST)
+    has("5-23-4806")
+    has("A-12-0345")
+    assert not find("555666")
+    shot("03-sms")
+    tap("已取出")
+    has("5-23-4806")
+    assert not find("A-12-0345")
+    tap("删除", "content-desc")
+    tap("删除", "text")
+    has("暂无待取件包裹")
+    launch(TEST)
+    has("暂无待取件包裹")
+    tap("已签收")
+    has("妈妈驿站")
+    assert not find("A-12-0345")
+    shot("04-picked")
+    print("SMS filtering, marking, deletion and restart OK")
+    tap("待取件")
+    has("暂无待取件包裹")
+    paste_fixture()
+    tap("添加")
+    has("加入本机待取件？")
+    tap("确认添加")
+    has("5-23-4806")
+    launch(TEST)
+    has("5-23-4806")
+    assert sum(n["text"] == "5-23-4806" for n in nodes()) == 1
+    print("Explicit paste restored only the selected deleted item")
+
+
+def paste_fixture():
+    shell("am", "start", "-W", "-n", "test.nishi.clip/.PasteFixture")
+    time.sleep(1.2)
+    field = wait_for(lambda: next((n for n in nodes() if n["class"] == "android.widget.EditText"), None), "text field")
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", field["bounds"]))
+    shell("input", "tap", (x1+x2)//2, (y1+y2)//2)
+    time.sleep(0.65)
+    shell("input", "keyevent", "279")
+    has("已识别取件码，确认后仅保存在本机")
+
+
+def check_codes():
+    launch(DEMO, "--es", "screen", "express-sample")
+    has("A-12-0345")
+    tap("运输中")
+    has("虚构包裹 · 离线演示")
+    tap("已签收")
+    has("虚构包裹 · 离线演示")
+    tap("待取件")
+    has("A-12-0345")
+    tap("身份码")
+    assert_code("顺丰身份码", "SF", "05-sf")
+    tap("淘宝")
+    before = assert_code("淘宝身份码", "TAOBAO", "06-taobao", True)
+    tap("显示条形码")
+    assert before == assert_code("淘宝身份码", "TAOBAO", "07-taobao-linear")
+    tap("菜鸟")
+    before = assert_code("菜鸟出库码", "CAINIAO", "08-cainiao")
+    tap("刷新出库码")
+    assert before != assert_code("菜鸟出库码", "CAINIAO", "09-cainiao-refreshed")
+    tap("菜鸟出库码", "content-desc")
+    has("全屏身份码")
+    windows = shell("dumpsys", "window", "windows")
+    assert "SECURE" in windows and "sbrt=1.0" in windows
+    tap("全屏身份码")
+    tap("拼多多")
+    assert_code("拼多多身份码", "PDD", "10-pdd")
+    print("All four identities, two Taobao formats, refresh and secure fullscreen OK")
+
+
+def check_binding():
+    launch(DEMO, "--es", "screen", "express-sample", "--ez", "unbound", "true")
+    tap("身份码")
+    tap("淘宝")
+    has("请先确认菜鸟取件授权")
+    tap("菜鸟")
+    has("打开菜鸟")
+    has("在淘宝打开菜鸟驿站")
+    assert not find("菜鸟出库码", "content-desc")
+    shot("11-cainiao-unbound")
+    tap("已完成授权，重新获取")
+    has("请先确认菜鸟取件授权")
+    tap("粘贴取件通知")
+    has("返回单号查询")
+    shot("12-local-add")
+    paste_fixture()
+    tap("添加")
+    has("加入本机待取件？")
+    tap("确认添加")
+    has("查询")
+    has("5-23-4806")
+    print("Unbound guidance and local-only input OK")
+
+
+def check_large_font():
+    shell("pm", "clear", DEMO)
+    shell("settings", "put", "system", "font_scale", "1.4")
+    shell("wm", "density", "385")
+    launch(DEMO, "--es", "screen", "express-sample")
+    has("A-12-0345")
+    has("已取出")
+    shot("13-narrow-parcel")
+    tap("身份码")
+    tap("菜鸟")
+    assert_code("菜鸟出库码", "CAINIAO", "14-narrow-code")
+    print("Narrow screen and large text OK")
+
+
+failures = []
+for check in [check_installation, check_sms, check_codes, check_binding, check_large_font]:
+    try:
+        check()
+    except Exception as error:
+        import traceback
+        traceback.print_exc()
+        failures.append(check.__name__)
+        shot("error-" + check.__name__)
+        print("Visible controls", [node["text"] or node["content-desc"] for node in nodes() if node["text"] or node["content-desc"]][:40])
+if failures:
+    raise SystemExit("Failed scenarios: " + ", ".join(failures))

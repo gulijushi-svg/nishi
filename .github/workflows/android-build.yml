@@ -21,9 +21,13 @@ on:
         description: Build and verify the standalone parcel pickup APK
         type: boolean
         default: false
+      pickup_ui_run:
+        description: Test the pickup APK and demo from an existing workflow run ID
+        type: string
+        required: false
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ inputs.pickup_ui_run || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -31,7 +35,7 @@ permissions:
 
 jobs:
   build:
-    if: ${{ !inputs.pickup }}
+    if: ${{ !inputs.pickup && !inputs.pickup_ui_run }}
     name: unit tests + debug/release build
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -99,7 +103,7 @@ jobs:
           retention-days: 7
 
   pickup:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pickup }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pickup && !inputs.pickup_ui_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -144,5 +148,41 @@ jobs:
         with:
           name: pickup-test-reports
           path: app/build/test-results/*UnitTest/TEST-*.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  pickup-ui:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pickup_ui_run != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch standalone package
+        uses: actions/download-artifact@v4
+        with:
+          name: nishi-pickup-apk
+          run-id: ${{ inputs.pickup_ui_run }}
+          github-token: ${{ github.token }}
+          path: build/pickup-ui
+      - name: Fetch offline demo
+        uses: actions/download-artifact@v4
+        with:
+          name: nishi-pickup-demo
+          run-id: ${{ inputs.pickup_ui_run }}
+          github-token: ${{ github.token }}
+          path: build/pickup-ui
+      - name: Install release, test build and demo on a clean emulator
+        run: bash .github/scripts/pickup-emulator.sh
+      - name: Upload synthetic UI screenshots
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pickup-ui-results
+          path: build/pickup-ui/screens/
           if-no-files-found: ignore
           retention-days: 7
