@@ -219,21 +219,9 @@ class PddAdapter constructor(
 
     /** 身份码（2026-12-10 真机实测）：entry_source:"DD" → dd 前缀 29 位码（驿站高拍仪可扫），expire_mills 为剩余毫秒数（约 600s） */
     override suspend fun fetchIdentityCode(cred: Credential): IdentityCode {
+        val requestedAt = System.currentTimeMillis()
         val env = postApi(cred, API_IDENTIFICATION_CODE, """{"entry_source":"DD"}""")
-        val result = env.obj("result")
-        val code = result?.str("identification_code")
-            ?: throw PlatformError.ParseFailed(platform, "未获取到身份码，请稍后刷新")
-        val rawExpire = result.optLong("expire_mills")?.takeIf { it > 0 }
-        // 实测 expire_mills 返回的是剩余有效期毫秒（如 603000），而非 epoch 时间戳；直接当绝对时间会导致倒计时恒为 0:00 并反复触发自动刷新
-        val expireAt = rawExpire?.let {
-            if (it < 1_000_000_000_000L) System.currentTimeMillis() + it else it
-        }
-        return IdentityCode(
-            platform = platform,
-            type = CodeType.BARCODE,
-            content = code,
-            expireAt = expireAt,
-        )
+        return pddIdentity(env.obj("result"), requestedAt)
     }
 
     /**
@@ -735,6 +723,19 @@ class PddAdapter constructor(
         /** getCode 返回 JSON 里的 code 字段 */
         val WX_CODE_REGEX = Regex("\"code\"\\s*:\\s*\"([^\"]+)\"")
     }
+}
+
+/** 优先使用剩余毫秒数，兼容毫秒时间戳。拒绝过期或不完整的响应，避免用默认时长复活旧码。 */
+internal fun pddIdentity(result: JsonObject?, requestedAt: Long): IdentityCode {
+    fun invalid(): Nothing = throw PlatformError.ParseFailed(Platform.PDD, "拼多多未返回有效身份码，请重新获取")
+    val fields = result ?: invalid()
+    val code = (fields["identification_code"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim() ?: invalid()
+    if (code.length !in 6..80 || code.any { it !in '!'..'~' || it == '*' }) invalid()
+    val expiry = (fields["expire_mills"] as? JsonPrimitive)?.content?.toLongOrNull() ?: invalid()
+    if (requestedAt !in 0L..(Long.MAX_VALUE - 86_400_000L)) invalid()
+    val remaining = if (expiry >= 1_000_000_000_000L) expiry - requestedAt else expiry
+    if (remaining !in 1_000L..86_400_000L) invalid()
+    return IdentityCode(Platform.PDD, CodeType.BARCODE, code, requestedAt + remaining)
 }
 
 private val STATION_ARRIVE_REGEX = Regex("""到达\[([^\]]+)\]([^，。\s]{2,25})""")

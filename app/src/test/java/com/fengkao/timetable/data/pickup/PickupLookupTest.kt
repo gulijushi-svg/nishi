@@ -5,6 +5,7 @@ import com.fengkao.timetable.data.pickup.model.PickupCode
 import com.fengkao.timetable.data.pickup.model.PickupCodes
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.WaybillNumbers
+import com.fengkao.timetable.data.pickup.platform.pdd.pddIdentity
 import com.fengkao.timetable.data.pickup.platform.pdd.pddPickup
 import com.fengkao.timetable.data.pickup.platform.sf.sfPickup
 import com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PickupLookupTest {
@@ -60,6 +62,22 @@ class PickupLookupTest {
         assertNull(type)
         assertNull(item.pickupCode)
         assertNull(adapter.codeFor(item, no))
+    }
+
+    @Test fun pddExpiryUsesMillisecondsAndNeverRevivesExpiredOrMaskedIdentities() {
+        val now = 1_850_000_000_000L
+        fun parse(expiry: String, code: String = "DD-SAMPLE-01") = pddIdentity(
+            obj("""{"identification_code":"$code","expire_mills":$expiry}"""), now,
+        )
+        val code = parse("603000")
+        assertEquals(now + 603_000, code.expireAt)
+        assertEquals(code, parse("\"603000\""))
+        assertEquals(code, parse((now + 603_000).toString()))
+        for (expiry in listOf("0", "-1", "1", "null", "\"wrong\"", (now - 1).toString(), Long.MAX_VALUE.toString())) {
+            assertTrue(runCatching { parse(expiry) }.isFailure)
+        }
+        assertTrue(runCatching { parse("603000", "DD-****-01") }.isFailure)
+        assertTrue(runCatching { pddIdentity(null, now) }.isFailure)
     }
 
     @Test fun pddCombinesExplicitPickupFieldsAndIgnoresBusinessAndMaskedValues() {

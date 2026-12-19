@@ -33,7 +33,31 @@ internal object CainiaoIdentity {
 
     private fun JsonObject.field(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.requires(name: String) = field(name) in listOf("true", "1")
-    private fun invalid(): Nothing = throw PlatformError.ParseFailed(Platform.TAOBAO, "菜鸟未返回可用的出库码")
+    private fun invalid(): Nothing = throw PlatformError.ParseFailed(Platform.TAOBAO, "平台未返回可用的取件身份码")
+
+    private fun requireAuthorized(records: List<JsonObject>) {
+        if (records.any { it.requires("needLogin") }) throw PlatformError.NeedRelogin(Platform.TAOBAO)
+        if (records.any { record ->
+                record.requires("needBindPhone") || record.requires("needAuth") || record.requires("needVerify") ||
+                    listOf("errorCode", "code").any { record.field(it).equals("waybill-5026", ignoreCase = true) }
+            }) {
+            throw PlatformError.NeedActivate(Platform.TAOBAO, "请到菜鸟确认收件手机号和取件授权")
+        }
+        if (records.any { it.field("success") in listOf("false", "0") || it.field("isSuccess") in listOf("false", "0") }) invalid()
+    }
+
+    /** 淘宝二维码来自 data.data，不能将菜鸟出库码、手机号或别的字段作为替代。 */
+    fun parseTaobao(response: JsonObject, requestedAt: Long): IdentityCode {
+        val outer = objectOf(response["data"]) ?: invalid()
+        val data = objectOf(outer["data"])
+        requireAuthorized(listOfNotNull(outer, data))
+        val value = (data?.get("identityCode") as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+            ?: invalid()
+        if (value.length !in 6..512 || value.any { it !in '!'..'~' || it == '*' }) invalid()
+        // 该入口无有效期字段，沿用淘宝页的 180 秒刷新周期，从发起请求时计算。
+        if (requestedAt !in 0L..(Long.MAX_VALUE - 180_000L)) invalid()
+        return IdentityCode(Platform.TAOBAO, CodeType.QR, value, requestedAt + 180_000L)
+    }
 
     /** 只使用明确的出库码和有效期。手机号、通用 code、认证状态都不能当作码值。 */
     fun parse(response: JsonObject, requestedAt: Long): IdentityCode {
@@ -41,11 +65,7 @@ internal object CainiaoIdentity {
         val data = objectOf(outer["data"]) ?: outer
         val model = objectOf(data["model"])
         val records = listOfNotNull(outer, data, model)
-        if (records.any { it.requires("needLogin") }) throw PlatformError.NeedRelogin(Platform.TAOBAO)
-        if (records.any { it.requires("needBindPhone") || it.requires("needAuth") || it.requires("needVerify") }) {
-            throw PlatformError.NeedActivate(Platform.TAOBAO, "请到菜鸟确认收件手机号和取件授权")
-        }
-        if (records.any { it.field("success") in listOf("false", "0") || it.field("isSuccess") in listOf("false", "0") }) invalid()
+        requireAuthorized(records)
         if (model == null) invalid()
         val code = model.field("identityCode")?.trim()
         if (code.isNullOrEmpty()) {

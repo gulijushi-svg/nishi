@@ -14,6 +14,30 @@ class CainiaoIdentityTest {
     private fun parse(data: String, now: Long = 100L) =
         CainiaoIdentity.parse(Json.parseToJsonElement("""{"data":$data}""").jsonObject, now)
 
+    @Test fun taobaoDoesNotReplaceAnUnavailableQrWithAnotherCode() {
+        fun qr(data: String) = CainiaoIdentity.parseTaobao(Json.parseToJsonElement("""{"data":$data}""").jsonObject, 100L)
+        val code = qr("""{"data":{"identityCode":"XNST-SAMPLE-1"}}""")
+        assertEquals(CodeType.QR, code.type)
+        assertEquals("XNST-SAMPLE-1", code.content)
+        assertEquals(180_100L, code.expireAt)
+        for (invalid in listOf(
+            """{"model":$model}""", """{"data":{"identityCode":true}}""",
+            """{"data":{"phone":"12345678901","code":"OTHER-123"}}""",
+            """{"data":{"identityCode":"XNST-****-1"}}""",
+            """{"success":false,"data":{"identityCode":"XNST-SAMPLE-1"}}""",
+        )) assertTrue(runCatching { qr(invalid) }.exceptionOrNull() is PlatformError.ParseFailed)
+    }
+
+    @Test fun bothEndpointsRespectNestedBindingErrorsBeforeAnyCachedCode() {
+        for (flag in listOf("\"needBindPhone\":true", "\"errorCode\":\"waybill-5026\"")) {
+            val response = Json.parseToJsonElement(
+                """{"data":{"data":{$flag,"model":$model,"identityCode":"OLD-1234"}}}""",
+            ).jsonObject
+            assertTrue(runCatching { CainiaoIdentity.parseTaobao(response, 0) }.exceptionOrNull() is PlatformError.NeedActivate)
+            assertTrue(runCatching { CainiaoIdentity.parse(response, 0) }.exceptionOrNull() is PlatformError.NeedActivate)
+        }
+    }
+
     @Test fun usesOnlyTheExplicitOutboundCodeAndExpiresInSeconds() {
         val code = parse("""{"model":$model}""")
         assertEquals("CS-SAMPLE-001", code.content)

@@ -2,7 +2,6 @@ package com.fengkao.timetable.data.pickup.platform.taobao
 
 import com.fengkao.timetable.data.pickup.platform.api.acceptsLoginUrl
 import java.io.IOException
-import com.fengkao.timetable.data.pickup.model.CodeType
 import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.ExpressDetail
 import com.fengkao.timetable.data.pickup.model.ExpressItem
@@ -265,21 +264,9 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
      *  返回 XNST 前缀动态码（每次调用不同、无静态段），码内容为字符串 → 本地 ZXing 渲染 QR；
      *  响应无显式时效字段，按页面行为取 180s 级刷新周期。 */
     override suspend fun fetchIdentityCode(cred: Credential): IdentityCode {
+        val requestedAt = System.currentTimeMillis()
         val json = mtop.request(cred, API_IDENTITY_MESSAGE, "1.0", "{}")
-        // 响应结构（§5.2 脱敏样例）：data.data.{identityCode, accountName, phone}
-        val content = (((json["data"] as? JsonObject)?.get("data") as? JsonObject)
-            ?.get("identityCode") as? JsonPrimitive)
-            ?.content
-            ?.takeIf { it.isNotBlank() }
-            ?: run {
-                throw PlatformError.ParseFailed(Platform.TAOBAO, "身份码响应缺 identityCode 字段")
-            }
-        return IdentityCode(
-            platform = platform,
-            type = CodeType.QR,
-            content = content,
-            expireAt = System.currentTimeMillis() + IDENTITY_CODE_TTL_MILLIS,
-        )
+        return CainiaoIdentity.parseTaobao(json, requestedAt)
     }
 
     /**
@@ -579,8 +566,5 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
 
         /** §5.3 checkAlive 候选：服务器时间戳（同页面实测 SUCCESS） */
         private const val API_ALIVE_PROBE = "mtop.cainiao.pickup.search.getTimeStamp"
-
-        /** §5.2：动态码按 180s 级周期缓存 */
-        private const val IDENTITY_CODE_TTL_MILLIS = 180_000L
     }
 }
