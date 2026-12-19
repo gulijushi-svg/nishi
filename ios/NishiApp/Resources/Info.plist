@@ -14,6 +14,9 @@
 	<array>
 		<string>alipay</string>
 		<string>alipays</string>
+		<string>pinduoduo</string>
+		<string>cainiao</string>
+		<string>taobao</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>

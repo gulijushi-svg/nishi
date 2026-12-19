@@ -53,8 +53,8 @@ public struct AuthEntryView: View {
                 welcomePageView(
                     symbol: "bolt.fill",
                     tint: NishiTheme.signalOrange,
-                    title: "水电与校园洗衣",
-                    message: "绑定宿舍电费，用图形验证码登录饮水机，并查看洗衣机套餐和订单。"
+                    title: "水电、洗衣与取件",
+                    message: "绑定宿舍电费，用图形验证码登录饮水机，查看洗衣机套餐和订单，并打开快递取件码。"
                 )
                 .tag(2)
             }

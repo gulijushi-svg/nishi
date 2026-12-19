@@ -696,6 +696,19 @@ private struct CampusAccountsManageView: View {
                     )
                 }
             }
+
+            Section("快递") {
+                NavigationLink {
+                    PickupServiceView()
+                } label: {
+                    NishiSettingRow(
+                        icon: "shippingbox.fill",
+                        tint: NishiTheme.signalIndigo,
+                        title: "快递取件",
+                        subtitle: "拼多多、菜鸟、淘宝的取件码和快递列表"
+                    )
+                }
+            }
         }
         .navigationTitle("宿舍与校园服务")
         .navigationBarTitleDisplayMode(.inline)
