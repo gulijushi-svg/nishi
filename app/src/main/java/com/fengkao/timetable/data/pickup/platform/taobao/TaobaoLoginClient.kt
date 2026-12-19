@@ -107,13 +107,7 @@ internal class TaobaoLoginClient(private val http: OkHttpClient) {
     fun cookieHeader(): String = cookies.header()
 
     /** 合并外部（风控 WebView）Cookie 到会话存储并返回（WebView 内完成登录后收尾用） */
-    fun mergeWebviewCookies(header: String): TaobaoCookieStore {
-        header.split("; ").filter { it.contains("=") }.forEach {
-            val i = it.indexOf('=')
-            if (i > 0) cookies[it.substring(0, i).trim()] = it.substring(i + 1).trim()
-        }
-        return cookies
-    }
+    fun mergeWebviewCookies(header: String): TaobaoCookieStore = cookies.mergeHeader(header)
 
     /** 步骤 1：GET 登录页，种 Cookie + 解析 _csrf（§3.4 步骤 1 / protocol_login.js Step 1） */
     suspend fun openLoginPage() {

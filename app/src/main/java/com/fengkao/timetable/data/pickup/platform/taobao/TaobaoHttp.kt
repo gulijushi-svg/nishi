@@ -133,16 +133,17 @@ internal class TaobaoCookieStore(initial: Map<String, String> = emptyMap()) {
         map[name] = value
     }
 
-    companion object {
-        /** 把 Credential.token 形态的 Cookie 串还原为存储（loginWithSmsCode 落盘格式的逆操作） */
-        fun parse(cookieString: String): TaobaoCookieStore {
-            val store = TaobaoCookieStore()
-            for (seg in cookieString.split(';')) {
-                val pair = seg.trim()
-                val eq = pair.indexOf('=')
-                if (eq > 0) store[pair.substring(0, eq).trim()] = pair.substring(eq + 1)
-            }
-            return store
+    /** 网页返回的分号后不一定有空格，值本身也可能含等号。 */
+    fun mergeHeader(header: String): TaobaoCookieStore = apply {
+        for (segment in header.split(';')) {
+            val eq = segment.indexOf('=')
+            if (eq <= 0) continue
+            val name = segment.substring(0, eq).trim()
+            if (name.isNotEmpty()) map[name] = segment.substring(eq + 1).trim()
         }
+    }
+
+    companion object {
+        fun parse(cookieString: String): TaobaoCookieStore = TaobaoCookieStore().mergeHeader(cookieString)
     }
 }

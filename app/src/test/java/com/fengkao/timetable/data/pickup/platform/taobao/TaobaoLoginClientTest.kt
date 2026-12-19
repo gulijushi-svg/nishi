@@ -44,6 +44,20 @@ class TaobaoLoginClientTest {
 
     private val verified = listOf("cookie2=test-only; Secure", "unb=test-only; Secure")
 
+    @Test fun webLoginAndVerificationAcceptCompactOrSpacedCookieHeaders() {
+        val header = "cookie2=test==;unb=first;  unb=updated; invalid; =ignored; "
+        val fromPage = TaobaoCookieStore.parse(header)
+        assertEquals("cookie2=test==; unb=updated", fromPage.header())
+        val client = Fixture().client
+        client.cookies["step"] = "one"
+        client.cookies["unb"] = "old"
+        val merged = client.mergeWebviewCookies(header)
+        assertEquals("one", merged["step"])
+        assertEquals(fromPage["unb"], merged["unb"])
+        assertEquals(fromPage["cookie2"], merged["cookie2"])
+        assertEquals(merged.header(), TaobaoCookieStore.parse(merged.header()).header())
+    }
+
     @Test fun bothMarkersAreRequiredAndBusinessErrorsAreNotLeaked() = runTest {
         val ok = Fixture(Reply("""{"loginResult":"success"}""", verified))
         assertTrue(ok.signIn() is SmsLoginOutcome.Done)

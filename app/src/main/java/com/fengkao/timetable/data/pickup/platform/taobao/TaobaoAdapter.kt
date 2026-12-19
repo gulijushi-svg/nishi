@@ -160,11 +160,7 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
 
     /** 完整 WebView 网页登录收尾：直接由页面 Cookie 组装 Credential 并做 mtop 存活性校验 */
     suspend fun completeWebViewLogin(webviewCookieHeader: String): Credential {
-        val cookies = TaobaoCookieStore()
-        webviewCookieHeader.split("; ").filter { it.contains("=") }.forEach { kv ->
-            val i = kv.indexOf('=')
-            if (i > 0) cookies[kv.substring(0, i).trim()] = kv.substring(i + 1).trim()
-        }
+        val cookies = TaobaoCookieStore.parse(webviewCookieHeader)
         if (cookies["cookie2"].isNullOrBlank() || cookies["unb"].isNullOrBlank()) {
             throw PlatformError.ParseFailed(Platform.TAOBAO, "网页登录 Cookie 缺 cookie2/unb，请确认已成功登录淘宝")
         }
