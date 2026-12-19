@@ -16,12 +16,27 @@ if [[ ! -w /dev/kvm ]]; then
 fi
 image="system-images;android-35;google_apis;x86_64"
 sdkmanager --install "$image" platform-tools emulator > sdk.log || { tail -n 30 sdk.log; exit 1; }
-echo no | avdmanager create avd --force --name pickup --package "$image" --device pixel_6
+# Make the new command-line tools and emulator agree on the AVD directory.
+export ANDROID_USER_HOME="$HOME/.android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | avdmanager create avd --force --name pickup --package "$image" --device pixel_6 --path "$ANDROID_AVD_HOME/pickup.avd"
+if [[ ! -s "$ANDROID_AVD_HOME/pickup.ini" && -s "$ANDROID_AVD_HOME/pickup.avd/config.ini" ]]; then
+    printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/pickup.avd" > "$ANDROID_AVD_HOME/pickup.ini"
+fi
+emulator -list-avds | grep -Fx pickup || { avdmanager list avd; exit 1; }
 adb start-server
 emulator -avd pickup -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics \
     -memory 3072 -cores 2 -gpu swiftshader_indirect -partition-size 4096 > emulator.log 2>&1 &
+emulator_pid=$!
 trap 'adb emu kill || true' EXIT
-timeout 240 adb wait-for-device || { tail -n 50 emulator.log; exit 1; }
+for attempt in {1..120}; do
+    kill -0 "$emulator_pid" || { tail -n 50 emulator.log; exit 1; }
+    if adb get-state 2>/dev/null | grep -Fxq device; then break; fi
+    sleep 2
+done
+adb get-state || { tail -n 50 emulator.log; exit 1; }
 for attempt in {1..120}; do
     if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
     sleep 2
