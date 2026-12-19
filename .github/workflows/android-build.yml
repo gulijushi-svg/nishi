@@ -176,6 +176,9 @@ jobs:
           run-id: ${{ inputs.pickup_ui_run }}
           github-token: ${{ github.token }}
           path: build/pickup-ui
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install release, test build and demo on a clean emulator
         run: bash .github/scripts/pickup-emulator.sh
       - name: Upload synthetic UI screenshots
