@@ -137,11 +137,10 @@ fun IdCodeScreen(
     // 保护普通卡片及最近任务预览。无网络的演示包只展示不可用的样例，用于界面测试。
     if (active && state.code != null && BuildConfig.BUILD_TYPE != "demo") {
         DisposableEffect(context) {
-            val window = context.findActivity()?.window
             val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
-            val added = window != null && (window.attributes.flags and secure) == 0
-            if (added) window?.addFlags(secure)
-            onDispose { if (added) window?.clearFlags(secure) }
+            val window = context.findActivity()?.window?.takeIf { (it.attributes.flags and secure) == 0 }
+            window?.addFlags(secure)
+            onDispose { window?.clearFlags(secure) }
         }
     }
     LaunchedEffect(lifecycleOwner, vm, active) {

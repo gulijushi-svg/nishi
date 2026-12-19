@@ -507,6 +507,113 @@ class PickupStateTest {
         } finally { vm.viewModelScope.cancel() }
     }
 
+    @Test fun signedParcelDisappearsFromAllActiveRowsBeforeTheSlowPlatformFinishes() = withMain {
+        val memory = MemoryStore()
+        val session = SessionRepository(memory, backgroundScope)
+        session.upsert(first)
+        session.upsert(Credential(pdd, "fake-pdd", capturedAt = 105))
+        val no = "SF123456789012"
+        val slow = Adapter(pdd)
+        val fast = Adapter(sf)
+        fast.list = { listOf(parcel(no).copy(pickupCode = "5-23-4806")) }
+        slow.list = { listOf(parcel("YT123456789012").copy(platform = pdd)) }
+        val vm = ExpressViewModel(registry(fast, slow), session, memory)
+        try {
+            runCurrent()
+            assertEquals(2, vm.ui.value.stations.single().items.size)
+            memory.nextSms = SmsCodeExtractor.extract("运单号 $no 取件码 5-23-4806", 1)
+            fast.list = { listOf(parcel(no).copy(status = ExpressStatus.PICKED, pickupCode = "5-23-4806")) }
+            slow.list = { delay(5_000); emptyList() }
+            vm.refresh(force = true)
+            vm.lookupByTrackingNo(no)
+            assertEquals("5-23-4806", vm.ui.value.searchResult?.code)
+            runCurrent()
+            assertTrue(vm.ui.value.loading)
+            assertNull(vm.ui.value.searchResult)
+            assertEquals("YT123456789012", vm.ui.value.stations.single().items.single().trackingNo)
+            assertTrue(vm.ui.value.smsPickups.isEmpty())
+            assertNull(vm.ui.value.picked.single().items.single().pickupCode)
+            advanceTimeBy(5_001)
+            assertTrue(vm.ui.value.stations.isEmpty())
+            assertFalse(vm.ui.value.loading)
+        } finally { vm.viewModelScope.cancel() }
+    }
+
+    @Test fun localPickupBeforeOnlineSyncAlsoClosesLaterCopiesOfTheWaybill() = withMain {
+        val memory = MemoryStore()
+        val session = SessionRepository(memory, backgroundScope)
+        val via = Adapter(sf)
+        val no = "SF123456789012"
+        val row = requireNotNull(SmsCodeExtractor.extract("顺丰运单号 $no 取件码 5-23-4806", 1))
+        memory.nextSms = row
+        val vm = ExpressViewModel(registry(via), session, memory)
+        try {
+            runCurrent()
+            vm.markSmsPicked(row.id)
+            assertTrue(memory.read("picked_overrides").isEmpty())
+            via.list = { listOf(parcel(no).copy(pickupCode = row.code)) }
+            session.upsert(first)
+            runCurrent()
+            assertTrue(vm.ui.value.stations.isEmpty())
+            assertNull(vm.ui.value.picked.single().items.single().pickupCode)
+            assertTrue(vm.ui.value.smsPickups.isEmpty())
+            vm.lookupByTrackingNo(no)
+            assertNull(vm.ui.value.searchResult)
+            assertEquals(0, via.queries)
+        } finally { vm.viewModelScope.cancel() }
+    }
+
+    @Test fun markingATrackedParcelAsPickedStopsFurtherTracking() = withMain {
+        val memory = MemoryStore()
+        val session = SessionRepository(memory, backgroundScope)
+        session.upsert(first)
+        val via = Adapter(sf)
+        val no = "SF123456789012"
+        val vm = ExpressViewModel(registry(via), session, memory)
+        try {
+            runCurrent()
+            vm.lookupByTrackingNo(no)
+            runCurrent()
+            assertEquals(1, via.queries)
+            assertTrue(memory.read("tracked_nos").isNotEmpty())
+            vm.markPicked(vm.ui.value.stations.single().items.single())
+            assertTrue(memory.read("tracked_nos").isEmpty())
+            vm.refresh(force = true)
+            runCurrent()
+            assertEquals(1, via.queries)
+            assertTrue(vm.ui.value.stations.isEmpty())
+            assertNull(vm.ui.value.searchResult)
+        } finally { vm.viewModelScope.cancel() }
+    }
+
+    @Test fun trackingStopsForThisRefreshAfterAProviderRateLimit() = withMain {
+        val memory = MemoryStore()
+        val session = SessionRepository(memory, backgroundScope)
+        session.upsert(first)
+        val via = Adapter(sf)
+        val vm = ExpressViewModel(registry(via), session, memory)
+        try {
+            runCurrent()
+            for (no in listOf("SF123456789012", "SF123456789013")) {
+                vm.lookupByTrackingNo(no)
+                runCurrent()
+            }
+            assertEquals(2, via.queries)
+            via.queryError = PlatformError.RateLimited(sf)
+            vm.refresh(force = true)
+            runCurrent()
+            assertEquals(3, via.queries)
+            assertTrue(vm.ui.value.error.orEmpty().contains("频繁"))
+            assertTrue(vm.ui.value.stations.isEmpty())
+            assertTrue(session.loginStates.value.getValue(sf).loggedIn)
+            via.queryError = PlatformError.NeedRelogin(sf)
+            vm.refresh(force = true)
+            runCurrent()
+            assertEquals(4, via.queries)
+            assertTrue(session.loginStates.value.getValue(sf).needRelogin)
+        } finally { vm.viewModelScope.cancel() }
+    }
+
     @Test fun signedAndTimedOutPackagesNeverOfferAnActiveCode() = withMain {
         val memory = MemoryStore()
         val session = SessionRepository(memory, backgroundScope)

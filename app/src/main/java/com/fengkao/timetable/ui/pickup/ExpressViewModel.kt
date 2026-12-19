@@ -97,9 +97,6 @@ class ExpressViewModel constructor(
     /** 本轮已完成平台的原始列表：流式上屏 + 收尾全量流程共用 */
     private val rawItems = mutableMapOf<Platform, List<ExpressItem>>()
 
-    /** 跟踪单最近一次的卡片形态：部分上屏期间占位，避免已跟踪单在流式刷新中闪烁消失 */
-    private val trackedCache = mutableMapOf<String, ExpressItem>()
-
     init {
         viewModelScope.launch {
             var previous = sessionRepo.credentials.value.mapValues { it.value.capturedAt }
@@ -113,7 +110,6 @@ class ExpressViewModel constructor(
                 detailJob?.cancel()
                 detailCache.clear()
                 rawItems.clear()
-                trackedCache.clear()
                 _tracked.value = loadTracked()
                 saveTracked(_tracked.value)
                 savePickupChannels(emptyMap())
@@ -198,6 +194,8 @@ class ExpressViewModel constructor(
                             errors += when (e) {
                                 is PlatformError.NeedRelogin -> {
                                     sessionRepo.markChecked(cred, false)
+                                    rawItems[platform] = emptyList()
+                                    publishPartial()
                                     "${label}登录已失效，请重新登录"
                                 }
                                 is PlatformError.RateLimited -> "${label}请求过于频繁，请稍后再试"
@@ -212,21 +210,27 @@ class ExpressViewModel constructor(
         }
     }
 
-    /**
-     * 流式上屏：已完成平台的三分区拆分后立即显示（互补补码/跟踪单补查留到收尾阶段）。
-     * 跟踪单并入 trackedCache 占位，避免部分上屏期间已跟踪单闪没；
-     * 某分区结果为空时保留旧值（其余平台仍在途，避免「暂无包裹」误闪）。
-     */
+    /** 暂时只保留未返回平台的行。同一运单一旦拿到新状态，就不能再用上次的码占位。 */
     private fun publishPartial() {
-        val all = dedupeByTrackingNo(PLATFORM_ORDER.flatMap { rawItems[it].orEmpty() } + trackedCache.values)
-        val (wait, transit, picked) = segmentsOf(all)
-        if (wait.isEmpty() && transit.isEmpty() && picked.isEmpty()) return
-        _ui.value = _ui.value.copy(
+        val latest = PLATFORM_ORDER.flatMap { rawItems[it].orEmpty() }
+        val known = latest.mapNotNullTo(mutableSetOf()) { it.trackingNo?.uppercase() }
+        val state = _ui.value
+        val pending = (state.stations + state.inTransit + state.picked).flatMap { it.items }
+            .filter { item ->
+                item.platform !in rawItems && item.trackingNo?.uppercase()?.let { it in known } != true &&
+                    item.pickupCodeSource?.let { it in rawItems } != true
+            }
+        val (wait, transit, picked) = segmentsOf(dedupeByTrackingNo(latest + pending))
+        _ui.value = state.copy(
             loading = true,
-            stations = if (wait.isNotEmpty()) groupByStation(wait) else _ui.value.stations,
-            inTransit = if (transit.isNotEmpty()) groupByStation(transit) else _ui.value.inTransit,
-            picked = if (picked.isNotEmpty()) groupByStation(picked) else _ui.value.picked,
+            stations = groupByStation(wait),
+            inTransit = groupByStation(transit),
+            picked = groupByStation(picked),
         )
+        if (picked.any { (it.trackingNo ?: it.id).equals(state.lastSearchedNo, ignoreCase = true) }) {
+            clearSearch()
+        }
+        if (state.smsPickups.isNotEmpty()) loadSmsPickups()
     }
 
     /**
@@ -240,20 +244,25 @@ class ExpressViewModel constructor(
         unavailable: Set<Platform> = emptySet(),
     ) {
         val deduped = dedupeByTrackingNo(PLATFORM_ORDER.flatMap { rawItems[it].orEmpty() })
-        val completed = if (_ui.value.crossLookup) backfillPickupCodes(deduped, creds, unavailable) else deduped
+        val blocked = unavailable.toMutableSet()
+        val completed = if (_ui.value.crossLookup) backfillPickupCodes(deduped, creds, blocked) else deduped
         currentCoroutineContext().ensureActive()
         val byNo = completed.mapNotNull { item -> item.trackingNo?.let { it to item } }.toMap()
         val trackedItems = mutableListOf<ExpressItem>()
         val remove = mutableSetOf<String>()
+        val excluded = loadOverrides().keys + loadDeleted().keys + pickedMessageNumbers()
         for ((no, plat) in _tracked.value) {
+            if (no in excluded) {
+                remove += no
+                continue
+            }
             val inList = byNo[no]
             if (inList != null) {
-                trackedCache.remove(no)
                 if (inList.status == ExpressStatus.PICKED || inList.status == ExpressStatus.TIMEOUT) remove += no
                 continue
             }
             val cred = creds[plat] ?: continue
-            if (plat in unavailable || (plat == Platform.SF && cred.extra["mimp"] == "1")) continue
+            if (plat in blocked || (plat == Platform.SF && cred.extra["mimp"] == "1")) continue
             if (!WaybillNumbers.isComplete(no)) continue
             try {
                 val code = PickupCodes.match(adapters.getValue(plat).lookupAfterList(cred, no), no, plat)
@@ -262,9 +271,13 @@ class ExpressViewModel constructor(
                 if (_tracked.value[no] != plat) continue
                 val item = ExpressItem(no, plat, "跟踪单号", trackingNo = no, pickupCode = code.code)
                 trackedItems += item
-                trackedCache[no] = item
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: PlatformError.RateLimited) {
+                blocked += plat
+            } catch (_: PlatformError.NeedRelogin) {
+                blocked += plat
+                sessionRepo.markChecked(cred, false)
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
             }
@@ -279,16 +292,20 @@ class ExpressViewModel constructor(
         val transitGroups = groupByStation(transit)
         val pickedGroups = groupByStation(picked)
         val allEmpty = groups.isEmpty() && transitGroups.isEmpty() && pickedGroups.isEmpty()
+        val notices = errors + (blocked - unavailable).map {
+            if (sessionRepo.loginStates.value[it]?.needRelogin == true) "${it.label}登录已失效，请重新登录"
+            else "${it.label}请求过于频繁，请稍后再试"
+        }
         val keepOld = silent && allEmpty && unavailable.size == creds.size && creds.keys.none { sessionRepo.loginStates.value[it]?.needRelogin == true }
         _ui.value = _ui.value.copy(
             loading = false,
             stations = if (keepOld) _ui.value.stations else groups,
             inTransit = if (keepOld) _ui.value.inTransit else transitGroups,
             picked = if (keepOld) _ui.value.picked else pickedGroups,
-            error = if (!keepOld && allEmpty && errors.isNotEmpty()) errors.joinToString("\n") else null,
+            error = if (!keepOld && allEmpty && notices.isNotEmpty()) notices.joinToString("\n") else null,
             partialError = when {
                 keepOld -> "刷新失败，当前显示上次结果"
-                !allEmpty && errors.isNotEmpty() -> errors.joinToString("；")
+                !allEmpty && notices.isNotEmpty() -> notices.joinToString("；")
                 else -> null
             },
         )
@@ -299,7 +316,7 @@ class ExpressViewModel constructor(
      * 手动标记「已取出」的单号（picked_overrides）强制落入已签收分区（平台仍报待取时以标记为准）。
      */
     private fun segmentsOf(items: List<ExpressItem>): Triple<List<ExpressItem>, List<ExpressItem>, List<ExpressItem>> {
-        val overrides = loadOverrides()
+        val overrides = loadOverrides().keys + pickedMessageNumbers()
         val deleted = loadDeleted()
         val wait = mutableListOf<ExpressItem>()
         val transit = mutableListOf<ExpressItem>()
@@ -310,7 +327,7 @@ class ExpressViewModel constructor(
             val hasRealCode = !item.pickupCode.isNullOrBlank() && !isFakePickupCode(item.pickupCode)
             val display = if (hasRealCode) item else item.copy(pickupCode = null, pickupCodeSource = null)
             when {
-                overrides.containsKey(no) -> picked += item.withoutCode(ExpressStatus.PICKED)
+                no in overrides -> picked += item.withoutCode(ExpressStatus.PICKED)
                 item.status == ExpressStatus.PICKED || item.status == ExpressStatus.TIMEOUT -> picked += item.withoutCode()
                 item.status == ExpressStatus.WAIT_PICKUP || hasRealCode -> wait += display.copy(status = ExpressStatus.WAIT_PICKUP)
                 else -> transit += display // IN_TRANSIT / UNKNOWN
@@ -381,14 +398,12 @@ class ExpressViewModel constructor(
     private suspend fun backfillPickupCodes(
         items: List<ExpressItem>,
         creds: Map<Platform, Credential>,
-        skipPlatforms: Set<Platform> = emptySet(),
+        unavailable: MutableSet<Platform>,
     ): List<ExpressItem> {
         val channels = loadPickupChannels()
-        val unavailable = skipPlatforms.toMutableSet()
         var channelsDirty = false
         val out = mutableListOf<ExpressItem>()
-        val pickedIds = store.pickedIds()
-        val local = store.messages().filterNot { it.id in pickedIds }.mapNotNull { it.trackingNo }.toSet()
+        val local = store.messages().mapNotNull { it.trackingNo }.toSet()
         val excluded = loadDeleted().keys + loadOverrides().keys + local
         for (item in items) {
             val no = item.trackingNo
@@ -454,18 +469,28 @@ class ExpressViewModel constructor(
 
     private fun ExpressItem.isClosed() = status == ExpressStatus.PICKED || status == ExpressStatus.TIMEOUT
 
+    /** 纯短信单号只在原记录保留期内参与去重，不能写到长期的平台标记里。 */
+    private fun pickedMessageNumbers(): Set<String> {
+        val picked = store.pickedIds()
+        if (picked.isEmpty()) return emptySet()
+        return store.messages().mapNotNullTo(mutableSetOf()) { if (it.id in picked) it.trackingNo else null }
+    }
+
     /** 完整单号相同但平台没给出可用码时，必须保留本机识别结果。 */
     fun loadSmsPickups() {
         val state = _ui.value
         val active = state.stations.flatMap { it.items }.filter { !it.pickupCode.isNullOrBlank() && !isFakePickupCode(it.pickupCode) }
         val closed = state.picked.flatMap { it.items }.mapNotNull { it.trackingNo }.toSet()
         val numbers = active.mapNotNull { it.trackingNo }.toSet() + closed + loadDeleted().keys
+        val messages = store.messages()
+        val pickedIds = store.pickedIds()
+        val overrides = loadOverrides().keys + messages.mapNotNull { if (it.id in pickedIds) it.trackingNo else null }
         _ui.value = state.copy(
-            smsPickups = store.messages().filterNot { local ->
+            smsPickups = messages.filterNot { local ->
                 if (local.trackingNo != null) local.trackingNo in numbers
                 else active.any { it.pickupCode == local.code && it.station == local.station }
             },
-            smsPickedIds = store.pickedIds(),
+            smsPickedIds = pickedIds + messages.filter { it.trackingNo != null && it.trackingNo in overrides }.map { it.id },
         )
     }
 
@@ -503,8 +528,9 @@ class ExpressViewModel constructor(
         store.markPicked(id)
         if (no != null) {
             if (_ui.value.lastSearchedNo == no) clearSearch()
-            (_ui.value.stations + _ui.value.inTransit).flatMap { it.items }
-                .firstOrNull { it.trackingNo == no }?.let { markPicked(it) }
+            val online = (_ui.value.stations + _ui.value.inTransit).flatMap { it.items }
+                .firstOrNull { it.trackingNo == no }
+            if (online != null) markPicked(online) else stopTracking(no)
         }
         loadSmsPickups()
     }
@@ -521,10 +547,7 @@ class ExpressViewModel constructor(
      */
     fun markPicked(item: ExpressItem) {
         val no = item.trackingNo ?: item.id
-        val overrides = loadOverrides()
-        if (!overrides.containsKey(no)) {
-            saveOverrides(overrides + (no to System.currentTimeMillis()))
-        }
+        recordPickup(no)
         if (_ui.value.lastSearchedNo == no) clearSearch()
         store.messages().filter { it.trackingNo == no }.forEach { store.markPicked(it.id) }
         val marked = item.withoutCode(ExpressStatus.PICKED)
@@ -602,19 +625,14 @@ class ExpressViewModel constructor(
 
     /**
      * 长按卡片删除包裹：
-     * - 手动跟踪单从 _tracked / trackedCache 永久移除；
+     * - 移除手动跟踪记录；
      * - 同时记入 deleted_nos（LRU 300 条），避免平台列表刷新后再次刷出；
      * - 之后若用户主动重新搜索同一单号，会自动恢复显示。
      */
     fun deleteExpressItem(item: ExpressItem) {
         val no = item.trackingNo ?: item.id
-        if (_tracked.value.containsKey(no)) {
-            val next = _tracked.value - no
-            _tracked.value = next
-            saveTracked(next)
-        }
+        stopTracking(no)
         if (_ui.value.lastSearchedNo == no) clearSearch()
-        trackedCache.remove(no)
         detailCache.remove(item.platform to no)
         if (_ui.value.detailFor == item) dismissDetail()
         rawItems.keys.toList().forEach { plat ->
@@ -658,12 +676,11 @@ class ExpressViewModel constructor(
     /** 将查到/更新的包裹立即同步进下方列表，无需手动下拉刷新 */
     private fun upsertIntoCurrentLists(item: ExpressItem) {
         val no = item.trackingNo ?: item.id
-        trackedCache[no] = item
-        val overrides = loadOverrides()
+        val overrides = loadOverrides().keys + pickedMessageNumbers()
         val cleanWait = removeFromGroups(_ui.value.stations, no)
         val cleanTransit = removeFromGroups(_ui.value.inTransit, no)
         val cleanPicked = removeFromGroups(_ui.value.picked, no)
-        val targetPicked = overrides.containsKey(no) ||
+        val targetPicked = no in overrides ||
             item.status == ExpressStatus.PICKED ||
             item.status == ExpressStatus.TIMEOUT
         val finalItem = when {
@@ -704,6 +721,19 @@ class ExpressViewModel constructor(
     private fun saveOverrides(m: Map<String, Long>) {
         val entries = m.entries.sortedByDescending { it.value }.take(OVERRIDES_MAX)
         store.write(KEY_PICKED_OVERRIDES, entries.map { "${it.key}|${it.value}" }.toSet())
+    }
+
+    /** 只凭完整运单号联动短信和平台结果，无单号的条目只改自身状态。 */
+    private fun recordPickup(no: String) {
+        stopTracking(no)
+        val overrides = loadOverrides()
+        if (no !in overrides) saveOverrides(overrides + (no to System.currentTimeMillis()))
+    }
+
+    private fun stopTracking(no: String) {
+        if (no !in _tracked.value) return
+        _tracked.value = _tracked.value - no
+        saveTracked(_tracked.value)
     }
 
     /** 搜索查到的单加入跟踪（已签收的不加） */
@@ -937,7 +967,7 @@ class ExpressViewModel constructor(
                 // 菜鸟/淘宝命中但暂未出码（如在站待取但码未公开或已签收）：写入列表并给出清晰提示
                 if (tbItem != null) {
                     val tbHit = tbItem
-                    if (!tbHit.isClosed()) addTracked(no, Platform.TAOBAO)
+                    if (tbHit.isClosed()) stopTracking(no) else addTracked(no, Platform.TAOBAO)
                     upsertIntoCurrentLists(tbHit)
                     val tbDesc = when (tbHit.status) {
                         ExpressStatus.PICKED -> "菜鸟/淘宝显示该包裹已签收（${tbHit.station}），已同步到列表"
