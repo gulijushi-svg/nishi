@@ -107,4 +107,47 @@ class PickupPrivacyTest {
         val rows = (0..130).map { sample.copy(id = "$it", receivedAt = now - it) }
         assertEquals(rows.take(100), SmsCodeExtractor.retained(rows.reversed(), now))
     }
+
+    @Test fun sanitizesPddErrorMessagesBeforeSurfacing() {
+        assertEquals(
+            "拼多多请求失败（错误码 40012）",
+            com.fengkao.timetable.data.pickup.platform.pdd.sanitizePddError("手机号 13800138000 发码过频", "40012"),
+        )
+        assertEquals(
+            "拼多多请求失败（错误码 40012）",
+            com.fengkao.timetable.data.pickup.platform.pdd.sanitizePddError("138****1234", "40012"),
+        )
+        assertEquals(
+            "拼多多请求失败（错误码 40012）",
+            com.fengkao.timetable.data.pickup.platform.pdd.sanitizePddError("""{"uid":123456}""", "40012"),
+        )
+        assertEquals(
+            "拼多多请求失败（错误码 40012）",
+            com.fengkao.timetable.data.pickup.platform.pdd.sanitizePddError("见 https://example.com/help", "40012"),
+        )
+        assertEquals(
+            "拼多多请求失败（错误码 40012）",
+            com.fengkao.timetable.data.pickup.platform.pdd.sanitizePddError("账户 123456789 异常", "40012"),
+        )
+        assertEquals(
+            "操作过于频繁，请稍后再试 (54001)",
+            com.fengkao.timetable.data.pickup.platform.pdd.sanitizePddError("操作过于频繁，请稍后再试", "54001"),
+        )
+    }
+
+    @Test fun encryptsMigratesAndDropsCorruptSmsStorage() {
+        val raw = "id\u00025-1-1088\u0002顺丰速运\u0002菜鸟驿站\u0002no:\u00021000"
+        val encoded = SmsCodeExtractor.encodeStoredItems(raw) { "ENC($it)" }
+        assertTrue(encoded.startsWith(SmsCodeExtractor.ENC_PREFIX))
+        assertEquals(raw to false, SmsCodeExtractor.decodeStoredItems(encoded) { it.removePrefix("ENC(").removeSuffix(")") })
+
+        // Legacy plaintext triggers transparent rewrite.
+        assertEquals(raw to true, SmsCodeExtractor.decodeStoredItems(raw) { error("should not decrypt plaintext") })
+
+        // Corrupt ciphertext is discarded and rewritten cleanly.
+        assertEquals(null to true, SmsCodeExtractor.decodeStoredItems("${SmsCodeExtractor.ENC_PREFIX}bad") { error("boom") })
+
+        // Broken Keystore during encode degrades without crashing.
+        assertEquals(raw, SmsCodeExtractor.encodeStoredItems(raw) { error("no key") })
+    }
 }

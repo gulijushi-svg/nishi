@@ -25,9 +25,6 @@
 -dontwarn retrofit2.**
 -dontwarn okhttp3.**
 -dontwarn javax.annotation.**
--keepclassmembers class com.fengkao.timetable.ui.pocket.WebActivity$Bridge {
-    @android.webkit.JavascriptInterface <methods>;
-}
 
 # 快递取件：EncryptedSharedPreferences 依赖 Tink，远程密钥下载用不到。
 -dontwarn com.google.errorprone.annotations.**
@@ -35,7 +32,3 @@
 -dontwarn com.google.api.client.http.**
 -dontwarn org.joda.time.**
 -keep class com.google.crypto.tink.** { *; }
--keep class com.fengkao.timetable.data.pickup.** { *; }
--keepclassmembers class com.fengkao.timetable.ui.pickup.** {
-    @android.webkit.JavascriptInterface <methods>;
-}

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.content.SharedPreferences
+import com.fengkao.timetable.data.local.Crypto
 import com.fengkao.timetable.data.pickup.model.PickupCodes
 import com.fengkao.timetable.data.pickup.model.WaybillNumbers
 import kotlinx.coroutines.CancellationException
@@ -36,6 +37,7 @@ object SmsCodeExtractor {
     private const val RETENTION_MS = 7 * 86_400_000L
     private const val KEY_DELETED = "deleted"
     private const val MAX_ITEMS = 100
+    internal const val ENC_PREFIX = "enc:v1:"
 
     /** 通知栏或短信识别新增取件码时触发，通知快递页实时刷新 */
     val updates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -66,9 +68,11 @@ object SmsCodeExtractor {
     @Synchronized
     fun loadAll(ctx: Context): List<SmsPickup> {
         val prefs = prefs(ctx)
-        val items = retained(loadItems(prefs), System.currentTimeMillis(), recentDeletes(prefs))
-        // 旧版测试包曾保存短信正文，首次读取即改写为最少字段。
-        if (prefs.getString(KEY_ITEMS, "").orEmpty() != serialize(items)) save(prefs, items)
+        val (decoded, needsRewrite) = loadStoredRaw(prefs)
+        val parsed = parseItems(decoded)
+        val items = retained(parsed, System.currentTimeMillis(), recentDeletes(prefs))
+        // 旧版测试包曾保存短信正文或明文取件记录，首次读取即迁移为加密的最少字段。
+        if (needsRewrite || decoded.orEmpty() != serialize(items)) save(prefs, items)
         return items
     }
 
@@ -119,9 +123,15 @@ object SmsCodeExtractor {
 
     private fun save(prefs: SharedPreferences, items: List<SmsPickup>, deleted: Set<String> = recentDeletes(prefs)) {
         val picked = prefs.getStringSet(KEY_PICKED, emptySet()).orEmpty().map(::normalizedId)
-        prefs.edit().putString(KEY_ITEMS, serialize(items))
+        val edit = prefs.edit()
             .putStringSet(KEY_PICKED, picked.intersect(items.map { it.id }.toSet()))
-            .putStringSet(KEY_DELETED, deleted).apply()
+            .putStringSet(KEY_DELETED, deleted)
+        if (items.isEmpty()) {
+            edit.remove(KEY_ITEMS)
+        } else {
+            edit.putString(KEY_ITEMS, encodeStoredItems(serialize(items)))
+        }
+        edit.apply()
     }
 
     @Synchronized
@@ -242,8 +252,32 @@ object SmsCodeExtractor {
         return SmsPickup(makeId(code, station, date), code, carrier, station, number, date)
     }
 
-    private fun loadItems(prefs: SharedPreferences): List<SmsPickup> {
-        val raw = prefs.getString(KEY_ITEMS, null) ?: return emptyList()
+    private fun loadStoredRaw(prefs: SharedPreferences): Pair<String?, Boolean> {
+        val stored = prefs.getString(KEY_ITEMS, null) ?: return null to false
+        return decodeStoredItems(stored)
+    }
+
+    internal fun encodeStoredItems(raw: String, encrypt: (String) -> String = Crypto::encrypt): String =
+        runCatching { "$ENC_PREFIX${encrypt(raw)}" }.getOrDefault(raw)
+
+    internal fun decodeStoredItems(
+        stored: String,
+        decrypt: (String) -> String = Crypto::decrypt,
+    ): Pair<String?, Boolean> {
+        if (stored.isBlank()) return null to false
+        return if (stored.startsWith(ENC_PREFIX)) {
+            val decrypted = runCatching { decrypt(stored.removePrefix(ENC_PREFIX)) }.getOrNull()
+            if (decrypted == null) null to true else decrypted to false
+        } else {
+            // 明文旧记录在下次读取时自动加密迁移。
+            stored to true
+        }
+    }
+
+    private fun loadItems(prefs: SharedPreferences): List<SmsPickup> = parseItems(loadStoredRaw(prefs).first)
+
+    private fun parseItems(raw: String?): List<SmsPickup> {
+        if (raw.isNullOrBlank()) return emptyList()
         return raw.split("\u0001").filter { it.isNotBlank() }.mapNotNull { s ->
             val p = s.split("\u0002")
             if (p.size < 6) return@mapNotNull null

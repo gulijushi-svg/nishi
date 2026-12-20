@@ -40,4 +40,5 @@
     <color name="w_dot1">#3B82F6</color>
     <color name="w_dot2">#FD9713</color>
     <color name="w_dot3">#7E57C2</color>
+    <color name="w_water_bg">#E8EFF7</color>
 </resources>

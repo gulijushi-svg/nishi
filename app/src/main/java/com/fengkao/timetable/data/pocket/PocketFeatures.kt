@@ -62,7 +62,7 @@ fun activityListBody(
     return body
 }
 
-private val DES_KEY = byteArrayOf(0x54, 0x46, 0x31, 0x32, 0x32, 0x20, 0x40, 0x23)
+private val DES_KEY = com.fengkao.timetable.data.ProtocolConstants.POCKET_DES_KEY
 
 /** 官方 DesUtil：DES/ECB/PKCS5，密钥与 "TG123!@#" 共享相同 56-bit 有效密钥（DES 忽略每字节奇偶位 LSB）。 */
 fun pocketDesDecrypt(encoded: String): String? {

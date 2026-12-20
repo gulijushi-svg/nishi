@@ -1,5 +1,6 @@
 package com.fengkao.timetable.data.xuexitong
 
+import com.fengkao.timetable.data.ProtocolConstants
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -11,7 +12,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object XuexitongCrypto {
 
-    private val KEY = "u2oh6Vu^HWe4_AES".toByteArray(Charsets.UTF_8)
+    private val KEY = ProtocolConstants.XUEXITONG_LOGIN_AES_KEY.toByteArray(Charsets.UTF_8)
 
     fun encrypt(text: String): String {
         val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")

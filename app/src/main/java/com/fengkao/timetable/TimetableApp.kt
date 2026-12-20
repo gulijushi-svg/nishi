@@ -138,6 +138,9 @@ class TimetableApp : Application() {
         if (!::container.isInitialized) return
         // 深浅模式切换：玻璃底图按新配置重绘（进程存活时立即生效）
         com.fengkao.timetable.widget.WidgetUpdater.requestUpdateAll(this)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { com.fengkao.timetable.widget.ServiceWidgetUpdater.updateAll(this@TimetableApp) }
+        }
     }
 }
 

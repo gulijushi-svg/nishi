@@ -6,8 +6,8 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
@@ -70,7 +70,7 @@ object ServiceWidgetUpdater {
         AppWidgetManager.getInstance(context).updateAppWidget(id, views)
     }
     fun render(context: Context, visual: ServiceWidgetVisual): RemoteViews {
-        val ink = Color.parseColor("#174B8E")
+        val ink = ContextCompat.getColor(context, R.color.w_blue)
         return RemoteViews(context.packageName, R.layout.widget_service_control).apply {
             setInt(R.id.service_widget_root, "setBackgroundResource", R.drawable.widget_water_background)
             setImageViewResource(R.id.service_widget_icon, R.drawable.ic_widget_water)

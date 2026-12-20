@@ -132,7 +132,7 @@ class PddAdapter constructor(
     override suspend fun loginWithSmsCode(phone: String, smsCode: String): Credential {
         val env = postLogin("/api/sigerus/login_mobile", phone, smsCode)
         val token = env.str("access_token")
-            ?: throw PlatformError.ParseFailed(platform, "登录响应缺 access_token：$env")
+            ?: throw PlatformError.ParseFailed(platform, "拼多多登录响应缺少凭据，请重试")
         val extra = buildMap {
             env.str("uid")?.let { put("pdd_user_id", it) }
             env.str("uin")?.let { put("pdd_uin", it) }
@@ -150,8 +150,8 @@ class PddAdapter constructor(
             antiContent.generate()
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            throw PlatformError.ParseFailed(platform, "anti-content 生成失败：${e.message}")
+        } catch (_: Exception) {
+            throw PlatformError.ParseFailed(platform, "拼多多安全校验初始化失败，请重试")
         }
         val body = JsonObject(
             buildMap {
@@ -187,7 +187,7 @@ class PddAdapter constructor(
         }
         val errCode = env.str("error_code")
         if (errCode != null && errCode != "0") {
-            throw PlatformError.ParseFailed(platform, "${env.str("error_msg")} ($errCode)")
+            throw PlatformError.ParseFailed(platform, sanitizePddError(env.str("error_msg"), errCode))
         }
         env
     }
@@ -534,8 +534,8 @@ class PddAdapter constructor(
             antiContent.generate()
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            throw PlatformError.ParseFailed(platform, "anti-content 生成失败：${e.message}")
+        } catch (_: Exception) {
+            throw PlatformError.ParseFailed(platform, "拼多多安全校验初始化失败，请重试")
         }
         val cookieHeader = buildString {
             append("PDDAccessToken=").append(cred.token)
@@ -572,7 +572,7 @@ class PddAdapter constructor(
         if (errCode == "40001") throw PlatformError.NeedRelogin(platform)
         if (errCode == "54001") return@withLock env
         if (errCode != null && errCode != "0") {
-            throw PlatformError.ParseFailed(platform, "${env.str("error_msg")} ($errCode)")
+            throw PlatformError.ParseFailed(platform, sanitizePddError(env.str("error_msg"), errCode))
         }
         if (!isOk) throw PlatformError.NetworkError(platform, IOException("HTTP $httpCode"))
         env
@@ -638,7 +638,22 @@ class PddAdapter constructor(
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    private fun JsonObject.str(key: String): String? =
+    internal fun sanitizePddError(rawMsg: String?, errCode: String): String {
+    val clean = rawMsg.orEmpty().replace(Regex("\\s+"), " ").trim()
+    val unsafe = clean.isEmpty() ||
+        clean.length > 40 ||
+        clean.contains('{') ||
+        clean.contains('}') ||
+        clean.contains('"') ||
+        Regex("https?://", RegexOption.IGNORE_CASE).containsMatchIn(clean) ||
+        Regex("1\\d{2}\\*{2,6}\\d{2,4}").containsMatchIn(clean) ||
+        Regex("1\\d{10}").containsMatchIn(clean) ||
+        Regex("\\d{7,}").containsMatchIn(clean) ||
+        Regex("token|cookie|uid|uin|access", RegexOption.IGNORE_CASE).containsMatchIn(clean)
+    return if (unsafe) "拼多多请求失败（错误码 $errCode）" else "$clean ($errCode)"
+}
+
+private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.takeIf { it.isNotBlank() }
 
     private fun JsonObject.optLong(key: String): Long? = str(key)?.toLongOrNull()
