@@ -71,8 +71,18 @@ class TimetableApp : Application() {
     lateinit var container: AppContainer
         private set
 
+    internal var stationDirectoryReady = false
+        private set
+
     override fun onCreate() {
         super.onCreate()
+        if (android.os.Build.VERSION.SDK_INT >= 28 && Application.getProcessName() == "$packageName:station_web") {
+            // This private process does not initialize the app graph or schedule background work.
+            stationDirectoryReady = runCatching {
+                android.webkit.WebView.setDataDirectorySuffix("station_web")
+            }.isSuccess
+            return
+        }
         com.fengkao.timetable.data.pickup.PickupGraph.init(this)
         container = AppContainer(this)
         // 进程刚起来时把笔记提醒排上：闹钟被系统清掉（强停/重启）后也能恢复
@@ -85,6 +95,7 @@ class TimetableApp : Application() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (!::container.isInitialized) return
         // 深浅模式切换：玻璃底图按新配置重绘（进程存活时立即生效）
         com.fengkao.timetable.widget.WidgetUpdater.requestUpdateAll(this)
     }

@@ -43,6 +43,7 @@ data class IdCodeUiState(
     val error: String? = null,
     val seconds: Long? = null,
     val requirement: StationRequirement? = null,
+    val offerStationWeb: Boolean = false,
 ) {
     val selected: Platform get() = entry.platform
     val needsActivation: Boolean get() = requirement != null
@@ -95,6 +96,9 @@ class IdCodeViewModel(
         restoredEntry ?: IdentityEntry.primary(ID_CODE_PLATFORMS.firstOrNull { it in session.credentials.value } ?: Platform.SF),
     ))
     private var manuallySelected = restoredEntry != null
+    // One launch at most, only following a user tap on the Cainiao entry. No reopening on
+    // expiry, rotation, background resume, a different account, or a manual retry.
+    private var webForSelection: Long? = null
     private var lastSeenAccounts = session.credentials.value.mapValues { it.value.capturedAt }
     private val _state = MutableStateFlow(IdCodeUiState(request.value.entry))
     val state = _state.asStateFlow()
@@ -105,10 +109,29 @@ class IdCodeViewModel(
         select(IdentityEntry.CAINIAO)
     }
 
+    fun returnFromStationWeb() {
+        webForSelection = null
+        lastSeenAccounts = session.credentials.value.mapValues { it.value.capturedAt }
+        manuallySelected = true
+        savedState?.set("identityEntry", IdentityEntry.CAINIAO.name)
+        if (request.value.entry == IdentityEntry.CAINIAO) refresh()
+        else changeEntry(IdentityEntry.CAINIAO)
+    }
+
+    fun consumeStationWeb(): Boolean {
+        val current = _state.value
+        if (!current.offerStationWeb) return false
+        _state.value = current.copy(offerStationWeb = false)
+        return true
+    }
+
     fun select(platform: Platform) = select(IdentityEntry.primary(platform))
 
     fun select(entry: IdentityEntry) {
         manuallySelected = true
+        webForSelection = stationAccount?.takeIf {
+            entry == IdentityEntry.CAINIAO && session.loginStates.value[Platform.TAOBAO]?.needRelogin != true
+        }
         savedState?.set("identityEntry", entry.name)
         changeEntry(entry)
     }
@@ -120,6 +143,7 @@ class IdCodeViewModel(
     }
 
     fun refresh() {
+        webForSelection = null
         if (!_state.value.loading) request.value = request.value.copy(revision = request.value.revision + 1)
     }
 
@@ -144,6 +168,8 @@ class IdCodeViewModel(
                 Triple(req, creds[req.platform]?.capturedAt, states[req.platform]?.needRelogin == true)
             }.distinctUntilChanged().collectLatest { (req, capturedAt, expired) ->
                 val platform = req.platform
+                var allowWeb = req.entry == IdentityEntry.CAINIAO && capturedAt != null && webForSelection == capturedAt
+                webForSelection = null
                 val cred = session.credentials.value[platform]
                 if (cred == null || expired || cred.capturedAt != capturedAt) {
                     _state.value = IdCodeUiState(req.entry, error = if (expired) "登录已失效，请重新登录" else null)
@@ -168,6 +194,8 @@ class IdCodeViewModel(
                         if (e is PlatformError.NeedRelogin) session.markChecked(current, false)
                         _state.value = loading.copy(
                             loading = false, loggedIn = e !is PlatformError.NeedRelogin,
+                            offerStationWeb = allowWeb && e is PlatformError.NeedActivate &&
+                                e.requirement in setOf(StationRequirement.CHECK_WEB, StationRequirement.VERIFICATION),
                             requirement = (e as? PlatformError.NeedActivate)?.requirement
                                 ?.takeIf { platform == Platform.TAOBAO },
                             error = when (e) {
@@ -183,6 +211,7 @@ class IdCodeViewModel(
                     }
                     currentCoroutineContext().ensureActive()
                     if (!session.isCurrent(current) || request.value != req) break
+                    allowWeb = false
                     if (code.platform != platform || code.content.isBlank() || code.content.length > 512 ||
                         code.content.equals("null", ignoreCase = true) || (code.expireAt ?: Long.MAX_VALUE) <= now()
                     ) {

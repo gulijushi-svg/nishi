@@ -392,7 +392,11 @@ private fun TaobaoAccountPanel(
         StationWebDialog(
             account = vm.stationAccount.takeIf { connected },
             onClose = { showStationWeb = false },
-            onCheck = checkCode?.let { check -> { showStationWeb = false; check() } },
+            onCheck = if (identity != null && onShowCainiao != null) ({
+                showStationWeb = false
+                identity.returnFromStationWeb()
+                onShowCainiao()
+            }) else null,
         )
     }
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = colors.surface)) {

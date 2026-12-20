@@ -34,6 +34,13 @@
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.Timetable">
 
+        <!-- On Android 9+ with an older WebView, keep pickup pages in their own data directory. -->
+        <activity
+            android:name=".ui.pickup.StationWebActivity"
+            android:exported="false"
+            android:process=":station_web"
+            android:windowSoftInputMode="adjustResize" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

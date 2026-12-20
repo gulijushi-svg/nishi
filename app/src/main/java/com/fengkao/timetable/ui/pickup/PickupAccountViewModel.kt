@@ -588,13 +588,17 @@ class PickupAccountViewModel constructor(
     }
 
     /** 风控/网页登录 WebView 检测到登录态 Cookie（cookie2/unb）后合并或直接建连收尾 */
-    fun tbRiskCheckPassed(webviewCookieHeader: String) {
+    internal fun tbRiskCheckPassed(webviewCookieHeader: String, candidate: androidx.webkit.Profile? = null) {
         // 同步置空 tbRiskUrl：多个轮询循环可能同时判定 PASSED，先挡掉后续重复调用
         val fullLogin = _state.value.tbRiskIsFullLogin
         if (!_state.value.tbRiskUrl.isNullOrEmpty()) {
             _state.value = _state.value.copy(tbRiskUrl = null, tbRiskIsFullLogin = false, tbChecking = true, busy = true)
-        } else return
+        } else {
+            candidate?.let { StationWebSession.finishLogin(it, null) }
+            return
+        }
         viewModelScope.launch {
+            var verified: Long? = null
             _state.value = _state.value.copy(busy = true, tbError = null, message = null)
             try {
                 val adapter = taobao
@@ -604,10 +608,13 @@ class PickupAccountViewModel constructor(
                     adapter.completeRiskCheck(webviewCookieHeader)
                 }
                 saveTaobao(cred)
+                if (fullLogin) verified = stationAccount
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 showTaobaoError(e, "淘宝未确认网页登录，请在官方页面完成验证后重试")
+            } finally {
+                candidate?.let { StationWebSession.finishLogin(it, verified) }
             }
         }
     }
@@ -762,7 +769,7 @@ class PickupAccountViewModel constructor(
             return
         }
         if (platform == Platform.TAOBAO) {
-            StationWebSession.forget()
+            StationWebSession.signOut()
             lastTbUniqId = ""
             (adapters[platform] as? TaobaoAdapter)?.discardPendingLogin()
             _state.value = _state.value.copy(

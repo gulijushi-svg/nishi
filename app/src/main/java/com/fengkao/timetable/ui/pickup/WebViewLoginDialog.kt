@@ -51,7 +51,7 @@ internal fun WebViewLoginDialog(
     val fullLogin = !pdd && state.tbRiskIsFullLogin
     val page = remember(platform, loginUrl, fullLogin) {
         try {
-            LoginPage(WebView(context), platform, loginUrl, if (pdd) emptyList() else state.tbWebviewCookies)
+            LoginPage(WebView(context), platform, loginUrl, if (pdd) emptyList() else state.tbWebviewCookies, fullLogin)
         } catch (_: RuntimeException) {
             null
         }
@@ -86,7 +86,7 @@ internal fun WebViewLoginDialog(
                     (fullLogin || values["unb"] != page.initialUser || page.leftVerification)
                 ) {
                     delivered = true
-                    vm.tbRiskCheckPassed(header)
+                    vm.tbRiskCheckPassed(header, page.releaseForVerification())
                 }
             }
         }
@@ -137,9 +137,13 @@ private class LoginPage(
     private val platform: Platform,
     private val loginUrl: String,
     private val preset: List<Pair<String, String>>,
+    fullLogin: Boolean,
 ) {
     private val isolated = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
-    private val manager = if (isolated) {
+    private val stationLogin = if (isolated && fullLogin && platform == Platform.TAOBAO)
+        StationWebSession.beginLogin(webView) else null
+    private var released = false
+    private val manager = stationLogin?.cookieManager ?: if (isolated) {
         WebViewCompat.setProfile(webView, "pickup-${platform.name}")
         WebViewCompat.getProfile(webView).cookieManager
     } else CookieManager.getInstance()
@@ -206,12 +210,23 @@ private class LoginPage(
 
     // 等 Compose 关闭旧弹窗后再重置共享的同平台 WebView 环境，避免误删新会话。
     fun open() {
-        if (isolated) manager.removeAllCookies { if (!closed) start() }
+        if (stationLogin != null) {
+            try {
+                StationWebSession.reset(stationLogin) { if (!closed) start() }
+            } catch (_: RuntimeException) {
+                error = "无法准备独立登录页，请关闭后更新系统网页组件"
+            }
+        }
+        else if (isolated) manager.removeAllCookies { if (!closed) start() }
         else {
             clearPlatformCookies()
             start()
         }
     }
+
+    /** The login screen can disappear before the native read-only check completes.
+     * Hand off only the profile, never the WebView or its Activity context. */
+    fun releaseForVerification(): androidx.webkit.Profile? = stationLogin?.also { released = true }
 
     fun cookies(): String = manager.getCookie(source).orEmpty()
 
@@ -241,6 +256,8 @@ private class LoginPage(
         ready = false
         webView.stopLoading()
         webView.destroy()
-        if (isolated) manager.removeAllCookies(null) else clearPlatformCookies()
+        if (stationLogin != null) {
+            if (!released) StationWebSession.finishLogin(stationLogin, null)
+        } else if (isolated) manager.removeAllCookies(null) else clearPlatformCookies()
     }
 }

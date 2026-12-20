@@ -376,13 +376,16 @@ fun IdCodeScreen(
             }
         }
     }
+    LaunchedEffect(active, state.offerStationWeb) {
+        if (active && state.offerStationWeb && vm.consumeStationWeb()) showWeb = true
+    }
     if (active && showWeb) {
         StationWebDialog(
             account = vm.stationAccount.takeIf { accounts[Platform.TAOBAO]?.needRelogin != true },
             onClose = { showWeb = false },
-            onCheck = if (!state.loggedIn) null else ({
+            onCheck = if (accounts[Platform.TAOBAO]?.let { it.loggedIn && !it.needRelogin } != true) null else ({
                 showWeb = false
-                if (state.entry == IdentityEntry.TAOBAO) vm.openCainiao() else vm.refresh()
+                vm.returnFromStationWeb()
             }),
         )
     }

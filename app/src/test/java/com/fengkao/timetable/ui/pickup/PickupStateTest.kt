@@ -286,6 +286,63 @@ class PickupStateTest {
         assertEquals(0, station.identityRequests)
     }
 
+    @Test fun explicitlyChosenStationCanOpenItsOfficialPageOnlyOnceWithoutRetryLoops() = runTest {
+        val session = SessionRepository(MemoryStore(), backgroundScope)
+        session.upsert(Credential(tb, "unpublished", capturedAt = 100))
+        val station = Adapter(tb)
+        val vm = IdCodeViewModel(registry(station), session) { currentTime }
+        for (action in StationRequirement.entries) {
+            station.outbound = { throw PlatformError.NeedActivate(tb, "private", action) }
+            vm.openCainiao()
+            val visible = backgroundScope.launch { vm.showWhileVisible() }
+            runCurrent()
+            val auto = action == StationRequirement.VERIFICATION || action == StationRequirement.CHECK_WEB
+            assertEquals(auto, vm.consumeStationWeb())
+            assertFalse(vm.consumeStationWeb())
+            vm.returnFromStationWeb()
+            runCurrent()
+            assertEquals(IdentityEntry.CAINIAO, vm.state.value.entry)
+            assertEquals(action, vm.state.value.requirement)
+            assertFalse(vm.consumeStationWeb())
+            assertNull(vm.state.value.code)
+            visible.cancelAndJoin()
+            val resumed = backgroundScope.launch { vm.showWhileVisible() }
+            runCurrent()
+            assertFalse(vm.consumeStationWeb())
+            resumed.cancelAndJoin()
+        }
+    }
+
+    @Test fun stationWebOfferNeverFollowsAnotherAccountOrAutomaticCodeRenewal() = runTest {
+        val session = SessionRepository(MemoryStore(), backgroundScope)
+        session.upsert(Credential(tb, "first", capturedAt = 100))
+        var ready = false
+        val station = Adapter(tb).apply {
+            outbound = {
+                if (!ready) throw PlatformError.NeedActivate(tb, "private", StationRequirement.CHECK_WEB)
+                IdentityCode(tb, CodeType.BARCODE, "SAMPLE-1", currentTime + 1000L)
+            }
+        }
+        val vm = IdCodeViewModel(registry(station), session) { currentTime }
+        vm.openCainiao()
+        session.upsert(Credential(tb, "second", capturedAt = 101))
+        val visible = backgroundScope.launch { vm.showWhileVisible() }
+        runCurrent()
+        assertFalse(vm.consumeStationWeb())
+        visible.cancelAndJoin()
+        ready = true
+        vm.openCainiao()
+        backgroundScope.launch { vm.showWhileVisible() }
+        runCurrent()
+        assertEquals("SAMPLE-1", vm.state.value.code?.content)
+        assertFalse(vm.consumeStationWeb())
+        ready = false
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertNull(vm.state.value.code)
+        assertFalse(vm.consumeStationWeb())
+    }
+
     @Test fun officialRequirementDoesNotInvalidateTaobaoOrLeakTheOriginalResponse() = runTest {
         val session = SessionRepository(MemoryStore(), backgroundScope)
         session.upsert(Credential(tb, "unpublished", capturedAt = 100))

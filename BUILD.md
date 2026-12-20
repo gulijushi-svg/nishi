@@ -53,9 +53,9 @@ adb shell am start -n com.fengkao.timetable.demo/com.fengkao.timetable.demo.Demo
 ### 云端构建与验证
 
 1. 在 GitHub Actions 中打开 `Android Build & Unit Tests`，选择测试分支，勾选 `pickup`，将 `pickup_ui_run` 留空。任务运行 Debug、QA、Pickup 单元测试，检查包名、证书、启动入口、架构和演示数据隔离，另做 QA 及未签名 Release 构建检查。
-2. 下载 `nishi-pickup-apk`，解压得到 APK 和 SHA-256 校验文件。本次云端使用独立包名 `com.fengkao.timetable.pickupqa.station`，桌面名为「泥石·驿站测试」。它可以与正式版、上一版「泥石·快递云测」和本机快递测试包共存，账号和权限各自独立。不同构建可能使用不同的临时证书，签名冲突仅涉及相同包名的旧测试包。卸载会清除该包的数据。
-3. 要在云端复验界面，在同一工作流选择测试分支，将上次构建的数字运行编号填入 `pickup_ui_run`，取消勾选 `pickup`。如需复测上一版「泥石·快递云测」与「泥石·驿站测试」的数据隔离，可在 `previous_pickup_run` 填入仍有 APK 产物的上一版云测构建编号。此任务使用已构建的 APK，校验文件后和正式版 v1.3.2 一同安装到一次性 Android 11 和 Android 15 模拟器。离线演示包仅保留 3 天，过期后需要先重新运行第 1 步。
-4. 在 `pickup-ui-results-api30` 和 `pickup-ui-results-api35` 查看合成数据截图。云端不传入真实手机号、登录凭据或签名密钥。合成条码解码通过仅说明显示内容与样本一致，真实出码及取件仍取决于平台授权和驿站核验。
+2. 下载 `nishi-pickup-apk`，解压得到 APK 和 SHA-256 校验文件。本次云端使用独立包名 `com.fengkao.timetable.pickupqa.inline`，桌面名为「泥石·菜鸟内测」。它可以与正式版、「泥石·驿站测试」、「泥石·快递云测」和本机快递测试包共存，账号和权限各自独立。不同构建可能使用不同的临时证书，签名冲突仅涉及相同包名的旧测试包。卸载会清除该包的数据。
+3. 要在云端复验界面，在同一工作流选择测试分支，将上次构建的数字运行编号填入 `pickup_ui_run`，取消勾选 `pickup`。如需复测上一版「泥石·驿站测试」与「泥石·菜鸟内测」的数据隔离，可在 `previous_pickup_run` 填入仍有 Nishi-1.3.2-Station-Test.apk 产物的驿站测试构建编号。此任务使用已构建的 APK，校验文件后和正式版 v1.3.2 一同安装到一次性 Android 11 和 Android 15 模拟器。离线演示包仅保留 3 天，过期后需要先重新运行第 1 步。
+4. 在 `pickup-ui-results-api30` 和 `pickup-ui-results-api35` 查看合成数据截图。云端不传入真实手机号、登录凭据或签名密钥。实际测试包会以未登录状态在泥石内打开菜鸟公开页，仅记录页面是否显示登录控件，不填写任何信息或保存网页截图。合成条码解码通过仅说明显示内容与样本一致，真实出码及取件仍取决于平台授权和驿站核验。
 
 如需验证界面，可以运行 `./gradlew :app:assembleDemo`，安装演示包后以 `--es screen express-sample` 启动 `DemoActivity`。可追加 --ez unbound true 查看菜鸟待认证状态。三个平台的包裹及四个入口的码都是本地虚构样本，无法取件。正式版和快递专项包不包含此入口。运行 `./gradlew :app:testPickupUnitTest` 可检查登录、账号切换、短信识别、查询与码值刷新。
 

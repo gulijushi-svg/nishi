@@ -40,11 +40,14 @@ def wait_for(fn, label, timeout=28):
     raise AssertionError("Timeout waiting for " + label)
 
 
-def nodes():
+def nodes(web_only=False):
     raw = adb("exec-out", "uiautomator", "dump", "/dev/tty")
     if b"<hierarchy" not in raw or b"</hierarchy>" not in raw:
         return []
     tree = ET.fromstring(raw[raw.index(b"<hierarchy"):raw.index(b"</hierarchy>") + len(b"</hierarchy>")])
+    if web_only:
+        return [x.attrib for root in tree.iter("node") if root.get("class") == "android.webkit.WebView"
+                and root.get("package") == TEST for x in root.iter("node")]
     return [x.attrib for x in tree.iter("node") if x.get("package") in (DEMO, TEST, BASE, PREVIOUS)]
 
 
@@ -402,6 +405,11 @@ def check_station_steps():
         else:
             tap("身份码")
             tap("菜鸟")
+        if state in ("CHECK_WEB", "VERIFICATION"):
+            has("取件官方网页", package=DEMO)
+            tap("返回并查码")
+            has(title, "text", DEMO)
+            assert not find("取件官方网页"), "Must not reopen on retry"
         has(title, "text", DEMO)
         assert not find("菜鸟出库码", "content-desc")
         if state == "unavailable":
@@ -437,9 +445,50 @@ def check_independent_station():
     print("Missing Taobao profile and valid independent native Cainiao barcode OK")
 
 
+def check_public_entry():
+    # Use a fresh signed-out copy of the deliverable. No account inputs, screenshots,
+    # page text or URLs in CI logs, just the presence of the browser and a public document.
+    assert "Success" in shell("pm", "clear", TEST)
+    try:
+        launch(TEST)
+        tap("身份码")
+        tap("菜鸟")
+        has("登录淘宝")
+        tap("在泥石内打开菜鸟网页")
+        has("取件官方网页", package=TEST)
+        has("淘宝驿站", package=TEST)
+        assert "SECURE" in shell("dumpsys", "window", "windows")
+        deadline = time.monotonic() + 37
+        outcome = "no visible document within timeout"
+        while time.monotonic() < deadline:
+            frame = [n for n in nodes() if n.get("package") == TEST]
+            if any(n.get("text") == "重新打开网页" for n in frame):
+                outcome = "network or page error displayed"
+                break
+            page = nodes(web_only=True)
+            labels = ("立即登录", "登录淘宝", "淘宝登录", "手机淘宝登录", "确认授权", "获取验证码", "验证码登录",
+                      "手机号登录", "手机号码", "请输入", "短信登录", "本机号码一键登录", "同意并继续")
+            if any(any(s in n.get("text", "") or s in n.get("content-desc", "") for s in labels)
+                   for n in page):
+                outcome = "official login or consent controls rendered"
+                break
+            if any(n.get("text") in ("身份码", "菜鸟身份码") for n in page):
+                outcome = "official WebView title rendered, no login controls confirmed"
+            time.sleep(1)
+        print("Signed-out official page observation:", outcome)
+        has("取件官方网页", package=TEST)
+        tap("关闭网页", "content-desc")
+        has("登录淘宝", package=TEST)
+        assert not find("菜鸟出库码", "content-desc")
+        print("Actual APK kept the web flow in Nishi, close did not create a session OK")
+    finally:
+        shell("am", "force-stop", TEST)
+        shell("pm", "clear", TEST)
+
+
 def check_inline_web():
     # Only the no-network demo. No real login, account, web content or permissions.
-    launch(DEMO, "--es", "screen", "express-sample", "--es", "station", "inline-check")
+    launch(DEMO, "--es", "screen", "express-sample", "--es", "station", "MOBILE")
     tap("身份码")
     tap("菜鸟")
     has("请绑定本人收件手机号")
@@ -461,6 +510,10 @@ def check_inline_web():
     tap("关闭网页", "content-desc")
     has("请绑定本人收件手机号")
     assert not find("菜鸟出库码", "content-desc")
+    launch(DEMO, "--es", "screen", "express-sample", "--es", "station", "inline-check")
+    tap("身份码")
+    tap("菜鸟")
+    has("请绑定本人收件手机号")
     tap("在泥石内打开菜鸟网页")
     has("取件官方网页", package=DEMO)
     tap("返回并查码")
@@ -483,7 +536,7 @@ def check_station_return():
     assert_code("菜鸟出库码", "CAINIAO", "29-after-return")
     has("可出示")
     assert not find("请绑定本人收件手机号")
-    assert not find("我已确认，重新获取")
+    assert not find("重新查询")
     print("Return from an external screen rechecks Cainiao and decodes only the new barcode OK")
 
 
@@ -551,7 +604,7 @@ failures = []
 for check in [
     check_installation, check_account_forms, check_paste_without_permissions, check_sms,
     check_offline_web_cancel, check_offline_sms_login, check_codes, check_binding, check_station_steps, check_station_return,
-    check_independent_station, check_inline_web, check_parcel_detail, check_large_font,
+    check_independent_station, check_inline_web, check_public_entry, check_parcel_detail, check_large_font,
 ]:
     try:
         print("Running", check.__name__)
@@ -560,6 +613,8 @@ for check in [
         import traceback
         traceback.print_exc()
         failures.append(check.__name__)
+        if check is check_public_entry:
+            continue
         shot("error-" + check.__name__)
         print("Visible controls", [node["text"] or node["content-desc"] for node in nodes() if node["text"] or node["content-desc"]][:40])
 if failures:
