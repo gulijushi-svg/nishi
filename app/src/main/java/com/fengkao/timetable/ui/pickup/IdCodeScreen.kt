@@ -135,8 +135,16 @@ fun IdCodeScreen(
     val type = if (useBarcode) CodeType.BARCODE else state.code?.type ?: CodeType.BARCODE
     val lifecycleOwner = LocalLifecycleOwner.current
     val active = com.fengkao.timetable.ui.navigation.LocalPageActive.current
+    val supportsProfiles = remember { StationWebSession.supportsProfiles() }
+    val showInlineCainiao = supportsProfiles &&
+        BuildConfig.BUILD_TYPE != "demo" &&
+        state.entry == IdentityEntry.CAINIAO &&
+        state.code == null &&
+        !state.loading &&
+        state.loggedIn &&
+        state.requirement != null
     // 保护普通卡片及最近任务预览。无网络的演示包只展示不可用的样例，用于界面测试。
-    if (active && state.code != null && BuildConfig.BUILD_TYPE != "demo") {
+    if (active && (state.code != null || showInlineCainiao) && BuildConfig.BUILD_TYPE != "demo") {
         DisposableEffect(context) {
             val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
             val window = context.findActivity()?.window?.takeIf { (it.attributes.flags and secure) == 0 }
@@ -150,7 +158,7 @@ fun IdCodeScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .then(if (showInlineCainiao) Modifier else Modifier.verticalScroll(rememberScrollState()))
             .padding(horizontal = if (embedded) 16.dp else 20.dp)
             .padding(bottom = if (embedded) bottomBarClearance() else 24.dp),
     ) {
@@ -191,6 +199,7 @@ fun IdCodeScreen(
                                 Text(
                                     when {
                                         account?.needRelogin == true -> "需重登"
+                                        selected && entry == IdentityEntry.CAINIAO && showInlineCainiao -> "页内出码"
                                         selected && state.stationLabel != null -> state.stationLabel.orEmpty()
                                         entry == IdentityEntry.CAINIAO && selected && state.code != null -> "可出示"
                                         entry == IdentityEntry.CAINIAO && account?.loggedIn == true -> "查出库码"
@@ -214,7 +223,15 @@ fun IdCodeScreen(
         Spacer(Modifier.height(16.dp))
         val code = state.code
         val loggedIn = state.loggedIn
-        if (code == null) {
+        if (showInlineCainiao) {
+            InlineCainiaoCard(
+                account = vm.stationAccount.takeIf { accounts[Platform.TAOBAO]?.needRelogin != true },
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                onRefreshNative = vm::refresh,
+                onOpenFullWeb = { showWeb = true },
+                onUseNotification = onUseNotification,
+            )
+        } else if (code == null) {
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(
@@ -334,7 +351,7 @@ fun IdCodeScreen(
                 }
             }
         }
-        if (!state.loading && loggedIn) {
+        if (!showInlineCainiao && !state.loading && loggedIn) {
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (code?.type == CodeType.QR) {
@@ -376,8 +393,10 @@ fun IdCodeScreen(
             }
         }
     }
-    LaunchedEffect(active, state.offerStationWeb) {
-        if (active && state.offerStationWeb && vm.consumeStationWeb()) showWeb = true
+    LaunchedEffect(active, state.offerStationWeb, showInlineCainiao) {
+        if (active && state.offerStationWeb && vm.consumeStationWeb() && !showInlineCainiao) {
+            showWeb = true
+        }
     }
     if (active && showWeb) {
         StationWebDialog(

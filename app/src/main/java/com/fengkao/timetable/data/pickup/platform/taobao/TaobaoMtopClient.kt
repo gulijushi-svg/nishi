@@ -43,7 +43,13 @@ internal class TaobaoMtopClient(client: OkHttpClient) {
      * TOKEN_*（重试一次后仍失败）与 SESSION_EXPIRED → NeedRelogin；LIMIT → RateLimited；
      * 其余 FAIL_* → ParseFailed；HTTP/网络层失败 → NetworkError。
      */
-    suspend fun request(cred: Credential, api: String, version: String, data: String): JsonObject {
+    suspend fun request(
+        cred: Credential,
+        api: String,
+        version: String,
+        data: String,
+        referer: String = MTOP_REFERER,
+    ): JsonObject {
         val cacheKey = cred.capturedAt
         var retriedToken = false
         while (true) {
@@ -55,16 +61,16 @@ internal class TaobaoMtopClient(client: OkHttpClient) {
             val t = System.currentTimeMillis().toString()
             val sign = MtH5Signer.sign(token, t, MtH5Signer.APP_KEY, data)
 
-            // URL 参数顺序对齐 fetch_idcode.js：jsv/appKey/t/sign/api/v/needLogin/type/dataType/data
+            // URL 参数顺序对齐上游：jsv/appKey/t/sign/api/v/needLogin/type/dataType/data
             val url = buildString {
                 append(GATEWAY).append(api.lowercase()).append('/').append(version.lowercase()).append('/')
-                append("?jsv=2.6.1&appKey=").append(MtH5Signer.APP_KEY)
+                append("?jsv=2.7.4&appKey=").append(MtH5Signer.APP_KEY)
                 append("&t=").append(t).append("&sign=").append(sign)
                 append("&api=").append(encode(api)).append("&v=").append(encode(version))
                 append("&needLogin=true&type=originaljson&dataType=json&data=").append(encode(data))
             }
 
-            val resp = taobaoGet(http, url, cookieHeader(cred, tkCache[cacheKey]), MTOP_REFERER)
+            val resp = taobaoGet(http, url, cookieHeader(cred, tkCache[cacheKey]), referer)
             if (resp.code == 429) throw PlatformError.RateLimited(Platform.TAOBAO)
             if (resp.code !in 200..299) {
                 throw PlatformError.NetworkError(Platform.TAOBAO, IOException("mtop 网关 HTTP ${resp.code}"))
@@ -123,11 +129,14 @@ internal class TaobaoMtopClient(client: OkHttpClient) {
             if (pair.startsWith("$name=")) pair.substringAfter('=', "").takeIf { it.isNotEmpty() } else null
         }
 
-    private companion object {
+    internal companion object {
         /** §7 mtop H5 网关 */
         const val GATEWAY = "https://h5api.m.taobao.com/h5/"
 
         /** §5.4：直调必须带 pages-fast（身份码 TinyApp 所在域）Referer */
         const val MTOP_REFERER = "https://pages-fast.m.taobao.com/"
+
+        /** 菜鸟出库码接口与上游 ParcelHelper / CampusHub-User / pipi-deliveries 对齐的 Referer */
+        const val H5_REFERER = "https://h5.m.taobao.com/"
     }
 }

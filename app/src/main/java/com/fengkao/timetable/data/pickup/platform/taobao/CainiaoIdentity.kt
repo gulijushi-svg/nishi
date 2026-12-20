@@ -19,7 +19,7 @@ interface CainiaoOutboundProvider {
 
 internal object CainiaoIdentity {
     private val validBarcode = Regex("[A-Za-z0-9_-]{6,80}")
-    private val issuedStationCode = Regex("CS[A-Za-z0-9]{10,62}")
+    private val issuedStationCode = Regex("[A-Z]{2}[A-Za-z0-9]{8,62}")
 
     private fun objectOf(value: JsonElement?): JsonObject? = when (value) {
         is JsonObject -> value

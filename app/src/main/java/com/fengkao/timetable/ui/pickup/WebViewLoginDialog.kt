@@ -181,6 +181,7 @@ private class LoginPage(
             cacheMode = WebSettings.LOAD_NO_CACHE
             useWideViewPort = true
             loadWithOverviewMode = true
+            userAgentString = StationWeb.cleanUserAgent(userAgentString)
         }
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =

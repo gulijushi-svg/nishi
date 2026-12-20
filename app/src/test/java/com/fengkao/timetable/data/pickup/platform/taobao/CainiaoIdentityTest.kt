@@ -114,6 +114,10 @@ class CainiaoIdentityTest {
         assertEquals("CSDEMO0123456789TEST", result.content)
         assertEquals(1_440_100L, result.expireAt)
         assertEquals(CodeType.BARCODE, result.type)
+        val nonCs = parse("""{"data":{"success":true,"model":{$flags,"identityCode":"CNDEMO0123456789TEST","expireTime":"600"}}}""")
+        assertEquals("CNDEMO0123456789TEST", nonCs.content)
+        assertEquals(600_100L, nonCs.expireAt)
+        assertEquals(CodeType.BARCODE, nonCs.type)
         for (negative in listOf("needVerify", "needLogin", "needAuth", "needBindPhone")) {
             val blocked = payload.replace("\"success\":true", "\"success\":true,\"$negative\":true")
             val e = runCatching { parse(blocked) }.exceptionOrNull()

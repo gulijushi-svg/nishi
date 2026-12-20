@@ -42,4 +42,32 @@ class StationWebTest {
         assertNotEquals(unclear.stationLabel, cainiao.copy(requirement = StationRequirement.VERIFICATION).stationLabel)
         assertNull(unclear.copy(requirement = null).stationLabel)
     }
+
+    @Test fun cleansWebViewMarkersAndMatchesOnlyExactCainiaoIdentityPage() {
+        val raw = "Mozilla/5.0 (Linux; Android 15; Pixel 9; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36"
+        val clean = StationWeb.cleanUserAgent(raw)
+        assertFalse(clean.contains("; wv"))
+        assertFalse(clean.contains("Version/4.0"))
+        assertTrue(clean.contains("Chrome/131.0.0.0"))
+        assertTrue(clean.contains("Mobile Safari/537.36"))
+
+        assertTrue(StationWeb.isCainiaoIdentityPage("https://page.cainiao.com/cn-app-web/identity-code/index.html#/"))
+        assertTrue(StationWeb.isCainiaoIdentityPage("https://page.cainiao.com/cn-app-web/identity-code/index.html#/?bizEntry=TAOBAO_GUOGUO"))
+        assertFalse(StationWeb.isCainiaoIdentityPage("https://page.cainiao.com/other/index.html"))
+        assertFalse(StationWeb.isCainiaoIdentityPage("https://example.org/cn-app-web/identity-code/index.html#/"))
+        assertFalse(StationWeb.isCainiaoIdentityPage("http://page.cainiao.com/cn-app-web/identity-code/index.html#/"))
+    }
+
+    @Test fun cainiaoCardScriptIsPresentationOnlyAndStrictlyScoped() {
+        val dark = CainiaoCardScript.bootstrap(true)
+        val light = CainiaoCardScript.bootstrap(false)
+        assertTrue(dark.contains("https://page.cainiao.com"))
+        assertTrue(dark.contains("/cn-app-web/identity-code/index.html"))
+        assertTrue(dark.contains("#auth-code-id"))
+        assertTrue(dark.endsWith("window.__nishiCainiaoCard(true);"))
+        assertTrue(light.endsWith("window.__nishiCainiaoCard(false);"))
+        for (forbidden in listOf("document.cookie", "localStorage", "sessionStorage", "fetch(", "XMLHttpRequest", "sendBeacon")) {
+            assertFalse(forbidden, dark.contains(forbidden))
+        }
+    }
 }

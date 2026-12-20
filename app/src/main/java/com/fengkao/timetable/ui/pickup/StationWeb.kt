@@ -22,5 +22,19 @@ internal enum class StationWeb(val label: String, val url: String) {
                     it == "cainiao.com" || it.endsWith(".cainiao.com")
             }
         }
+
+        /** Strip Android WebView markers so Cainiao/Taobao H5 renders cleanly without app-download nags. */
+        fun cleanUserAgent(raw: String): String = raw
+            .replace("; wv", "")
+            .replace(Regex("""\bVersion/\d+\.\d+\s+"""), "")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+
+        /** True only for the exact official Cainiao identity-code page document. */
+        fun isCainiaoIdentityPage(raw: String): Boolean {
+            if (host(raw) != "page.cainiao.com") return false
+            val uri = try { URI(raw) } catch (_: java.net.URISyntaxException) { return false }
+            return uri.path == "/cn-app-web/identity-code/index.html"
+        }
     }
 }

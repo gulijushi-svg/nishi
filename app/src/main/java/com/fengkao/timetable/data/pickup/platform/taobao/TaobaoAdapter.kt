@@ -234,6 +234,7 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
         val response = mtop.request(
             cred, "mtop.cainiao.nbpickup.identitycode.get", "1.0",
             """{"appName":"GUOGUO","verifyVersion":"V2"}""",
+            referer = TaobaoMtopClient.H5_REFERER,
         )
         return CainiaoIdentity.parse(response, requestedAt)
     }

@@ -4,6 +4,7 @@ import com.fengkao.timetable.data.pickup.StationLease
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.webkit.CookieManager
 import android.graphics.Bitmap
 import android.webkit.WebResourceError
@@ -23,7 +24,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -35,10 +38,16 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import java.io.ByteArrayInputStream
 
 @SuppressLint("SetJavaScriptEnabled")
-private class StationBrowser(private val view: WebView, val lease: StationLease, val guest: Boolean) {
+private class StationBrowser(
+    private val view: WebView,
+    val lease: StationLease,
+    val guest: Boolean,
+    private var darkTheme: Boolean = false,
+) {
     private var cookies: CookieManager? = null
     private var closed = false
     private var prepared = false
+    private var pausedAtMs: Long = 0L
     var entry by mutableStateOf(StationWeb.CAINIAO)
         private set
     var origin by mutableStateOf("")
@@ -66,6 +75,7 @@ private class StationBrowser(private val view: WebView, val lease: StationLease,
                 cacheMode = WebSettings.LOAD_NO_CACHE
                 useWideViewPort = true
                 loadWithOverviewMode = true
+                userAgentString = StationWeb.cleanUserAgent(userAgentString)
             }
             view.isSaveEnabled = false
             view.isSaveFromParentEnabled = false
@@ -105,6 +115,9 @@ private class StationBrowser(private val view: WebView, val lease: StationLease,
                     val host = StationWeb.host(url) ?: return
                     origin = host
                     loading = false
+                    if (StationWeb.isCainiaoIdentityPage(url)) {
+                        runCatching { view.evaluateJavascript(CainiaoCardScript.bootstrap(darkTheme), null) }
+                    }
                 }
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
@@ -146,6 +159,28 @@ private class StationBrowser(private val view: WebView, val lease: StationLease,
         } else close()
     }
 
+    fun updateTheme(dark: Boolean) {
+        if (darkTheme == dark) return
+        darkTheme = dark
+        val url = view.url.orEmpty()
+        if (prepared && !closed && StationWeb.isCainiaoIdentityPage(url)) {
+            runCatching { view.evaluateJavascript(CainiaoCardScript.bootstrap(dark), null) }
+        }
+    }
+
+    fun onHostPause() {
+        pausedAtMs = SystemClock.elapsedRealtime()
+        view.onPause()
+    }
+
+    fun onHostResume() {
+        view.onResume()
+        if (pausedAtMs > 0L && SystemClock.elapsedRealtime() - pausedAtMs >= 60_000L && prepared && !closed) {
+            pausedAtMs = 0L
+            open(entry)
+        }
+    }
+
     fun close() {
         closed = true
         view.stopLoading()
@@ -167,23 +202,164 @@ internal fun StationWebDialog(account: Long?, onClose: () -> Unit, onCheck: (() 
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun StationWebContent(slot: StationLease, guest: Boolean, onClose: () -> Unit, onCheck: (() -> Unit)?, available: Boolean) {
+internal fun InlineCainiaoCard(
+    account: Long?,
+    modifier: Modifier = Modifier,
+    onRefreshNative: () -> Unit,
+    onOpenFullWeb: () -> Unit,
+    onUseNotification: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val current = remember(account) { StationWebSession.current(account) }
+    val slot = remember(current) { current ?: StationWebSession.freshGuest() }
+    val guest = current == null
     var reset by remember { mutableStateOf(0) }
+    var bright by remember { mutableStateOf(false) }
+    var moreExpanded by remember { mutableStateOf(false) }
     val browser = remember(slot, reset) {
         try {
-            if (available) StationBrowser(WebView(context), slot, guest) else null
+            StationBrowser(WebView(context), slot, guest, darkTheme = dark).also {
+                it.webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            }
         } catch (_: RuntimeException) { null }
     }
+    if (bright) {
+        val activity = remember(context) { context.findActivity() }
+        DisposableEffect(activity) {
+            val previous = activity?.window?.attributes?.screenBrightness
+            activity?.window?.let { window ->
+                val attrs = window.attributes
+                attrs.screenBrightness = 1f
+                window.attributes = attrs
+            }
+            onDispose {
+                if (activity != null && previous != null) {
+                    val attrs = activity.window.attributes
+                    attrs.screenBrightness = previous
+                    activity.window.attributes = attrs
+                }
+            }
+        }
+    }
     if (browser != null) {
+        LaunchedEffect(browser, dark) { browser.updateTheme(dark) }
         DisposableEffect(browser) {
             try { browser.start() } catch (_: RuntimeException) { browser.fail("网页组件暂不可用，请更新系统 WebView") }
             onDispose { browser.close() }
         }
-        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { browser.webView.onPause() }
-        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { browser.webView.onResume() }
+        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { browser.onHostPause() }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { browser.onHostResume() }
+        LaunchedEffect(browser, browser.loading, browser.origin) {
+            if (browser.loading) {
+                kotlinx.coroutines.delay(35_000)
+                if (browser.loading) browser.fail("页面加载超时，请稍后重试")
+            }
+        }
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(
+            Modifier.fillMaxWidth().weight(1f),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                if (browser != null && browser.loading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    if (browser != null) {
+                        key(browser) {
+                            AndroidView({ browser.webView }, Modifier.fillMaxSize())
+                        }
+                    }
+                    val problem = if (browser == null) "请启用或更新 Android System WebView"
+                        else browser.error
+                    if (problem != null) {
+                        Column(
+                            Modifier.fillMaxSize().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                        ) {
+                            Text(problem, style = MaterialTheme.typography.bodyMedium)
+                            Button(onClick = { reset++ }) { Text("重新加载") }
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { bright = !bright },
+                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) { Text(if (bright) "恢复亮度" else "高亮亮码", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            OutlinedButton(
+                onClick = {
+                    if (browser != null) browser.open(StationWeb.CAINIAO) else reset++
+                },
+                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) { Text("刷新", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Box {
+                TextButton(onClick = { moreExpanded = true }) { Text("更多") }
+                DropdownMenu(moreExpanded, onDismissRequest = { moreExpanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text("重新原生查码") },
+                        onClick = { moreExpanded = false; onRefreshNative() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("在完整网页中查看") },
+                        onClick = { moreExpanded = false; onOpenFullWeb() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("清除网页登录并重试") },
+                        onClick = {
+                            moreExpanded = false
+                            runCatching { StationWebSession.release(context, slot) }
+                            reset++
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("打开菜鸟 App") },
+                        onClick = { moreExpanded = false; StationPage.CAINIAO.open(context) },
+                    )
+                    if (onUseNotification != null) {
+                        DropdownMenuItem(
+                            text = { Text("粘贴取件通知") },
+                            onClick = { moreExpanded = false; onUseNotification() },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun StationWebContent(slot: StationLease, guest: Boolean, onClose: () -> Unit, onCheck: (() -> Unit)?, available: Boolean) {
+    val context = LocalContext.current
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    var reset by remember { mutableStateOf(0) }
+    val browser = remember(slot, reset) {
+        try {
+            if (available) StationBrowser(WebView(context), slot, guest, darkTheme = dark) else null
+        } catch (_: RuntimeException) { null }
+    }
+    if (browser != null) {
+        LaunchedEffect(browser, dark) { browser.updateTheme(dark) }
+        DisposableEffect(browser) {
+            try { browser.start() } catch (_: RuntimeException) { browser.fail("网页组件暂不可用，请更新系统 WebView") }
+            onDispose { browser.close() }
+        }
+        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { browser.onHostPause() }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { browser.onHostResume() }
         LaunchedEffect(browser, browser.loading, browser.origin) {
             if (browser.loading) {
                 kotlinx.coroutines.delay(35_000)
