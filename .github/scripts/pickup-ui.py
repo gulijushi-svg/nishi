@@ -107,8 +107,12 @@ def check_installation():
     tap("使用短信验证码登录")
     has("获取验证码")
     tap("返回快递")
-    has("菜鸟")
-    print("Distinct UIDs, release and cloud cold start, login navigation OK")
+    has("菜鸟出库码")
+    has("登录淘宝")
+    assert not find("顺丰身份码")
+    assert not find("菜鸟出库码", "content-desc")
+    shot("22-signed-out")
+    print("Distinct UIDs, release and station APK cold start, canceled login stays on Cainiao OK")
 
 
 def check_account_forms():
@@ -284,6 +288,72 @@ def check_binding():
     print("Unbound guidance and local-only input OK")
 
 
+def check_station_steps():
+    # Offline account and response fixtures. The app receives no real platform credentials.
+    for state, title, name in [
+        ("PROFILE", "菜鸟驿站暂无档案", "24-profile"),
+        ("VERIFICATION", "请完成菜鸟身份验证", "25-verify"),
+        ("unavailable", "菜鸟出库码", "26-unavailable"),
+        ("expired", "登录已失效，请重新登录", "27-relogin"),
+    ]:
+        launch(DEMO, "--es", "screen", "express-sample", "--es", "station", state)
+        if state == "PROFILE":
+            tap("账号")
+            has("淘宝已登录")
+            has("去菜鸟确认手机号")
+            has("切换淘宝账号")
+            assert not find("使用淘宝网页登录")
+            shot("23-signed-in")
+            tap("退出当前账号")
+            has("退出淘宝账号？")
+            tap("取消")
+            has("淘宝已登录")
+            tap("查看菜鸟出库码")
+        else:
+            tap("身份码")
+            tap("菜鸟")
+        has(title, "text", DEMO)
+        assert not find("菜鸟出库码", "content-desc")
+        if state == "unavailable":
+            has("平台暂未提供可用的菜鸟出库码，请稍后重试。")
+            assert not find("待认证")
+        if state == "expired":
+            has("登录淘宝")
+            assert not find("打开菜鸟")
+        else:
+            has("打开菜鸟")
+            has("在淘宝打开菜鸟驿站")
+        shot(name)
+        if state == "expired":
+            tap("登录淘宝")
+            has("淘宝登录已失效，请重新登录收件账号。")
+            has("使用淘宝网页登录")
+            tap("返回快递")
+            has("登录已失效，请重新登录")
+            assert not find("顺丰身份码", "content-desc")
+        print("Station status OK", state)
+    print("Signed-in account, logout cancellation, station routing and expired session OK")
+
+
+def check_station_return():
+    launch(DEMO, "--es", "screen", "express-sample", "--es", "station", "bind-on-return")
+    tap("身份码")
+    tap("菜鸟")
+    has("请绑定本人收件手机号")
+    has("打开菜鸟")
+    assert not find("菜鸟出库码", "content-desc")
+    shot("28-bind-phone")
+    # Leave and resume via an offline system activity. The second response only contains a synthetic code.
+    shell("am", "start", "-W", "-a", "android.settings.SETTINGS")
+    time.sleep(1)
+    shell("input", "keyevent", "BACK")
+    assert_code("菜鸟出库码", "CAINIAO", "29-after-return")
+    has("可出示")
+    assert not find("请绑定本人收件手机号")
+    assert not find("我已确认，重新获取")
+    print("Return from an external screen rechecks Cainiao and decodes only the new barcode OK")
+
+
 def check_parcel_detail():
     shell("pm", "clear", DEMO)
     launch(DEMO, "--es", "screen", "express-sample")
@@ -347,7 +417,7 @@ def check_large_font():
 failures = []
 for check in [
     check_installation, check_account_forms, check_paste_without_permissions, check_sms,
-    check_codes, check_binding, check_parcel_detail, check_large_font,
+    check_codes, check_binding, check_station_steps, check_station_return, check_parcel_detail, check_large_font,
 ]:
     try:
         print("Running", check.__name__)

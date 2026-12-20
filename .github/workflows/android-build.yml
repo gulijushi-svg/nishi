@@ -119,6 +119,13 @@ jobs:
         run: |
           sed -i 's@mirrors.cloud.tencent.com/gradle/@services.gradle.org/distributions/@' gradle/wrapper/gradle-wrapper.properties
           sed -i '/maven.aliyun.com/d' settings.gradle.kts
+          # Keep Central first unless this runner cannot resolve a known Kotlin artifact.
+          probe='org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.pom'
+          if curl -fsSL --max-time 15 "https://repo.maven.apache.org/maven2/$probe" -o /dev/null; then
+            sed -i '/mavenCentral()/a\            maven("https://maven-central.storage-download.googleapis.com/maven2/")' settings.gradle.kts
+          else
+            sed -i '/mavenCentral()/i\            maven("https://maven-central.storage-download.googleapis.com/maven2/")' settings.gradle.kts
+          fi
           chmod +x gradlew
       - name: Run Android unit tests
         run: ./gradlew --max-workers=2 -PpickupCloud=true -PstationFlow=true :app:testDebugUnitTest :app:testQaUnitTest :app:testPickupUnitTest --continue
