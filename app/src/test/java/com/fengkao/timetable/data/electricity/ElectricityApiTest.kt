@@ -79,4 +79,31 @@ class ElectricityApiTest {
         URLDecoder.decode(pieces[0], "UTF-8") to
             URLDecoder.decode(pieces.getOrElse(1) { "" }, "UTF-8")
     }
+
+    @Test fun bindingNeedsUnambiguousSuccessCode() {
+        for (raw in listOf("{}", """{"result_":true}""", """{"code_":0.3}""",
+            """{"result":0,"code_":-1}""", """{"result":0,"result_":false}""")) {
+            assertFalse(ElectricityBindingParser.parseBind(raw) is ElectricityBindOutcome.Success)
+        }
+        assertTrue(ElectricityBindingParser.parseBind("""{"result":"0"}""") is ElectricityBindOutcome.Success)
+    }
+
+    @Test fun watchedRoomSurvivesPrimaryFailureButNotSignOut() = kotlinx.coroutines.runBlocking {
+        val folder = java.nio.file.Files.createTempDirectory("electricity-synthetic").toFile()
+        try {
+            val store = ElectricityStore(folder)
+            store.addWatchedRoom(WatchedElectricityRoom("演示房间", "A"))
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setBody("""{"roomfullname":"演示房间","detaillist":[{"use":2,"odd":3,"status":1}]}"""))
+            val result = ElectricityRepository(null, api, store).fetch("20260001")
+            assertTrue(result is ElectricityResult.Success)
+            assertEquals(2, server.requestCount)
+            assertEquals(3.0, store.load()!!.rooms.single().remainingKwh, 0.0)
+            store.purge()
+            assertTrue(ElectricityStore(folder).loadWatchedRooms().isEmpty())
+            assertTrue(store.load() == null)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
 }

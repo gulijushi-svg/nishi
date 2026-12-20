@@ -17,6 +17,7 @@ data class GradeRecord(
     val gradePoint: Double? = null,
     val gradeNature: String = "",
     val college: String = "",
+    val attempt: String = "",
 )
 
 @Serializable
@@ -50,6 +51,22 @@ data class GradeSnapshot(
         val credits = graded.sumOf { it.first }
         if (credits <= 0) return null
         return graded.sumOf { it.first * it.second } / credits
+    }
+
+    /** A separate estimate keeps official zeroes intact and never labels inferred points as official. */
+    fun mixedEstimate(): Double? {
+        if (usedFallbackGradePoint || records.none { it.gradePoint != null }) return null
+        var inferred = false
+        val filled = records.map { record ->
+            val score = record.score
+            if (record.gradePoint == null && score != null && score in 0.0..100.0 && record.credit > 0 &&
+                listOf("等级制", "五级制", "两级制", "等级考核").none { it in record.gradeNature }
+            ) {
+                inferred = true
+                record.copy(gradePoint = if (score < 60) 0.0 else (score - 50) / 10)
+            } else record
+        }
+        return if (inferred) copy(records = filled).gpa() else null
     }
 
     fun passedCount(): Int = records.count { record ->

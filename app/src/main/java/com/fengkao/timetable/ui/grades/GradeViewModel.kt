@@ -86,10 +86,14 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
                     is GradeRepository.Outcome.Success -> {
                         val snapshot = result.snapshot
                         if (snapshot != null) {
-                            withContext(Dispatchers.IO) { store.save(snapshot) }
+                            val resolved = withContext(Dispatchers.IO) { store.saveAndResolve(snapshot) }
+                            val retained = snapshot.records.isEmpty() && resolved.records.isNotEmpty()
                             _state.update {
-                                val updated = it.copy(snapshots = it.snapshots + (term to snapshot), loggedIn = true)
-                                if (it.selectedTerm == term) updated.copy(offline = false) else updated
+                                val updated = it.copy(snapshots = it.snapshots + (term to resolved), loggedIn = true)
+                                if (it.selectedTerm == term) updated.copy(
+                                    offline = retained,
+                                    message = if (retained) "教务本次未返回成绩，已保留本学期的本地记录" else null,
+                                ) else updated
                             }
                         } else {
                             reportFailure(term, "没有读取到成绩")

@@ -148,7 +148,9 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(message = e.message ?: "学习通登录失败，请重试", error = true) }
+                _state.update { it.copy(message = e.message?.takeIf { it in setOf(
+                    "请先在学习通官方页面完成安全验证", "用户名或密码错误", "登录过于频繁，请稍后再试",
+                    "登录未成功，请核对学习通账号或稍后再试") } ?: "学习通登录失败，请重试", error = true) }
             } finally {
                 _state.update { it.copy(busy = false, loginPassword = "") }
             }

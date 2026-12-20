@@ -72,8 +72,13 @@ class XuexitongApi(
                     else "登录响应异常，请检查网络",
                 )
             val ok = json.optBoolean("status", false)
-            val message = json.optString("msg2").ifBlank {
-                if (ok) "登录成功" else "账号或密码错误"
+            val raw = json.optString("msg2")
+            val message = when {
+                ok -> "登录成功"
+                "验证码" in raw || "安全验证" in raw -> "请先在学习通官方页面完成安全验证"
+                "密码" in raw -> "用户名或密码错误"
+                "频繁" in raw -> "登录过于频繁，请稍后再试"
+                else -> "登录未成功，请核对学习通账号或稍后再试"
             }
             return XuexitongLoginResult(ok, message)
         }
@@ -135,7 +140,7 @@ class XuexitongApi(
                     if (message.contains("登录") || message.contains("失效") || message.contains("未授权")) {
                         throw XuexitongSessionExpired()
                     }
-                    throw IOException(message.ifBlank { "通知接口返回失败" })
+                    throw IOException("通知接口返回失败")
                 }
                 val notices = json.optJSONObject("notices")
                     ?: throw IOException("学习通通知数据不完整，请稍后重试")
@@ -177,7 +182,7 @@ class XuexitongApi(
                 if (message.contains("登录") || message.contains("失效") || message.contains("未授权")) {
                     throw XuexitongSessionExpired()
                 }
-                throw IOException(message.ifBlank { "学习通课表接口返回失败" })
+                throw IOException("学习通课表接口返回失败")
             }
             val data = json.optJSONObject("data")
                 ?: throw IOException("学习通课表数据不完整，请稍后重试")

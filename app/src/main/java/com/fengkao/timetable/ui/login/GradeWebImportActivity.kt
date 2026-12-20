@@ -107,6 +107,14 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
     var status by remember { mutableStateOf("正在打开郑州师范学院教务系统…") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    suspend fun saveGrades(snapshot: com.fengkao.timetable.data.grades.GradeSnapshot) {
+        val result = withContext(Dispatchers.IO) { container.grades.saveAndResolve(snapshot) }
+        if (snapshot.records.isEmpty() && result.records.isNotEmpty()) {
+            importing = false
+            error = "教务本次未返回成绩，已保留本学期的本地记录"
+        } else onDone()
+    }
+
     fun fallbackOkHttpImport() {
         scope.launchAcademic {
             when (val result = container.gradeRepository.fetchGrades(term)) {
@@ -116,8 +124,7 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
                         error = "没有读取到成绩，请确认教务页面当前学期有成绩"
                         importing = false
                     } else {
-                        withContext(Dispatchers.IO) { container.grades.save(snapshot) }
-                        onDone()
+                        saveGrades(snapshot)
                     }
                 }
                 is GradeRepository.Outcome.Failure -> {
@@ -137,8 +144,7 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
                     val xqm = payload.optString("xqm")
                     val snapshot = container.gradeRepository.parseGradePayload(body, term, xqm)
                     if (snapshot != null) {
-                        withContext(Dispatchers.IO) { container.grades.save(snapshot) }
-                        onDone()
+                        saveGrades(snapshot)
                         return@launchAcademic
                     }
                 }

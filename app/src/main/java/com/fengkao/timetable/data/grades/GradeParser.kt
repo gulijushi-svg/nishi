@@ -45,12 +45,14 @@ object GradeParser {
                         grade = grade,
                         score = score,
                         gradePoint = numberOrNull(first(item, "jd", "gradePoint", "grade_point", "JD")),
-                        gradeNature = first(item, "ksxz", "grade_nature", "KSXZ"),
+                        gradeNature = first(item, "ksxz", "ksxzmc", "grade_nature", "KSXZ"),
+                    attempt = first(item, "cj_id", "jxb_id", "ks_id", "recordId"),
                         college = first(item, "kkbmmc", "college", "KKBMMC"),
                     )
                 )
             }
         }
+        if (items.length() > 0 && records.isEmpty()) return null
         val student = data.optJSONObject("xsxx")
             ?: data.optJSONObject("student")
             ?: items.optJSONObject(0)
@@ -59,7 +61,7 @@ object GradeParser {
             term = term,
             fetchedAt = System.currentTimeMillis(),
             studentName = first(student, "xm", "studentName", "name", "XM"),
-            records = records,
+            records = records.distinct(),
         ).withFallbackGradePoints()
     }
 
@@ -76,7 +78,7 @@ object GradeParser {
             xnm = xnm,
             term = termOf(term.toString()),
             fetchedAt = System.currentTimeMillis(),
-            records = table.records,
+            records = table.records.distinct(),
         ).withFallbackGradePoints()
     }
 

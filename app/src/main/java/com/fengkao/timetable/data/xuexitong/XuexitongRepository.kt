@@ -156,7 +156,7 @@ class XuexitongRepository(context: Context) {
                 XuexitongRefresh.NeedLogin(e.message ?: "学习通登录已失效，请重新登录")
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                XuexitongRefresh.Failure(e.message ?: "学习通通知抓取失败")
+                XuexitongRefresh.Failure("暂时无法读取学习通通知，请稍后再试")
             }
         }
     }
