@@ -145,7 +145,7 @@ class KeystoreFailureTest {
             encrypt = { "enc:$it" },
             decrypt = { throw IllegalStateException("decrypt failed") },
         )
-        val repo = PocketRepository(PocketApi(), store, demo = true)
+        val repo = PocketRepository(PocketApi(okhttp3.OkHttpClient()), store, demo = true)
         assertFalse(repo.loggedIn())
         assertFalse(prefs.contains("record_enc"))
         assertTrue(repo.consumeCredentialInvalidated())

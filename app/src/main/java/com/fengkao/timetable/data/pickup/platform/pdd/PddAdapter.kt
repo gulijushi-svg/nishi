@@ -638,22 +638,7 @@ class PddAdapter constructor(
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    internal fun sanitizePddError(rawMsg: String?, errCode: String): String {
-    val clean = rawMsg.orEmpty().replace(Regex("\\s+"), " ").trim()
-    val unsafe = clean.isEmpty() ||
-        clean.length > 40 ||
-        clean.contains('{') ||
-        clean.contains('}') ||
-        clean.contains('"') ||
-        Regex("https?://", RegexOption.IGNORE_CASE).containsMatchIn(clean) ||
-        Regex("1\\d{2}\\*{2,6}\\d{2,4}").containsMatchIn(clean) ||
-        Regex("1\\d{10}").containsMatchIn(clean) ||
-        Regex("\\d{7,}").containsMatchIn(clean) ||
-        Regex("token|cookie|uid|uin|access", RegexOption.IGNORE_CASE).containsMatchIn(clean)
-    return if (unsafe) "拼多多请求失败（错误码 $errCode）" else "$clean ($errCode)"
-}
-
-private fun JsonObject.str(key: String): String? =
+    private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.takeIf { it.isNotBlank() }
 
     private fun JsonObject.optLong(key: String): Long? = str(key)?.toLongOrNull()
@@ -776,4 +761,19 @@ internal fun pddPickup(item: JsonObject): Pair<ExpressStatus, String?> {
         else -> ExpressStatus.UNKNOWN
     }
     return state to code
+}
+
+internal fun sanitizePddError(rawMsg: String?, errCode: String): String {
+    val clean = rawMsg.orEmpty().replace(Regex("\\s+"), " ").trim()
+    val unsafe = clean.isEmpty() ||
+        clean.length > 40 ||
+        clean.contains('{') ||
+        clean.contains('}') ||
+        clean.contains('"') ||
+        Regex("https?://", RegexOption.IGNORE_CASE).containsMatchIn(clean) ||
+        Regex("1\\d{2}\\*{2,6}\\d{2,4}").containsMatchIn(clean) ||
+        Regex("1\\d{10}").containsMatchIn(clean) ||
+        Regex("\\d{7,}").containsMatchIn(clean) ||
+        Regex("token|cookie|uid|uin|access", RegexOption.IGNORE_CASE).containsMatchIn(clean)
+    return if (unsafe) "拼多多请求失败（错误码 $errCode）" else "$clean ($errCode)"
 }

@@ -9,6 +9,7 @@ import java.util.UUID
  * identifying the user goes in WebView profile names, activity arguments or disk markers.
  * A second slot isolates a candidate until verification has succeeded.
  */
+@ConsistentCopyVisibility
 internal data class StationLease private constructor(val value: String) {
     val alternate: Boolean get() = value.startsWith("b-")
     val profileName: String get() = if (alternate) "pickup-station-alt" else "pickup-station-web"
