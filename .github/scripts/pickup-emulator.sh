@@ -57,6 +57,15 @@ adb shell getprop ro.product.cpu.abilist
 adb shell getprop ro.build.version.release
 [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$PICKUP_API" ]]
 adb install release.apk
+if [[ -d previous ]]; then
+    (
+        cd previous
+        sha256sum --check Nishi-1.3.2-Pickup-Test.apk.sha256
+        "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify Nishi-1.3.2-Pickup-Test.apk
+    )
+    adb install previous/Nishi-1.3.2-Pickup-Test.apk
+    export PICKUP_COMPARE=1
+fi
 adb install Nishi-1.3.2-Station-Test.apk
 adb install app-demo.apk
 adb shell pm list packages -U com.fengkao.timetable

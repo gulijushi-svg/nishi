@@ -16,6 +16,8 @@ if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("ANDROID_SERIAL") != "emul
 BASE = "com.fengkao.timetable"
 TEST = BASE + ".pickupqa.station"
 DEMO = BASE + ".demo"
+PREVIOUS = BASE + ".pickupqa.cloud"
+COMPARE = os.getenv("PICKUP_COMPARE") == "1"
 SCREENS = Path("screens")
 SCREENS.mkdir(exist_ok=True)
 
@@ -43,7 +45,7 @@ def nodes():
     if b"<hierarchy" not in raw or b"</hierarchy>" not in raw:
         return []
     tree = ET.fromstring(raw[raw.index(b"<hierarchy"):raw.index(b"</hierarchy>") + len(b"</hierarchy>")])
-    return [x.attrib for x in tree.iter("node") if x.get("package") in (DEMO, TEST, BASE)]
+    return [x.attrib for x in tree.iter("node") if x.get("package") in (DEMO, TEST, BASE, PREVIOUS)]
 
 
 def find(label, field=None, package=None):
@@ -73,7 +75,10 @@ def shot(name):
 
 
 def launch(package, *extras):
-    activity = {BASE: ".MainActivity", TEST: ".PickupTestActivity", DEMO: ".demo.DemoActivity"}[package]
+    activity = {
+        BASE: ".MainActivity", TEST: ".PickupTestActivity",
+        PREVIOUS: ".PickupTestActivity", DEMO: ".demo.DemoActivity",
+    }[package]
     shell("am", "force-stop", package)
     report = shell("am", "start", "-W", "-n", package + "/" + BASE + activity, *extras)
     assert "Status: ok" in report, report
@@ -94,8 +99,12 @@ def assert_code(label, platform, name, qr=False):
 def check_installation():
     packages = shell("pm", "list", "packages", "-U", BASE)
     mapping = dict(re.findall(r"package:([^ ]+) uid:(\d+)", packages))
-    assert len({mapping[k] for k in (BASE, TEST, DEMO)}) == 3
+    installs = [BASE, TEST, DEMO] + ([PREVIOUS] if COMPARE else [])
+    assert len({mapping[k] for k in installs}) == len(installs)
     launch(BASE)
+    if COMPARE:
+        launch(PREVIOUS)
+        has("身份码", package=PREVIOUS)
     launch(TEST)
     has("身份码", package=TEST)
     shot("01-cloud-start")
@@ -157,6 +166,13 @@ def check_paste_without_permissions():
         launch(TEST)
         has("5-23-4806")
         shot("21-no-permission")
+        if COMPARE:
+            launch(PREVIOUS)
+            has("暂无待取件包裹", package=PREVIOUS)
+            assert not find("5-23-4806")
+            launch(TEST)
+            has("5-23-4806", package=TEST)
+            print("Previous pickup APK and new station APK have isolated parcel storage OK")
         tap("识别设置")
         has("开启短信识别")
         has("开启通知识别")

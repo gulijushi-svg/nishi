@@ -25,6 +25,10 @@ on:
         description: Test the pickup APK and demo from an existing workflow run ID
         type: string
         required: false
+      previous_pickup_run:
+        description: Optional earlier pickup cloud build for install and storage isolation checks
+        type: string
+        required: false
 
 concurrency:
   group: android-${{ inputs.pickup_ui_run || github.ref }}
@@ -183,6 +187,14 @@ jobs:
           run-id: ${{ inputs.pickup_ui_run }}
           github-token: ${{ github.token }}
           path: build/pickup-ui
+      - name: Fetch previous standalone build for comparison
+        if: ${{ inputs.previous_pickup_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: nishi-pickup-apk
+          run-id: ${{ inputs.previous_pickup_run }}
+          github-token: ${{ github.token }}
+          path: build/pickup-ui/previous
       - name: Fetch offline demo
         uses: actions/download-artifact@v4
         with:
