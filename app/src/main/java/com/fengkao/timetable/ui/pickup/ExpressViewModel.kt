@@ -194,11 +194,13 @@ class ExpressViewModel constructor(
                             errors += when (e) {
                                 is PlatformError.NeedRelogin -> {
                                     sessionRepo.markChecked(cred, false)
-                                    rawItems[platform] = emptyList()
-                                    publishPartial()
+                                    clearUnavailablePlatform(platform)
                                     "${label}登录已失效，请重新登录"
                                 }
-                                is PlatformError.NeedActivate -> stationAuthorizationNotice(platform)
+                                is PlatformError.NeedActivate -> {
+                                    clearUnavailablePlatform(platform)
+                                    stationAuthorizationNotice(platform)
+                                }
                                 is PlatformError.RateLimited -> "${label}请求过于频繁，请稍后再试"
                                 else -> "${label}加载失败，请稍后重试"
                             }
@@ -209,6 +211,16 @@ class ExpressViewModel constructor(
             finalizeRefresh(silent, creds, errors, unavailable)
             loadSmsPickups()
         }
+    }
+
+    private fun clearUnavailablePlatform(platform: Platform) {
+        rawItems[platform] = emptyList()
+        detailCache.keys.removeAll { it.first == platform }
+        val current = _ui.value.detailFor
+        if (current != null && (current.platform == platform || current.pickupCodeSource == platform)) {
+            dismissDetail()
+        }
+        publishPartial()
     }
 
     /** 暂时只保留未返回平台的行。同一运单一旦拿到新状态，就不能再用上次的码占位。 */
@@ -246,7 +258,10 @@ class ExpressViewModel constructor(
     ) {
         val deduped = dedupeByTrackingNo(PLATFORM_ORDER.flatMap { rawItems[it].orEmpty() })
         val blocked = unavailable.toMutableSet()
-        val completed = if (_ui.value.crossLookup) backfillPickupCodes(deduped, creds, blocked) else deduped
+        val needsAuthorization = mutableSetOf<Platform>()
+        val completed = if (_ui.value.crossLookup) {
+            backfillPickupCodes(deduped, creds, blocked, needsAuthorization)
+        } else deduped
         currentCoroutineContext().ensureActive()
         val byNo = completed.mapNotNull { item -> item.trackingNo?.let { it to item } }.toMap()
         val trackedItems = mutableListOf<ExpressItem>()
@@ -276,6 +291,9 @@ class ExpressViewModel constructor(
                 throw e
             } catch (_: PlatformError.RateLimited) {
                 blocked += plat
+            } catch (_: PlatformError.NeedActivate) {
+                blocked += plat
+                needsAuthorization += plat
             } catch (_: PlatformError.NeedRelogin) {
                 blocked += plat
                 sessionRepo.markChecked(cred, false)
@@ -294,10 +312,15 @@ class ExpressViewModel constructor(
         val pickedGroups = groupByStation(picked)
         val allEmpty = groups.isEmpty() && transitGroups.isEmpty() && pickedGroups.isEmpty()
         val notices = errors + (blocked - unavailable).map {
-            if (sessionRepo.loginStates.value[it]?.needRelogin == true) "${it.label}登录已失效，请重新登录"
-            else "${it.label}请求过于频繁，请稍后再试"
+            when {
+                it in needsAuthorization -> stationAuthorizationNotice(it)
+                sessionRepo.loginStates.value[it]?.needRelogin == true -> "${it.label}登录已失效，请重新登录"
+                else -> "${it.label}请求过于频繁，请稍后再试"
+            }
         }
-        val keepOld = silent && allEmpty && unavailable.size == creds.size && creds.keys.none { sessionRepo.loginStates.value[it]?.needRelogin == true }
+        // A network outage can keep old rows. An explicit revocation must not leave a pickup code on screen.
+        val keepOld = silent && allEmpty && rawItems.isEmpty() && unavailable.size == creds.size &&
+            creds.keys.none { sessionRepo.loginStates.value[it]?.needRelogin == true }
         _ui.value = _ui.value.copy(
             loading = false,
             stations = if (keepOld) _ui.value.stations else groups,
@@ -400,6 +423,7 @@ class ExpressViewModel constructor(
         items: List<ExpressItem>,
         creds: Map<Platform, Credential>,
         unavailable: MutableSet<Platform>,
+        needsAuthorization: MutableSet<Platform>,
     ): List<ExpressItem> {
         val channels = loadPickupChannels()
         var channelsDirty = false
@@ -433,6 +457,10 @@ class ExpressViewModel constructor(
                     throw e
                 } catch (e: PlatformError.RateLimited) {
                     unavailable += plat
+                    null
+                } catch (e: PlatformError.NeedActivate) {
+                    unavailable += plat
+                    needsAuthorization += plat
                     null
                 } catch (e: PlatformError.NeedRelogin) {
                     unavailable += plat
@@ -597,7 +625,16 @@ class ExpressViewModel constructor(
                 )
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                _ui.value = _ui.value.copy(detailLoading = false, detailError = "查询失败，请稍后重试")
+                if (!sessionRepo.isCurrent(cred)) return@launch
+                val prompt = when (e) {
+                    is PlatformError.NeedActivate -> stationAuthorizationNotice(item.platform)
+                    is PlatformError.NeedRelogin -> {
+                        sessionRepo.markChecked(cred, false)
+                        "登录已失效，请重新登录"
+                    }
+                    else -> "查询失败，请稍后重试"
+                }
+                _ui.value = _ui.value.copy(detailLoading = false, detailError = prompt)
             }
         }
     }

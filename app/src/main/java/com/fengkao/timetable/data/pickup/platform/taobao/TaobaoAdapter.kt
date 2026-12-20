@@ -220,7 +220,7 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
      *  FAIL_SYS_SESSION_EXPIRED → NeedRelogin → false；网络/解析类错误按 §4.4 原样抛给上层。 */
     override suspend fun checkAlive(cred: Credential): Boolean {
         return try {
-            CainiaoIdentity.checkLoginProbe(mtop.request(cred, API_ALIVE_PROBE, "1.0", "{}"))
+            CainiaoIdentity.checkAccess(mtop.request(cred, API_ALIVE_PROBE, "1.0", "{}"))
             true
         } catch (e: PlatformError.NeedRelogin) {
             false
@@ -279,6 +279,8 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
                 }
             } catch (e: PlatformError.NeedRelogin) {
                 throw e
+            } catch (e: PlatformError.NeedActivate) {
+                throw e
             } catch (e: PlatformError.RateLimited) {
                 if (byNo.isEmpty()) throw e
                 break
@@ -300,6 +302,7 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
             "1.0",
             """{"stationType":"$stationType","pageNo":$page,"pageSize":$PAGE_SIZE}""",
         )
+        CainiaoIdentity.checkAccess(json)
         val data = json["data"] as? JsonObject ?: return emptyList()
         val assemble = (data["data"] as? JsonObject)?.get("stationPackageAssembleList") as? JsonArray
             ?: return emptyList()
@@ -384,6 +387,7 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
     /** 搜索结果必须有相同的完整单号。多条匹配时，以已出库状态为准。 */
     internal fun matchSearch(json: JsonObject, expressId: String): Pair<ExpressItem, String?>? {
         if (!WaybillNumbers.isComplete(expressId)) return null
+        CainiaoIdentity.checkAccess(json)
         val responses = (((json["data"] as? JsonObject)?.get("data") as? JsonObject)
             ?.get("pkgResultResps") as? JsonArray).orEmpty()
         var match: ExpressItem? = null
@@ -480,6 +484,7 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
         val data = """{"stationId":"$stationId","stationType":"$stationType","mailNo":"$no",""" +
             """"cpCode":"$cpCode","bizVersion":"3.6"}"""
         val json = mtop.request(cred, API_LOGIC_DETAIL, "1.0", data)
+        CainiaoIdentity.checkAccess(json)
         val inner = (json["data"] as? JsonObject)?.get("data") as? JsonObject ?: return null
         val basic = inner["pkgBasicInfo"] as? JsonObject
         val tracks = (inner["pkgLogicDetailList"] as? JsonArray).orEmpty().mapNotNull { el ->

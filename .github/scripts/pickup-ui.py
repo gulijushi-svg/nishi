@@ -288,6 +288,26 @@ def check_binding():
     print("Unbound guidance and local-only input OK")
 
 
+def check_offline_web_cancel():
+    # The demo variant has no INTERNET permission. Exercise only the WebView shell and cancellation.
+    shell("pm", "clear", DEMO)
+    launch(DEMO, "--es", "screen", "express")
+    tap("身份码")
+    tap("菜鸟")
+    tap("登录淘宝")
+    tap("使用淘宝网页登录")
+    has("淘宝网页登录")
+    has("关闭")
+    assert "SECURE" in shell("dumpsys", "window", "windows")
+    tap("关闭")
+    has("使用淘宝网页登录")
+    assert not find("淘宝已登录")
+    tap("返回快递")
+    has("登录淘宝")
+    has("菜鸟出库码")
+    print("Offline secure Taobao WebView opens, cancels, and does not report a login OK")
+
+
 def check_station_steps():
     # Offline account and response fixtures. The app receives no real platform credentials.
     for state, title, name in [
@@ -417,7 +437,8 @@ def check_large_font():
 failures = []
 for check in [
     check_installation, check_account_forms, check_paste_without_permissions, check_sms,
-    check_codes, check_binding, check_station_steps, check_station_return, check_parcel_detail, check_large_font,
+    check_offline_web_cancel, check_codes, check_binding, check_station_steps, check_station_return,
+    check_parcel_detail, check_large_font,
 ]:
     try:
         print("Running", check.__name__)

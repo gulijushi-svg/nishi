@@ -58,11 +58,11 @@ internal object CainiaoIdentity {
         if (records.any { it.denies("success") || it.denies("isSuccess") }) invalid()
     }
 
-    /** Validate the read-only login probe separately from the two identity-code requests. */
-    internal fun checkLoginProbe(response: JsonObject) {
+    /** Shared business status for the read-only login probe and parcel responses. */
+    internal fun checkAccess(response: JsonObject) {
         val outer = objectOf(response["data"])
         val data = objectOf(outer?.get("data"))
-        requireAuthorized(listOfNotNull(response, outer, data))
+        requireAuthorized(listOfNotNull(response, outer, data, objectOf((data ?: outer)?.get("model"))))
     }
 
     /** 淘宝二维码来自 data.data，不能将菜鸟出库码、手机号或别的字段作为替代。 */

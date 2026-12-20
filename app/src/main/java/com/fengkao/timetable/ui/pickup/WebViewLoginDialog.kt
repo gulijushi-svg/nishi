@@ -50,7 +50,20 @@ internal fun WebViewLoginDialog(
     val pdd = platform == Platform.PDD
     val fullLogin = !pdd && state.tbRiskIsFullLogin
     val page = remember(platform, loginUrl, fullLogin) {
-        LoginPage(WebView(context), platform, loginUrl, if (pdd) emptyList() else state.tbWebviewCookies)
+        try {
+            LoginPage(WebView(context), platform, loginUrl, if (pdd) emptyList() else state.tbWebviewCookies)
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+    if (page == null) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("无法打开登录页") },
+            text = { Text("系统网页组件暂不可用。请启用或更新 Android System WebView 后重新登录。") },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        )
+        return
     }
     var error by remember(page) { mutableStateOf<String?>(null) }
     DisposableEffect(page) {
@@ -166,14 +179,27 @@ private class LoginPage(
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (closed || !platform.acceptsLoginUrl(url) || url != view.url) return
+                if (closed || error != null || !platform.acceptsLoginUrl(url) || url != view.url) return
                 val uri = Uri.parse(url)
                 leftVerification = uri.host != "login.m.taobao.com" && !uri.path.orEmpty().contains("/iv/")
                 ready = true
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: android.webkit.WebResourceError) {
-                if (request.isForMainFrame && !closed) error = "页面加载失败，请检查网络后刷新"
+                if (request.isForMainFrame && !closed) {
+                    ready = false
+                    error = "页面加载失败，请检查网络后刷新"
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView,
+                request: WebResourceRequest,
+                response: android.webkit.WebResourceResponse,
+            ) {
+                if (!request.isForMainFrame || closed) return
+                ready = false
+                error = if (response.statusCode == 429) "请求过于频繁，请稍后再试" else "登录页暂时不可用，请稍后刷新"
             }
         }
     }

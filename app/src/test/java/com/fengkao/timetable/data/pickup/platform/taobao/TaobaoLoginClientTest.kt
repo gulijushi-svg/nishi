@@ -247,4 +247,18 @@ class TaobaoLoginClientTest {
         assertFalse(f.adapter.hasPendingSms)
         assertEquals(3, f.requests.size)
     }
+
+    @Test fun explicitStationConsentBlocksStaleParcelListsAndStopsFurtherLookups() = runTest {
+        val denied = Reply("""{"ret":["SUCCESS"],"data":{"data":{"needAuth":true,"stationPackageAssembleList":[]}}}""")
+        val fixture = Fixture(alive, denied, denied, sms = false)
+        val credential = fixture.adapter.completeWebViewLogin(syntheticHeader)
+        val listError = runCatching { fixture.adapter.fetchExpressList(credential, 1) }.exceptionOrNull()
+        assertEquals(StationRequirement.AUTHORIZATION, (listError as? PlatformError.NeedActivate)?.requirement)
+        assertEquals(2, fixture.requests.size)
+        val lookupError = runCatching {
+            fixture.adapter.lookupWaybill(credential, "SF123456789012", listChecked = true)
+        }.exceptionOrNull()
+        assertEquals(StationRequirement.AUTHORIZATION, (lookupError as? PlatformError.NeedActivate)?.requirement)
+        assertEquals(3, fixture.requests.size)
+    }
 }

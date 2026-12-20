@@ -108,7 +108,7 @@ class CainiaoIdentityTest {
 
     @Test fun probeRejectsExpiredSessionFirstAndDoesNotTreatMissingCodesAsMissingRegistration() {
         fun probe(body: String) = runCatching {
-            CainiaoIdentity.checkLoginProbe(Json.parseToJsonElement(body).jsonObject)
+            CainiaoIdentity.checkAccess(Json.parseToJsonElement(body).jsonObject)
         }.exceptionOrNull()
         assertNull(probe("""{"data":{"time":100}}"""))
         assertTrue(probe("""{"data":{"success":false}}""") is PlatformError.ParseFailed)

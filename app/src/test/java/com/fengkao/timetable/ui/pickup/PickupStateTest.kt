@@ -339,6 +339,47 @@ class PickupStateTest {
         } finally { vm.viewModelScope.cancel() }
     }
 
+    @Test fun deniedListClearsAnOpenParcelAndDoesNotExposeTheOldCode() = withMain {
+        val memory = MemoryStore()
+        val session = SessionRepository(memory, backgroundScope)
+        session.upsert(Credential(tb, "unpublished", capturedAt = 100))
+        val item = parcel("SF123456789012").copy(platform = tb, pickupCode = "A-10-0001")
+        val via = Adapter(tb).apply { list = { listOf(item) } }
+        val vm = ExpressViewModel(registry(via), session, memory)
+        try {
+            runCurrent()
+            vm.loadDetail(vm.ui.value.stations.single().items.single())
+            runCurrent()
+            assertNotNull(vm.ui.value.detailFor)
+            via.list = { throw PlatformError.NeedActivate(tb, "private") }
+            vm.refresh(force = true)
+            runCurrent()
+            assertTrue(vm.ui.value.stations.isEmpty())
+            assertNull(vm.ui.value.detailFor)
+            assertNull(vm.ui.value.searchResult)
+            assertTrue(session.loginStates.value.getValue(tb).loggedIn)
+        } finally { vm.viewModelScope.cancel() }
+    }
+
+    @Test fun crossLookupStopsAfterStationRequestsAuthorizationWithoutIncorrectRateLimit() = withMain {
+        val memory = MemoryStore()
+        val session = SessionRepository(memory, backgroundScope)
+        session.upsert(first)
+        session.upsert(Credential(tb, "unpublished", capturedAt = 101))
+        val source = Adapter(sf).apply { list = { listOf(parcel("SF123456789012"), parcel("SF123456789013")) } }
+        val extra = Adapter(tb).apply { queryError = PlatformError.NeedActivate(tb, "private") }
+        val vm = ExpressViewModel(registry(source, extra), session, memory)
+        try {
+            runCurrent()
+            vm.setCrossLookup(true)
+            runCurrent()
+            assertEquals(1, extra.queries)
+            assertEquals("菜鸟需要本人确认，请到「身份码 → 菜鸟」查看", vm.ui.value.partialError)
+            assertTrue(session.loginStates.value.getValue(tb).loggedIn)
+            assertTrue(vm.ui.value.stations.single().items.all { it.pickupCode == null })
+        } finally { vm.viewModelScope.cancel() }
+    }
+
     @Test fun stationDestinationsAreFixedAndDoNotContainUserParameters() {
         val tbPage = StationPage.TAOBAO
         assertEquals("com.taobao.taobao", tbPage.appPackage)
