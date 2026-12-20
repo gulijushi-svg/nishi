@@ -1,0 +1,26 @@
+package com.fengkao.timetable.ui.pickup
+
+import java.net.URI
+
+/** Only these public entry points can be selected from native UI. Never include account data in a URL. */
+internal enum class StationWeb(val label: String, val url: String) {
+    CAINIAO("菜鸟出库码", StationPage.CAINIAO.webpage),
+    TAOBAO("淘宝驿站", "https://pages-fast.m.taobao.com/wow/z/uniapp/1100333/last-mile-fe/m-end-school-tab/home");
+
+    companion object {
+        // Do not reuse the HTTP client's login policy. A web navigation must not pass an app
+        // intent, a non-HTTPS URL, embedded credentials or an ambiguous authority to Android.
+        fun host(raw: String): String? {
+            if ('\\' in raw || raw.any { it.isISOControl() }) return null
+            val uri = try { URI(raw) } catch (_: java.net.URISyntaxException) { return null }
+            if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawUserInfo != null ||
+                uri.port !in listOf(-1, 443)) return null
+            val host = uri.host?.lowercase() ?: return null
+            if (uri.rawAuthority.lowercase() !in setOf(host, "$host:443")) return null
+            return host.takeIf {
+                it == "taobao.com" || it.endsWith(".taobao.com") ||
+                    it == "cainiao.com" || it.endsWith(".cainiao.com")
+            }
+        }
+    }
+}

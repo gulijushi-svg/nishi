@@ -50,13 +50,18 @@ private class SamplePlatform(
     private val station: String?,
 ) : PlatformAdapter, CainiaoOutboundProvider {
     private var revision = 0
-    override suspend fun fetchIdentityCode(cred: Credential) = sampleCode(platform.name, platform == Platform.TAOBAO)
+    override suspend fun fetchIdentityCode(cred: Credential): IdentityCode {
+        if (platform == Platform.TAOBAO && station == "separate-stations") {
+            throw PlatformError.NeedActivate(platform, "演示", StationRequirement.PROFILE)
+        }
+        return sampleCode(platform.name, platform == Platform.TAOBAO)
+    }
     private var checks = 0
     override suspend fun fetchCainiaoOutbound(cred: Credential): IdentityCode {
         val required = when (station) {
             "expired" -> throw PlatformError.NeedRelogin(platform)
             "unavailable" -> throw PlatformError.ParseFailed(platform, "演示")
-            "bind-on-return", "sms-flow" -> if (checks++ == 0) StationRequirement.MOBILE else null
+            "bind-on-return", "sms-flow", "inline-check" -> if (checks++ == 0) StationRequirement.MOBILE else null
             else -> StationRequirement.entries.firstOrNull { it.name == station }
         }
         if (required != null) throw PlatformError.NeedActivate(platform, "演示", required)

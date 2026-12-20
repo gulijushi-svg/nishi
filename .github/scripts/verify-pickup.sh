@@ -6,10 +6,10 @@ apk=app/build/outputs/apk/pickup/app-pickup.apk
 demo=app/build/outputs/apk/demo/app-demo.apk
 "$sdk/apksigner" verify --verbose --print-certs "$apk"
 badging="$("$sdk/aapt" dump badging "$apk")"
-grep -F "package: name='com.fengkao.timetable.pickupqa.station'" <<< "$badging"
+grep -F "package: name='com.fengkao.timetable.pickupqa.inline'" <<< "$badging"
 grep -F "launchable-activity: name='com.fengkao.timetable.PickupTestActivity'" <<< "$badging"
-grep -F "application-label:'泥石·驿站测试'" <<< "$badging"
-grep -F "versionName='1.3.2-station-test'" <<< "$badging"
+grep -F "application-label:'泥石·菜鸟内测'" <<< "$badging"
+grep -F "versionName='1.3.2-inline-test'" <<< "$badging"
 grep -F "sdkVersion:'26'" <<< "$badging"
 grep -F "native-code: 'arm64-v8a'" <<< "$badging"
 if "$sdk/aapt" dump permissions "$demo" | grep -E 'android.permission.(INTERNET|READ_SMS)'; then
@@ -44,6 +44,6 @@ for variant in ["Debug", "Qa", "Pickup"]:
             raise SystemExit("Missing tests, failures or a skipped pickup test")
 PY
 mkdir -p build/pickup-artifact
-cp "$apk" build/pickup-artifact/Nishi-1.3.2-Station-Test.apk
+cp "$apk" build/pickup-artifact/Nishi-1.3.2-Inline-Test.apk
 cd build/pickup-artifact
-sha256sum Nishi-1.3.2-Station-Test.apk | tee Nishi-1.3.2-Station-Test.apk.sha256
+sha256sum Nishi-1.3.2-Inline-Test.apk | tee Nishi-1.3.2-Inline-Test.apk.sha256

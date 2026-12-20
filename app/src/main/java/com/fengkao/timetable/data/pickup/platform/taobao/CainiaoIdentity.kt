@@ -19,6 +19,7 @@ interface CainiaoOutboundProvider {
 
 internal object CainiaoIdentity {
     private val validBarcode = Regex("[A-Za-z0-9_-]{6,80}")
+    private val issuedStationCode = Regex("CS[A-Za-z0-9]{10,62}")
 
     private fun objectOf(value: JsonElement?): JsonObject? = when (value) {
         is JsonObject -> value
@@ -85,12 +86,16 @@ internal object CainiaoIdentity {
         val model = objectOf(data?.get("model"))
         requireAuthorized(listOfNotNull(response, outer, data, model))
         if (model == null) invalid()
-        if (listOf("certificated", "weakCertificated", "xnCertificated").all { model.denies(it) }) {
-            throw PlatformError.NeedActivate(Platform.TAOBAO, "请到菜鸟完成取件认证", StationRequirement.VERIFICATION)
+        // A separate web channel can show an issued barcode even when none of these
+        // status flags is set. They are not an explicit needVerify. Keep all access checks
+        // above, reject a conflicting / unrecognised code, and never guess its lifetime.
+        val uncertain = listOf("certificated", "weakCertificated", "xnCertificated").all { model.denies(it) }
+        val code = (model["identityCode"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+        val seconds = model.field("expireTime")?.toLongOrNull()?.takeIf { it in 1..86_400L }
+        if (uncertain && (seconds == null || !issuedStationCode.matches(code))) {
+            throw PlatformError.NeedActivate(Platform.TAOBAO, "请以菜鸟官方网页为准", StationRequirement.CHECK_WEB)
         }
-        val code = model.field("identityCode")?.trim() ?: invalid()
-        if (!validBarcode.matches(code) || code.none { it in '0'..'9' }) invalid()
-        val seconds = model.field("expireTime")?.toLongOrNull()?.takeIf { it in 1..86_400L } ?: invalid()
+        if (seconds == null || !validBarcode.matches(code) || code.none { it in '0'..'9' }) invalid()
         val lifetime = seconds * 1_000L
         if (requestedAt < 0 || requestedAt > Long.MAX_VALUE - lifetime) invalid()
         return IdentityCode(Platform.TAOBAO, CodeType.BARCODE, code, requestedAt + lifetime)

@@ -130,6 +130,7 @@ fun IdCodeScreen(
     val countdown = state.seconds
     val accounts by vm.loginStates.collectAsState()
     var fullscreen by remember(state.entry, state.code != null) { mutableStateOf(false) }
+    var showWeb by remember(state.entry) { mutableStateOf(false) }
     var useBarcode by remember(state.entry) { mutableStateOf(false) }
     val type = if (useBarcode) CodeType.BARCODE else state.code?.type ?: CodeType.BARCODE
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -190,10 +191,10 @@ fun IdCodeScreen(
                                 Text(
                                     when {
                                         account?.needRelogin == true -> "需重登"
-                                        selected && state.needsActivation -> "待认证"
+                                        selected && state.stationLabel != null -> state.stationLabel.orEmpty()
                                         entry == IdentityEntry.CAINIAO && selected && state.code != null -> "可出示"
-                                        entry == IdentityEntry.CAINIAO && account?.loggedIn == true -> "用淘宝"
-                                        entry == IdentityEntry.CAINIAO -> "需登录"
+                                        entry == IdentityEntry.CAINIAO && account?.loggedIn == true -> "查出库码"
+                                        entry == IdentityEntry.CAINIAO -> "可用网页"
                                         account?.loggedIn == true -> "已登录"
                                         else -> "未登录"
                                     },
@@ -241,29 +242,36 @@ fun IdCodeScreen(
                         Spacer(Modifier.height(8.dp))
                         Text(
                             state.error ?: if (state.entry == IdentityEntry.CAINIAO) {
-                                "先用收件账号登录淘宝，再查看菜鸟出库码。如需绑定，请在菜鸟官方页面确认本人手机号。"
+                                "登录淘宝可直接查码。也可以在泥石内打开菜鸟官方网页，按提示登录、绑定或出示出库码。"
                             } else "登录后可在这里出示身份码，到站时点按放大。",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
                         )
-                        if (state.selected == Platform.TAOBAO && loggedIn) {
+                        if (state.selected == Platform.TAOBAO && (loggedIn || state.entry == IdentityEntry.CAINIAO)) {
                             Spacer(Modifier.height(16.dp))
-                            Button(
-                                onClick = { StationPage.CAINIAO.open(context) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
-                            ) { Text("打开菜鸟") }
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedButton(
-                                onClick = { StationPage.TAOBAO.open(context) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
-                            ) { Text("在淘宝打开菜鸟驿站") }
+                            if (state.entry == IdentityEntry.TAOBAO) {
+                                Button(
+                                    onClick = vm::openCainiao,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
+                                ) { Text("查看菜鸟出库码") }
+                                Spacer(Modifier.height(6.dp))
+                                OutlinedButton(
+                                    onClick = { showWeb = true },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
+                                ) { Text("在泥石内打开菜鸟网页") }
+                            } else {
+                                Button(
+                                    onClick = { showWeb = true },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
+                                ) { Text("在泥石内打开菜鸟网页") }
+                            }
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                "从官方页面返回后自动重试。若未跳到取件页，可在手机淘宝搜索「菜鸟驿站」。",
+                                "网页可能需要单独登录，请核对收件账号。",
                                 style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (onUseNotification != null) {
+                            if (loggedIn && onUseNotification != null) {
                                 Spacer(Modifier.height(6.dp))
                                 TextButton(onClick = onUseNotification) { Text("粘贴取件通知") }
                             }
@@ -339,7 +347,7 @@ fun IdCodeScreen(
                     TextButton(onClick = vm::refresh, modifier = Modifier.weight(1f).heightIn(min = 46.dp)) {
                         Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (state.needsActivation) "我已确认，重新获取" else "重新获取")
+                        Text(if (state.needsActivation) "重新查询" else "重新获取")
                     }
                 } else {
                     Button(onClick = vm::refresh, modifier = Modifier.weight(1f).heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp)) {
@@ -361,7 +369,22 @@ fun IdCodeScreen(
                 Spacer(Modifier.width(5.dp))
                 Text("仅供本人取件，请勿转发", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
+            if (state.entry == IdentityEntry.CAINIAO) {
+                TextButton(onClick = { showWeb = true }, Modifier.align(Alignment.CenterHorizontally)) {
+                    Text("在泥石内打开菜鸟网页")
+                }
+            }
         }
+    }
+    if (active && showWeb) {
+        StationWebDialog(
+            account = vm.stationAccount.takeIf { accounts[Platform.TAOBAO]?.needRelogin != true },
+            onClose = { showWeb = false },
+            onCheck = if (!state.loggedIn) null else ({
+                showWeb = false
+                if (state.entry == IdentityEntry.TAOBAO) vm.openCainiao() else vm.refresh()
+            }),
+        )
     }
     if (active && fullscreen && state.code != null) {
         val shown = state.code

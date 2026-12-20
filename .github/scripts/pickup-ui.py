@@ -14,9 +14,9 @@ if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("ANDROID_SERIAL") != "emul
     raise RuntimeError("This test is for the disposable cloud emulator only")
 
 BASE = "com.fengkao.timetable"
-TEST = BASE + ".pickupqa.station"
+TEST = BASE + ".pickupqa.inline"
 DEMO = BASE + ".demo"
-PREVIOUS = BASE + ".pickupqa.cloud"
+PREVIOUS = BASE + ".pickupqa.station"
 COMPARE = os.getenv("PICKUP_COMPARE") == "1"
 SCREENS = Path("screens")
 SCREENS.mkdir(exist_ok=True)
@@ -286,11 +286,10 @@ def check_binding():
     tap("淘宝")
     has("请先确认菜鸟取件授权")
     tap("菜鸟")
-    has("打开菜鸟")
-    has("在淘宝打开菜鸟驿站")
+    has("在泥石内打开菜鸟网页")
     assert not find("菜鸟出库码", "content-desc")
     shot("11-cainiao-unbound")
-    tap("我已确认，重新获取")
+    tap("重新查询")
     has("请先确认菜鸟取件授权")
     tap("粘贴取件通知")
     has("返回单号查询")
@@ -345,7 +344,7 @@ def check_offline_sms_login():
     tap("查看菜鸟出库码")
     has("请绑定本人收件手机号")
     assert not find("菜鸟出库码", "content-desc")
-    tap("我已确认，重新获取")
+    tap("重新查询")
     assert_code("菜鸟出库码", "CAINIAO", "32-offline-sms-barcode")
     tap("管理账号")
     tap("退出当前账号")
@@ -381,8 +380,9 @@ def check_offline_web_cancel():
 def check_station_steps():
     # Offline account and response fixtures. The app receives no real platform credentials.
     for state, title, name in [
-        ("PROFILE", "菜鸟驿站暂无档案", "24-profile"),
-        ("VERIFICATION", "请完成菜鸟身份验证", "25-verify"),
+        ("PROFILE", "菜鸟暂未查到驿站档案", "24-profile"),
+        ("CHECK_WEB", "请在菜鸟网页查看出库码", "33-web-only"),
+        ("VERIFICATION", "菜鸟要求验证当前账号", "25-verify"),
         ("unavailable", "菜鸟出库码", "26-unavailable"),
         ("expired", "登录已失效，请重新登录", "27-relogin"),
     ]:
@@ -390,7 +390,7 @@ def check_station_steps():
         if state == "PROFILE":
             tap("账号")
             has("淘宝已登录")
-            has("去菜鸟确认手机号")
+            has("在泥石内打开菜鸟网页")
             has("切换淘宝账号")
             assert not find("使用淘宝网页登录")
             shot("23-signed-in")
@@ -410,9 +410,7 @@ def check_station_steps():
         if state == "expired":
             has("登录淘宝")
             assert not find("打开菜鸟")
-        else:
-            has("打开菜鸟")
-            has("在淘宝打开菜鸟驿站")
+        has("在泥石内打开菜鸟网页")
         shot(name)
         if state == "expired":
             tap("登录淘宝")
@@ -425,12 +423,57 @@ def check_station_steps():
     print("Signed-in account, logout cancellation, station routing and expired session OK")
 
 
+def check_independent_station():
+    # A successful Cainiao barcode can coexist with a missing Taobao pickup profile.
+    launch(DEMO, "--es", "screen", "express-sample", "--es", "station", "separate-stations")
+    tap("身份码")
+    tap("淘宝")
+    has("淘宝暂未查到驿站档案")
+    assert not find("菜鸟暂未查到驿站档案")
+    shot("34-taobao-missing")
+    tap("查看菜鸟出库码")
+    assert_code("菜鸟出库码", "CAINIAO", "35-native-station")
+    assert not find("淘宝身份码", "content-desc")
+    print("Missing Taobao profile and valid independent native Cainiao barcode OK")
+
+
+def check_inline_web():
+    # Only the no-network demo. No real login, account, web content or permissions.
+    launch(DEMO, "--es", "screen", "express-sample", "--es", "station", "inline-check")
+    tap("身份码")
+    tap("菜鸟")
+    has("请绑定本人收件手机号")
+    tap("在泥石内打开菜鸟网页")
+    has("取件官方网页", package=DEMO)
+    has("其他方式")
+    assert "SECURE" in shell("dumpsys", "window", "windows")
+    has("淘宝驿站", package=DEMO)
+    has("page.cainiao.com")
+    tap("淘宝驿站")
+    has("pages-fast.m.taobao.com")
+    tap("菜鸟出库码")
+    has("page.cainiao.com")
+    tap("其他方式")
+    has("打开菜鸟 App")
+    has("打开手机淘宝")
+    tap("清除网页登录并重试")
+    has("page.cainiao.com")
+    tap("关闭网页", "content-desc")
+    has("请绑定本人收件手机号")
+    assert not find("菜鸟出库码", "content-desc")
+    tap("在泥石内打开菜鸟网页")
+    has("取件官方网页", package=DEMO)
+    tap("返回并查码")
+    assert_code("菜鸟出库码", "CAINIAO", "36-checked-in-app")
+    print("Secure in-app web viewer, official entry switch, reset, no false success and explicit check OK")
+
+
 def check_station_return():
     launch(DEMO, "--es", "screen", "express-sample", "--es", "station", "bind-on-return")
     tap("身份码")
     tap("菜鸟")
     has("请绑定本人收件手机号")
-    has("打开菜鸟")
+    has("在泥石内打开菜鸟网页")
     assert not find("菜鸟出库码", "content-desc")
     shot("28-bind-phone")
     # Leave and resume via an offline system activity. The second response only contains a synthetic code.
@@ -508,7 +551,7 @@ failures = []
 for check in [
     check_installation, check_account_forms, check_paste_without_permissions, check_sms,
     check_offline_web_cancel, check_offline_sms_login, check_codes, check_binding, check_station_steps, check_station_return,
-    check_parcel_detail, check_large_font,
+    check_independent_station, check_inline_web, check_parcel_detail, check_large_font,
 ]:
     try:
         print("Running", check.__name__)

@@ -83,6 +83,7 @@ class PickupAccountViewModel constructor(
 ) : ViewModel() {
 
     private val adapters: Map<Platform, PlatformAdapter> = registry.adapters
+    internal val stationAccount get() = session.credentials.value[Platform.TAOBAO]?.capturedAt
 
     private val _state = MutableStateFlow(MineUiState())
     val state: StateFlow<MineUiState> = _state.asStateFlow()
@@ -129,6 +130,7 @@ class PickupAccountViewModel constructor(
         } catch (_: Exception) {
             throw TaobaoLoginException(TaobaoLoginIssue.SAVE_FAILED)
         }
+        StationWebSession.forget()
         lastTbUniqId = ""
         _state.value = _state.value.copy(
             busy = false, tbChecking = false, tbError = null, tbCheckOfficial = false,
@@ -141,7 +143,7 @@ class PickupAccountViewModel constructor(
         val issue = (error as? TaobaoLoginException)?.issue
         val prompt = when (error) {
             is TaobaoLoginException -> error.issue.prompt
-            is PlatformError.NeedActivate -> "淘宝登录尚未确认。请先到菜鸟核对本人手机号，再返回网页登录。"
+            is PlatformError.NeedActivate -> "淘宝登录尚未确认。可在下方打开菜鸟官方网页，核对账号后再试。"
             is PlatformError.NetworkError -> "无法连接淘宝服务，请检查网络后重试"
             is PlatformError.RateLimited -> TaobaoLoginIssue.RATE_LIMIT.prompt
             is PlatformError.NeedRelogin -> TaobaoLoginIssue.SESSION_EXPIRED.prompt
@@ -760,6 +762,7 @@ class PickupAccountViewModel constructor(
             return
         }
         if (platform == Platform.TAOBAO) {
+            StationWebSession.forget()
             lastTbUniqId = ""
             (adapters[platform] as? TaobaoAdapter)?.discardPendingLogin()
             _state.value = _state.value.copy(

@@ -83,8 +83,8 @@ data class PlatformLoginState(
 
 // ============ §4.4 统一错误模型 ============
 
-/** Official action requested by the station. Never infer binding from a Taobao session. */
-enum class StationRequirement { PROFILE, MOBILE, AUTHORIZATION, VERIFICATION }
+/** A missing signal must not be presented as an explicit verification challenge. */
+enum class StationRequirement { PROFILE, MOBILE, AUTHORIZATION, VERIFICATION, CHECK_WEB }
 
 sealed class PlatformError(message: String) : Exception(message) {
     class NeedRelogin(val platform: Platform) : PlatformError("登录态失效")   // → UI 标记需重登

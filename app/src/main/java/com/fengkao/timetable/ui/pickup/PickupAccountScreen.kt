@@ -376,12 +376,25 @@ private fun TaobaoAccountPanel(
     vm: PickupAccountViewModel,
     onShowCainiao: (() -> Unit)?,
 ) {
-    val context = LocalContext.current
+    var showStationWeb by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val account = state.loginStates[Platform.TAOBAO]
     val connected = account?.loggedIn == true && !account.needRelogin
     var useSms by remember(connected) { mutableStateOf(!connected && state.smsSentTo.isNotEmpty()) }
     var confirmLogout by remember(connected) { mutableStateOf(false) }
+    val identity: IdCodeViewModel? = if (onShowCainiao != null && connected)
+        viewModel<IdCodeViewModel>(factory = PickupVmFactories.identity()) else null
+    val checkCode: (() -> Unit)? = if (identity != null && onShowCainiao != null) ({
+        identity.openCainiao()
+        onShowCainiao()
+    }) else null
+    if (showStationWeb) {
+        StationWebDialog(
+            account = vm.stationAccount.takeIf { connected },
+            onClose = { showStationWeb = false },
+            onCheck = checkCode?.let { check -> { showStationWeb = false; check() } },
+        )
+    }
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = colors.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("淘宝与菜鸟驿站", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -389,25 +402,24 @@ private fun TaobaoAccountPanel(
                 val suffix = state.tbMobileSuffix?.let { " · 登录手机尾号 $it" }.orEmpty()
                 Text("淘宝已登录$suffix", color = colors.primary, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "菜鸟取件需单独确认。请使用同一淘宝账号，在菜鸟核对本人收件手机号。",
+                    "先查菜鸟出库码。需要开通或确认收件手机号时，可在泥石内使用官方网页。",
                     style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
                 )
-                if (onShowCainiao != null) {
-                    val identity: IdCodeViewModel = viewModel(factory = PickupVmFactories.identity())
+                if (checkCode != null) {
                     Button(
-                        onClick = { identity.openCainiao(); onShowCainiao() },
+                        onClick = checkCode,
                         enabled = !state.busy, modifier = Modifier.fillMaxWidth(),
                     ) { Text("查看菜鸟出库码") }
                 } else {
                     Text("返回「快递 → 身份码 → 菜鸟」即可查看出库码。", style = MaterialTheme.typography.bodySmall)
                 }
                 OutlinedButton(
-                    onClick = { StationPage.CAINIAO.open(context) },
+                    onClick = { showStationWeb = true },
                     enabled = !state.busy, modifier = Modifier.fillMaxWidth(),
-                ) { Text("去菜鸟确认手机号") }
+                ) { Text("在泥石内打开菜鸟网页") }
                 if (onShowCainiao != null) {
                     Text(
-                        "在菜鸟完成绑定后，回来点「查看菜鸟出库码」。",
+                        "网页可能需要单独登录。请核对收件账号，已有出库码可直接出示。",
                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                     )
                 }
@@ -436,7 +448,7 @@ private fun TaobaoAccountPanel(
                     style = MaterialTheme.typography.bodyMedium, color = colors.error,
                 )
                 if (!connected && state.tbCheckOfficial) {
-                    OutlinedButton(onClick = { StationPage.CAINIAO.open(context) }) { Text("打开菜鸟") }
+                    OutlinedButton(onClick = { showStationWeb = true }) { Text("在泥石内打开菜鸟网页") }
                 }
             }
             if (!connected) {

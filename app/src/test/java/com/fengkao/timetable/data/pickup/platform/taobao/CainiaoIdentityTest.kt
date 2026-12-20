@@ -99,9 +99,48 @@ class CainiaoIdentityTest {
         }
     }
 
-    @Test fun staleCodeCannotOverrideAnExplicitlyUnverifiedAccount() {
+    @Test fun ambiguousFlagsDoNotExposeASuspectCodeOrAssertVerificationIsRequired() {
         val e = runCatching {
             parse("""{"model":{"certificated":false,"weakCertificated":"0","xnCertificated":0,"identityCode":"OLD-001","expireTime":30}}""")
+        }.exceptionOrNull()
+        assertEquals(StationRequirement.CHECK_WEB, (e as? PlatformError.NeedActivate)?.requirement)
+        assertFalse(e?.message.orEmpty().contains("OLD-001"))
+    }
+
+    @Test fun issuedBarcodeWithPositiveLifetimeIsNotHiddenByChannelFlagsAlone() {
+        val flags = """"certificated":false,"weakCertificated":0,"xnCertificated":"0""""
+        val payload = """{"data":{"success":true,"model":{$flags,"identityCode":"CSDEMO0123456789TEST","expireTime":"1440"}}}"""
+        val result = parse(payload)
+        assertEquals("CSDEMO0123456789TEST", result.content)
+        assertEquals(1_440_100L, result.expireAt)
+        assertEquals(CodeType.BARCODE, result.type)
+        for (negative in listOf("needVerify", "needLogin", "needAuth", "needBindPhone")) {
+            val blocked = payload.replace("\"success\":true", "\"success\":true,\"$negative\":true")
+            val e = runCatching { parse(blocked) }.exceptionOrNull()
+            assertTrue(e is PlatformError.NeedActivate || e is PlatformError.NeedRelogin)
+        }
+        assertTrue(runCatching { parse(payload.replace("\"success\":true", "\"success\":false")) }
+            .exceptionOrNull() is PlatformError.ParseFailed)
+    }
+
+    @Test fun webOnlyStatusDoesNotSubstituteOrGuessACode() {
+        val flags = """"certificated":false,"weakCertificated":0,"xnCertificated":false"""
+        for (rest in listOf(
+            """"identityCode":"CSDEMO0123456789TEST"""",
+            """"identityCode":"CSDEMO0123456789TEST","expireTime":0""",
+            """"identityCode":"CSDEMO*******TEST","expireTime":120""",
+            """"identityCode":12345678901,"expireTime":120""",
+            """"mobile":"10000001234","expireTime":120""",
+        )) {
+            val e = runCatching { parse("""{"model":{$flags,$rest}}""") }.exceptionOrNull()
+            assertEquals(StationRequirement.CHECK_WEB, (e as? PlatformError.NeedActivate)?.requirement)
+        }
+    }
+
+    @Test fun explicitChallengeHasPriorityOverAmbiguousFlags() {
+        val flags = """"certificated":false,"weakCertificated":false,"xnCertificated":false"""
+        val e = runCatching {
+            parse("""{"needVerify":true,"model":{$flags,"identityCode":"OLD-001","expireTime":30}}""")
         }.exceptionOrNull()
         assertEquals(StationRequirement.VERIFICATION, (e as? PlatformError.NeedActivate)?.requirement)
     }

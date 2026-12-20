@@ -47,21 +47,35 @@ data class IdCodeUiState(
     val selected: Platform get() = entry.platform
     val needsActivation: Boolean get() = requirement != null
 
+    val stationLabel: String? get() = when (requirement) {
+        StationRequirement.PROFILE -> "暂无档案"
+        StationRequirement.MOBILE -> "待绑手机"
+        StationRequirement.VERIFICATION -> "待验证"
+        StationRequirement.AUTHORIZATION -> "待授权"
+        StationRequirement.CHECK_WEB -> "看网页"
+        null -> null
+    }
+
     val title: String get() = when {
         loading -> "正在获取${entry.title}"
         requirement == StationRequirement.MOBILE -> "请绑定本人收件手机号"
-        requirement == StationRequirement.PROFILE -> "菜鸟驿站暂无档案"
-        requirement == StationRequirement.VERIFICATION -> "请完成菜鸟身份验证"
+        requirement == StationRequirement.PROFILE -> if (entry == IdentityEntry.TAOBAO)
+            "淘宝暂未查到驿站档案" else "菜鸟暂未查到驿站档案"
+        requirement == StationRequirement.CHECK_WEB -> "请在菜鸟网页查看出库码"
+        requirement == StationRequirement.VERIFICATION -> "菜鸟要求验证当前账号"
         needsActivation -> "请先确认菜鸟取件授权"
         else -> entry.title
     }
 }
 
-internal fun StationRequirement.instructions(): String = when (this) {
-    StationRequirement.PROFILE -> "淘宝已登录。请用同一账号打开菜鸟驿站，按提示开通取件服务，核对收件手机号。"
-    StationRequirement.MOBILE -> "淘宝已登录。请在菜鸟确认本人手机号，按提示绑定平时收件的号码。"
-    StationRequirement.VERIFICATION -> "淘宝已登录。请在菜鸟官方页面按提示完成本人验证。"
-    StationRequirement.AUTHORIZATION -> "淘宝已登录。请用同一账号进入菜鸟，确认本人收件手机号和取件授权。"
+internal fun StationRequirement.instructions(entry: IdentityEntry): String = when (this) {
+    StationRequirement.PROFILE -> if (entry == IdentityEntry.TAOBAO)
+        "淘宝身份码和菜鸟出库码分开查询。你可以直接切到菜鸟查看。"
+    else "请在菜鸟官方网页核对收件账号。如果网页已出码，可直接出示。"
+    StationRequirement.MOBILE -> "在官方网页核对本人收件手机号，按提示完成绑定。"
+    StationRequirement.VERIFICATION -> "请在官方网页核对收件账号。已认证且能看到出库码时，可直接出示。"
+    StationRequirement.AUTHORIZATION -> "请在官方网页核对收件手机号，按提示确认取件授权。"
+    StationRequirement.CHECK_WEB -> "泥石暂时无法确认认证状态。网页已出码时可直接使用，无需重复绑定。"
 }
 
 class IdCodeViewModel(
@@ -71,6 +85,7 @@ class IdCodeViewModel(
     private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     val loginStates = session.loginStates
+    internal val stationAccount get() = session.credentials.value[Platform.TAOBAO]?.capturedAt
     private data class Request(val entry: IdentityEntry, val revision: Long = 0) {
         val platform get() = entry.platform
     }
@@ -157,7 +172,7 @@ class IdCodeViewModel(
                                 ?.takeIf { platform == Platform.TAOBAO },
                             error = when (e) {
                                 is PlatformError.NeedRelogin -> "登录已失效，请重新登录"
-                                is PlatformError.NeedActivate -> if (platform == Platform.TAOBAO) e.requirement.instructions()
+                                is PlatformError.NeedActivate -> if (platform == Platform.TAOBAO) e.requirement.instructions(req.entry)
                                     else "请在官方应用完成取件授权"
                                 is PlatformError.ParseFailed -> "平台暂未提供可用的${req.entry.title}，请稍后重试。"
                                 is PlatformError.RateLimited -> "请求过于频繁，请稍后再试"
