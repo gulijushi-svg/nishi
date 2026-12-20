@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import time
+import traceback
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -27,11 +28,27 @@ def shell(*args):
 
 
 def nodes():
-    raw = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+    try:
+        raw = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+    except Exception:
+        return []
     if b"<hierarchy" not in raw or b"</hierarchy>" not in raw:
         return []
-    tree = ET.fromstring(raw[raw.index(b"<hierarchy"):raw.index(b"</hierarchy>") + len(b"</hierarchy>")])
+    try:
+        tree = ET.fromstring(raw[raw.index(b"<hierarchy"):raw.index(b"</hierarchy>") + len(b"</hierarchy>")])
+    except ET.ParseError:
+        return []
     return [x.attrib for x in tree.iter("node") if x.get("package") == PACKAGE]
+
+
+def visible(limit=26):
+    seen = []
+    for node in nodes():
+        for key in ("text", "content-desc"):
+            value = (node.get(key) or "").strip()
+            if value and value not in seen:
+                seen.append(value)
+    return " | ".join(seen[:limit])
 
 
 def find(label, field=None):
@@ -51,7 +68,7 @@ def wait_for(fn, label, timeout=30):
         if result:
             return result
         time.sleep(0.5)
-    raise AssertionError("Timeout waiting for " + label)
+    raise AssertionError("等待「%s」超时；当前可见：%s" % (label, visible()))
 
 
 def tap(label, field="text"):
@@ -81,7 +98,7 @@ def launch(screen=None):
     time.sleep(1.2)
 
 
-def main():
+def run():
     # 首页（tab 0）
     launch()
     wait_for(lambda: find("快捷入口"), "home")
@@ -101,7 +118,6 @@ def main():
     wait_for(lambda: find("今天"), "month")
     shot("04-month")
 
-    # 电费（未登录态由真实 ViewModel 在该离线环境里产生）
     launch("electricity")
     wait_for(lambda: find("宿舍剩余电量"), "electricity")
     shot("05-electricity")
@@ -132,6 +148,16 @@ def main():
     wait_for(lambda: find("登录洗衣账户"), "wash login large")
     shot("11-wash-login-font-150")
     shell("settings", "put", "system", "font_scale", "1.0")
+
+
+def main():
+    try:
+        run()
+    except Exception as exc:
+        message = "%s: %s" % (type(exc).__name__, exc)
+        print("::error title=demo-screenshots::" + message.replace("\n", " ")[:900], flush=True)
+        traceback.print_exc()
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
