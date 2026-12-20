@@ -327,8 +327,8 @@ struct WashServiceView: View {
                     if let reference = pending.references.first { Text("订单号 \(reference)").textSelection(.enabled) }
                     Text("请核对洗衣订单和支付记录，避免重复下单。")
                     if paymentRecovery == nil, !ordersLoading, payingSkuID == nil,
-                       !orders.contains(where: pending.matches) {
-                        Button("订单列表未找到，已在官方渠道核对") { confirmCheckedOrder = true }
+                       pending.mayConfirmMissing(in: orders) {
+                        Button("未返回编号，已在官方渠道核对") { confirmCheckedOrder = true }
                             .confirmationDialog("确认原订单未创建或已结束，且无需继续支付？",
                                                 isPresented: $confirmCheckedOrder, titleVisibility: .visible) {
                                 Button("已核对，解除提醒") { clearPending(pending) }
@@ -529,8 +529,12 @@ struct WashServiceView: View {
             guard active() else { return }
             user = info
             if !env.isDemoMode {
-                let owner = info.id.flatMap { $0.isEmpty ? nil : $0 } ?? phone
+                // Use the login account consistently even when one response omits the optional platform ID.
+                let owner = phone.trimmingCharacters(in: .whitespacesAndNewlines)
                 journal = WashTradeJournal(keychain: env.keychain, account: owner)
+                if journal == nil {
+                    show("无法确认洗衣账号，已暂停下单。请重新登录洗衣服务。", error: true)
+                }
                 do {
                     pendingTrade = try journal?.load()
                     if pendingTrade != nil {
@@ -589,7 +593,15 @@ struct WashServiceView: View {
                 let seen = Set(orders.map(\.stableId))
                 orders.append(contentsOf: items.filter { !seen.contains($0.stableId) })
             }
-            if let pending = pendingTrade, pending.resolved(by: orders) { clearPending(pending) }
+            if let pending = pendingTrade {
+                if pending.resolved(by: orders) {
+                    clearPending(pending)
+                } else if let number = pending.references.first, !orders.contains(where: pending.matches) {
+                    let detail = try? await env.washService.orderDetail(token: session.token, orderId: number)
+                    guard active() else { return nil }
+                    if let detail, pending.resolvedDetail(detail) { clearPending(pending) }
+                }
+            }
             orderPage = page
             orderHasMore = items.count >= 20
             return true

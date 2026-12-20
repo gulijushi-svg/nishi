@@ -1,5 +1,7 @@
 package com.fengkao.timetable.ui.wash
 
+import com.fengkao.timetable.data.wash.PendingWashTrade
+
 import android.app.Activity
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -53,6 +55,9 @@ data class WashUiState(
     val orders: List<WashOrderItem> = emptyList(),
     val ordersLoading: Boolean = false,
     val ordersOutdated: Boolean = false,
+    val pendingOrder: String? = null,
+    val journalUnavailable: Boolean = false,
+    val allowOrderConfirmation: Boolean = false,
     val orderPage: Int = 1,
     val orderHasMore: Boolean = true,
     val detail: WashGoodsDetail? = null,
@@ -68,6 +73,7 @@ data class WashUiState(
     val message: String? = null,
     val error: Boolean = false,
 ) {
+    val paymentBlocked: Boolean get() = pendingOrder != null || journalUnavailable
     val validPhone: Boolean get() = phone.matches(Regex("^1\\d{10}$"))
     val canSubmitCode: Boolean
         get() = validPhone && code.length >= 4 && smsSentTo == phone && !busy
@@ -92,6 +98,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         token = repository::token,
         fetch = { page -> withContext(Dispatchers.IO) { repository.orderList(page) } },
         onError = ::handleSessionOrError,
+        onVerifiedPage = ::checkOrders,
     )
     private var smsJob: Job? = null
     private var detailJob: Job? = null
@@ -115,11 +122,87 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(message = text, error = true) }
     }
 
+    private var pending: PendingWashTrade? = null
+
+    private fun showPending(record: PendingWashTrade?) {
+        pending = record
+        _state.update {
+            it.copy(
+                pendingOrder = record?.let { order ->
+                    val number = order.references.firstOrNull() ?: "编号未返回"
+                    "待核对订单 · $number · 设备 ${order.device}"
+                },
+                showOrders = record != null || it.showOrders,
+                journalUnavailable = false,
+                allowOrderConfirmation = false,
+            )
+        }
+    }
+
+    private fun restorePending(): Boolean {
+        try {
+            showPending(store.journal().load())
+        } catch (_: Exception) {
+            pending = null
+            _state.update { it.copy(
+                journalUnavailable = true, showOrders = true, allowOrderConfirmation = false,
+                error = true, message = "无法安全读取待核对订单，已暂停下单。请核对官方订单后重新进入洗衣页。",
+            ) }
+        }
+        return _state.value.paymentBlocked
+    }
+
+    private suspend fun checkOrders(rows: List<WashOrderItem>) {
+        val order = pending ?: return
+        if (_state.value.payingSkuId != null) return
+        val account = repository.token()
+        val journal = store.journal()
+        val matched = rows.any(order::matches)
+        val resolved = when {
+            matched -> order.resolvedBy(rows)
+            order.references.isNotEmpty() -> {
+                val detail = try {
+                    withContext(Dispatchers.IO) { repository.orderDetail(order.references.first()) }
+                } catch (e: CancellationException) { throw e }
+                catch (e: WashSessionExpired) { throw e }
+                catch (_: Exception) { null }
+                detail != null && order.matches(WashOrderItem(id = detail.id, orderNo = detail.orderNo)) &&
+                    detail.orderStatus in 1..3 && (detail.lineItems.isNullOrEmpty() ||
+                    detail.lineItems.any { it.goodsId == order.device })
+            }
+            else -> false
+        }
+        if (account != repository.token() || order != pending) return
+        if (resolved) {
+            withContext(Dispatchers.IO) { journal.release(order) }
+            if (account == repository.token() && order == pending) {
+                showPending(null)
+                _state.update { it.copy(message = "订单状态已核对，请以历史订单为准", error = false) }
+            }
+        } else {
+            _state.update { it.copy(allowOrderConfirmation = order.canConfirmMissing(rows)) }
+        }
+    }
+
+    fun confirmNoOrder() {
+        val order = pending ?: return
+        val s = _state.value
+        if (!s.allowOrderConfirmation || s.ordersLoading || s.ordersOutdated ||
+            !order.canConfirmMissing(s.orders) || !repository.isLoggedIn()) return
+        runCatching { store.journal().release(order) }
+            .onSuccess { showPending(null); _state.update { it.copy(message = "已按你的核对结果解除提醒", error = false) } }
+            .onFailure { message("无法更新待核对记录，请刷新订单后重试") }
+    }
+
     fun enter() {
         if (_state.value.busy || _state.value.payingSkuId != null || _state.value.detail != null) return
         // 没有本地 token 时保持当前状态：正式环境初始即为未登录；
         // Demo 构建会注入 loggedIn=true 的虚构状态，不能在这里被清掉。
         if (!repository.isLoggedIn()) return
+        if (!demoMode && restorePending()) {
+            if (!_state.value.journalUnavailable) refreshOrders()
+            return
+        }
         if (_state.value.showOrders) {
             if (_state.value.ordersOutdated) refreshOrders()
             return
@@ -190,7 +273,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                         error = false,
                     )
                 }
-                loadDevicesAndRunning()
+                if (restorePending()) refreshOrders() else loadDevicesAndRunning()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -205,6 +288,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         smsJob?.cancel()
         history.cancel()
         repository.logout()
+        pending = null
         _state.value = WashUiState(phone = "")
     }
 
@@ -279,6 +363,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectService(showOrders: Boolean) {
+        if (!showOrders && _state.value.paymentBlocked) return message("请先核对历史订单，勿重复下单")
         if (_state.value.showOrders == showOrders) return
         _state.update { it.copy(showOrders = showOrders, message = null, error = false) }
         if (showOrders && (_state.value.orders.isEmpty() || _state.value.ordersOutdated)) {
@@ -293,6 +378,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openDevice(goodsId: Int) {
+        if (_state.value.paymentBlocked) return message("请先核对历史订单，勿重复下单")
         if (goodsId <= 0 || !repository.isLoggedIn() || _state.value.payingSkuId != null) return
         detailJob?.cancel()
         _state.update {
@@ -451,6 +537,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         if (demoMode) return message("演示模式不会创建订单或发起真实支付")
         if (!repository.isLoggedIn()) return message("请先登录洗衣账户")
         val current = _state.value
+        if (current.paymentBlocked) return message("请先核对历史订单，勿重复下单")
         val detail = current.detail ?: return message("设备信息尚未加载完成")
         if (detail.goodsId != deviceId || current.detailLoading || sku !in current.skus || sku.skuId <= 0 || sku.isAddon) {
             return message("设备或套餐已变化，请重新选择")
@@ -518,12 +605,17 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                val trade = withContext(Dispatchers.IO) { repository.createTrade(promotions, items) }
-                // 官方返回有时只有 tradeNo，没有 orderId；两者都可作为后续 prePay 的订单号。
-                val orderId = trade.orderId?.takeIf { it.isNotBlank() }
-                    ?: trade.tradeNo?.takeIf { it.isNotBlank() }
-                    ?: throw IOException("创建订单失败")
+                val journal = store.journal()
+                val reservation = withContext(Dispatchers.IO) { journal.reserve(deviceId) }
                 if (account != repository.token()) return@launch
+                showPending(reservation)
+                val recorded = withContext(Dispatchers.IO) {
+                    val trade = repository.createTrade(promotions, items)
+                    journal.attach(reservation, trade)
+                }
+                if (account != repository.token()) return@launch
+                showPending(recorded)
+                val orderId = recorded.references.first()
                 val prepay = withContext(Dispatchers.IO) { repository.prePay(orderId) }
                 if (account != repository.token()) return@launch
                 val param = prepay.prepayParam?.takeIf { it.isNotBlank() }
@@ -539,7 +631,10 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 if (account != repository.token()) return@launch
                 if (e is WashSessionExpired) handleSessionOrError(e)
-                else finishPayment(null, null)
+                else {
+                    restorePending()
+                    finishPayment(null, null)
+                }
             } finally {
                 if (account == repository.token()) _state.update { it.copy(payingSkuId = null) }
             }
@@ -549,7 +644,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
     private fun finishPayment(status: String?, receipt: String?) {
         _state.update { it.copy(payingSkuId = null) }
         closeDetail()
-        if (status == "9000") refreshDevices(showLoading = false)
+        if (status == "9000" && !_state.value.paymentBlocked) refreshDevices(showLoading = false)
         history.afterPayment(status, receipt)
     }
 
@@ -557,6 +652,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         if (e is WashSessionExpired) {
             detailJob?.cancel()
             history.cancel()
+            pending = null
             repository.logout()
             _state.value = WashUiState(
                 phone = _state.value.phone,

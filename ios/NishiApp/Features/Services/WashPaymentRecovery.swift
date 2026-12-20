@@ -55,6 +55,17 @@ struct PendingWashTrade: Codable, Equatable {
         [row.id, row.orderNo].compactMap { $0 }.contains { !$0.isEmpty && references.contains($0) }
     }
 
+    func mayConfirmMissing(in rows: [WashOrderItem]) -> Bool {
+        references.isEmpty && rows.allSatisfy { [1, 2, 3].contains($0.orderStatus) }
+    }
+
+    func resolvedDetail(_ detail: WashOrderDetail) -> Bool {
+        let ids = [detail.id, detail.orderNo].compactMap { $0 }
+        guard ids.contains(where: references.contains), [1, 2, 3].contains(detail.orderStatus) else { return false }
+        let items = detail.lineItems ?? []
+        return items.isEmpty || items.contains { $0.goodsId == device }
+    }
+
     func resolved(by rows: [WashOrderItem]) -> Bool {
         let matching = rows.filter(matches)
         return !matching.isEmpty && matching.allSatisfy { [1, 2, 3].contains($0.orderStatus) }
@@ -98,7 +109,7 @@ struct WashTradeJournal {
     }
 
     func attach(_ trade: WashCreateTrade, to request: PendingWashTrade) throws -> PendingWashTrade {
-        guard try load()?.id == request.id else { throw Failure.superseded }
+        guard try load() == request else { throw Failure.superseded }
         var updated = request
         updated.references = [trade.orderId, trade.tradeNo]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }

@@ -30,6 +30,21 @@ class WashStore(context: Context) {
         }
     }
 
+    internal fun journal(): WashTradeJournal {
+        val account = phone().trim()
+        check(account.isNotBlank()) { "无法确认洗衣账户，请重新登录" }
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(account.toByteArray())
+        val key = "pending." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+        return WashTradeJournal(
+            read = { prefs.getString(key, null)?.let { Crypto.decrypt(it) } },
+            write = { raw ->
+                val edit = prefs.edit()
+                if (raw == null) edit.remove(key) else edit.putString(key, Crypto.encrypt(raw))
+                check(edit.commit()) { "待核对订单保存失败" }
+            },
+        )
+    }
+
     fun clear() {
         prefs.edit().remove(KEY_TOKEN).remove(KEY_PHONE).apply()
     }

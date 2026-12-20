@@ -1,5 +1,7 @@
 package com.fengkao.timetable.ui.wash
 
+import com.fengkao.timetable.data.wash.WashOrderItem
+
 import com.fengkao.timetable.data.wash.WashOrderPage
 import com.fengkao.timetable.data.wash.WashSessionExpired
 import kotlinx.coroutines.CancellationException
@@ -18,6 +20,7 @@ internal class WashOrderHistory(
     private val token: () -> String,
     private val fetch: suspend (Int) -> WashOrderPage,
     private val onError: (Exception) -> Unit,
+    private val onVerifiedPage: suspend (List<WashOrderItem>) -> Unit = {},
 ) {
     private var job: Job? = null
 
@@ -36,7 +39,7 @@ internal class WashOrderHistory(
         }
         state.update {
             it.copy(
-                showOrders = !paid,
+                showOrders = !paid || it.paymentBlocked,
                 ordersOutdated = true,
                 ordersLoading = false,
                 message = notice,
@@ -60,6 +63,8 @@ internal class WashOrderHistory(
                 val data = fetch(page)
                 if (!isActive || account != token()) return@launch
                 val items = data.items ?: throw IOException("订单列表数据不完整")
+                onVerifiedPage(if (first) items else state.value.orders + items)
+                if (!isActive || account != token()) return@launch
                 state.update {
                     it.copy(
                         ordersLoading = false,

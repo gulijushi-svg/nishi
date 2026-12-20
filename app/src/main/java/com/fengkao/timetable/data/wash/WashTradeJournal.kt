@@ -1,0 +1,63 @@
+package com.fengkao.timetable.data.wash
+
+import java.util.UUID
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** Stored in the user's encrypted slot. No payment payload, token, SMS code or phone number. */
+@Serializable
+internal data class PendingWashTrade(
+    val id: String,
+    val device: Int,
+    val references: List<String> = emptyList(),
+) {
+    fun matches(order: WashOrderItem): Boolean =
+        listOfNotNull(order.id, order.orderNo).any { it.trim() in references }
+
+    fun resolvedBy(rows: List<WashOrderItem>): Boolean {
+        val found = rows.filter(::matches)
+        return found.isNotEmpty() && found.all { it.orderStatus in 1..3 }
+    }
+
+    fun canConfirmMissing(rows: List<WashOrderItem>): Boolean =
+        references.isEmpty() && rows.all { it.orderStatus in 1..3 }
+}
+
+/** Synchronous durable writes form a boundary around the first chargeable operation.
+ * Multiple activities may be alive, so reservation and comparison share one process-wide lock.
+ */
+internal class WashTradeJournal(
+    private val read: () -> String?,
+    private val write: (String?) -> Unit,
+) {
+    fun load(): PendingWashTrade? = synchronized(lock) {
+        read()?.let { Json.decodeFromString(PendingWashTrade.serializer(), it) }
+    }
+
+    fun reserve(device: Int): PendingWashTrade = synchronized(lock) {
+        require(device > 0)
+        check(load() == null) { "请先核对上一笔订单" }
+        PendingWashTrade(UUID.randomUUID().toString(), device).also(::persist)
+    }
+
+    fun attach(reservation: PendingWashTrade, trade: WashCreateTrade): PendingWashTrade = synchronized(lock) {
+        check(load() == reservation)
+        val references = listOfNotNull(trade.orderId, trade.tradeNo)
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        check(references.isNotEmpty()) { "订单编号未确认" }
+        reservation.copy(references = references).also(::persist)
+    }
+
+    fun release(pending: PendingWashTrade) = synchronized(lock) {
+        check(load() == pending)
+        write(null)
+    }
+
+    private fun persist(record: PendingWashTrade) {
+        write(Json.encodeToString(PendingWashTrade.serializer(), record))
+    }
+
+    private companion object {
+        val lock = Any()
+    }
+}
