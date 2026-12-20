@@ -380,6 +380,7 @@ private fun TaobaoAccountPanel(
     val colors = MaterialTheme.colorScheme
     val account = state.loginStates[Platform.TAOBAO]
     val connected = account?.loggedIn == true && !account.needRelogin
+    var useSms by remember(connected) { mutableStateOf(!connected && state.smsSentTo.isNotEmpty()) }
     var confirmLogout by remember(connected) { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = colors.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -424,11 +425,12 @@ private fun TaobaoAccountPanel(
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                 )
                 Button(
-                    onClick = vm::openTaobaoWebLogin, enabled = !state.busy, modifier = Modifier.fillMaxWidth(),
+                    onClick = { useSms = false; vm.openTaobaoWebLogin() },
+                    enabled = !state.busy, modifier = Modifier.fillMaxWidth(),
                 ) { Text("使用淘宝网页登录") }
             }
             if (state.tbChecking) Text("正在确认淘宝登录…", style = MaterialTheme.typography.bodySmall)
-            state.tbError?.let { error ->
+            state.tbError?.takeIf { !useSms || state.tbCheckOfficial }?.let { error ->
                 Text(
                     if (connected) "切换未完成，已保留原账号。$error" else error,
                     style = MaterialTheme.typography.bodyMedium, color = colors.error,
@@ -440,7 +442,6 @@ private fun TaobaoAccountPanel(
             if (!connected) {
                 var taobaoPhone by remember { mutableStateOf(state.smsSentTo) }
                 var smsCode by remember(state.smsSentTo) { mutableStateOf("") }
-                var useSms by remember { mutableStateOf(state.smsSentTo.isNotEmpty()) }
                 TextButton(onClick = { useSms = !useSms; smsCode = "" }, enabled = !state.busy) {
                     Text(if (useSms) "收起短信登录" else "使用短信验证码登录")
                 }
@@ -459,7 +460,12 @@ private fun TaobaoAccountPanel(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                     )
-                    Spacer(Modifier.height(8.dp))
+                    state.taobaoSmsHint(taobaoPhone)?.let { hint ->
+                        Text(
+                            hint, style = MaterialTheme.typography.bodySmall,
+                            color = if (state.smsSentTo == taobaoPhone) colors.onSurfaceVariant else colors.error,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = smsCode,
@@ -482,9 +488,14 @@ private fun TaobaoAccountPanel(
                             enabled = !state.busy,
                         ) { Text("获取验证码") }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    state.tbError?.takeUnless { state.tbCheckOfficial }?.let { error ->
+                        Text(error, style = MaterialTheme.typography.bodyMedium, color = colors.error)
+                    }
                     Button(
-                        onClick = { vm.loginTaobao(taobaoPhone, smsCode) },
+                        onClick = {
+                            vm.loginTaobao(taobaoPhone, smsCode)
+                            smsCode = ""
+                        },
                         enabled = state.canSubmitSms(Platform.TAOBAO, taobaoPhone, smsCode),
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(if (state.busy) "处理中…" else "短信登录") }

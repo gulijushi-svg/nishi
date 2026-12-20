@@ -52,6 +52,12 @@ data class MineUiState(
     val tbRiskIsFullLogin: Boolean = false,
     val tbWebviewCookies: List<Pair<String, String>> = emptyList(), // (url, setCookie串) 预置注入
 ) {
+    fun taobaoSmsHint(phone: String): String? {
+        val suffix = taobaoMobileSuffix(smsSentTo) ?: return null
+        return if (smsSentTo == phone) "验证码已发至尾号 $suffix，请填写最新的 4 位验证码"
+        else "手机号已更改，请重新获取验证码"
+    }
+
     fun canSubmitSms(platform: Platform, phone: String, code: String): Boolean {
         if (busy || !isPickupMobile(phone) || code.isBlank()) return false
         return when (platform) {

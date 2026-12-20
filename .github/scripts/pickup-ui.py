@@ -304,6 +304,60 @@ def check_binding():
     print("Unbound guidance and local-only input OK")
 
 
+def check_offline_sms_login():
+    # Only the permission-free demo provides this in-memory login transport.
+    def fill(index, value):
+        fields = wait_for(
+            lambda: [n for n in nodes() if n["package"] == DEMO and n["class"] == "android.widget.EditText"],
+            "offline phone and SMS inputs",
+        )
+        assert len(fields) == 2
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", fields[index]["bounds"]))
+        shell("input", "tap", (x1+x2)//2, (y1+y2)//2)
+        time.sleep(0.8)
+        shell("input", "text", value)
+        time.sleep(0.45)
+        if "mInputShown=true" in shell("dumpsys", "input_method"):
+            shell("input", "keyevent", "BACK")
+            time.sleep(0.5)
+
+    launch(DEMO, "--es", "screen", "express-sample", "--es", "station", "sms-flow")
+    tap("身份码")
+    tap("菜鸟")
+    tap("登录淘宝")
+    tap("使用短信验证码登录")
+    has("获取验证码")
+    fill(0, "10000001234")
+    tap("获取验证码")
+    has("验证码已发至尾号 1234，请填写最新的 4 位验证码")
+    fill(1, "0000")
+    tap("短信登录")
+    has("验证码未通过，请核对最近收到的短信")
+    assert not find("查看菜鸟出库码")
+    assert not find("菜鸟出库码", "content-desc")
+    shot("30-offline-sms-rejected")
+    fill(1, "1234")
+    tap("短信登录")
+    has("淘宝已登录 · 登录手机尾号 1234")
+    assert not any("10000001234" in n["text"] for n in nodes())
+    assert not find("验证码未通过，请核对最近收到的短信")
+    shot("31-offline-sms-account")
+    tap("查看菜鸟出库码")
+    has("请绑定本人收件手机号")
+    assert not find("菜鸟出库码", "content-desc")
+    tap("我已确认，重新获取")
+    assert_code("菜鸟出库码", "CAINIAO", "32-offline-sms-barcode")
+    tap("管理账号")
+    tap("退出当前账号")
+    tap("确认退出")
+    has("使用淘宝网页登录")
+    assert not find("查看菜鸟出库码")
+    tap("返回快递")
+    has("登录淘宝")
+    assert not find("菜鸟出库码", "content-desc")
+    print("Synthetic four-digit SMS rejection, retry, masked account, station steps and logout OK")
+
+
 def check_offline_web_cancel():
     # The demo variant has no INTERNET permission. Exercise only the WebView shell and cancellation.
     shell("pm", "clear", DEMO)
@@ -453,7 +507,7 @@ def check_large_font():
 failures = []
 for check in [
     check_installation, check_account_forms, check_paste_without_permissions, check_sms,
-    check_offline_web_cancel, check_codes, check_binding, check_station_steps, check_station_return,
+    check_offline_web_cancel, check_offline_sms_login, check_codes, check_binding, check_station_steps, check_station_return,
     check_parcel_detail, check_large_font,
 ]:
     try:

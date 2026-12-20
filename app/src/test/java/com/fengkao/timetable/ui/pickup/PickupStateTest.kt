@@ -316,6 +316,17 @@ class PickupStateTest {
         assertTrue(vm.state.value.loggedIn)
     }
 
+    @Test fun smsRecipientChangeRequiresANewCodeWithoutPrintingTheWholePhone() {
+        val phone = "10000001234"
+        val pending = MineUiState(smsSentTo = phone)
+        assertNull(MineUiState().taobaoSmsHint(phone))
+        assertFalse(pending.taobaoSmsHint(phone).orEmpty().contains(phone))
+        assertTrue(pending.taobaoSmsHint(phone).orEmpty().contains("1234"))
+        val other = "10000005678"
+        assertEquals("手机号已更改，请重新获取验证码", pending.taobaoSmsHint(other))
+        assertFalse(pending.canSubmitSms(tb, other, "4321"))
+    }
+
     @Test fun onlyUnambiguousLocalLoginPhoneGetsAFourDigitHint() {
         assertEquals("1234", taobaoMobileSuffix(" 10000001234 "))
         for (phone in listOf(null, "", "100****1234", "1000000123", "+8610000001234", "10000001234 extra")) {

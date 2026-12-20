@@ -30,7 +30,7 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
         if not entry.endswith(".dex"):
             continue
         data = apk.read(entry)
-        for marker in ("PickupSample", "DEMO1000000", "NOT-VALID-", "演示校区", "express-sample"):
+        for marker in ("PickupSample", "DEMO-LOCAL-SMS", "DEMO1000000", "NOT-VALID-", "演示校区", "express-sample"):
             if marker.encode() in data:
                 raise SystemExit(f"Demo content in {entry}")
 
