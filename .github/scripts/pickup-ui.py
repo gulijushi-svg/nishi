@@ -40,11 +40,15 @@ def wait_for(fn, label, timeout=28):
     raise AssertionError("Timeout waiting for " + label)
 
 
-def nodes(web_only=False):
+def nodes(web_only=False, native_only=False):
     raw = adb("exec-out", "uiautomator", "dump", "/dev/tty")
     if b"<hierarchy" not in raw or b"</hierarchy>" not in raw:
         return []
     tree = ET.fromstring(raw[raw.index(b"<hierarchy"):raw.index(b"</hierarchy>") + len(b"</hierarchy>")])
+    if native_only:
+        for root in list(tree.iter("node")):
+            if root.get("class") == "android.webkit.WebView":
+                root.clear()
     if web_only:
         return [x.attrib for root in tree.iter("node") if root.get("class") == "android.webkit.WebView"
                 and root.get("package") == TEST for x in root.iter("node")]
@@ -465,41 +469,87 @@ def check_web_from_account():
     print("Account page opens the official viewer, returns to Cainiao and preserves login without invented success OK")
 
 
+def observe_public_document(entry):
+    # Only inspect the signed-out UI. No raw page text, URLs or screen captures leave this function.
+    seen = set()
+    deadline = time.monotonic() + 36
+    while time.monotonic() < deadline:
+        if any(n.get("text") in ("重新打开网页", "页面加载失败，请检查网络后刷新", "已阻止跳转到非平台登录页")
+               for n in nodes() if n.get("package") == TEST):
+            seen.add("load_error")
+            break
+        page = nodes(web_only=True)
+        if page:
+            seen.add("webview")
+        if any(n.get("class") == "android.widget.EditText" for n in page):
+            seen.add("input_field")
+        if any(n.get("class") == "android.widget.Button" for n in page):
+            seen.add("button")
+        for node in page:
+            for attr in ("text", "content-desc"):
+                label = "".join(node.get(attr, "").lower().split())
+                for category, keywords in [
+                    ("page_title", ("身份码", "取件码", "我的驿站", "校园驿站", "菜鸟驿站")),
+                    ("login", ("登录", "登陆", "signin", "login")),
+                    ("authorization", ("授权", "同意", "服务协议", "用户协议", "隐私政策")),
+                    ("mobile", ("手机号", "手机号码", "本机号码", "短信验证", "获取验证码", "phonenumber")),
+                    ("challenge", ("验证身份", "安全验证", "滑块", "安全检查", "验证失败")),
+                    ("launch_app", ("打开app", "前往淘宝", "去淘宝", "打开淘宝", "下载菜鸟", "打开菜鸟")),
+                    ("service_message", ("访问受限", "请重试", "访问异常", "开小差", "网络错误", "暂不可用", "已失效")),
+                    ("loading", ("加载中", "loading")),
+                ]:
+                    if any(keyword in label for keyword in keywords):
+                        seen.add(category)
+        if "input_field" in seen and ("login" in seen or "mobile" in seen):
+            break
+        if "authorization" in seen and ("login" in seen or "button" in seen):
+            break
+        time.sleep(1)
+    print("Signed-out observation", entry, sorted(seen))
+
+
+def tap_native(label):
+    def target():
+        return next((n for n in nodes(native_only=True) if n.get("package") == TEST
+                     and label in (n.get("text"), n.get("content-desc"))), None)
+    bounds = wait_for(target, label)["bounds"]
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", bounds))
+    assert x2 > x1 and y2 > y1
+    shell("input", "tap", (x1+x2)//2, (y1+y2)//2)
+    time.sleep(.6)
+
+
 def check_public_entry():
-    # Use a fresh signed-out copy of the deliverable. No account inputs, screenshots,
-    # page text or URLs in CI logs, just the presence of the browser and a public document.
+    # A fresh, account-free copy of the deliverable. Only native navigation is tapped.
+    # Do not submit credentials, interact with web controls, accept terms, or request an SMS.
     assert "Success" in shell("pm", "clear", TEST)
     try:
         launch(TEST)
-        tap("身份码")
-        tap("菜鸟")
+        tap_native("身份码")
+        tap_native("菜鸟")
         has("登录淘宝")
-        tap("在泥石内打开菜鸟网页")
+        tap_native("在泥石内打开菜鸟网页")
         has("取件官方网页", package=TEST)
         has("淘宝驿站", package=TEST)
         assert "SECURE" in shell("dumpsys", "window", "windows")
-        deadline = time.monotonic() + 37
-        outcome = "no visible document within timeout"
-        while time.monotonic() < deadline:
-            frame = [n for n in nodes() if n.get("package") == TEST]
-            if any(n.get("text") == "重新打开网页" for n in frame):
-                outcome = "network or page error displayed"
-                break
-            page = nodes(web_only=True)
-            labels = ("立即登录", "登录淘宝", "淘宝登录", "手机淘宝登录", "确认授权", "获取验证码", "验证码登录",
-                      "手机号登录", "手机号码", "请输入", "短信登录", "本机号码一键登录", "同意并继续")
-            if any(any(s in n.get("text", "") or s in n.get("content-desc", "") for s in labels)
-                   for n in page):
-                outcome = "official login or consent controls rendered"
-                break
-            if any(n.get("text") in ("身份码", "菜鸟身份码") for n in page):
-                outcome = "official WebView title rendered, no login controls confirmed"
-            time.sleep(1)
-        print("Signed-out official page observation:", outcome)
+        observe_public_document("Cainiao")
         has("取件官方网页", package=TEST)
-        tap("关闭网页", "content-desc")
+        tap_native("淘宝驿站")
+        has("在取件页找「手机号管理」，按提示核对本人收件号。", package=TEST)
+        observe_public_document("Taobao-station")
+        has("取件官方网页", package=TEST)
+        tap_native("关闭网页")
         has("登录淘宝", package=TEST)
         assert not find("菜鸟出库码", "content-desc")
+        tap_native("登录淘宝")
+        tap_native("使用淘宝网页登录")
+        has("淘宝网页登录", package=TEST)
+        assert "SECURE" in shell("dumpsys", "window", "windows")
+        observe_public_document("Taobao-login")
+        has("淘宝网页登录", package=TEST)
+        tap_native("关闭")
+        has("使用淘宝网页登录", package=TEST)
+        assert not find("查看菜鸟出库码")
         print("Actual APK kept the web flow in Nishi, close did not create a session OK")
     finally:
         shell("am", "force-stop", TEST)
@@ -623,11 +673,14 @@ def check_large_font():
 
 
 failures = []
-for check in [
+scenarios = [
     check_installation, check_account_forms, check_paste_without_permissions, check_sms,
     check_offline_web_cancel, check_offline_sms_login, check_codes, check_binding, check_station_steps, check_station_return,
     check_independent_station, check_inline_web, check_web_from_account, check_public_entry, check_parcel_detail, check_large_font,
-]:
+]
+if os.getenv("PICKUP_WEB_ONLY") == "true":
+    scenarios = [check_public_entry]
+for check in scenarios:
     try:
         print("Running", check.__name__)
         check()

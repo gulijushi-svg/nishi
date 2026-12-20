@@ -6,8 +6,10 @@ export ANDROID_SERIAL=emulator-5554
 script="$PWD/.github/scripts/pickup-ui.py"
 cd build/pickup-ui
 sha256sum --check Nishi-1.3.2-Inline-Test.apk.sha256
-curl -fsSL --retry 3 -o release.apk https://github.com/gulijushi-svg/nishi/releases/download/v1.3.2/nishi-1.3.2-release.apk
-echo "1c5fb7a9479f506556fce63246d9ea585f96056fc04773a518613b5118fd12a2  release.apk" | sha256sum --check
+if [[ "${PICKUP_WEB_ONLY:-false}" != true ]]; then
+    curl -fsSL --retry 3 -o release.apk https://github.com/gulijushi-svg/nishi/releases/download/v1.3.2/nishi-1.3.2-release.apk
+    echo "1c5fb7a9479f506556fce63246d9ea585f96056fc04773a518613b5118fd12a2  release.apk" | sha256sum --check
+fi
 
 python3 -m venv .venv
 .venv/bin/python -m pip install --only-binary=:all: zxing-cpp==2.3.0 pillow==11.3.0
@@ -56,6 +58,11 @@ adb shell wm density 315
 adb shell getprop ro.product.cpu.abilist
 adb shell getprop ro.build.version.release
 [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$PICKUP_API" ]]
+if [[ "${PICKUP_WEB_ONLY:-false}" == true ]]; then
+    adb install Nishi-1.3.2-Inline-Test.apk
+    .venv/bin/python -u "$script"
+    exit 0
+fi
 adb install release.apk
 if [[ -d previous ]]; then
     (
