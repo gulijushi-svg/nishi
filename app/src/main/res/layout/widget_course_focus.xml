@@ -39,7 +39,6 @@
             android:layout_marginStart="5dp"
             android:scaleType="fitEnd"
             android:src="@drawable/w_clock"
-            android:tint="@color/w_ink"
             android:contentDescription="@null" />
     </LinearLayout>
 

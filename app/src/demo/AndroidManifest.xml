@@ -2,7 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <!-- Screenshots cannot contact accounts, SMS gateways, or water/laundry devices. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <uses-permission android:name="android.permission.READ_SMS" tools:node="remove" />
     <application>
         <service android:name=".data.pickup.sms.CainiaoNotificationListenerService" tools:node="remove" />
         <activity android:name=".MainActivity">

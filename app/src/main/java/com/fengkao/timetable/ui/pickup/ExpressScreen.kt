@@ -209,15 +209,17 @@ fun ExpressScreen(
             title = { Text("取件码识别") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("开启后，在本机提取近 3 天的短信取件码。识别结果最多保存 7 天，不保存短信原文。")
-                    OutlinedButton(onClick = {
-                        if (hasSmsPerm) {
-                            viewModel.scanSms()
-                            showOptions = false
-                        } else {
-                            permLauncher.launch(android.Manifest.permission.READ_SMS)
-                        }
-                    }) { Text(if (hasSmsPerm) "重新扫描短信" else "开启短信识别") }
+                    if (com.fengkao.timetable.BuildConfig.BUILD_TYPE == "pickup") {
+                        Text("开启后，在本机提取近 3 天的短信取件码。识别结果最多保存 7 天，不保存短信原文。")
+                        OutlinedButton(onClick = {
+                            if (hasSmsPerm) {
+                                viewModel.scanSms()
+                                showOptions = false
+                            } else {
+                                permLauncher.launch(android.Manifest.permission.READ_SMS)
+                            }
+                        }) { Text(if (hasSmsPerm) "重新扫描短信" else "开启短信识别") }
+                    }
                     Text("系统通知权限允许读取所有通知。泥石仅识别菜鸟、淘宝、拼多多和顺丰的快递通知。")
                     OutlinedButton(onClick = {
                         com.fengkao.timetable.data.pickup.sms.CainiaoNotificationListenerService.openSettings(ctx)

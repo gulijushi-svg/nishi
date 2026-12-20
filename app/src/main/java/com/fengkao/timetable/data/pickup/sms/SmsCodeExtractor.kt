@@ -41,7 +41,8 @@ object SmsCodeExtractor {
     val updates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     fun hasReadSmsPermission(ctx: Context): Boolean =
-        ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+        com.fengkao.timetable.BuildConfig.BUILD_TYPE == "pickup" &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
 
     /**
      * 读取系统收件箱近 [DAYS] 天短信，规则匹配提取取件码；

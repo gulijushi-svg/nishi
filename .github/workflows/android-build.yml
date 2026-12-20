@@ -191,7 +191,28 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - name: Check generic QA and release variants
-        run: ./gradlew --max-workers=2 :app:assembleQa :app:assembleRelease
+        run: |
+          ./gradlew --max-workers=2 :app:assembleQa :app:assembleRelease
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/36.0.0"
+          for variant in qa release; do
+            apk="$(find app/build/outputs/apk/$variant -maxdepth 1 -type f -name '*.apk' -print -quit)"
+            test -s "$apk"
+            permissions="$("$sdk/aapt" dump permissions "$apk")"
+            if grep -F 'android.permission.READ_SMS' <<< "$permissions"; then exit 1; fi
+            echo "$variant has no SMS read permission"
+          done
+          "$sdk/apksigner" verify --print-certs app/build/outputs/apk/qa/app-qa.apk
+          mkdir -p build/full-review
+          cp app/build/outputs/apk/qa/app-qa.apk build/full-review/Nishi-1.3.2-Full-Review.apk
+          cd build/full-review
+          sha256sum Nishi-1.3.2-Full-Review.apk | tee Nishi-1.3.2-Full-Review.apk.sha256
+      - name: Upload full QA application
+        uses: actions/upload-artifact@v4
+        with:
+          name: nishi-qa-apk
+          path: build/full-review/
+          if-no-files-found: error
+          retention-days: 14
       - name: Collect unit test results
         if: always()
         uses: actions/upload-artifact@v4

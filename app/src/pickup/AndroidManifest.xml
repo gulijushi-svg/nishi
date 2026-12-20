@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <!-- Only this opt-in test variant can scan SMS on explicit user action. -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-permission android:name="android.permission.READ_SMS" />
     <application>
         <!-- 测试包不抢正式版的 PU 链接和系统分享目标。 -->
         <activity android:name=".MainActivity" android:exported="false" tools:replace="android:exported">

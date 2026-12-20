@@ -12,6 +12,7 @@ grep -F "application-label:'泥石·菜鸟内测'" <<< "$badging"
 grep -F "versionName='1.3.2-inline-test'" <<< "$badging"
 grep -F "sdkVersion:'26'" <<< "$badging"
 grep -F "native-code: 'arm64-v8a'" <<< "$badging"
+grep -F "android.permission.READ_SMS" <<< "$("$sdk/aapt" dump permissions "$apk")"
 if "$sdk/aapt" dump permissions "$demo" | grep -E 'android.permission.(INTERNET|READ_SMS)'; then
     echo "Offline demo must not read SMS or use the network."
     exit 1
