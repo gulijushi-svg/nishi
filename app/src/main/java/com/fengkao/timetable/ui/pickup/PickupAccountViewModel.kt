@@ -1,5 +1,6 @@
 package com.fengkao.timetable.ui.pickup
 
+import com.fengkao.timetable.data.pickup.StationLease
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -124,13 +125,15 @@ class PickupAccountViewModel constructor(
 
     private val taobao: TaobaoAdapter get() = adapters.getValue(Platform.TAOBAO) as TaobaoAdapter
 
-    private fun saveTaobao(credential: Credential) {
+    private fun saveTaobao(credential: Credential, candidate: StationLease? = null) {
+        val previous = StationLease.current(session.credentials.value[Platform.TAOBAO])
         try {
-            session.upsert(credential)
+            session.upsertVerified(credential, candidate)
         } catch (_: Exception) {
             throw TaobaoLoginException(TaobaoLoginIssue.SAVE_FAILED)
         }
-        StationWebSession.forget()
+        val active = StationLease.current(session.credentials.value[Platform.TAOBAO])
+        if (previous != null && active != previous) runCatching { StationWebSession.discard(appContext, previous) }
         lastTbUniqId = ""
         _state.value = _state.value.copy(
             busy = false, tbChecking = false, tbError = null, tbCheckOfficial = false,
@@ -588,17 +591,18 @@ class PickupAccountViewModel constructor(
     }
 
     /** 风控/网页登录 WebView 检测到登录态 Cookie（cookie2/unb）后合并或直接建连收尾 */
-    internal fun tbRiskCheckPassed(webviewCookieHeader: String, candidate: androidx.webkit.Profile? = null) {
+    internal fun tbRiskCheckPassed(webviewCookieHeader: String, candidate: StationLease? = null) {
         // 同步置空 tbRiskUrl：多个轮询循环可能同时判定 PASSED，先挡掉后续重复调用
         val fullLogin = _state.value.tbRiskIsFullLogin
         if (!_state.value.tbRiskUrl.isNullOrEmpty()) {
             _state.value = _state.value.copy(tbRiskUrl = null, tbRiskIsFullLogin = false, tbChecking = true, busy = true)
         } else {
-            candidate?.let { StationWebSession.finishLogin(it, null) }
+            candidate?.let { runCatching { StationWebSession.discard(appContext, it) } }
             return
         }
         viewModelScope.launch {
-            var verified: Long? = null
+            var verified = false
+            val before = stationAccount
             _state.value = _state.value.copy(busy = true, tbError = null, message = null)
             try {
                 val adapter = taobao
@@ -607,14 +611,15 @@ class PickupAccountViewModel constructor(
                 } else {
                     adapter.completeRiskCheck(webviewCookieHeader)
                 }
-                saveTaobao(cred)
-                if (fullLogin) verified = stationAccount
+                if (stationAccount != before) return@launch
+                saveTaobao(cred, candidate.takeIf { fullLogin })
+                verified = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 showTaobaoError(e, "淘宝未确认网页登录，请在官方页面完成验证后重试")
             } finally {
-                candidate?.let { StationWebSession.finishLogin(it, verified) }
+                if (!verified && candidate != null) runCatching { StationWebSession.discard(appContext, candidate) }
             }
         }
     }
@@ -769,7 +774,7 @@ class PickupAccountViewModel constructor(
             return
         }
         if (platform == Platform.TAOBAO) {
-            StationWebSession.signOut()
+            runCatching { StationWebSession.signOut(appContext) }
             lastTbUniqId = ""
             (adapters[platform] as? TaobaoAdapter)?.discardPendingLogin()
             _state.value = _state.value.copy(

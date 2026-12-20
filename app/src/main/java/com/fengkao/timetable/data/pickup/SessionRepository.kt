@@ -24,7 +24,14 @@ class SessionRepository(
 ) {
     private val _credentials = MutableStateFlow(Platform.entries.mapNotNull { platform ->
         store.load(platform.name)?.let { saved ->
-            platform to Credential(platform, saved.token, saved.extra, saved.capturedAt)
+            val loaded = Credential(platform, saved.token, saved.extra, saved.capturedAt)
+            val current = if (platform == Platform.TAOBAO && StationLease.current(loaded) == null) {
+                // No proof of ownership for a pre-upgrade profile: never adopt old cookies blindly.
+                val migrated = StationLease.bind(loaded, null)
+                runCatching { store.save(saved.copy(extra = migrated.extra)) }
+                migrated
+            } else loaded
+            platform to current
         }
     }.toMap())
     val credentials = _credentials.asStateFlow()
@@ -84,12 +91,26 @@ class SessionRepository(
     }
 
     @Synchronized
-    fun upsert(cred: Credential) {
-        val current = cred.copy(capturedAt = maxOf(cred.capturedAt, lastCapturedAt + 1))
+    fun upsert(cred: Credential) = upsertVerified(cred, null)
+
+    @Synchronized
+    internal fun upsertVerified(cred: Credential, candidate: StationLease?) {
+        val bound = if (cred.platform == Platform.TAOBAO) {
+            StationLease.bind(cred, credentials.value[cred.platform], candidate)
+        } else cred
+        val current = bound.copy(capturedAt = maxOf(cred.capturedAt, lastCapturedAt + 1))
         lastCapturedAt = current.capturedAt
         save(current)
         _loginStates.value = loginStates.value + (cred.platform to PlatformLoginState(cred.platform, true))
         lastVerifyAt = 0L
+    }
+
+    @Synchronized
+    internal fun invalidateVerification(platform: Platform) {
+        verification?.cancel()
+        lastVerifyAt = 0L
+        val previous = loginStates.value[platform] ?: return
+        _loginStates.value = loginStates.value + (platform to previous.copy(lastCheckAt = 0L))
     }
 
     /** 同一会话的并发响应中，只有仍持有当前 Cookie 的请求可以续期。 */

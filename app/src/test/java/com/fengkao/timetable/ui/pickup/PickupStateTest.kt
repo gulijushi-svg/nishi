@@ -1,5 +1,6 @@
 package com.fengkao.timetable.ui.pickup
 
+import com.fengkao.timetable.data.pickup.StationLease
 import androidx.lifecycle.viewModelScope
 import com.fengkao.timetable.data.pickup.PlatformRegistry
 import com.fengkao.timetable.data.pickup.SessionRepository
@@ -971,5 +972,64 @@ class PickupStateTest {
         override suspend fun loginWithSmsCode(phone: String, smsCode: String): Credential = error("offline")
         override fun loginUrl() = error("offline")
         override fun detectLoginSuccess(req: CapturedRequest, cookies: Map<String, String>) = null
+    }
+
+    @Test fun stationSlotSurvivesRestartAndSameOwnerButNeverAliasesANewUser() {
+        val memory = MemoryStore()
+        val session = SessionRepository(memory)
+        val firstLogin = Credential(tb, "sample", mapOf("unb" to "112233"), 100)
+        val candidate = StationLease.fresh()
+        session.upsertVerified(firstLogin, candidate)
+        val restored = SessionRepository(memory)
+        fun slot() = StationLease.current(restored.credentials.value[tb])
+        assertEquals(candidate, slot())
+        val old = restored.credentials.value.getValue(tb)
+        restored.upsert(firstLogin.copy(token = "replacement"))
+        assertEquals(candidate, slot())
+        assertFalse(restored.isCurrent(old))
+        restored.upsert(firstLogin.copy(extra = mapOf("unb" to "445566")))
+        assertNotEquals(candidate, slot())
+        assertNotEquals(candidate.profileName, slot()?.profileName)
+        val next = slot()
+        restored.upsert(firstLogin.copy(extra = mapOf("mobile" to "***1234")))
+        assertNotEquals(next, slot())
+        val unknown = slot()
+        restored.upsert(firstLogin.copy(extra = mapOf("mobile" to "***1234")))
+        assertNotEquals(unknown, slot())
+        val cancelled = StationLease.fresh(slot())
+        assertNotEquals(cancelled, StationLease.current(SessionRepository(memory).credentials.value[tb]))
+        restored.clear(tb)
+        assertNull(StationLease.current(SessionRepository(memory).credentials.value[tb]))
+    }
+
+    @Test fun cainiaoContinuesOnceAfterFirstLoginAndVerifiedSameOwnerRelogin() = runTest {
+        val session = SessionRepository(MemoryStore(), backgroundScope)
+        val station = Adapter(tb).apply {
+            outbound = { throw PlatformError.NeedActivate(tb, "synthetic", StationRequirement.VERIFICATION) }
+        }
+        val vm = IdCodeViewModel(registry(station), session) { currentTime }
+        vm.openCainiao()
+        val visible = backgroundScope.launch { vm.showWhileVisible() }
+        runCurrent()
+        assertFalse(vm.consumeStationWeb())
+        val login = Credential(tb, "sample", mapOf("unb" to "123456"), 100)
+        session.upsert(login)
+        runCurrent()
+        assertTrue(vm.consumeStationWeb())
+        assertFalse(vm.consumeStationWeb())
+        vm.returnFromStationWeb()
+        runCurrent()
+        assertFalse(vm.consumeStationWeb())
+        session.upsert(login.copy(token = "new"))
+        runCurrent()
+        assertTrue(vm.consumeStationWeb())
+        visible.cancelAndJoin()
+        val resumed = backgroundScope.launch { vm.showWhileVisible() }
+        runCurrent()
+        assertFalse(vm.consumeStationWeb())
+        session.upsert(login.copy(extra = mapOf("unb" to "654321")))
+        runCurrent()
+        assertFalse(vm.consumeStationWeb())
+        resumed.cancelAndJoin()
     }
 }

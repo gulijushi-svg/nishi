@@ -30,7 +30,10 @@ import java.util.concurrent.ConcurrentHashMap
  * 降级预案（§5.4.1）：若线上直调报 FAIL_SYS_ILLEGAL_ACCESS（网关要求页面上下文
  * window.lib.mtop.H5Request），需降级到 WebView 注入方案；当前按文档结论优先直调版本。
  */
-internal class TaobaoMtopClient(private val http: OkHttpClient) {
+internal class TaobaoMtopClient(client: OkHttpClient) {
+    // Native calls target Taobao. Never forward a Cookie header through a redirect or
+    // import the separate Cainiao website's credentials.
+    private val http = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
     /** _m_h5_tk 最新值缓存：key = 本次登录时间（登录态更换自动失效重取），value = (tk, tkEnc) */
     private val tkCache = ConcurrentHashMap<Long, Pair<String, String?>>()

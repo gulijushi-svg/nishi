@@ -1,5 +1,7 @@
 package com.fengkao.timetable.ui.pickup
 
+import com.fengkao.timetable.data.pickup.StationLease
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -49,9 +51,20 @@ internal fun WebViewLoginDialog(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val pdd = platform == Platform.PDD
     val fullLogin = !pdd && state.tbRiskIsFullLogin
-    val page = remember(platform, loginUrl, fullLogin) {
+    val profiles = remember { StationWebSession.supportsProfiles() }
+    val candidate = if (fullLogin && (profiles || android.os.Build.VERSION.SDK_INT >= 28)) {
+        val handle = rememberSaveable(loginUrl) {
+            StationLease.fresh(StationWebSession.current(vm.stationAccount)).value
+        }
+        StationLease.parse(handle)
+    } else null
+    if (candidate != null && !profiles) {
+        IsolatedTaobaoLogin(candidate, vm, onDismiss)
+        return
+    }
+    val page = remember(platform, loginUrl, candidate) {
         try {
-            LoginPage(WebView(context), platform, loginUrl, if (pdd) emptyList() else state.tbWebviewCookies, fullLogin)
+            LoginPage(WebView(context), platform, loginUrl, if (pdd) emptyList() else state.tbWebviewCookies, candidate)
         } catch (_: RuntimeException) {
             null
         }
@@ -137,13 +150,11 @@ private class LoginPage(
     private val platform: Platform,
     private val loginUrl: String,
     private val preset: List<Pair<String, String>>,
-    fullLogin: Boolean,
+    private val stationLogin: StationLease?,
 ) {
     private val isolated = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
-    private val stationLogin = if (isolated && fullLogin && platform == Platform.TAOBAO)
-        StationWebSession.beginLogin(webView) else null
     private var released = false
-    private val manager = stationLogin?.cookieManager ?: if (isolated) {
+    private val manager = stationLogin?.let { StationWebSession.prepare(webView, it) } ?: if (isolated) {
         WebViewCompat.setProfile(webView, "pickup-${platform.name}")
         WebViewCompat.getProfile(webView).cookieManager
     } else CookieManager.getInstance()
@@ -159,6 +170,8 @@ private class LoginPage(
         private set
 
     init {
+        webView.isSaveEnabled = false
+        webView.isSaveFromParentEnabled = false
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -212,7 +225,7 @@ private class LoginPage(
     fun open() {
         if (stationLogin != null) {
             try {
-                StationWebSession.reset(stationLogin) { if (!closed) start() }
+                StationWebSession.attach(webView, stationLogin) { if (!closed) start() }
             } catch (_: RuntimeException) {
                 error = "无法准备独立登录页，请关闭后更新系统网页组件"
             }
@@ -224,9 +237,10 @@ private class LoginPage(
         }
     }
 
-    /** The login screen can disappear before the native read-only check completes.
-     * Hand off only the profile, never the WebView or its Activity context. */
-    fun releaseForVerification(): androidx.webkit.Profile? = stationLogin?.also { released = true }
+    fun releaseForVerification(): StationLease? = stationLogin?.also {
+        manager.flush()
+        released = true
+    }
 
     fun cookies(): String = manager.getCookie(source).orEmpty()
 
@@ -257,7 +271,60 @@ private class LoginPage(
         webView.stopLoading()
         webView.destroy()
         if (stationLogin != null) {
-            if (!released) StationWebSession.finishLogin(stationLogin, null)
+            if (!released && webView.context.findActivity()?.isChangingConfigurations != true) {
+                runCatching { StationWebSession.release(webView.context, stationLogin) }
+            }
         } else if (isolated) manager.removeAllCookies(null) else clearPlatformCookies()
+    }
+}
+
+/** The private process has no app graph or shared campus CookieManager. Only the official
+ * Taobao login is opened here. Browsing the station is a separate, read-free screen. */
+@Composable
+internal fun PrivateTaobaoLogin(slot: StationLease, onDismiss: () -> Unit, onSuccess: (String) -> Unit) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val page = remember(slot) {
+        runCatching {
+            LoginPage(WebView(context), Platform.TAOBAO, "https://login.m.taobao.com/login.htm", emptyList(), slot)
+        }.getOrNull()
+    }
+    if (page == null) {
+        AlertDialog(onDismissRequest = onDismiss, title = { Text("无法打开淘宝登录页") },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("返回") } })
+        return
+    }
+    DisposableEffect(page) {
+        page.open()
+        onDispose { page.close() }
+    }
+    LaunchedEffect(page, lifecycle) {
+        var sent = false
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive && !sent) {
+                delay(1200)
+                if (!page.ready) continue
+                val header = page.cookies()
+                val values = cookieValues(header)
+                if (!values["unb"].isNullOrBlank() && !values["cookie2"].isNullOrBlank()) {
+                    sent = true
+                    page.releaseForVerification()
+                    onSuccess(header)
+                }
+            }
+        }
+    }
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.safeDrawingPadding().imePadding()) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("淘宝网页登录", Modifier.weight(1f))
+                TextButton(onClick = { page.webView.reload() }) { Text("刷新") }
+                TextButton(onClick = onDismiss) { Text("关闭") }
+            }
+            Text("请核对收件账号。登录完成后会自动返回泥石。", Modifier.padding(horizontal = 16.dp),
+                style = MaterialTheme.typography.bodySmall)
+            page.error?.let { Text(it, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error) }
+            AndroidView({ page.webView }, Modifier.fillMaxWidth().weight(1f))
+        }
     }
 }

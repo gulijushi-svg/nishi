@@ -1,5 +1,6 @@
 package com.fengkao.timetable.ui.pickup
 
+import com.fengkao.timetable.data.pickup.StationLease
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import com.fengkao.timetable.data.pickup.PlatformRegistry
@@ -96,8 +97,10 @@ class IdCodeViewModel(
         restoredEntry ?: IdentityEntry.primary(ID_CODE_PLATFORMS.firstOrNull { it in session.credentials.value } ?: Platform.SF),
     ))
     private var manuallySelected = restoredEntry != null
-    // One launch at most, only following a user tap on the Cainiao entry. No reopening on
-    // expiry, rotation, background resume, a different account, or a manual retry.
+    // The user's request for Cainiao can span a login. Never automatically continue
+    // to a different owner, a background retry or a renewed barcode.
+    private var awaitingLogin = false
+    private var seenTaobao = session.credentials.value[Platform.TAOBAO]
     private var webForSelection: Long? = null
     private var lastSeenAccounts = session.credentials.value.mapValues { it.value.capturedAt }
     private val _state = MutableStateFlow(IdCodeUiState(request.value.entry))
@@ -111,10 +114,13 @@ class IdCodeViewModel(
 
     fun returnFromStationWeb() {
         webForSelection = null
+        awaitingLogin = false
+        seenTaobao = session.credentials.value[Platform.TAOBAO]
+        session.invalidateVerification(Platform.TAOBAO)
         lastSeenAccounts = session.credentials.value.mapValues { it.value.capturedAt }
         manuallySelected = true
         savedState?.set("identityEntry", IdentityEntry.CAINIAO.name)
-        if (request.value.entry == IdentityEntry.CAINIAO) refresh()
+        if (request.value.entry == IdentityEntry.CAINIAO) request.value = request.value.copy(revision = request.value.revision + 1)
         else changeEntry(IdentityEntry.CAINIAO)
     }
 
@@ -129,6 +135,8 @@ class IdCodeViewModel(
 
     fun select(entry: IdentityEntry) {
         manuallySelected = true
+        seenTaobao = session.credentials.value[Platform.TAOBAO]
+        awaitingLogin = entry == IdentityEntry.CAINIAO && seenTaobao == null
         webForSelection = stationAccount?.takeIf {
             entry == IdentityEntry.CAINIAO && session.loginStates.value[Platform.TAOBAO]?.needRelogin != true
         }
@@ -168,9 +176,18 @@ class IdCodeViewModel(
                 Triple(req, creds[req.platform]?.capturedAt, states[req.platform]?.needRelogin == true)
             }.distinctUntilChanged().collectLatest { (req, capturedAt, expired) ->
                 val platform = req.platform
-                var allowWeb = req.entry == IdentityEntry.CAINIAO && capturedAt != null && webForSelection == capturedAt
-                webForSelection = null
                 val cred = session.credentials.value[platform]
+                val selectedStation = req.entry == IdentityEntry.CAINIAO
+                val newLogin = selectedStation && cred != null && !expired &&
+                    capturedAt != seenTaobao?.capturedAt &&
+                    (awaitingLogin || StationLease.sameOwner(cred, seenTaobao))
+                var allowWeb = selectedStation && capturedAt != null &&
+                    (webForSelection == capturedAt || newLogin)
+                if (selectedStation && cred?.capturedAt == capturedAt) {
+                    seenTaobao = cred
+                    if (cred != null) awaitingLogin = false
+                }
+                webForSelection = null
                 if (cred == null || expired || cred.capturedAt != capturedAt) {
                     _state.value = IdCodeUiState(req.entry, error = if (expired) "登录已失效，请重新登录" else null)
                     return@collectLatest

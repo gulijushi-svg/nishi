@@ -38,6 +38,15 @@
             android:exported="false"
             android:process=":station_web"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".ui.pickup.StationAltActivity"
+            android:exported="false"
+            android:process=":station_alt"
+            android:windowSoftInputMode="adjustResize" />
+        <receiver android:name=".ui.pickup.StationClearReceiver"
+            android:exported="false" android:process=":station_web" />
+        <receiver android:name=".ui.pickup.StationAltClearReceiver"
+            android:exported="false" android:process=":station_alt" />
 
         <activity
             android:name=".MainActivity"

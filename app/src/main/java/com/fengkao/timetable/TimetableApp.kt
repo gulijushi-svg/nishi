@@ -107,10 +107,12 @@ class TimetableApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (android.os.Build.VERSION.SDK_INT >= 28 && Application.getProcessName() == "$packageName:station_web") {
+        val stationSuffix = if (android.os.Build.VERSION.SDK_INT >= 28)
+            Application.getProcessName().removePrefix("$packageName:") else ""
+        if (stationSuffix == "station_web" || stationSuffix == "station_alt") {
             // This private process does not initialize the app graph or schedule background work.
             stationDirectoryReady = runCatching {
-                android.webkit.WebView.setDataDirectorySuffix("station_web")
+                android.webkit.WebView.setDataDirectorySuffix(stationSuffix)
             }.isSuccess
             return
         }

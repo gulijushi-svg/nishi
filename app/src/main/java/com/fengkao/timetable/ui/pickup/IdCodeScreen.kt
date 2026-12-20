@@ -439,7 +439,7 @@ private fun formatRemain(seconds: Long?): String {
     return "%d:%02d 后刷新".format(m, s)
 }
 
-private fun android.content.Context.findActivity(): android.app.Activity? {
+internal fun android.content.Context.findActivity(): android.app.Activity? {
     var current = this
     while (current is android.content.ContextWrapper) {
         if (current is android.app.Activity) return current
