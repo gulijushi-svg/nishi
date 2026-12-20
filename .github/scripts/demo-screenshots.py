@@ -87,6 +87,30 @@ def shot(name):
     print("Captured", name, len(raw), "bytes", flush=True)
 
 
+def diagnose():
+    parts = []
+    try:
+        win = shell("dumpsys", "window", "windows")
+        focus = [line.strip() for line in win.splitlines() if "mCurrentFocus" in line or "mFocusedApp" in line]
+        parts.append("focus=" + " ; ".join(focus)[:220])
+    except Exception as exc:
+        parts.append("window-error=%s" % exc)
+    try:
+        act = shell("dumpsys", "activity", "activities")
+        top = [line.strip() for line in act.splitlines() if "topResumedActivity" in line or "mResumedActivity" in line]
+        parts.append("top=" + " ; ".join(top)[:220])
+    except Exception as exc:
+        parts.append("activity-error=%s" % exc)
+    try:
+        log = adb("logcat", "-d", "-t", "500").decode("utf-8", "replace")
+        keep = [line.strip() for line in log.splitlines()
+                if "AndroidRuntime" in line or "FATAL" in line or "Process: " in line or "demo" in line.lower()]
+        parts.append("log=" + " || ".join(keep[-10:])[:480])
+    except Exception as exc:
+        parts.append("logcat-error=%s" % exc)
+    return " ;; ".join(parts)
+
+
 def launch(screen=None):
     shell("am", "force-stop", PACKAGE)
     args = ["am", "start", "-W", "-n", ACTIVITY]
@@ -94,7 +118,10 @@ def launch(screen=None):
         args += ["--es", "screen", screen]
     report = shell(*args)
     assert "Status: ok" in report, report
-    wait_for(lambda: any(n.get("package") == PACKAGE for n in nodes()), "demo window")
+    try:
+        wait_for(lambda: any(n.get("package") == PACKAGE for n in nodes()), "demo window")
+    except AssertionError:
+        raise AssertionError("demo 窗口未出现（screen=%s）：%s" % (screen or "home", diagnose()))
     time.sleep(1.2)
 
 
