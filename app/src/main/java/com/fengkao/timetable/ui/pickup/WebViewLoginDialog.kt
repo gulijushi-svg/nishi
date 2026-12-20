@@ -270,9 +270,10 @@ private class LoginPage(
         ready = false
         webView.stopLoading()
         webView.destroy()
-        if (stationLogin != null) {
+        val lease = stationLogin
+        if (lease != null) {
             if (!released && webView.context.findActivity()?.isChangingConfigurations != true) {
-                runCatching { StationWebSession.release(webView.context, stationLogin) }
+                runCatching { StationWebSession.release(webView.context, lease) }
             }
         } else if (isolated) manager.removeAllCookies(null) else clearPlatformCookies()
     }
