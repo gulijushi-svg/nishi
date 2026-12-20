@@ -21,12 +21,30 @@ internal enum class StationPage(val appPackage: String, val webpage: String) {
         CAINIAO -> listOf("guoguo://go/station_code", "cainiao://desktop/station_code")
     }
 
+    // Installed apps retain their own authorization. A generic web browser may have no login.
+    fun openWith(openLink: (String, String?) -> Boolean, openApp: (String) -> Boolean): Boolean {
+        for (link in appLinks()) if (openLink(link, appPackage)) return true
+        if (openLink(webpage, appPackage)) return true
+        if (openApp(appPackage)) return true
+        return openLink(webpage, null)
+    }
+
     fun open(context: Context) {
-        if (appLinks().any { link ->
-                context.tryOpenPickup(Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(appPackage))
-            }) return
-        if (context.tryOpenPickup(Intent(Intent.ACTION_VIEW, Uri.parse(webpage)))) return
-        if (context.openPickupApp(appPackage)) return
+        val opened = openWith(
+            openLink = { link, target ->
+                context.tryOpenPickup(Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(target))
+            },
+            openApp = { name ->
+                val launched = context.openPickupApp(name)
+                if (launched) {
+                    val hint = if (this == CAINIAO) "请在菜鸟核对本人手机号并查看身份码"
+                        else "请在淘宝搜索「菜鸟驿站」"
+                    Toast.makeText(context, hint, Toast.LENGTH_LONG).show()
+                }
+                launched
+            },
+        )
+        if (opened) return
         Toast.makeText(context, "无法打开官方页面，请在手机淘宝搜索「菜鸟驿站」", Toast.LENGTH_LONG).show()
     }
 }

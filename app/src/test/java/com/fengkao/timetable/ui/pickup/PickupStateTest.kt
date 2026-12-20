@@ -391,6 +391,29 @@ class PickupStateTest {
         } finally { vm.viewModelScope.cancel() }
     }
 
+    @Test fun officialStationAppPrecedesExternalWebAndNeverOffersCustomUrisToOtherApps() {
+        for (page in StationPage.entries) {
+            val expected = page.appLinks().map { it to page.appPackage } +
+                listOf(page.webpage to page.appPackage, "launcher" to page.appPackage, page.webpage to null)
+            for (successAt in 0..expected.size) {
+                val actual = mutableListOf<Pair<String, String?>>()
+                val result = page.openWith(
+                    openLink = { link, target ->
+                        actual.add(link to target)
+                        actual.lastIndex == successAt
+                    },
+                    openApp = { name ->
+                        actual.add("launcher" to name)
+                        actual.lastIndex == successAt
+                    },
+                )
+                assertEquals(successAt < expected.size, result)
+                assertEquals(expected.take(successAt + 1), actual)
+                assertTrue(actual.all { (uri, target) -> target == page.appPackage || uri == page.webpage })
+            }
+        }
+    }
+
     @Test fun stationDestinationsAreFixedAndDoNotContainUserParameters() {
         val tbPage = StationPage.TAOBAO
         assertEquals("com.taobao.taobao", tbPage.appPackage)
