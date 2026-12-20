@@ -107,14 +107,15 @@ class TimetableApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        val stationSuffix = if (android.os.Build.VERSION.SDK_INT >= 28)
-            Application.getProcessName().removePrefix("$packageName:") else ""
-        if (stationSuffix == "station_web" || stationSuffix == "station_alt") {
-            // This private process does not initialize the app graph or schedule background work.
-            stationDirectoryReady = runCatching {
-                android.webkit.WebView.setDataDirectorySuffix(stationSuffix)
-            }.isSuccess
-            return
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            val stationSuffix = Application.getProcessName().removePrefix("$packageName:")
+            if (stationSuffix == "station_web" || stationSuffix == "station_alt") {
+                // This private process does not initialize the app graph or schedule background work.
+                stationDirectoryReady = runCatching {
+                    android.webkit.WebView.setDataDirectorySuffix(stationSuffix)
+                }.isSuccess
+                return
+            }
         }
         com.fengkao.timetable.data.pickup.PickupGraph.init(this)
         container = AppContainer(this)
