@@ -579,6 +579,7 @@ internal fun HomeServicePage(
     waterContent: @Composable () -> Unit,
 ) {
     var accountPlatform by rememberSaveable { mutableStateOf<Platform?>(null) }
+    var showIdentity by rememberSaveable { mutableStateOf(false) }
     val manageExpress = accountPlatform != null
     val expressState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     BackHandler(enabled = manageExpress && LocalPageActive.current) { accountPlatform = null }
@@ -608,7 +609,10 @@ internal fun HomeServicePage(
                         .padding(horizontal = 20.dp)
                         .padding(bottom = bottomBarClearance()),
                 ) {
-                    PickupAccountScreen(initialPlatform = accountPlatform ?: Platform.TAOBAO)
+                    PickupAccountScreen(
+                        initialPlatform = accountPlatform ?: Platform.TAOBAO,
+                        onShowCainiao = { showIdentity = true; accountPlatform = null },
+                    )
                 }
             } else when (index) {
                 0 -> waterContent()
@@ -618,7 +622,10 @@ internal fun HomeServicePage(
                     ElectricityScreen(electricityModel)
                 }
                 else -> expressState.SaveableStateProvider("express") {
-                    ExpressHub(embedded = true, onOpenAccounts = { accountPlatform = it })
+                    ExpressHub(
+                        embedded = true, onOpenAccounts = { accountPlatform = it },
+                        showIdentity = showIdentity, onShowIdentity = { showIdentity = it },
+                    )
                 }
             }
         }

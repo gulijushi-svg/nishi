@@ -1,5 +1,6 @@
 package com.fengkao.timetable.ui.pickup
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import com.fengkao.timetable.data.pickup.PlatformRegistry
 import com.fengkao.timetable.data.pickup.SessionRepository
@@ -7,6 +8,7 @@ import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.IdentityCode
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
+import com.fengkao.timetable.data.pickup.model.StationRequirement
 import com.fengkao.timetable.data.pickup.platform.sf.SfAdapter
 import com.fengkao.timetable.data.pickup.platform.taobao.CainiaoOutboundProvider
 import kotlinx.coroutines.CancellationException
@@ -40,30 +42,63 @@ data class IdCodeUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val seconds: Long? = null,
-    val needsActivation: Boolean = false,
+    val requirement: StationRequirement? = null,
 ) {
     val selected: Platform get() = entry.platform
+    val needsActivation: Boolean get() = requirement != null
+
+    val title: String get() = when {
+        loading -> "正在获取${entry.title}"
+        requirement == StationRequirement.MOBILE -> "请绑定本人收件手机号"
+        requirement == StationRequirement.PROFILE -> "菜鸟驿站暂无档案"
+        requirement == StationRequirement.VERIFICATION -> "请完成菜鸟身份验证"
+        needsActivation -> "请先确认菜鸟取件授权"
+        else -> entry.title
+    }
+}
+
+internal fun StationRequirement.instructions(): String = when (this) {
+    StationRequirement.PROFILE -> "淘宝已登录。请用同一账号打开菜鸟驿站，按提示开通取件服务，核对收件手机号。"
+    StationRequirement.MOBILE -> "淘宝已登录。请在菜鸟确认本人手机号，按提示绑定平时收件的号码。"
+    StationRequirement.VERIFICATION -> "淘宝已登录。请在菜鸟官方页面按提示完成本人验证。"
+    StationRequirement.AUTHORIZATION -> "淘宝已登录。请用同一账号进入菜鸟，确认本人收件手机号和取件授权。"
 }
 
 class IdCodeViewModel(
     private val registry: PlatformRegistry,
     private val session: SessionRepository,
+    private val savedState: SavedStateHandle? = null,
     private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     val loginStates = session.loginStates
     private data class Request(val entry: IdentityEntry, val revision: Long = 0) {
         val platform get() = entry.platform
     }
+    // The OS may recreate this screen after an official app visit. Only remember the tab, never the code.
+    private val restoredEntry = IdentityEntry.entries.firstOrNull { it.name == savedState?.get<String>("identityEntry") }
     private val request = MutableStateFlow(Request(
-        IdentityEntry.primary(ID_CODE_PLATFORMS.firstOrNull { it in session.credentials.value } ?: Platform.SF),
+        restoredEntry ?: IdentityEntry.primary(ID_CODE_PLATFORMS.firstOrNull { it in session.credentials.value } ?: Platform.SF),
     ))
+    private var manuallySelected = restoredEntry != null
     private var lastSeenAccounts = session.credentials.value.mapValues { it.value.capturedAt }
     private val _state = MutableStateFlow(IdCodeUiState(request.value.entry))
     val state = _state.asStateFlow()
 
+    /** Account screen CTA is an explicit choice. Do not auto-select a different newly added platform. */
+    fun openCainiao() {
+        lastSeenAccounts = session.credentials.value.mapValues { it.value.capturedAt }
+        select(IdentityEntry.CAINIAO)
+    }
+
     fun select(platform: Platform) = select(IdentityEntry.primary(platform))
 
     fun select(entry: IdentityEntry) {
+        manuallySelected = true
+        savedState?.set("identityEntry", entry.name)
+        changeEntry(entry)
+    }
+
+    private fun changeEntry(entry: IdentityEntry) {
         if (entry == request.value.entry) return
         _state.value = IdCodeUiState(entry, loading = true)
         request.value = Request(entry, revision = request.value.revision + 1)
@@ -81,8 +116,14 @@ class IdCodeViewModel(
         val recent = available.filter { lastSeenAccounts[it] != accounts[it]?.capturedAt }
             .maxByOrNull { accounts.getValue(it).capturedAt }
         lastSeenAccounts = accounts.mapValues { it.value.capturedAt }
-        val preferred = recent ?: request.value.platform.takeIf { it in available } ?: available.firstOrNull()
-        if (preferred != null && preferred != request.value.platform) select(preferred)
+        // 如果用户刚选了菜鸟，取消登录、切后台或会话失效都不能偷偷切到另一家的码。
+        val preferred = recent ?: request.value.platform.takeIf { manuallySelected || it in available }
+            ?: available.firstOrNull()
+        if (preferred != null && preferred != request.value.platform) {
+            manuallySelected = false
+            savedState?.remove<String>("identityEntry")
+            changeEntry(IdentityEntry.primary(preferred))
+        }
         try {
             combine(request, session.credentials, session.loginStates) { req, creds, states ->
                 Triple(req, creds[req.platform]?.capturedAt, states[req.platform]?.needRelogin == true)
@@ -112,10 +153,12 @@ class IdCodeViewModel(
                         if (e is PlatformError.NeedRelogin) session.markChecked(current, false)
                         _state.value = loading.copy(
                             loading = false, loggedIn = e !is PlatformError.NeedRelogin,
-                            needsActivation = platform == Platform.TAOBAO && e is PlatformError.NeedActivate,
+                            requirement = (e as? PlatformError.NeedActivate)?.requirement
+                                ?.takeIf { platform == Platform.TAOBAO },
                             error = when (e) {
                                 is PlatformError.NeedRelogin -> "登录已失效，请重新登录"
-                                is PlatformError.NeedActivate -> "请用同一淘宝账号，在菜鸟确认本人的收件手机号和取件授权。"
+                                is PlatformError.NeedActivate -> if (platform == Platform.TAOBAO) e.requirement.instructions()
+                                    else "请在官方应用完成取件授权"
                                 is PlatformError.ParseFailed -> "平台暂未提供可用的${req.entry.title}，请稍后重试。"
                                 is PlatformError.RateLimited -> "请求过于频繁，请稍后再试"
                                 else -> "获取身份码失败，请检查网络后刷新"

@@ -5,6 +5,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.ui.home.HomeServicePage
 import com.fengkao.timetable.ui.theme.TimetableTheme
@@ -16,15 +19,17 @@ class PickupTestActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             TimetableTheme {
-                HomeServicePage(
-                    index = 3,
-                    washModel = viewModel(),
-                    onBack = {
-                        startActivity(Intent(this, MainActivity::class.java))
-                        finish()
-                    },
-                    waterContent = {},
-                )
+                Box(Modifier.navigationBarsPadding()) {
+                    HomeServicePage(
+                        index = 3,
+                        washModel = viewModel(),
+                        onBack = {
+                            startActivity(Intent(this, MainActivity::class.java))
+                            finish()
+                        },
+                        waterContent = {},
+                    )
+                }
             }
         }
     }

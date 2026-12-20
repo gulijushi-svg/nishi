@@ -5,6 +5,7 @@ import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.IdentityCode
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
+import com.fengkao.timetable.data.pickup.model.StationRequirement
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -32,25 +33,43 @@ internal object CainiaoIdentity {
     }
 
     private fun JsonObject.field(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
-    private fun JsonObject.requires(name: String) = field(name) in listOf("true", "1")
+    private fun JsonObject.requires(name: String) = field(name)?.trim()?.lowercase() in listOf("true", "1")
+    private fun JsonObject.denies(name: String) = field(name)?.trim()?.lowercase() in listOf("false", "0")
     private fun invalid(): Nothing = throw PlatformError.ParseFailed(Platform.TAOBAO, "平台未返回可用的取件身份码")
 
+    internal fun missingProfile(value: String): Boolean =
+        value.contains("waybill-5026", ignoreCase = true) || "手淘用户不存在" in value
+
+    // Only explicit signals are actionable. A missing payload alone does not mean an unbound account.
     private fun requireAuthorized(records: List<JsonObject>) {
         if (records.any { it.requires("needLogin") }) throw PlatformError.NeedRelogin(Platform.TAOBAO)
-        if (records.any { record ->
-                record.requires("needBindPhone") || record.requires("needAuth") || record.requires("needVerify") ||
-                    listOf("errorCode", "code").any { record.field(it).equals("waybill-5026", ignoreCase = true) }
-            }) {
-            throw PlatformError.NeedActivate(Platform.TAOBAO, "请到菜鸟确认收件手机号和取件授权")
+        val requirement = when {
+            records.any { it.requires("needBindPhone") } -> StationRequirement.MOBILE
+            records.any { it.requires("needVerify") } -> StationRequirement.VERIFICATION
+            records.any { row ->
+                listOf("errorCode", "code", "errorMsg", "errorMessage", "message").any {
+                    missingProfile(row.field(it).orEmpty())
+                }
+            } -> StationRequirement.PROFILE
+            records.any { it.requires("needAuth") } -> StationRequirement.AUTHORIZATION
+            else -> null
         }
-        if (records.any { it.field("success") in listOf("false", "0") || it.field("isSuccess") in listOf("false", "0") }) invalid()
+        if (requirement != null) throw PlatformError.NeedActivate(Platform.TAOBAO, "请在官方页面确认", requirement)
+        if (records.any { it.denies("success") || it.denies("isSuccess") }) invalid()
+    }
+
+    /** Validate the read-only login probe separately from the two identity-code requests. */
+    internal fun checkLoginProbe(response: JsonObject) {
+        val outer = objectOf(response["data"])
+        val data = objectOf(outer?.get("data"))
+        requireAuthorized(listOfNotNull(response, outer, data))
     }
 
     /** 淘宝二维码来自 data.data，不能将菜鸟出库码、手机号或别的字段作为替代。 */
     fun parseTaobao(response: JsonObject, requestedAt: Long): IdentityCode {
-        val outer = objectOf(response["data"]) ?: invalid()
-        val data = objectOf(outer["data"])
-        requireAuthorized(listOfNotNull(outer, data))
+        val outer = objectOf(response["data"])
+        val data = objectOf(outer?.get("data"))
+        requireAuthorized(listOfNotNull(response, outer, data, objectOf(data?.get("model"))))
         val value = (data?.get("identityCode") as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
             ?: invalid()
         if (value.length !in 6..512 || value.any { it !in '!'..'~' || it == '*' }) invalid()
@@ -61,20 +80,15 @@ internal object CainiaoIdentity {
 
     /** 只使用明确的出库码和有效期。手机号、通用 code、认证状态都不能当作码值。 */
     fun parse(response: JsonObject, requestedAt: Long): IdentityCode {
-        val outer = objectOf(response["data"]) ?: invalid()
-        val data = objectOf(outer["data"]) ?: outer
-        val model = objectOf(data["model"])
-        val records = listOfNotNull(outer, data, model)
-        requireAuthorized(records)
+        val outer = objectOf(response["data"])
+        val data = objectOf(outer?.get("data")) ?: outer
+        val model = objectOf(data?.get("model"))
+        requireAuthorized(listOfNotNull(response, outer, data, model))
         if (model == null) invalid()
-        val code = model.field("identityCode")?.trim()
-        if (code.isNullOrEmpty()) {
-            if (listOf("certificated", "weakCertificated", "xnCertificated")
-                    .all { model.field(it) in listOf("false", "0") }) {
-                throw PlatformError.NeedActivate(Platform.TAOBAO, "请到菜鸟完成取件认证")
-            }
-            invalid()
+        if (listOf("certificated", "weakCertificated", "xnCertificated").all { model.denies(it) }) {
+            throw PlatformError.NeedActivate(Platform.TAOBAO, "请到菜鸟完成取件认证", StationRequirement.VERIFICATION)
         }
+        val code = model.field("identityCode")?.trim() ?: invalid()
         if (!validBarcode.matches(code) || code.none { it in '0'..'9' }) invalid()
         val seconds = model.field("expireTime")?.toLongOrNull()?.takeIf { it in 1..86_400L } ?: invalid()
         val lifetime = seconds * 1_000L

@@ -93,6 +93,7 @@ fun ServiceScreen(
     onBack: (() -> Unit)? = null,
 ) {
     var accountPlatform by rememberSaveable { mutableStateOf<Platform?>(null) }
+    var showIdentity by rememberSaveable { mutableStateOf(false) }
     val manageExpress = accountPlatform != null
     LaunchedEffect(initialService) {
         if (initialService != null) ServiceSelection.index = initialService.coerceIn(0, 3)
@@ -135,7 +136,10 @@ fun ServiceScreen(
                             .padding(horizontal = 16.dp)
                             .padding(bottom = bottomBarClearance()),
                     ) {
-                        PickupAccountScreen(initialPlatform = accountPlatform ?: Platform.TAOBAO)
+                        PickupAccountScreen(
+                            initialPlatform = accountPlatform ?: Platform.TAOBAO,
+                            onShowCainiao = { showIdentity = true; accountPlatform = null },
+                        )
                     }
                 } else when (ServiceSelection.index) {
                     // 服务子页直接切换，避免同时组合两个页面；切换栏自身仍有弹簧位移动画。
@@ -147,7 +151,10 @@ fun ServiceScreen(
                         ElectricityScreen(electricityModel)
                     }
                     else -> expressState.SaveableStateProvider("express") {
-                        ExpressHub(embedded = true, onOpenAccounts = { accountPlatform = it })
+                        ExpressHub(
+                            embedded = true, onOpenAccounts = { accountPlatform = it },
+                            showIdentity = showIdentity, onShowIdentity = { showIdentity = it },
+                        )
                     }
                 }
             }

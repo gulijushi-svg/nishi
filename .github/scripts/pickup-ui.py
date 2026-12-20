@@ -14,7 +14,7 @@ if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("ANDROID_SERIAL") != "emul
     raise RuntimeError("This test is for the disposable cloud emulator only")
 
 BASE = "com.fengkao.timetable"
-TEST = BASE + ".pickupqa.cloud"
+TEST = BASE + ".pickupqa.station"
 DEMO = BASE + ".demo"
 SCREENS = Path("screens")
 SCREENS.mkdir(exist_ok=True)
@@ -270,7 +270,7 @@ def check_binding():
     has("在淘宝打开菜鸟驿站")
     assert not find("菜鸟出库码", "content-desc")
     shot("11-cainiao-unbound")
-    tap("已完成授权，重新获取")
+    tap("我已确认，重新获取")
     has("请先确认菜鸟取件授权")
     tap("粘贴取件通知")
     has("返回单号查询")

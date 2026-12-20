@@ -89,6 +89,13 @@ internal fun WebViewLoginDialog(
                     TextButton(onClick = { page.webView.reload() }) { Text("刷新") }
                     TextButton(onClick = onDismiss) { Text("关闭") }
                 }
+                if (fullLogin) {
+                    Text(
+                        "请核对收件账号。登录完成后会自动返回泥石。",
+                        Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (pdd) {
                     Row {
                         TextButton(onClick = {

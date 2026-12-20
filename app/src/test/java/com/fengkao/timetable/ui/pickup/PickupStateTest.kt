@@ -230,6 +230,99 @@ class PickupStateTest {
         assertFalse(vm.state.value.loggedIn)
     }
 
+    @Test fun selectedCainiaoDoesNotFallBackToAnotherAccountAfterCancelOrSessionExpiry() = runTest {
+        val session = SessionRepository(MemoryStore(), backgroundScope)
+        session.upsert(first)
+        val sfService = Adapter(sf)
+        val station = Adapter(tb).apply { outbound = { throw PlatformError.NeedRelogin(tb) } }
+        val vm = IdCodeViewModel(registry(sfService, station), session) { currentTime }
+        vm.select(IdentityEntry.CAINIAO)
+        var visible = backgroundScope.launch { vm.showWhileVisible() }
+        runCurrent()
+        assertEquals(IdentityEntry.CAINIAO, vm.state.value.entry)
+        assertFalse(vm.state.value.loggedIn)
+        visible.cancelAndJoin()
+        session.upsert(Credential(tb, "new", capturedAt = 300))
+        repeat(2) {
+            visible = backgroundScope.launch { vm.showWhileVisible() }
+            runCurrent()
+            assertEquals(IdentityEntry.CAINIAO, vm.state.value.entry)
+            assertFalse(vm.state.value.loggedIn)
+            assertTrue(session.loginStates.value.getValue(tb).needRelogin)
+            assertFalse(vm.state.value.needsActivation)
+            visible.cancelAndJoin()
+        }
+        assertEquals(0, sfService.identityRequests)
+    }
+
+    @Test fun explicitAccountButtonTakesPrecedenceAndRestoresOnlyTheSelectedTab() = runTest {
+        val session = SessionRepository(MemoryStore(), backgroundScope)
+        session.upsert(Credential(tb, "unpublished", capturedAt = 100))
+        val saved = androidx.lifecycle.SavedStateHandle()
+        var count = 0
+        val station = Adapter(tb).apply {
+            outbound = { IdentityCode(tb, CodeType.BARCODE, "SAMPLE-${++count}", currentTime + 60_000) }
+        }
+        val via = Adapter(sf)
+        val registry = registry(station, via)
+        val firstVm = IdCodeViewModel(registry, session, saved) { currentTime }
+        session.upsert(other)
+        firstVm.openCainiao()
+        assertEquals(0, count)
+        val visible = backgroundScope.launch { firstVm.showWhileVisible() }
+        runCurrent()
+        assertEquals("SAMPLE-1", firstVm.state.value.code?.content)
+        visible.cancelAndJoin()
+        assertNull(firstVm.state.value.code)
+        assertEquals(setOf("identityEntry"), saved.keys())
+        assertEquals("CAINIAO", saved.get<String>("identityEntry"))
+        val restored = IdCodeViewModel(registry, session, saved) { currentTime }
+        assertNull(restored.state.value.code)
+        backgroundScope.launch { restored.showWhileVisible() }
+        runCurrent()
+        assertEquals(IdentityEntry.CAINIAO, restored.state.value.entry)
+        assertEquals("SAMPLE-2", restored.state.value.code?.content)
+        assertEquals(0, via.identityRequests)
+        assertEquals(0, station.identityRequests)
+    }
+
+    @Test fun officialRequirementDoesNotInvalidateTaobaoOrLeakTheOriginalResponse() = runTest {
+        val session = SessionRepository(MemoryStore(), backgroundScope)
+        session.upsert(Credential(tb, "unpublished", capturedAt = 100))
+        val station = Adapter(tb)
+        val vm = IdCodeViewModel(registry(station), session) { currentTime }
+        vm.openCainiao()
+        val titles = mutableSetOf<String>()
+        StationRequirement.entries.forEach { requirement ->
+            station.outbound = { throw PlatformError.NeedActivate(tb, "private", requirement) }
+            val visible = backgroundScope.launch { vm.showWhileVisible() }
+            runCurrent()
+            val state = vm.state.value
+            assertEquals(requirement, state.requirement)
+            assertTrue(state.needsActivation)
+            assertTrue(state.loggedIn)
+            assertNull(state.code)
+            assertFalse(state.error.orEmpty().contains("private"))
+            assertTrue(session.loginStates.value.getValue(tb).loggedIn)
+            titles.add(state.title)
+            visible.cancelAndJoin()
+        }
+        assertEquals(StationRequirement.entries.size, titles.size)
+        station.outbound = { throw PlatformError.ParseFailed(tb, "private") }
+        backgroundScope.launch { vm.showWhileVisible() }
+        runCurrent()
+        assertFalse(vm.state.value.needsActivation)
+        assertNull(vm.state.value.code)
+        assertTrue(vm.state.value.loggedIn)
+    }
+
+    @Test fun onlyUnambiguousLocalLoginPhoneGetsAFourDigitHint() {
+        assertEquals("1234", taobaoMobileSuffix(" 10000001234 "))
+        for (phone in listOf(null, "", "100****1234", "1000000123", "+8610000001234", "10000001234 extra")) {
+            assertNull(taobaoMobileSuffix(phone))
+        }
+    }
+
     @Test fun stationDestinationsAreFixedAndDoNotContainUserParameters() {
         val tbPage = StationPage.TAOBAO
         assertEquals("com.taobao.taobao", tbPage.appPackage)

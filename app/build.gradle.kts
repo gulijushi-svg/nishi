@@ -102,9 +102,18 @@ android {
             initWith(getByName("qa"))
             // 云端使用临时调试证书。区分包名，保留之前本机试装包的数据。
             val cloud = providers.gradleProperty("pickupCloud").orNull == "true"
-            applicationIdSuffix = if (cloud) ".pickupqa.cloud" else ".pickupqa"
-            versionNameSuffix = "-pickup-test"
-            manifestPlaceholders["appName"] = if (cloud) "泥石·快递云测" else "泥石·快递测试"
+            val station = cloud && providers.gradleProperty("stationFlow").orNull == "true"
+            applicationIdSuffix = when {
+                station -> ".pickupqa.station"
+                cloud -> ".pickupqa.cloud"
+                else -> ".pickupqa"
+            }
+            versionNameSuffix = if (station) "-station-test" else "-pickup-test"
+            manifestPlaceholders["appName"] = when {
+                station -> "泥石·驿站测试"
+                cloud -> "泥石·快递云测"
+                else -> "泥石·快递测试"
+            }
             matchingFallbacks += listOf("release")
         }
     }

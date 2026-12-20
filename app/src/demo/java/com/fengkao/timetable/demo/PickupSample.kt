@@ -3,7 +3,9 @@ package com.fengkao.timetable.demo
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.fengkao.timetable.data.pickup.PickupGraph
 import com.fengkao.timetable.data.pickup.PlatformRegistry
+import com.fengkao.timetable.ui.pickup.PickupAccountViewModel
 import com.fengkao.timetable.data.pickup.SessionRepository
 import com.fengkao.timetable.data.pickup.model.*
 import com.fengkao.timetable.data.pickup.platform.api.CapturedRequest
@@ -22,22 +24,36 @@ internal fun installPickupSample(activity: DemoActivity, unbound: Boolean = fals
         override fun save(cred: SavedCredential) = Unit
         override fun clear(platform: String) = Unit
     })
-    val registry = PlatformRegistry(Platform.entries.associateWith { SamplePlatform(it, unbound) })
+    val station = activity.intent.getStringExtra("station")
+    val registry = PlatformRegistry(Platform.entries.associateWith { SamplePlatform(it, unbound, station) })
     val provider = ViewModelProvider(activity, viewModelFactory {
         initializer { ExpressViewModel(registry, session, DeviceExpressStore(activity.applicationContext)) }
         initializer { IdCodeViewModel(registry, session) }
+        initializer { PickupAccountViewModel(registry, session, PickupGraph.pddQrClient, activity.applicationContext) }
     })
     provider[ExpressViewModel::class.java]
     provider[IdCodeViewModel::class.java]
+    provider[PickupAccountViewModel::class.java]
 }
 
 private class SamplePlatform(
     override val platform: Platform,
     private val unbound: Boolean,
+    private val station: String?,
 ) : PlatformAdapter, CainiaoOutboundProvider {
     private var revision = 0
     override suspend fun fetchIdentityCode(cred: Credential) = sampleCode(platform.name, platform == Platform.TAOBAO)
-    override suspend fun fetchCainiaoOutbound(cred: Credential) = sampleCode("CAINIAO", false)
+    private var checks = 0
+    override suspend fun fetchCainiaoOutbound(cred: Credential): IdentityCode {
+        val required = when (station) {
+            "expired" -> throw PlatformError.NeedRelogin(platform)
+            "unavailable" -> throw PlatformError.ParseFailed(platform, "演示")
+            "bind-on-return" -> if (checks++ == 0) StationRequirement.MOBILE else null
+            else -> StationRequirement.entries.firstOrNull { it.name == station }
+        }
+        if (required != null) throw PlatformError.NeedActivate(platform, "演示", required)
+        return sampleCode("CAINIAO", false)
+    }
 
     private fun sampleCode(label: String, qr: Boolean): IdentityCode {
         if (unbound && platform == Platform.TAOBAO) throw PlatformError.NeedActivate(platform, "演示")

@@ -64,12 +64,12 @@ import com.fengkao.timetable.data.pickup.model.Platform
 fun PickupAccountScreen(
     vm: PickupAccountViewModel = viewModel(factory = PickupVmFactories.mine()),
     initialPlatform: Platform = Platform.TAOBAO,
+    onShowCainiao: (() -> Unit)? = null,
 ) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
 
     var expanded by androidx.compose.runtime.saveable.rememberSaveable(initialPlatform) { mutableStateOf(initialPlatform) }
-    var taobaoPhone by remember { mutableStateOf(state.smsSentTo) }
     var sfPhone by remember(state.sfSavedMobile) { mutableStateOf(state.sfSmsSentTo.ifBlank { state.sfSavedMobile }) }
     var smsCode by remember(expanded, state.smsSentTo, state.sfSmsSentTo) { mutableStateOf("") }
     var sfToken by remember(expanded) { mutableStateOf("") }
@@ -171,85 +171,9 @@ fun PickupAccountScreen(
                     }
                 }
             }
-            if (state.loginStates.values.any { it.loggedIn || it.needRelogin }) OutlinedButton(
-                onClick = { vm.refreshLoginStates(force = true) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("刷新登录状态") }
-
             // ===== 展开的平台登录表单 =====
             when (expanded) {
-                Platform.TAOBAO -> {
-                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("淘宝与菜鸟驿站", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "共用淘宝账号。使用热点时，一键登录可能显示开热点的号码，请确认是本人的收件账号。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = { smsCode = ""; vm.openTaobaoWebLogin() },
-                                enabled = !state.busy,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("使用淘宝网页登录") }
-                            state.tbError?.let { error ->
-                                Spacer(Modifier.height(6.dp))
-                                Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                            }
-                            var useSms by remember { mutableStateOf(state.smsSentTo.isNotEmpty()) }
-                            TextButton(onClick = { useSms = !useSms; smsCode = "" }, enabled = !state.busy) {
-                                Text(if (useSms) "收起短信登录" else "使用短信验证码登录")
-                            }
-                            if (useSms) {
-                                OutlinedTextField(
-                                    value = taobaoPhone,
-                                    enabled = !state.busy,
-                                    onValueChange = {
-                                        taobaoPhone = it.filter { ch -> ch in '0'..'9' }
-                                        smsCode = ""
-                                    },
-                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone,
-                                    ),
-                                    label = { Text("手机号") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(
-                                        value = smsCode,
-                                        enabled = !state.busy,
-                                        onValueChange = { smsCode = it.trim() },
-                                        isError = smsCode.isNotBlank() && !validTaobaoCode(smsCode),
-                                        supportingText = if (smsCode.isNotBlank() && !validTaobaoCode(smsCode)) {
-                                            { Text("请输入 4 位数字") }
-                                        } else null,
-                                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                            keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
-                                        ),
-                                        label = { Text("4 位验证码") },
-                                        modifier = Modifier.weight(1f),
-                                        singleLine = true,
-                                    )
-                                    Button(
-                                        onClick = { smsCode = ""; vm.sendTaobaoSms(taobaoPhone) },
-                                        enabled = !state.busy,
-                                    ) { Text("获取验证码") }
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                Button(
-                                    onClick = { vm.loginTaobao(taobaoPhone, smsCode) },
-                                    enabled = state.canSubmitSms(expanded, taobaoPhone, smsCode),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text(if (state.busy) "处理中…" else "短信登录") }
-                            }
-                            LogoutRow(state.loginStates[Platform.TAOBAO]) { vm.logout(Platform.TAOBAO); taobaoPhone = ""; smsCode = "" }
-                        }
-                    }
-                }
+                Platform.TAOBAO -> TaobaoAccountPanel(state, vm, onShowCainiao)
 
                 Platform.SF -> {
                     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -351,6 +275,11 @@ fun PickupAccountScreen(
                 }
             }
 
+            if (state.loginStates.values.any { it.loggedIn || it.needRelogin }) OutlinedButton(
+                onClick = { vm.refreshLoginStates(force = true) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("刷新登录状态") }
+
             // 淘宝多账号选择弹窗（手机号绑定多个淘宝账号，登录前需选择）
             if (state.tbAccounts.isNotEmpty()) {
                 androidx.compose.material3.AlertDialog(
@@ -438,5 +367,140 @@ fun PickupAccountScreen(
 private fun LogoutRow(ls: com.fengkao.timetable.data.pickup.model.PlatformLoginState?, onLogout: () -> Unit) {
     if (ls != null && (ls.loggedIn || ls.needRelogin)) {
         TextButton(onClick = onLogout) { Text("退出当前账号") }
+    }
+}
+
+@Composable
+private fun TaobaoAccountPanel(
+    state: MineUiState,
+    vm: PickupAccountViewModel,
+    onShowCainiao: (() -> Unit)?,
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val account = state.loginStates[Platform.TAOBAO]
+    val connected = account?.loggedIn == true && !account.needRelogin
+    var confirmLogout by remember(connected) { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = colors.surface)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("淘宝与菜鸟驿站", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (connected) {
+                val suffix = state.tbMobileSuffix?.let { " · 登录手机尾号 $it" }.orEmpty()
+                Text("淘宝已登录$suffix", color = colors.primary, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "菜鸟取件需单独确认。请使用同一淘宝账号，在菜鸟核对本人收件手机号。",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                )
+                if (onShowCainiao != null) {
+                    val identity: IdCodeViewModel = viewModel(factory = PickupVmFactories.identity())
+                    Button(
+                        onClick = { identity.openCainiao(); onShowCainiao() },
+                        enabled = !state.busy, modifier = Modifier.fillMaxWidth(),
+                    ) { Text("查看菜鸟出库码") }
+                } else {
+                    Text("返回「快递 → 身份码 → 菜鸟」即可查看出库码。", style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedButton(
+                    onClick = { StationPage.CAINIAO.open(context) },
+                    enabled = !state.busy, modifier = Modifier.fillMaxWidth(),
+                ) { Text("去菜鸟确认手机号") }
+                HorizontalDivider()
+                TextButton(onClick = vm::openTaobaoWebLogin, enabled = !state.busy) { Text("切换淘宝账号") }
+            } else {
+                Text(
+                    if (account?.needRelogin == true) "淘宝登录已失效，请重新登录收件账号。"
+                    else "先登录平时收件的淘宝账号，再查看菜鸟出库码。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (account?.needRelogin == true) colors.error else colors.onSurfaceVariant,
+                )
+                Text(
+                    "用热点时，一键登录可能显示开热点的号码。号码不对请在淘宝页面换一种方式登录。",
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                )
+                Button(
+                    onClick = vm::openTaobaoWebLogin, enabled = !state.busy, modifier = Modifier.fillMaxWidth(),
+                ) { Text("使用淘宝网页登录") }
+            }
+            if (state.tbChecking) Text("正在确认淘宝登录…", style = MaterialTheme.typography.bodySmall)
+            state.tbError?.let { error ->
+                Text(
+                    if (connected) "切换未完成，已保留原账号。$error" else error,
+                    style = MaterialTheme.typography.bodyMedium, color = colors.error,
+                )
+                if (!connected && state.tbCheckOfficial) {
+                    OutlinedButton(onClick = { StationPage.CAINIAO.open(context) }) { Text("打开菜鸟") }
+                }
+            }
+            if (!connected) {
+                var taobaoPhone by remember { mutableStateOf(state.smsSentTo) }
+                var smsCode by remember(state.smsSentTo) { mutableStateOf("") }
+                var useSms by remember { mutableStateOf(state.smsSentTo.isNotEmpty()) }
+                TextButton(onClick = { useSms = !useSms; smsCode = "" }, enabled = !state.busy) {
+                    Text(if (useSms) "收起短信登录" else "使用短信验证码登录")
+                }
+                if (useSms) {
+                    OutlinedTextField(
+                        value = taobaoPhone,
+                        enabled = !state.busy,
+                        onValueChange = {
+                            taobaoPhone = it.filter { ch -> ch in '0'..'9' }.take(16)
+                            smsCode = ""
+                        },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone,
+                        ),
+                        label = { Text("手机号") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = smsCode,
+                            enabled = !state.busy,
+                            onValueChange = { smsCode = it.trim().take(12) },
+                            isError = smsCode.isNotBlank() && !validTaobaoCode(smsCode),
+                            supportingText = if (smsCode.isNotBlank() && !validTaobaoCode(smsCode)) {
+                                { Text("请输入 4 位数字") }
+                            } else null,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
+                            ),
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            label = { Text("4 位验证码") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                        )
+                        Button(
+                            onClick = { smsCode = ""; vm.sendTaobaoSms(taobaoPhone) },
+                            enabled = !state.busy,
+                        ) { Text("获取验证码") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { vm.loginTaobao(taobaoPhone, smsCode) },
+                        enabled = state.canSubmitSms(Platform.TAOBAO, taobaoPhone, smsCode),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (state.busy) "处理中…" else "短信登录") }
+                }
+            }
+            if (connected || account?.needRelogin == true) {
+                TextButton(onClick = { confirmLogout = true }, enabled = !state.busy) {
+                    Text("退出当前账号", color = colors.error)
+                }
+            }
+        }
+    }
+    if (confirmLogout) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("退出淘宝账号？") },
+            text = { Text("淘宝和菜鸟共用这份登录。退出后需要重新登录，不会解除菜鸟官方绑定。") },
+            confirmButton = { TextButton(onClick = {
+                confirmLogout = false
+                vm.logout(Platform.TAOBAO)
+            }) { Text("确认退出") } },
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } },
+        )
     }
 }

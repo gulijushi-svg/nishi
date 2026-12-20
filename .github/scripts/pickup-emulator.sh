@@ -5,7 +5,7 @@ export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDR
 export ANDROID_SERIAL=emulator-5554
 script="$PWD/.github/scripts/pickup-ui.py"
 cd build/pickup-ui
-sha256sum --check Nishi-1.3.2-Pickup-Test.apk.sha256
+sha256sum --check Nishi-1.3.2-Station-Test.apk.sha256
 curl -fsSL --retry 3 -o release.apk https://github.com/gulijushi-svg/nishi/releases/download/v1.3.2/nishi-1.3.2-release.apk
 echo "1c5fb7a9479f506556fce63246d9ea585f96056fc04773a518613b5118fd12a2  release.apk" | sha256sum --check
 
@@ -57,7 +57,7 @@ adb shell getprop ro.product.cpu.abilist
 adb shell getprop ro.build.version.release
 [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$PICKUP_API" ]]
 adb install release.apk
-adb install Nishi-1.3.2-Pickup-Test.apk
+adb install Nishi-1.3.2-Station-Test.apk
 adb install app-demo.apk
 adb shell pm list packages -U com.fengkao.timetable
 

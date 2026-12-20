@@ -40,10 +40,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,8 +72,10 @@ import com.fengkao.timetable.ui.theme.bottomBarClearance
 fun ExpressHub(
     embedded: Boolean = false,
     onOpenAccounts: ((Platform) -> Unit)? = null,
+    showIdentity: Boolean,
+    onShowIdentity: (Boolean) -> Unit,
 ) {
-    var page by rememberSaveable { mutableIntStateOf(0) }
+    val page = if (showIdentity) 1 else 0
     var pasteOnly by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -91,7 +91,7 @@ fun ExpressHub(
                 Row(
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
                         .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
-                        .selectable(selected, role = Role.Tab, onClick = { page = index; pasteOnly = false })
+                        .selectable(selected, role = Role.Tab, onClick = { onShowIdentity(index == 1); pasteOnly = false })
                         .heightIn(min = 43.dp).padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
@@ -112,7 +112,7 @@ fun ExpressHub(
             )
             else IdCodeScreen(
                 embedded = embedded, onOpenAccounts = onOpenAccounts,
-                onUseNotification = { pasteOnly = true; page = 0 },
+                onUseNotification = { pasteOnly = true; onShowIdentity(false) },
             )
         }
     }
@@ -191,7 +191,9 @@ fun IdCodeScreen(
                                     when {
                                         account?.needRelogin == true -> "需重登"
                                         selected && state.needsActivation -> "待认证"
-                                        entry == IdentityEntry.CAINIAO -> "用淘宝"
+                                        entry == IdentityEntry.CAINIAO && selected && state.code != null -> "可出示"
+                                        entry == IdentityEntry.CAINIAO && account?.loggedIn == true -> "用淘宝"
+                                        entry == IdentityEntry.CAINIAO -> "登录淘宝"
                                         account?.loggedIn == true -> "已登录"
                                         else -> "未登录"
                                     },
@@ -225,24 +227,21 @@ fun IdCodeScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            if (failed) Icons.Outlined.WarningAmber else Icons.Outlined.QrCode2,
+                            if (failed) Icons.Outlined.WarningAmber else if (state.needsActivation) Icons.Outlined.VerifiedUser
+                            else Icons.Outlined.QrCode2,
                             null, Modifier.size(34.dp), MaterialTheme.colorScheme.primary,
                         )
                     }
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        when {
-                            state.loading -> "正在获取${state.entry.title}"
-                            state.needsActivation -> "请先确认菜鸟取件授权"
-                            else -> state.entry.title
-                        },
+                        state.title,
                         fontWeight = FontWeight.Bold, fontSize = 19.sp, textAlign = TextAlign.Center,
                     )
                     if (!state.loading) {
                         Spacer(Modifier.height(8.dp))
                         Text(
                             state.error ?: if (state.entry == IdentityEntry.CAINIAO) {
-                                "菜鸟出库码使用淘宝账号。请登录平时收件用的账号。"
+                                "先用收件账号登录淘宝，再查看菜鸟出库码。如需绑定，请在菜鸟官方页面确认本人手机号。"
                             } else "登录后可在这里出示身份码，到站时点按放大。",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
@@ -260,7 +259,7 @@ fun IdCodeScreen(
                             ) { Text("在淘宝打开菜鸟驿站") }
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                "返回泥石后自动重试。网页无法办理时，请在官方 App 中操作。",
+                                "从官方页面返回后自动重试。若未跳到取件页，可在手机淘宝搜索「菜鸟驿站」。",
                                 style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -340,7 +339,7 @@ fun IdCodeScreen(
                     TextButton(onClick = vm::refresh, modifier = Modifier.weight(1f).heightIn(min = 46.dp)) {
                         Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (state.needsActivation) "已完成授权，重新获取" else "重新获取")
+                        Text(if (state.needsActivation) "我已确认，重新获取" else "重新获取")
                     }
                 } else {
                     Button(onClick = vm::refresh, modifier = Modifier.weight(1f).heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp)) {

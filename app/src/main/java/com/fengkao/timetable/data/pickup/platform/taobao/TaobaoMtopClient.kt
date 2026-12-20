@@ -3,6 +3,7 @@ package com.fengkao.timetable.data.pickup.platform.taobao
 import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
+import com.fengkao.timetable.data.pickup.model.StationRequirement
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -61,6 +62,7 @@ internal class TaobaoMtopClient(private val http: OkHttpClient) {
             }
 
             val resp = taobaoGet(http, url, cookieHeader(cred, tkCache[cacheKey]), MTOP_REFERER)
+            if (resp.code == 429) throw PlatformError.RateLimited(Platform.TAOBAO)
             if (resp.code !in 200..299) {
                 throw PlatformError.NetworkError(Platform.TAOBAO, IOException("mtop 网关 HTTP ${resp.code}"))
             }
@@ -91,11 +93,8 @@ internal class TaobaoMtopClient(private val http: OkHttpClient) {
                 }
                 "SESSION_EXPIRED" in ret -> throw PlatformError.NeedRelogin(Platform.TAOBAO)
                 "LIMIT" in ret -> throw PlatformError.RateLimited(Platform.TAOBAO)
-                // waybill-5026：账号在菜鸟侧无用户档案（实测：登录态有效、列表接口正常，仅身份码被拒，
-                // 2026-10-23 真机日志复现）→ 需用户先在手机淘宝打开一次菜鸟驿站激活档案
-                ret.contains("waybill-5026", ignoreCase = true) || "手淘用户不存在" in ret -> throw PlatformError.NeedActivate(
-                    Platform.TAOBAO,
-                    "淘宝账号在菜鸟驿站暂无档案，请先在手机淘宝激活菜鸟驿站",
+                CainiaoIdentity.missingProfile(ret) -> throw PlatformError.NeedActivate(
+                    Platform.TAOBAO, "菜鸟驿站暂无档案", StationRequirement.PROFILE,
                 )
                 else -> throw PlatformError.ParseFailed(Platform.TAOBAO, "平台暂未提供可用数据")
             }

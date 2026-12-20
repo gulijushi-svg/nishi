@@ -9,6 +9,7 @@ import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformLoginState
 import com.fengkao.timetable.data.pickup.model.PlatformError
+import com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter
 import com.fengkao.timetable.data.pickup.platform.taobao.TaobaoLoginException
 import com.fengkao.timetable.data.pickup.platform.taobao.TaobaoLoginIssue
 import com.fengkao.timetable.data.pickup.platform.api.CapturedRequest
@@ -44,6 +45,9 @@ data class MineUiState(
     val tbAccounts: List<com.fengkao.timetable.data.pickup.platform.taobao.TbAccountOption> = emptyList(),
     // ---- 淘宝 iv 风控页 / 完整网页版登录兜底 ----
     val tbError: String? = null,
+    val tbCheckOfficial: Boolean = false,
+    val tbMobileSuffix: String? = null, // 仅作为登录账号线索，不能推断菜鸟主号
+    val tbChecking: Boolean = false,
     val tbRiskUrl: String? = null,
     val tbRiskIsFullLogin: Boolean = false,
     val tbWebviewCookies: List<Pair<String, String>> = emptyList(), // (url, setCookie串) 预置注入
@@ -59,6 +63,9 @@ data class MineUiState(
 }
 
 internal fun validTaobaoCode(code: String) = code.length == 4 && code.all { it in '0'..'9' }
+
+internal fun taobaoMobileSuffix(phone: String?): String? =
+    phone?.trim()?.takeIf(::isPickupMobile)?.takeLast(4)
 
 private fun isPickupMobile(phone: String) = phone.length == 11 && phone.startsWith('1') && phone.all { it in '0'..'9' }
 
@@ -89,9 +96,8 @@ class PickupAccountViewModel constructor(
         viewModelScope.launch {
             session.credentials.collect { creds ->
                 val savedPhone = creds[Platform.SF]?.extra?.get("mobile").orEmpty()
-                if (savedPhone != _state.value.sfSavedMobile) {
-                    _state.value = _state.value.copy(sfSavedMobile = savedPhone)
-                }
+                val suffix = taobaoMobileSuffix(creds[Platform.TAOBAO]?.extra?.get("mobile"))
+                _state.value = _state.value.copy(sfSavedMobile = savedPhone, tbMobileSuffix = suffix)
             }
         }
         refreshLoginStates()
@@ -109,30 +115,43 @@ class PickupAccountViewModel constructor(
     fun pddDetectLogin(cookies: Map<String, String>): Credential? =
         adapters.getValue(Platform.PDD).detectLoginSuccess(CapturedRequest("", "GET", emptyMap()), cookies)
 
+    private val taobao: TaobaoAdapter get() = adapters.getValue(Platform.TAOBAO) as TaobaoAdapter
+
     private fun saveTaobao(credential: Credential) {
         try {
             session.upsert(credential)
         } catch (_: Exception) {
             throw TaobaoLoginException(TaobaoLoginIssue.SAVE_FAILED)
         }
+        lastTbUniqId = ""
+        _state.value = _state.value.copy(
+            busy = false, tbChecking = false, tbError = null, tbCheckOfficial = false,
+            tbAccounts = emptyList(), tbRiskUrl = null, tbRiskIsFullLogin = false,
+            tbWebviewCookies = emptyList(), smsSentTo = "", message = "淘宝登录成功",
+        )
     }
 
     private fun showTaobaoError(error: Exception, fallback: String) {
         val issue = (error as? TaobaoLoginException)?.issue
         val prompt = when (error) {
             is TaobaoLoginException -> error.issue.prompt
+            is PlatformError.NeedActivate -> "淘宝登录尚未确认。请先到菜鸟核对本人手机号，再返回网页登录。"
             is PlatformError.NetworkError -> "无法连接淘宝服务，请检查网络后重试"
             is PlatformError.RateLimited -> TaobaoLoginIssue.RATE_LIMIT.prompt
             is PlatformError.NeedRelogin -> TaobaoLoginIssue.SESSION_EXPIRED.prompt
             else -> fallback
         }
-        val reset = issue in setOf(
-            TaobaoLoginIssue.CODE_EXPIRED, TaobaoLoginIssue.SESSION_EXPIRED,
-            TaobaoLoginIssue.ACCOUNT_SELECTION, TaobaoLoginIssue.INCOMPLETE,
-            TaobaoLoginIssue.UNSUPPORTED_RESPONSE, TaobaoLoginIssue.VERIFY_ON_WEB,
-        )
+        val reset = error is PlatformError.NeedActivate || error is PlatformError.NeedRelogin ||
+            _state.value.tbChecking || issue in setOf(
+                TaobaoLoginIssue.CODE_EXPIRED, TaobaoLoginIssue.SESSION_EXPIRED,
+                TaobaoLoginIssue.ACCOUNT_SELECTION, TaobaoLoginIssue.INCOMPLETE,
+                TaobaoLoginIssue.UNSUPPORTED_RESPONSE, TaobaoLoginIssue.VERIFY_ON_WEB,
+                TaobaoLoginIssue.SAVE_FAILED,
+            )
+        if (reset) taobao.discardPendingLogin()
         _state.value = _state.value.copy(
-            busy = false, tbAccounts = emptyList(), tbRiskUrl = null, tbRiskIsFullLogin = false,
+            busy = false, tbChecking = false, tbCheckOfficial = error is PlatformError.NeedActivate,
+            tbAccounts = emptyList(), tbRiskUrl = null, tbRiskIsFullLogin = false,
             tbWebviewCookies = emptyList(), tbError = prompt,
             smsSentTo = if (reset) "" else _state.value.smsSentTo,
         )
@@ -146,7 +165,7 @@ class PickupAccountViewModel constructor(
             _state.value = _state.value.copy(message = "请输入 11 位手机号")
             return
         }
-        _state.value = _state.value.copy(smsSentTo = "")
+        _state.value = _state.value.copy(smsSentTo = "", tbCheckOfficial = false)
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, tbError = null, message = null)
             try {
@@ -473,18 +492,16 @@ class PickupAccountViewModel constructor(
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, tbError = null, message = null)
             try {
-                val adapter = adapters.getValue(Platform.TAOBAO) as com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter
+                val adapter = taobao
                 when (val r = adapter.smsLogin(phone, smsCode)) {
-                    is com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter.SmsLoginResult.Done -> {
+                    is TaobaoAdapter.SmsLoginResult.Done -> {
                         saveTaobao(r.cred)
-                        _state.value = _state.value.copy(busy = false, smsSentTo = "", message = "淘宝登录成功")
-                        refreshLoginStates()
                     }
-                    is com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter.SmsLoginResult.NeedSelect -> {
+                    is TaobaoAdapter.SmsLoginResult.NeedSelect -> {
                         // 手机号绑定多个淘宝账号：弹原生选择弹窗，选中后 tbSelectAccount 收尾
                         _state.value = _state.value.copy(busy = false, tbAccounts = r.accounts)
                     }
-                    is com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter.SmsLoginResult.RiskCheck ->
+                    is TaobaoAdapter.SmsLoginResult.RiskCheck ->
                         enterTbRiskCheck(r.url)
                 }
             } catch (e: CancellationException) {
@@ -508,17 +525,12 @@ class PickupAccountViewModel constructor(
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, tbError = null, message = null)
             try {
-                val adapter = adapters.getValue(Platform.TAOBAO) as com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter
+                val adapter = taobao
                 when (val r = adapter.selectAccount(lastTbUniqId)) {
-                    is com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter.SelectResult.Done -> {
+                    is TaobaoAdapter.SelectResult.Done -> {
                         saveTaobao(r.cred)
-                        _state.value = _state.value.copy(
-                            busy = false, tbAccounts = emptyList(), tbRiskUrl = null,
-                            tbWebviewCookies = emptyList(), smsSentTo = "", message = "淘宝登录成功",
-                        )
-                        refreshLoginStates()
                     }
-                    is com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter.SelectResult.RiskCheck ->
+                    is TaobaoAdapter.SelectResult.RiskCheck ->
                         enterTbRiskCheck(r.url)
                 }
             } catch (e: CancellationException) {
@@ -532,7 +544,7 @@ class PickupAccountViewModel constructor(
     /** 进入淘宝 iv 风控/身份验证流程：WebView 弹窗打开验证页，预置会话 Cookie；
      *  用户放行后（WebView 出现 cookie2/unb）tbRiskCheckPassed 合并 Cookie 收尾 */
     private fun enterTbRiskCheck(url: String) {
-        val adapter = adapters.getValue(Platform.TAOBAO) as com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter
+        val adapter = taobao
         val header = adapter.loginCookieHeader
         val rawPairs = header.split("; ").filter { it.contains("=") }
         val cookies = rawPairs.flatMap { kv ->
@@ -554,10 +566,12 @@ class PickupAccountViewModel constructor(
     /** 由淘宝官方页面完成手机号验证和账号选择。 */
     fun openTaobaoWebLogin() {
         if (_state.value.busy) return
+        taobao.discardPendingLogin()
+        lastTbUniqId = ""
         _state.value = _state.value.copy(
             busy = false,
             tbAccounts = emptyList(),
-            tbError = null, smsSentTo = "",
+            tbError = null, tbCheckOfficial = false, smsSentTo = "",
             tbRiskUrl = adapters.getValue(Platform.TAOBAO).loginUrl(),
             tbRiskIsFullLogin = true,
             tbWebviewCookies = emptyList(),
@@ -570,22 +584,18 @@ class PickupAccountViewModel constructor(
         // 同步置空 tbRiskUrl：多个轮询循环可能同时判定 PASSED，先挡掉后续重复调用
         val fullLogin = _state.value.tbRiskIsFullLogin
         if (!_state.value.tbRiskUrl.isNullOrEmpty()) {
-            _state.value = _state.value.copy(tbRiskUrl = null, tbRiskIsFullLogin = false)
+            _state.value = _state.value.copy(tbRiskUrl = null, tbRiskIsFullLogin = false, tbChecking = true, busy = true)
         } else return
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, tbError = null, message = null)
             try {
-                val adapter = adapters.getValue(Platform.TAOBAO) as com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter
+                val adapter = taobao
                 val cred = if (fullLogin) {
                     adapter.completeWebViewLogin(webviewCookieHeader)
                 } else {
                     adapter.completeRiskCheck(webviewCookieHeader)
                 }
                 saveTaobao(cred)
-                _state.value = _state.value.copy(
-                    busy = false, tbRiskUrl = null, tbRiskIsFullLogin = false, tbWebviewCookies = emptyList(), smsSentTo = "", message = "淘宝登录成功",
-                )
-                refreshLoginStates()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -596,18 +606,24 @@ class PickupAccountViewModel constructor(
 
     /** 关闭风控/网页登录 WebView 弹窗（放弃本次登录） */
     fun tbDismissRiskCheck() {
+        if (_state.value.tbRiskUrl == null) return
+        taobao.discardPendingLogin()
+        lastTbUniqId = ""
         _state.value = _state.value.copy(
+            smsSentTo = "",
             tbRiskUrl = null,
             tbRiskIsFullLogin = false,
             tbWebviewCookies = emptyList(),
-            message = "已取消，可重试或切换网页版登录",
+            message = "已取消本次淘宝登录",
         )
     }
 
     /** 关闭多账号选择弹窗（取消登录） */
     fun tbDismissAccountSelect() {
         if (_state.value.busy) return
-        _state.value = _state.value.copy(tbAccounts = emptyList(), message = "已取消，可重新发送验证码")
+        taobao.discardPendingLogin()
+        lastTbUniqId = ""
+        _state.value = _state.value.copy(smsSentTo = "", tbAccounts = emptyList(), message = "已取消，可重新发送验证码")
     }
 
     // ---------- 顺丰：短信验证码登录（官方小程序链路，去 YYB，sf.md §2.5；发码前先过极验 v4）----------
@@ -739,7 +755,11 @@ class PickupAccountViewModel constructor(
         }
         if (platform == Platform.TAOBAO) {
             lastTbUniqId = ""
-            _state.value = _state.value.copy(smsSentTo = "", tbError = null, tbAccounts = emptyList(), tbWebviewCookies = emptyList())
+            (adapters[platform] as? TaobaoAdapter)?.discardPendingLogin()
+            _state.value = _state.value.copy(
+                smsSentTo = "", tbMobileSuffix = null, tbCheckOfficial = false, tbError = null,
+                tbRiskUrl = null, tbRiskIsFullLogin = false, tbAccounts = emptyList(), tbWebviewCookies = emptyList(),
+            )
         }
         if (platform == Platform.SF) {
             captchaPhone = ""

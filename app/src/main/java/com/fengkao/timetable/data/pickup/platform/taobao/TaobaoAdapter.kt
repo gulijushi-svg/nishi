@@ -79,8 +79,7 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
         pendingPhone = phone
         return when (val out = session.login(phone, smsCode)) {
             is SmsLoginOutcome.Done -> {
-                loginSession = null
-                SmsLoginResult.Done(buildSmsCredential(out.cookies, phone))
+                SmsLoginResult.Done(verifiedCredential(out.cookies, phone))
             }
             is SmsLoginOutcome.NeedSelectAccount ->
                 SmsLoginResult.NeedSelect(out.accounts)
@@ -106,8 +105,7 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
             ?: throw TaobaoLoginException(TaobaoLoginIssue.SESSION_EXPIRED)
         return when (val out = session.selectAccount(uniqId)) {
             is SelectOutcome.Done -> {
-                loginSession = null
-                SelectResult.Done(buildSmsCredential(out.cookies, pendingPhone))
+                SelectResult.Done(verifiedCredential(out.cookies, pendingPhone))
             }
             // 风控页：会话保留（returnUrl/uniqId 有效），用户过完风控后重试 selectAccount 即可落地
             is SelectOutcome.RiskCheck -> SelectResult.RiskCheck(out.url)
@@ -131,50 +129,28 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
             ?: run {
                 throw PlatformError.ParseFailed(Platform.TAOBAO, "登录会话已失效，请重新发送验证码")
             }
-        val cookies = session.mergeWebviewCookies(webviewCookieHeader)
-        if (cookies["cookie2"].isNullOrBlank() || cookies["unb"].isNullOrBlank()) {
-            throw PlatformError.ParseFailed(
-                Platform.TAOBAO,
-                "未能确认淘宝登录，请重新登录",
-            )
-        }
-        loginSession = null
-        val cred = buildSmsCredential(cookies, pendingPhone)
-        // 真实可用性探测：unb/cookie2 在但会话可能仍无效，探测失败（NeedRelogin）说明
-        // WebView 未真正完成验证，不能把无效凭据当登录成功落库
-        val alive = try {
-            mtop.request(cred, API_ALIVE_PROBE, "1.0", "{}")
-            true
-        } catch (e: PlatformError.NeedRelogin) {
-            false
-        }
-        if (!alive) {
-            throw PlatformError.ParseFailed(
-                Platform.TAOBAO,
-                "风控放行后登录态探测失败（cookie2/unb 已落地但会话无效），请在弹窗中重新完成验证",
-            )
-        }
-        return cred
+        return verifiedCredential(session.mergeWebviewCookies(webviewCookieHeader), pendingPhone)
     }
 
-    /** 完整 WebView 网页登录收尾：直接由页面 Cookie 组装 Credential 并做 mtop 存活性校验 */
+    /** Login is complete only after the same check used for SMS and account selection. */
     suspend fun completeWebViewLogin(webviewCookieHeader: String): Credential {
         val cookies = TaobaoCookieStore.parse(webviewCookieHeader)
-        if (cookies["cookie2"].isNullOrBlank() || cookies["unb"].isNullOrBlank()) {
-            throw PlatformError.ParseFailed(Platform.TAOBAO, "网页登录 Cookie 缺 cookie2/unb，请确认已成功登录淘宝")
-        }
+        return verifiedCredential(cookies, cookies["mobile"].orEmpty())
+    }
+
+    fun discardPendingLogin() {
         loginSession = null
-        val cred = buildSmsCredential(cookies, cookies["mobile"].orEmpty())
-        val alive = try {
-            mtop.request(cred, API_ALIVE_PROBE, "1.0", "{}")
-            true
-        } catch (_: PlatformError.NeedRelogin) {
-            false
+        pendingPhone = ""
+    }
+
+    private suspend fun verifiedCredential(cookies: TaobaoCookieStore, phone: String): Credential {
+        discardPendingLogin()
+        if (cookies["cookie2"].isNullOrBlank() || cookies["unb"].isNullOrBlank()) {
+            throw TaobaoLoginException(TaobaoLoginIssue.SESSION_EXPIRED)
         }
-        if (!alive) {
-            throw PlatformError.ParseFailed(Platform.TAOBAO, "网页登录态校验失败，请在弹窗内完成登录后重试")
-        }
-        return cred
+        val candidate = buildSmsCredential(cookies, phone)
+        if (!checkAlive(candidate)) throw TaobaoLoginException(TaobaoLoginIssue.SESSION_EXPIRED)
+        return candidate
     }
 
     /** 登录成功的手机号（selectAccount 时补 extra.mobile 用） */
@@ -221,7 +197,7 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
     /** WebView 登录兜底入口（loginMode 实际为 PHONE_CODE，协议登录优先） */
     override fun loginUrl(): String = "https://login.m.taobao.com/login.htm"
 
-    /** WebView 兜底登录判定（§3.3 幂等规则）：cookie2 与 unb 同时非空 → 登录成功 */
+    /** 这里只识别候选会话，保存前还需验证。 */
     override fun detectLoginSuccess(req: CapturedRequest, cookies: Map<String, String>): Credential? {
         val cookie2 = cookies["cookie2"]
         val unb = cookies["unb"]
@@ -242,7 +218,7 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
      *  FAIL_SYS_SESSION_EXPIRED → NeedRelogin → false；网络/解析类错误按 §4.4 原样抛给上层。 */
     override suspend fun checkAlive(cred: Credential): Boolean {
         return try {
-            mtop.request(cred, API_ALIVE_PROBE, "1.0", "{}")
+            CainiaoIdentity.checkLoginProbe(mtop.request(cred, API_ALIVE_PROBE, "1.0", "{}"))
             true
         } catch (e: PlatformError.NeedRelogin) {
             false

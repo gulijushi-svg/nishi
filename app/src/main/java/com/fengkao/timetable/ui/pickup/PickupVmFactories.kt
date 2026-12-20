@@ -1,6 +1,7 @@
 package com.fengkao.timetable.ui.pickup
 
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.fengkao.timetable.data.pickup.PickupGraph
@@ -29,6 +30,7 @@ object PickupVmFactories {
             IdCodeViewModel(
                 PickupGraph.registry,
                 PickupGraph.session,
+                savedState = createSavedStateHandle(),
             )
         }
     }

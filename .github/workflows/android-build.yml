@@ -121,9 +121,9 @@ jobs:
           sed -i '/maven.aliyun.com/d' settings.gradle.kts
           chmod +x gradlew
       - name: Run Android unit tests
-        run: ./gradlew --max-workers=2 -PpickupCloud=true :app:testDebugUnitTest :app:testQaUnitTest :app:testPickupUnitTest --continue
+        run: ./gradlew --max-workers=2 -PpickupCloud=true -PstationFlow=true :app:testDebugUnitTest :app:testQaUnitTest :app:testPickupUnitTest --continue
       - name: Build standalone pickup APK and offline demo
-        run: ./gradlew --max-workers=2 -PpickupCloud=true :app:assemblePickup :app:assembleDemo
+        run: ./gradlew --max-workers=2 -PpickupCloud=true -PstationFlow=true :app:assemblePickup :app:assembleDemo
       - name: Verify package identity, signatures and demo isolation
         run: bash .github/scripts/verify-pickup.sh
       - name: Upload verified test APK
