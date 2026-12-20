@@ -231,6 +231,10 @@ public struct BusyBlock: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public enum ScheduleOrigin: String, Codable, Sendable {
+    case academic, xuexitong
+}
+
 public struct CachedSchedule: Codable, Sendable, Equatable {
     public var xnm: Int
     public var term: Int
@@ -240,6 +244,8 @@ public struct CachedSchedule: Codable, Sendable, Equatable {
     public var firstWeekDate: Int64?
     public var sectionTimes: [PeriodTime]?
     public var maxWeek: Int?
+    /// Old snapshots have no provenance. Do not infer it from a missing student ID.
+    public var origin: ScheduleOrigin? = nil
 
     public init(
         xnm: Int = 0,
@@ -456,6 +462,33 @@ public struct CourseChange: Codable, Sendable, Equatable, Identifiable {
     public var detectedAt: Int64
 
     public var id: String { "\(type)|\(course)|\(detectedAt)" }
+
+    /// Compare imported snapshots only. Avoid false removals from partial / empty requests.
+    public static func diff(from old: CachedSchedule?, to new: CachedSchedule) -> [CourseChange] {
+        guard let old, old.xnm > 0, old.xnm == new.xnm, old.term == new.term,
+              let source = old.origin, source == new.origin,
+              old.student.studentId == new.student.studentId, !old.isEmpty, !new.isEmpty else { return [] }
+        func groups(_ schedule: CachedSchedule) -> [String: Set<String>] {
+            var result = [String: Set<String>]()
+            for c in schedule.courses {
+                let weeks = Set(c.weeks).sorted().map(String.init).joined(separator: ",")
+                let slot = "周\(c.dayOfWeek) 第\(c.startPeriod)–\(c.endPeriod)节"
+                let detail = [slot, c.place, c.teacher, c.className, weeks.isEmpty ? "" : "第\(weeks)周"]
+                    .filter { !$0.isEmpty }.joined(separator: " ")
+                result[c.name, default: []].insert(detail)
+            }
+            return result
+        }
+        let before = groups(old), after = groups(new)
+        return Set(before.keys).union(after.keys).sorted().compactMap { name -> CourseChange? in
+            let a = before[name] ?? [], b = after[name] ?? []
+            guard a != b else { return nil }
+            let type = a.isEmpty ? ChangeType.added : (b.isEmpty ? ChangeType.removed : ChangeType.changed)
+            let detail = [a.subtracting(b), b.subtracting(a)].map { $0.sorted().joined(separator: "、") }
+                .filter { !$0.isEmpty }.joined(separator: " → ")
+            return CourseChange(type: type, course: name, detail: detail, detectedAt: new.fetchedAt)
+        }
+    }
 
     public init(type: String, course: String, detail: String, detectedAt: Int64) {
         self.type = type

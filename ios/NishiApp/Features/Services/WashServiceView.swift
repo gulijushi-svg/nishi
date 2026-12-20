@@ -40,6 +40,9 @@ struct WashServiceView: View {
     @State private var detailError: String?
     @State private var payingSkuID: Int?
     @State private var paymentRecovery: WashPaymentRecovery?
+    @State private var pendingTrade: PendingWashTrade?
+    @State private var confirmCheckedOrder = false
+    @State private var journal: WashTradeJournal?
     @State private var addonCounts: [String: Int] = [:]
 
     var body: some View {
@@ -114,7 +117,7 @@ struct WashServiceView: View {
                 addonCounts: $addonCounts,
                 isLoading: detailLoading,
                 errorText: detailError,
-                isBusy: isBusy || payingSkuID != nil,
+                isBusy: isBusy || payingSkuID != nil || pendingTrade != nil || paymentRecovery != nil,
                 payingSkuID: payingSkuID,
                 onRetry: { Task { await loadSelection() } },
                 onPay: { [session = washSession] sku, minutes in
@@ -170,6 +173,7 @@ struct WashServiceView: View {
     private var pagePicker: some View {
         HStack(spacing: 8) {
             pageButton(.nearby, title: "附近设备", icon: "washer")
+                .disabled(pendingTrade != nil || paymentRecovery != nil)
             pageButton(.orders, title: "历史订单", icon: "list.bullet.rectangle")
         }
     }
@@ -316,6 +320,24 @@ struct WashServiceView: View {
                     }
                     .disabled(payingSkuID != nil)
                 }
+            }
+            if let pending = pendingTrade {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("待核对订单 · 设备 \(pending.device)").font(.headline)
+                    if let reference = pending.references.first { Text("订单号 \(reference)").textSelection(.enabled) }
+                    Text("请核对洗衣订单和支付记录，避免重复下单。")
+                    if paymentRecovery == nil, !ordersLoading, payingSkuID == nil,
+                       !orders.contains(where: pending.matches) {
+                        Button("订单列表未找到，已在官方渠道核对") { confirmCheckedOrder = true }
+                            .confirmationDialog("确认原订单未创建或已结束，且无需继续支付？",
+                                                isPresented: $confirmCheckedOrder, titleVisibility: .visible) {
+                                Button("已核对，解除提醒") { clearPending(pending) }
+                                Button("取消", role: .cancel) {}
+                            }
+                    }
+                }
+                .padding(16)
+                .nishiCard(cornerRadius: 20)
             }
             if paymentRecovery != nil {
                 // Don't present a cached page or allow pagination until page one is verified.
@@ -506,6 +528,21 @@ struct WashServiceView: View {
             let info = try await env.washService.validateSession(token: session.token)
             guard active() else { return }
             user = info
+            if !env.isDemoMode {
+                let owner = info.id.flatMap { $0.isEmpty ? nil : $0 } ?? phone
+                journal = WashTradeJournal(keychain: env.keychain, account: owner)
+                do {
+                    pendingTrade = try journal?.load()
+                    if pendingTrade != nil {
+                        page = .orders
+                        showDetail = false
+                        paymentRecovery = .orderUnconfirmed
+                    }
+                } catch {
+                    journal = nil
+                    show("暂时无法读取待核对订单，已暂停下单。请重新进入洗衣页。", error: true)
+                }
+            }
         } catch {
             guard active(), !nishiIsCancellation(error) else { return }
             if nishiIsSessionExpired(error) { expireWashSession() }
@@ -552,6 +589,7 @@ struct WashServiceView: View {
                 let seen = Set(orders.map(\.stableId))
                 orders.append(contentsOf: items.filter { !seen.contains($0.stableId) })
             }
+            if let pending = pendingTrade, pending.resolved(by: orders) { clearPending(pending) }
             orderPage = page
             orderHasMore = items.count >= 20
             return true
@@ -698,6 +736,9 @@ struct WashServiceView: View {
         submittedManualCode = nil
         payingSkuID = nil
         paymentRecovery = nil
+        pendingTrade = nil
+        confirmCheckedOrder = false
+        journal = nil
         detailLoading = false
         detailError = nil
         orderRequests = WashOrderRequests()
@@ -766,6 +807,16 @@ struct WashServiceView: View {
         }
     }
 
+    private func clearPending(_ pending: PendingWashTrade) {
+        guard pendingTrade == pending, let journal, isCurrent(washSession) else { return }
+        do {
+            try journal.release(pending)
+            pendingTrade = nil
+        } catch {
+            show("无法更新待核对订单，请重新进入洗衣页。", error: true)
+        }
+    }
+
     private func pay(_ sku: WashSku, minutes: Int? = nil) async {
         guard let detail else {
             show("设备信息尚未加载完成", error: true)
@@ -790,6 +841,13 @@ struct WashServiceView: View {
             return
         }
         let session = washSession
+        guard isCurrent(session), !Task.isCancelled else { return }
+        guard let journal, pendingTrade == nil, paymentRecovery == nil else {
+            showDetail = false
+            page = .orders
+            show("请先核对洗衣账号和最近订单，再下单。", error: true)
+            return
+        }
         let account = session.token
         payingSkuID = sku.skuId
         defer { if isCurrent(session) { payingSkuID = nil } }
@@ -825,11 +883,23 @@ struct WashServiceView: View {
             }
             let promotionsJSON = String(data: try JSONSerialization.data(withJSONObject: promotions), encoding: .utf8) ?? "[]"
             let itemsJSON = String(data: try JSONSerialization.data(withJSONObject: items), encoding: .utf8) ?? "[]"
+            let request: PendingWashTrade
+            do {
+                request = try journal.reserve(device: detail.goodsId)
+                pendingTrade = request
+                paymentRecovery = .orderUnconfirmed
+            } catch {
+                showDetail = false
+                page = .orders
+                await loadAccountData()
+                show("无法确认订单状态，已暂停下单，请核对历史订单。", error: true)
+                return
+            }
             let trade = try await env.washService.createTrade(token: account, promotions: promotionsJSON, items: itemsJSON)
+            let pending = try journal.attach(trade, to: request)
             guard isCurrent(session), !Task.isCancelled else { return }
-            let orderNo = [trade.orderId, trade.tradeNo]
-                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .first { !$0.isEmpty }
+            pendingTrade = pending
+            let orderNo = pending.references.first
             guard let orderNo, selectedID == detail.goodsId else {
                 await recoverPayment(.orderUnconfirmed, session: session)
                 return

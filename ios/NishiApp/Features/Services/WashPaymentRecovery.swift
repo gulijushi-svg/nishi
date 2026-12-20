@@ -1,3 +1,7 @@
+import CryptoKit
+import Foundation
+import NishiCore
+
 /// Cancellation is not evidence that no order was created. Only reread history;
 /// never retry either trade creation or the payment SDK from this path.
 enum WashPaymentRecovery: Equatable {
@@ -37,5 +41,77 @@ enum WashPaymentRecovery: Equatable {
         guard let refreshed = await refreshFirstPage(), !refreshed,
               isCurrent(), !Task.isCancelled else { return }
         notify(notice + "订单刷新失败，当前记录可能不是最新，请点「刷新」重试。")
+    }
+}
+
+/// No token, payment payload or price is stored. The request ID prevents an old
+/// callback from clearing a newer purchase after a session transition.
+struct PendingWashTrade: Codable, Equatable {
+    let id: UUID
+    let device: Int
+    var references: [String]
+
+    func matches(_ row: WashOrderItem) -> Bool {
+        [row.id, row.orderNo].compactMap { $0 }.contains { !$0.isEmpty && references.contains($0) }
+    }
+
+    func resolved(by rows: [WashOrderItem]) -> Bool {
+        let matching = rows.filter(matches)
+        return !matching.isEmpty && matching.allSatisfy { [1, 2, 3].contains($0.orderStatus) }
+    }
+}
+
+@MainActor
+struct WashTradeJournal {
+    private let keychain: any KeychainStoring
+    private let key: String
+    enum Failure: Error { case pending, superseded }
+
+    init?(keychain: any KeychainStoring, account: String) {
+        let identity = account.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !identity.isEmpty else { return nil }
+        self.keychain = keychain
+        self.key = "wash.pending." + Data(SHA256.hash(data: Data(identity.utf8))).base64EncodedString()
+    }
+
+    func load() throws -> PendingWashTrade? {
+        let raw: String?
+        if let store = keychain as? KeychainStore {
+            raw = try store.readString(forKey: key)
+        } else {
+            raw = keychain.loadString(forKey: key)
+        }
+        guard let raw else { return nil }
+        return try JSONDecoder().decode(PendingWashTrade.self, from: Data(raw.utf8))
+    }
+
+    private func persist(_ order: PendingWashTrade) throws {
+        let data = try JSONEncoder().encode(order)
+        try keychain.saveString(String(decoding: data, as: UTF8.self), forKey: key)
+    }
+
+    func reserve(device: Int) throws -> PendingWashTrade {
+        guard try load() == nil else { throw Failure.pending }
+        let pending = PendingWashTrade(id: UUID(), device: device, references: [])
+        try persist(pending)
+        return pending
+    }
+
+    func attach(_ trade: WashCreateTrade, to request: PendingWashTrade) throws -> PendingWashTrade {
+        guard try load()?.id == request.id else { throw Failure.superseded }
+        var updated = request
+        updated.references = [trade.orderId, trade.tradeNo]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        try persist(updated)
+        return updated
+    }
+
+    func release(_ request: PendingWashTrade) throws {
+        guard try load() == request else { throw Failure.superseded }
+        if let store = keychain as? KeychainStore {
+            try store.deleteString(forKey: key)
+        } else {
+            keychain.delete(forKey: key)
+        }
     }
 }

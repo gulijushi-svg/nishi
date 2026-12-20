@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 public final class ElectricityClient: ElectricityServicing, @unchecked Sendable {
     public static let schoolCodeZZNU = "510"
@@ -165,11 +166,16 @@ public final class ElectricityClient: ElectricityServicing, @unchecked Sendable 
         }
     }
 
-    private func parseBind(_ raw: String) -> ElectricityBindOutcome {
+    func parseBind(_ raw: String) -> ElectricityBindOutcome {
         guard let root = unwrap(raw), root["encryptData"] == nil else { return .unavailable }
-        let code = intVal(root["result"]) ?? intVal(root["code_"])
+        let codes = ["result", "code_", "code"].compactMap { root[$0] }
+        guard !codes.isEmpty else { return .unavailable }
+        let success = codes.allSatisfy { raw in
+            if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return false }
+            return strVal(raw) == "0"
+        }
         let msg = strVal(root["message"]) ?? strVal(root["msg"]) ?? strVal(root["message_"]) ?? ""
-        if let code, code != 0 {
+        if !success {
             return .failed(message: msg.isEmpty ? "绑定失败，请检查房间信息" : msg)
         }
         if (root["result_"] as? Bool) == false || strVal(root["result_"])?.caseInsensitiveCompare("false") == .orderedSame {

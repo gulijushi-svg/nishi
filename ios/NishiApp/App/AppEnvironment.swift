@@ -304,14 +304,18 @@ public final class AppEnvironment {
 
     public func persistXuexitongCookies() async throws {
         guard !isDemoMode else { return }
+        let epoch = sessionEpoch
         let dumped = await xuexitongCookieStore.dump()
+        guard epoch == sessionEpoch else { throw CancellationError() }
         guard !dumped.isEmpty, dumped != "[]" else { return }
         try keychain.saveString(dumped, forKey: KeychainKey.xuexitongCookies)
     }
 
     public func persistAcademicCookies(_ explicitHeader: String? = nil) async throws {
         if let explicitHeader, !explicitHeader.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let epoch = sessionEpoch
             await academicService.seedSessionCookie(explicitHeader)
+            guard sessionEpoch == epoch else { throw CancellationError() }
             if !isDemoMode {
                 try keychain.saveString(explicitHeader, forKey: KeychainKey.academicCookies)
             }
@@ -323,12 +327,58 @@ public final class AppEnvironment {
             return
         }
         let baseUrl = URL(string: AcademicClient.defaultBaseUrl) ?? URL(string: "https://jwgl.zznu.edu.cn/jwglxt/")!
+        let epoch = sessionEpoch
         let header = await academicCookieStore.header(for: baseUrl)
+        guard sessionEpoch == epoch else { throw CancellationError() }
         guard !header.isEmpty else {
             throw NishiError.server("教务登录未返回有效 Cookie，请改用网页登录导入")
         }
         try keychain.saveString(header, forKey: KeychainKey.academicCookies)
         hasAcademicSession = true
+    }
+
+    func replaceSchedule(_ value: CachedSchedule, source: ScheduleOrigin) {
+        guard !value.courses.isEmpty else { return }
+        var updated = value
+        updated.origin = source
+        changes = CourseChange.diff(from: schedule, to: updated)
+        schedule = updated
+        if !isDemoMode {
+            localStore.saveSchedule(updated)
+            localStore.saveChanges(changes)
+        }
+    }
+
+    func discardXuexitongSchedule() {
+        guard schedule?.origin == .xuexitong else { return }
+        schedule = nil
+        changes = []
+        if !isDemoMode {
+            localStore.clearSchedule()
+            localStore.saveChanges([])
+            syncWidgetSnapshot()
+        }
+    }
+
+    func clearAcademicData() {
+        schedule = nil
+        changes = []
+        notes = []
+        customCourses = []
+        gradeSnapshots = []
+        electricitySnapshot = nil
+        settings.hiddenCourseKeys = []
+        settings.lastScheduleSyncAt = 0
+        guard !isDemoMode else { return }
+        localStore.clearSchedule()
+        localStore.saveSettings(settings)
+        localStore.saveCustomCourses([])
+        localStore.saveNotes([])
+        localStore.saveChanges([])
+        localStore.saveGradeSnapshots([])
+        localStore.clearElectricity()
+        keychain.delete(forKey: KeychainKey.electricityAccount)
+        syncWidgetSnapshot()
     }
 
     public func signOutXuexitong() {
@@ -340,19 +390,15 @@ public final class AppEnvironment {
         if !isDemoMode {
             xuexitongService = XuexitongClient(cookieStore: freshStore)
         }
-        let empty = CachedSchedule()
-        schedule = empty
+        discardXuexitongSchedule()
         notices = []
-        changes = []
         settings.xuexitongReadIds = []
         settings.xuexitongArchivedIds = []
         settings.doneTaskKeys = []
         settings.xuexitongBaselineDone = false
         settings.xuexitongLastFetchAt = 0
         if !isDemoMode {
-            localStore.saveSchedule(empty)
             localStore.saveNotices([])
-            localStore.saveChanges([])
             localStore.saveSettings(settings)
             keychain.delete(forKey: KeychainKey.xuexitongPhone)
             keychain.delete(forKey: KeychainKey.xuexitongPassword)
@@ -380,9 +426,8 @@ public final class AppEnvironment {
         if !isDemoMode {
             academicService = RestoringAcademicService(client: AcademicClient(cookieStore: freshStore), initialCookieHeader: nil)
         }
-        gradeSnapshots = []
+        clearAcademicData()
         if !isDemoMode {
-            localStore.saveGradeSnapshots([])
             keychain.delete(forKey: KeychainKey.academicAccount)
             keychain.delete(forKey: KeychainKey.academicCookies)
             purgeAcademicWebData()
@@ -607,7 +652,9 @@ public final class AppEnvironment {
         let resolvedGroupId = (groupId?.isEmpty == false ? groupId! : NishiLocalStore.sharedAppGroupId)
         if let containerUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: resolvedGroupId),
            let data = try? JSONEncoder().encode(snapshot) {
-            try? data.write(to: containerUrl.appendingPathComponent("widget_schedule_snapshot.json"), options: .atomic)
+            let url = containerUrl.appendingPathComponent("widget_schedule_snapshot.json")
+            do { try data.write(to: url, options: .atomic) }
+            catch { if snapshot.courses.isEmpty { try? FileManager.default.removeItem(at: url) } }
         }
 
         #if canImport(WidgetKit) && !NISHI_SIDELOAD_ONLY
