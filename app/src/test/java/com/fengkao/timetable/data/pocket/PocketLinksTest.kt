@@ -107,4 +107,13 @@ class PocketLinksTest {
         assertFalse(PocketLinks.isTrustedWebUrl("javascript:alert(1)"))
         assertFalse(PocketLinks.isTrustedWebUrl(""))
     }
+
+    @Test fun sessionBridgeRequiresExactKnownOrigin() {
+        for (url in listOf("https://other.pocketuni.net/", "https://class.pocketuni.net:444/",
+            "https://user@class.pocketuni.net/", "https://class.pocketuni.net./", "https://class.pocketuni.net:/")) {
+            assertFalse(PocketLinks.isTrustedWebUrl(url))
+            assertFalse("SAMPLE_TOKEN" in classWebUrl(url, "SAMPLE_TOKEN", "s"))
+        }
+        assertTrue(PocketLinks.isTrustedWebUrl("https://h5.pocketuni.net:443/"))
+    }
 }

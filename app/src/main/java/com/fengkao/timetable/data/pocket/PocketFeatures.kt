@@ -24,7 +24,7 @@ fun pocketH5Pages(): List<PocketEntry> = listOf(
 
 /** 严格校验 `https://class.pocketuni.net` 主机后才附加 token，防止子串伪造域名泄露凭据。 */
 fun classWebUrl(url: String, token: String, sid: String): String {
-    if (token.isBlank()) return url
+    if (token.isBlank() || !PocketLinks.isTrustedWebUrl(url)) return url
     val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return url
     if (!uri.scheme.equals("https", ignoreCase = true) ||
         !uri.host.equals("class.pocketuni.net", ignoreCase = true)

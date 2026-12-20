@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 data class PocketUiState(
     val loggedIn: Boolean = false,
     val busy: Boolean = false,
+    val pendingWrites: Map<String, String> = emptyMap(),
     val account: String = "",
     val realname: String = "",
     val userName: String = "",
@@ -78,6 +79,8 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     val state = _state.asStateFlow()
     private var loadJob: Job? = null
     private var actionJob: Job? = null
+    private var scanWriteJob: Job? = null
+    private var pendingAction = false
     private var calendarJob: Job? = null
     private var scanJob: Job? = null
     private var statsLoaded = false
@@ -198,6 +201,8 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
         actionJob?.cancel()
         calendarJob?.cancel()
         scanJob?.cancel()
+        scanWriteJob?.cancel()
+        pendingAction = false
         pendingPassword = ""
         smsUsername = ""
         smsSid = ""
@@ -258,7 +263,9 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         }
-        launch(quiet = quiet, block = { repo.activity(id) }) { state, detail -> state.copy(detail = detail) }
+        launch(quiet = quiet, block = { repo.activity(id) }) { state, detail ->
+            state.copy(detail = detail, pendingWrites = state.pendingWrites - "activity:$id")
+        }
     }
 
     fun loadNotices(id: Long, reset: Boolean) {
@@ -294,10 +301,10 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
         content: String = "",
         onSuccess: (() -> Unit)? = null,
     ) {
-        launch(
-            action = true,
-            block = {
-                val message = when (event) {
+        submitAndRefresh(
+            key = "activity:$id",
+            write = {
+                when (event) {
                     "join" -> repo.joinActivity(id)
                     "cancel" -> repo.cancelActivity(id)
                     "cancel_apply" -> repo.cancelApply(id, reason)
@@ -320,11 +327,11 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     else -> throw PocketException("暂不支持该操作")
                 }
-                message to repo.activity(id)
             },
-            onDone = onSuccess,
-        ) { state, (message, detail) ->
-            state.copy(detail = detail, message = message, error = false)
+            accepted = onSuccess,
+            read = { repo.activity(id) },
+        ) { state, detail ->
+            if (state.detail?.id == id) state.copy(detail = detail) else state
         }
     }
 
@@ -349,28 +356,21 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value.tribe?.id != id) {
             _state.update { it.copy(tribe = null, message = null, error = false) }
         }
-        launch(block = { repo.tribe(id) }) { state, detail -> state.copy(tribe = detail) }
+        launch(block = { repo.tribe(id) }) { state, detail ->
+            state.copy(tribe = detail, pendingWrites = state.pendingWrites - "tribe:$id")
+        }
     }
 
-    fun joinTribe(id: Long) {
-        launch(action = true, block = {
-            repo.joinTribe(id)
-            "已提交加入申请" to repo.tribe(id)
-        }) { state, (message, detail) -> state.copy(tribe = detail, message = message, error = false) }
-    }
+    fun joinTribe(id: Long) = changeTribe(id) { repo.joinTribe(id); "已提交加入申请" }
 
-    fun cancelTribe(id: Long) {
-        launch(action = true, block = {
-            repo.cancelTribe(id)
-            "已取消申请" to repo.tribe(id)
-        }) { state, (message, detail) -> state.copy(tribe = detail, message = message, error = false) }
-    }
+    fun cancelTribe(id: Long) = changeTribe(id) { repo.cancelTribe(id); "已取消申请" }
 
-    fun exitTribe(id: Long) {
-        launch(action = true, block = {
-            repo.exitTribe(id)
-            "已退出部落" to repo.tribe(id)
-        }) { state, (message, detail) -> state.copy(tribe = detail, message = message, error = false) }
+    fun exitTribe(id: Long) = changeTribe(id) { repo.exitTribe(id); "已退出部落" }
+
+    private fun changeTribe(id: Long, write: () -> String) {
+        submitAndRefresh("tribe:$id", write, read = { repo.tribe(id) }) { state, detail ->
+            if (state.tribe?.id == id) state.copy(tribe = detail) else state
+        }
     }
 
     fun loadMessages(reset: Boolean) {
@@ -453,8 +453,8 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
         signOut: Boolean,
         onResult: (ok: Boolean, message: String) -> Unit,
     ) {
-        if (_state.value.scanSubmitting) return
-        viewModelScope.launch {
+        if (_state.value.scanSubmitting || scanWriteJob?.isActive == true || pendingAction) return
+        scanWriteJob = viewModelScope.launch {
             _state.update { it.copy(scanSubmitting = true) }
             try {
                 val msg = withContext(Dispatchers.IO) { repo.scanSign(activityId, uid, signOut) }
@@ -472,7 +472,10 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
                         account = if (stillLoggedIn) repo.boundStudentId() else suggestedAccount.ifBlank { it.account },
                     )
                 }
-                onResult(false, error.message ?: "签到失败")
+                onResult(false, if (error.transient) "签到结果未确认，请先核对签到记录，勿重复提交" else "请核对签到状态或重新登录")
+            } catch (_: Exception) {
+                _state.update { it.copy(scanSubmitting = false) }
+                onResult(false, "签到结果未确认，请先核对签到记录，勿重复提交")
             }
         }
     }
@@ -569,6 +572,56 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(scanError = null) }
     }
 
+    private fun <T : Any> submitAndRefresh(
+        key: String,
+        write: () -> String,
+        accepted: (() -> Unit)? = null,
+        read: () -> T,
+        update: (PocketUiState, T) -> PocketUiState,
+    ) {
+        if (pendingAction || actionJob?.isActive == true || scanWriteJob?.isActive == true ||
+            key in _state.value.pendingWrites) return
+        loadJob?.cancel()
+        pendingAction = true
+        _state.update { it.copy(busy = true, error = false, message = null) }
+        actionJob = viewModelScope.launch {
+            try {
+                val result = submitPocketWrite(
+                    write = { withContext(Dispatchers.IO) { write() } },
+                    accepted = { receipt ->
+                        _state.update { it.copy(message = receipt, pendingWrites = it.pendingWrites + (key to receipt)) }
+                        accepted?.invoke()
+                    },
+                    read = { withContext(Dispatchers.IO) { read() } },
+                )
+                _state.update { state ->
+                    if (result.detail == null) {
+                        state.copy(message = result.message, error = false, loggedIn = repo.loggedIn(),
+                            pendingWrites = state.pendingWrites + (key to result.message))
+                    } else {
+                        update(state, result.detail).copy(message = result.message, error = false,
+                            loggedIn = repo.loggedIn(), pendingWrites = state.pendingWrites - key)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val uncertain = error !is PocketException || error.transient
+                val hint = if (uncertain) "提交结果未确认，请先刷新核对，勿重复提交"
+                    else if (error is com.fengkao.timetable.data.pocket.PocketAuthException) "登录已过期，请先刷新核对"
+                    else "提交未完成，请核对活动要求和当前状态"
+                _state.update {
+                    val receipt = it.pendingWrites[key]
+                    it.copy(message = receipt ?: hint, error = receipt == null, loggedIn = repo.loggedIn(),
+                        pendingWrites = if (uncertain && receipt == null) it.pendingWrites + (key to hint) else it.pendingWrites)
+                }
+            } finally {
+                pendingAction = false
+                _state.update { it.copy(busy = false) }
+            }
+        }
+    }
+
     private fun <T> launch(
         action: Boolean = false,
         quiet: Boolean = false,
@@ -576,10 +629,11 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
         onDone: (() -> Unit)? = null,
         apply: (PocketUiState, T) -> PocketUiState,
     ) {
-        if (action) actionJob?.cancel() else loadJob?.cancel()
+        if (pendingAction || (action && actionJob?.isActive == true)) return
+        if (!action) loadJob?.cancel()
         val job = viewModelScope.launch {
             _state.update {
-                if (quiet) it.copy(error = false) else it.copy(busy = true, error = false, message = null)
+                if (quiet) it.copy(busy = false, error = false) else it.copy(busy = true, error = false, message = null)
             }
             try {
                 val value = withContext(Dispatchers.IO) { block() }
@@ -594,6 +648,10 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 onDone?.invoke()
             } catch (cancelled: CancellationException) {
+                val self = kotlin.coroutines.coroutineContext[Job]
+                if (!pendingAction && (if (action) actionJob else loadJob) === self) {
+                    _state.update { it.copy(busy = false) }
+                }
                 throw cancelled
             } catch (error: PocketException) {
                 val loggedIn = repo.loggedIn()
@@ -620,5 +678,23 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         if (action) actionJob = job else loadJob = job
+    }
+}
+
+internal data class PocketWriteResult<T>(val message: String, val detail: T?)
+
+internal suspend fun <T : Any> submitPocketWrite(
+    write: suspend () -> String,
+    accepted: (String) -> Unit,
+    read: suspend () -> T,
+): PocketWriteResult<T> {
+    val receipt = write()
+    accepted(receipt)
+    return try {
+        PocketWriteResult(receipt, read())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        PocketWriteResult("$receipt，详情刷新失败，请仅刷新核对", null)
     }
 }
