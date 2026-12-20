@@ -63,7 +63,7 @@ class StationWebTest {
         val light = CainiaoCardScript.bootstrap(false)
         assertTrue(dark.contains("https://page.cainiao.com"))
         assertTrue(dark.contains("/cn-app-web/identity-code/index.html"))
-        assertTrue(dark.contains("#auth-code-id"))
+        assertTrue(dark.contains("getElementById('auth-code-id')"))
         assertTrue(dark.endsWith("window.__nishiCainiaoCard(true);"))
         assertTrue(light.endsWith("window.__nishiCainiaoCard(false);"))
         for (forbidden in listOf("document.cookie", "localStorage", "sessionStorage", "fetch(", "XMLHttpRequest", "sendBeacon")) {
