@@ -73,8 +73,10 @@ def tap(label, field=None):
 
 def shot(name):
     raw = adb("exec-out", "screencap", "-p")
+    picture = Image.open(io.BytesIO(raw))
+    picture.load()
     (SCREENS / (name + ".png")).write_bytes(raw)
-    return Image.open(io.BytesIO(raw))
+    return picture
 
 
 def launch(package, *extras):
@@ -100,6 +102,9 @@ def assert_code(label, platform, name, qr=False):
 
 
 def check_installation():
+    provider = re.search(r"Current WebView package .*?: \(([^)]+)\)", shell("dumpsys", "webviewupdate"))
+    if provider:
+        print("Emulator WebView provider:", provider.group(1))
     packages = shell("pm", "list", "packages", "-U", BASE)
     mapping = dict(re.findall(r"package:([^ ]+) uid:(\d+)", packages))
     installs = [BASE, TEST, DEMO] + ([PREVIOUS] if COMPARE else [])
@@ -445,6 +450,21 @@ def check_independent_station():
     print("Missing Taobao profile and valid independent native Cainiao barcode OK")
 
 
+def check_web_from_account():
+    launch(DEMO, "--es", "screen", "express-sample", "--es", "station", "PROFILE")
+    tap("账号")
+    has("淘宝已登录")
+    tap("在泥石内打开菜鸟网页")
+    has("取件官方网页", package=DEMO)
+    tap("返回并查码")
+    has("菜鸟暂未查到驿站档案")
+    assert not find("淘宝暂未查到驿站档案")
+    assert not find("菜鸟出库码", "content-desc")
+    tap("管理账号")
+    has("淘宝已登录")
+    print("Account page opens the official viewer, returns to Cainiao and preserves login without invented success OK")
+
+
 def check_public_entry():
     # Use a fresh signed-out copy of the deliverable. No account inputs, screenshots,
     # page text or URLs in CI logs, just the presence of the browser and a public document.
@@ -495,7 +515,9 @@ def check_inline_web():
     tap("在泥石内打开菜鸟网页")
     has("取件官方网页", package=DEMO)
     has("其他方式")
-    assert "SECURE" in shell("dumpsys", "window", "windows")
+    window = shell("dumpsys", "window", "windows")
+    assert "SECURE" in window
+    print("Station profile mode:", "separate directory" if "StationWebActivity" in window else "WebView profile")
     has("淘宝驿站", package=DEMO)
     has("page.cainiao.com")
     tap("淘宝驿站")
@@ -604,7 +626,7 @@ failures = []
 for check in [
     check_installation, check_account_forms, check_paste_without_permissions, check_sms,
     check_offline_web_cancel, check_offline_sms_login, check_codes, check_binding, check_station_steps, check_station_return,
-    check_independent_station, check_inline_web, check_public_entry, check_parcel_detail, check_large_font,
+    check_independent_station, check_inline_web, check_web_from_account, check_public_entry, check_parcel_detail, check_large_font,
 ]:
     try:
         print("Running", check.__name__)
@@ -615,7 +637,12 @@ for check in [
         failures.append(check.__name__)
         if check is check_public_entry:
             continue
-        shot("error-" + check.__name__)
-        print("Visible controls", [node["text"] or node["content-desc"] for node in nodes() if node["text"] or node["content-desc"]][:40])
+        # Secure windows can return zero bytes on older Android. Never try to capture them.
+        try:
+            print("Visible controls", [node["text"] or node["content-desc"] for node in nodes() if node["text"] or node["content-desc"]][:40])
+            if "SECURE" not in shell("dumpsys", "window", "windows"):
+                shot("error-" + check.__name__)
+        except Exception as diagnostic:
+            print("Diagnostics unavailable:", type(diagnostic).__name__)
 if failures:
     raise SystemExit("Failed scenarios: " + ", ".join(failures))
