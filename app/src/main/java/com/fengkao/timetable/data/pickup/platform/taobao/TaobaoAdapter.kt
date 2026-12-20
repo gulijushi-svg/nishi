@@ -45,11 +45,11 @@ import java.util.concurrent.TimeUnit
  *   httpOnly Cookie（Node/WebView 读不到的限制不存在），登录态存于 Credential.token 原样携带。
  *   若线上报 FAIL_SYS_ILLEGAL_ACCESS（网关要求页面上下文 lib.mtop），需降级 WebView 注入方案（§5.4.1）。
  */
-class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
+class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : PlatformAdapter, CainiaoOutboundProvider {
     override val platform = Platform.TAOBAO
     override val loginMode = LoginMode.PHONE_CODE
 
-    private val http = OkHttpClient.Builder()
+    private val http = (client?.newBuilder() ?: OkHttpClient.Builder())
         .addNetworkInterceptor { chain ->
             if (!platform.acceptsLoginUrl(chain.request().url)) throw IOException("淘宝登录地址无效")
             chain.proceed(chain.request())
@@ -92,6 +92,8 @@ class TaobaoAdapter constructor() : PlatformAdapter, CainiaoOutboundProvider {
     /** 待选账号列表（UI 弹原生选择弹窗用；无多账号会话时空列表） */
     val pendingAccounts: List<TbAccountOption>
         get() = loginSession?.pendingAccounts.orEmpty()
+
+    internal val hasPendingSms: Boolean get() = loginSession != null
 
     /** 用户选中账号后收尾结果：登录态落地（Done）或需过 iv 风控页（RiskCheck，WebView 弹窗） */
     sealed class SelectResult {

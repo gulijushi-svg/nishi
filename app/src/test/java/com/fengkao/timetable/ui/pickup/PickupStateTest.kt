@@ -323,6 +323,22 @@ class PickupStateTest {
         }
     }
 
+    @Test fun parcelListExplainsWhenStationNeedsAuthorizationWithoutInvalidatingLogin() = withMain {
+        val memory = MemoryStore()
+        val session = SessionRepository(memory, backgroundScope)
+        session.upsert(Credential(tb, "unpublished", capturedAt = 100))
+        val via = Adapter(tb).apply { list = { throw PlatformError.NeedActivate(tb, "private") } }
+        val vm = ExpressViewModel(registry(via), session, memory)
+        try {
+            runCurrent()
+            vm.refresh(force = true)
+            runCurrent()
+            assertTrue(session.loginStates.value.getValue(tb).loggedIn)
+            assertEquals("菜鸟需要本人确认，请到「身份码 → 菜鸟」查看", vm.ui.value.error)
+            assertFalse(vm.ui.value.error.orEmpty().contains("private"))
+        } finally { vm.viewModelScope.cancel() }
+    }
+
     @Test fun stationDestinationsAreFixedAndDoNotContainUserParameters() {
         val tbPage = StationPage.TAOBAO
         assertEquals("com.taobao.taobao", tbPage.appPackage)

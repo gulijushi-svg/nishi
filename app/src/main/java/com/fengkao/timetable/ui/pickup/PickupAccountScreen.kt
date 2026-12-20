@@ -404,6 +404,12 @@ private fun TaobaoAccountPanel(
                     onClick = { StationPage.CAINIAO.open(context) },
                     enabled = !state.busy, modifier = Modifier.fillMaxWidth(),
                 ) { Text("去菜鸟确认手机号") }
+                if (onShowCainiao != null) {
+                    Text(
+                        "在菜鸟完成绑定后，回来点「查看菜鸟出库码」。",
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    )
+                }
                 HorizontalDivider()
                 TextButton(onClick = vm::openTaobaoWebLogin, enabled = !state.busy) { Text("切换淘宝账号") }
             } else {

@@ -193,7 +193,7 @@ fun IdCodeScreen(
                                         selected && state.needsActivation -> "待认证"
                                         entry == IdentityEntry.CAINIAO && selected && state.code != null -> "可出示"
                                         entry == IdentityEntry.CAINIAO && account?.loggedIn == true -> "用淘宝"
-                                        entry == IdentityEntry.CAINIAO -> "登录淘宝"
+                                        entry == IdentityEntry.CAINIAO -> "需登录"
                                         account?.loggedIn == true -> "已登录"
                                         else -> "未登录"
                                     },

@@ -198,6 +198,7 @@ class ExpressViewModel constructor(
                                     publishPartial()
                                     "${label}登录已失效，请重新登录"
                                 }
+                                is PlatformError.NeedActivate -> stationAuthorizationNotice(platform)
                                 is PlatformError.RateLimited -> "${label}请求过于频繁，请稍后再试"
                                 else -> "${label}加载失败，请稍后重试"
                             }
@@ -880,6 +881,7 @@ class ExpressViewModel constructor(
                                 sessionRepo.markChecked(credential, false)
                                 "${label}登录失效，请重新登录"
                             }
+                            is PlatformError.NeedActivate -> stationAuthorizationNotice(platform)
                             is PlatformError.RateLimited -> "${label}请求过于频繁，请稍后重试"
                             else -> "${label}查询失败，请稍后重试"
                         }
@@ -1103,6 +1105,10 @@ class ExpressViewModel constructor(
             searchSuggestLogin = false,
         )
     }
+
+    private fun stationAuthorizationNotice(platform: Platform): String = if (platform == Platform.TAOBAO) {
+        "菜鸟需要本人确认，请到「身份码 → 菜鸟」查看"
+    } else "请在${platform.label}确认取件授权"
 
     private fun platformLabel(p: Platform) = when (p) {
         Platform.SF -> "顺丰"

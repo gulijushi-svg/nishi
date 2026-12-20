@@ -24,7 +24,7 @@ class PickupTestActivity : ComponentActivity() {
                         index = 3,
                         washModel = viewModel(),
                         onBack = {
-                            startActivity(Intent(this, MainActivity::class.java))
+                            startActivity(Intent(this@PickupTestActivity, MainActivity::class.java))
                             finish()
                         },
                         waterContent = {},

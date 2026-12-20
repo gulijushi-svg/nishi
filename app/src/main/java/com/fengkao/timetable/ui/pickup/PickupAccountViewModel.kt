@@ -142,7 +142,7 @@ class PickupAccountViewModel constructor(
             else -> fallback
         }
         val reset = error is PlatformError.NeedActivate || error is PlatformError.NeedRelogin ||
-            _state.value.tbChecking || issue in setOf(
+            _state.value.tbChecking || !taobao.hasPendingSms || issue in setOf(
                 TaobaoLoginIssue.CODE_EXPIRED, TaobaoLoginIssue.SESSION_EXPIRED,
                 TaobaoLoginIssue.ACCOUNT_SELECTION, TaobaoLoginIssue.INCOMPLETE,
                 TaobaoLoginIssue.UNSUPPORTED_RESPONSE, TaobaoLoginIssue.VERIFY_ON_WEB,
