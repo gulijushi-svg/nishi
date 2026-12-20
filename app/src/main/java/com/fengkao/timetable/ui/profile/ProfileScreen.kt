@@ -294,7 +294,7 @@ fun ProfileScreen(
             val busy = if (user) state.syncing || state.backgroundSyncing
                 else if (waterAction) water.busy else wash.busy
             AlertDialog(onDismissRequest = { confirm = null }, title = { Text(if (user) "确认退出当前用户？" else if (relogin) "重新登录${service}账户？" else "退出${service}账户？") },
-                text = { Text(if (user) "将清除本机保存的教务账号密码与课表缓存，之后需要重新登录。喝水、洗衣、快递与 PU 口袋账户不受影响。"
+                text = { Text(if (user) com.fengkao.timetable.ui.LOGOUT_EFFECTS
                     else "仅移除${service}服务的登录凭据，保留同一账户的常用设备，其他账户不受影响。") },
                 confirmButton = { TextButton(enabled = !busy, onClick = {
                     confirm = null

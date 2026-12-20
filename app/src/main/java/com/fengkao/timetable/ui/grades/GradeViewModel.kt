@@ -1,5 +1,7 @@
 package com.fengkao.timetable.ui.grades
 
+import com.fengkao.timetable.launchAcademic
+
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -56,13 +58,13 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
     fun selectTerm(term: TermSpec) {
         if (term == _state.value.selectedTerm) return
         _state.update { it.copy(selectedTerm = term, message = null, error = false, offline = term in it.snapshots) }
-        viewModelScope.launch { refreshIfSignedIn(term) }
+        viewModelScope.launchAcademic { refreshIfSignedIn(term) }
     }
 
     fun refresh(term: TermSpec = _state.value.selectedTerm) {
         if (_state.value.refreshingTerm != null || _state.value.selectedTerm != term) return
         _state.update { it.copy(refreshingTerm = term, message = null, error = false) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             try {
                 val s = settings.first()
                 val password = runCatching { Crypto.decrypt(s.passwordEnc) }.getOrNull().orEmpty()
@@ -126,7 +128,7 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun load() {
         val initialTerm = _state.value.selectedTerm
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             val cached = withContext(Dispatchers.IO) {
                 store.terms().associateWith { term -> store.load(term) }
                     .mapNotNull { (term, snapshot) -> snapshot?.let { term to it } }

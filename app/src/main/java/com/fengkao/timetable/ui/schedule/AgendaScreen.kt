@@ -342,11 +342,7 @@ fun AgendaScreen(
             courseName = detailCourse!!.name,
             existing = editingNote,
             onDismiss = { noteEditorOpen = false },
-            onSave = {
-                viewModel.saveCourseNote(it)
-                noteEditorOpen = false
-                editingNote = null
-            },
+            onSave = viewModel::saveCourseNote,
             onDelete = {
                 viewModel.deleteCourseNote(it)
                 noteEditorOpen = false

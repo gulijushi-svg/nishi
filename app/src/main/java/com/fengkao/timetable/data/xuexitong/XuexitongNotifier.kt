@@ -19,7 +19,7 @@ object XuexitongNotifier {
 
     const val CHANNEL_ID = "xuexitong_notices"
     const val ACTION_OPEN_NOTICES = "com.fengkao.timetable.OPEN_NOTICES"
-    private const val NOTIFICATION_ID = 7101
+    internal const val NOTIFICATION_ID = 7101
     private const val REQUEST_CODE = 7102
 
     fun ensureChannel(context: Context) {

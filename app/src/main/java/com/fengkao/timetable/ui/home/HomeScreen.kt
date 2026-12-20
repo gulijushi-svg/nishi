@@ -235,10 +235,10 @@ private fun HomeDashboard(
         }
     }
 
-    val now by produceState(LocalDateTime.now(), active) {
+    val now by produceState(LocalDateTime.now(com.fengkao.timetable.data.TermCalculator.campusZone), active) {
         if (!active) return@produceState
         while (true) {
-            value = LocalDateTime.now()
+            value = LocalDateTime.now(com.fengkao.timetable.data.TermCalculator.campusZone)
             delay(30_000)
         }
     }

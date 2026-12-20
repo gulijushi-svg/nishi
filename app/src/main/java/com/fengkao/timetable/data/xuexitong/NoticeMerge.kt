@@ -16,6 +16,7 @@ internal fun mergeNotices(
     locallyRead: Set<String>,
     firstBaseline: Boolean,
     limit: Int = 200,
+    archived: Set<String> = emptySet(),
 ): NoticeMergeResult {
     val oldIds = old.mapTo(mutableSetOf()) { it.id }
     val fetchedIds = fetched.mapTo(mutableSetOf()) { it.id }
@@ -25,11 +26,11 @@ internal fun mergeNotices(
     val newUnread = if (firstBaseline) {
         emptyList()
     } else {
-        fetched.filter { it.serverUnread && it.id !in oldIds && it.id !in locallyRead }
+        fetched.filter { it.serverUnread && it.id !in oldIds && it.id !in locallyRead && it.id !in archived }
     }
     return NoticeMergeResult(
         notices = merged,
         newUnread = newUnread,
-        unreadCount = merged.count { it.serverUnread && it.id !in locallyRead },
+        unreadCount = merged.count { it.serverUnread && it.id !in locallyRead && it.id !in archived },
     )
 }

@@ -18,7 +18,7 @@ object ElectricityNotifier {
     const val CHANNEL_ID = "electricity_alert"
     const val CHANNEL_NAME = "宿舍电费提醒"
 
-    private const val NOTIFICATION_ID = 7401
+    internal const val NOTIFICATION_ID = 7401
     private const val REQUEST_CODE = 7402
 
     fun ensureChannel(context: Context) {

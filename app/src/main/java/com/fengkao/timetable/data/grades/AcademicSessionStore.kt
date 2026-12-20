@@ -57,14 +57,28 @@ open class AcademicSessionStore(
         }
     }
 
+    /** Only full sign-out clears shared browser storage. Expired HTTP sessions must not log out other services. */
+    suspend fun clearWebData() {
+        clear()
+        withContext(Dispatchers.Main) {
+            runCatching {
+                android.webkit.WebStorage.getInstance().deleteAllData()
+                val cookies = CookieManager.getInstance()
+                kotlinx.coroutines.withTimeoutOrNull(5_000) {
+                    kotlinx.coroutines.suspendCancellableCoroutine<Unit> { waiting ->
+                        cookies.removeAllCookies {
+                            cookies.flush()
+                            if (waiting.isActive) waiting.resumeWith(Result.success(Unit))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     open suspend fun clear() {
         memoryCookieHeader = null
         settings?.clearAcademicCookies()
-        runCatching {
-            withContext(Dispatchers.Main) {
-                CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
-            }
-        }
     }
 
     companion object {

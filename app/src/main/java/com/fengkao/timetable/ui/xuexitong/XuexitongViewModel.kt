@@ -1,5 +1,7 @@
 package com.fengkao.timetable.ui.xuexitong
 
+import com.fengkao.timetable.launchAcademic
+
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -131,7 +133,7 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         _state.update { it.copy(busy = true, message = null, error = false) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             try {
                 repository.login(current.loginAccount, current.loginPassword).getOrThrow()
                 XuexitongNoticeScheduler.ensure(getApplication())
@@ -156,7 +158,7 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
     fun refresh(silent: Boolean = false) {
         if (_state.value.busy) return
         _state.update { it.copy(busy = !silent, message = if (silent) it.message else null, error = false) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             try {
                 when (val result = repository.refresh()) {
                     is XuexitongRefresh.Success -> {
@@ -232,7 +234,7 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
     fun logout() {
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, message = null, error = false) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             try {
                 repository.logout()
                 XuexitongNoticeScheduler.cancel(getApplication())

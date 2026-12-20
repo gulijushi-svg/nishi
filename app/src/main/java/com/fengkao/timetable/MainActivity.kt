@@ -1,5 +1,12 @@
 package com.fengkao.timetable
 
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -20,6 +27,7 @@ import com.fengkao.timetable.ui.MainScaffold
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.login.FetchProgressScreen
 import com.fengkao.timetable.ui.login.LoginScreen
+import com.fengkao.timetable.ui.schedule.AgendaNavigation
 import com.fengkao.timetable.ui.theme.SageBg
 import com.fengkao.timetable.ui.theme.TimetableTheme
 import com.fengkao.timetable.ui.welcome.WelcomeScreen
@@ -49,20 +57,25 @@ class MainActivity : ComponentActivity() {
         handleWidgetIntent(intent)
     }
 
+    private var widgetRefresh: Job? = null
+
     override fun onResume() {
         super.onResume()
         // 打开 App 即回写桌面 Widget（数据可能因同步/设置变化而过期）。
         // 服务组件读取加密存储，放到后台线程，避免影响首帧。
         WidgetUpdater.requestUpdateAll(this)
-        Thread {
-            runCatching { com.fengkao.timetable.widget.ServiceWidgetUpdater.updateAll(this) }
-        }.start()
+        if (widgetRefresh?.isActive != true) {
+            val app = applicationContext
+            widgetRefresh = lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { com.fengkao.timetable.widget.ServiceWidgetUpdater.updateAll(app) }
+            }
+        }
     }
 
     /** 桌面 Widget、学习通通知，以及 PU 口袋活动分享链接/文本分享。 */
     private fun handleWidgetIntent(intent: Intent?) {
         val sharedText = if (intent?.action == Intent.ACTION_SEND) {
-            intent.getStringExtra(Intent.EXTRA_TEXT)
+            intent.getStringExtra(Intent.EXTRA_TEXT)?.take(8192)
         } else {
             null
         }
@@ -70,15 +83,20 @@ class MainActivity : ComponentActivity() {
             ?: PocketLinks.extractActivityId(sharedText)
         pocketId?.let(viewModel::openPocketActivity)
         when (intent?.action) {
-            WidgetClicks.ACTION_OPEN_COURSE -> {
+            WidgetClicks.ACTION_OPEN_COURSE, WidgetClicks.ACTION_OPEN_AGENDA -> {
+                val date = intent.getStringExtra(WidgetClicks.EXTRA_DATE)?.let {
+                    runCatching { java.time.LocalDate.parse(it) }.getOrNull()
+                }?.takeIf { it.year in 1900..2200 }
+                if (date != null) AgendaNavigation.open(date)
                 val key = intent.getStringExtra(WidgetClicks.EXTRA_COURSE_KEY)
-                if (!key.isNullOrBlank()) viewModel.openCourseFromWidget(key)
+                if (!key.isNullOrBlank() && key.length <= 1024) viewModel.openCourseFromWidget(key)
+                else if (date != null) viewModel.setTab(1)
             }
             com.fengkao.timetable.data.xuexitong.XuexitongNotifier.ACTION_OPEN_NOTICES ->
                 viewModel.requestOpenNotices()
             com.fengkao.timetable.notify.NoteReminders.ACTION_OPEN_NOTES ->
                 intent.getStringExtra(com.fengkao.timetable.notify.NoteReminders.EXTRA_COURSE)
-                    ?.takeIf { it.isNotBlank() }
+                    ?.takeIf { it.isNotBlank() && it.length <= 256 }
                     ?.let { viewModel.openNotesForCourse(it) }
         }
     }
@@ -87,8 +105,16 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppRoot(viewModel: MainViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    LaunchedEffect(state.signedOut) {
+        if (state.signedOut) {
+            // Drop the old Activity's ViewModelStore, including grade, notice and electricity UI.
+            context.startActivity(Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        }
+    }
     when {
-        !state.bootstrapped -> Box(
+        state.signingOut || !state.bootstrapped -> Box(
             Modifier.fillMaxSize().background(SageBg),
             contentAlignment = Alignment.Center,
         ) { CircularProgressIndicator(color = com.fengkao.timetable.ui.theme.BrandGreen) }

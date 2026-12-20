@@ -5,15 +5,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import com.fengkao.timetable.widget.Widget2x2Provider
+import java.time.ZoneId
 
-/**
- * 分钟级刷新调度：
- * - 有同日倒计时/上课中 → 每分钟对齐刷新（倒计时文案随真实时间变化）
- * - 其余状态（明天/假期/无数据）→ 只在次日 00:00:30 翻转状态
- * 精确闹钟权限不可用时自动退化为非精确（桌面 Widget 分钟级足够）。
- */
-object WidgetAlarm {
+/** 只有临近上课或正在上课需要分钟级更新。拒绝精确闹钟权限时仍保留系统的非精确刷新。 */
+internal object WidgetAlarm {
 
     const val ACTION_TICK = "com.fengkao.timetable.widget.ALARM_TICK"
     private const val RC_TICK = 42
@@ -23,19 +18,17 @@ object WidgetAlarm {
         val pi = pendingIntent(context)
         am.cancel(pi)
 
-        // 按状态分档：上课中/临近上课 → 分钟级；当天倒计时中 → 数分钟；
-        // 其余静态状态（明天/假期/无数据）→ 30 分钟兜底（覆盖深浅切换与跨天）
-        val minutes = snap.status.refreshMinutes.coerceIn(1, 30)
-        val target = System.currentTimeMillis() + minutes * 60_000L
+        val refresh = snap.refreshAt() ?: return
+        val target = refresh.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         try {
             val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
             if (exactAllowed) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pi)
+                am.setExact(AlarmManager.RTC, target, pi)
             } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pi)
+                am.set(AlarmManager.RTC, target, pi)
             }
         } catch (e: SecurityException) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pi)
+            am.set(AlarmManager.RTC, target, pi)
         }
     }
 

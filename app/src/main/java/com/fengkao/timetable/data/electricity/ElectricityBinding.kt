@@ -65,9 +65,11 @@ object ElectricityBindingParser {
 
     fun parseBind(raw: String): ElectricityBindOutcome {
         val root = unwrap(raw) ?: return ElectricityBindOutcome.Unavailable
-        val code = int(root, "result") ?: int(root, "code_")
+        val codes = listOf("result", "code_").filter { root.has(it) }
+            .map { text(root, it).toIntOrNull() ?: return ElectricityBindOutcome.Unavailable }
+        if (codes.isEmpty()) return ElectricityBindOutcome.Unavailable
         val message = text(root, "message").ifBlank { text(root, "msg").ifBlank { text(root, "message_") } }
-        if (code != null && code != 0) {
+        if (codes.any { it != 0 }) {
             return ElectricityBindOutcome.Failed(message.ifBlank { "绑定失败，请检查房间信息" })
         }
         if (text(root, "result_").equals("false", ignoreCase = true)) {

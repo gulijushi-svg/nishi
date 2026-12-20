@@ -41,7 +41,7 @@ object NoteReminders {
         val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pi = alarmIntent(app)
         am.cancel(pi)
-        val list = notes ?: CourseNoteStore(app).all()
+        val list = notes ?: runCatching { CourseNoteStore(app).all() }.getOrNull() ?: return
         val now = System.currentTimeMillis()
         val next = list
             .filter { !it.done && it.remindAt != null && it.remindAt > now }
@@ -61,6 +61,7 @@ object NoteReminders {
         val app = context.applicationContext
         val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         am.cancel(alarmIntent(app))
+        NotificationManagerCompat.from(app).cancel(NOTIFY_ID)
     }
 
     fun ensureChannel(context: Context) {
@@ -84,7 +85,9 @@ object NoteReminders {
         ) {
             return false
         }
-        return NotificationManagerCompat.from(context).areNotificationsEnabled()
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     /** 到点发通知：单条给足正文，多条合并成一句。 */
@@ -151,7 +154,7 @@ class NoteReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
         val store = CourseNoteStore(app)
-        val notes = store.all()
+        val notes = runCatching { store.all() }.getOrNull() ?: return
         if (intent.action != ACTION_TICK) {
             // 开机 / 改时间 / 换时区：系统会清掉已排的闹钟，整体重排一遍
             NoteReminders.reschedule(app, notes)

@@ -1,5 +1,14 @@
 package com.fengkao.timetable
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.fengkao.timetable.data.xuexitong.XuexitongNoticeScheduler
+import com.fengkao.timetable.notify.NoteReminders
+import androidx.core.app.NotificationManagerCompat
+
 import android.app.Application
 import android.content.Context
 import androidx.work.Constraints
@@ -64,6 +73,28 @@ class AppContainer(context: Context) {
     )
     // 展示本进程内最近的后台同步结果，不改变原任务或持久化结构。
     val backgroundSyncError = MutableStateFlow<String?>(null)
+
+    suspend fun purgeAcademicAccount() = academicTasks.purge {
+        withContext(Dispatchers.IO) {
+            SyncScheduler.cancel(appContext)
+            ElectricityAlertScheduler.cancel(appContext)
+            XuexitongNoticeScheduler.cancel(appContext)
+            backgroundSyncError.value = null
+            gradeRepository.clearSession()
+            xuexitong.logout()
+            notes.clear()
+            changes.clear()
+            cache.clear()
+            grades.clear()
+            electricityStore.purge()
+            NoteReminders.cancel(appContext)
+            val notifications = NotificationManagerCompat.from(appContext)
+            notifications.cancel(ElectricityNotifier.NOTIFICATION_ID)
+            notifications.cancel(com.fengkao.timetable.data.xuexitong.XuexitongNotifier.NOTIFICATION_ID)
+            academicSession.clearWebData()
+            settings.logout()
+        }
+    }
 }
 
 class TimetableApp : Application() {
@@ -85,12 +116,19 @@ class TimetableApp : Application() {
         }
         com.fengkao.timetable.data.pickup.PickupGraph.init(this)
         container = AppContainer(this)
-        // 进程刚起来时把笔记提醒排上：闹钟被系统清掉（强停/重启）后也能恢复
-        // 读的是几十条的小 JSON，仍放后台线程，避免拖慢冷启动首帧
-        Thread { runCatching { com.fengkao.timetable.notify.NoteReminders.reschedule(this) } }.start()
-        ElectricityNotifier.ensureChannel(this)
-        Thread { runCatching { ElectricityAlertScheduler.ensure(this) } }.start()
-        Thread { runCatching { SfKeepAliveScheduler.ensure(this) } }.start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope.launchAcademic {
+            runCatching { NoteReminders.reschedule(this@TimetableApp) }
+            runCatching {
+                ElectricityNotifier.ensureChannel(this@TimetableApp)
+                val s = container.settings.first()
+                if (s.electricityAccount.isNotBlank() || s.account.isNotBlank() ||
+                    container.electricityStore.loadWatchedRooms().isNotEmpty()
+                ) ElectricityAlertScheduler.ensure(this@TimetableApp)
+                else ElectricityAlertScheduler.cancel(this@TimetableApp)
+            }
+        }
+        scope.launch { runCatching { SfKeepAliveScheduler.ensure(this@TimetableApp) } }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -107,7 +145,9 @@ class SyncWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = academicTasks.run { syncOnce() }
+
+    private suspend fun syncOnce(): Result {
         val app = applicationContext as? TimetableApp ?: return Result.failure()
         val container = app.container
         val s = runCatching { container.settings.first() }.getOrNull()
@@ -129,11 +169,17 @@ class SyncWorker(
             s.account, password, includeSchedule = true, reuseSession = true,
         )) {
             is com.fengkao.timetable.data.grades.GradeRepository.Outcome.Success -> {
+                val current = container.settings.first()
+                if (isStopped || !current.autoSync || current.account != s.account) return Result.success()
                 val schedule = outcome.schedule
-                if (schedule == null) {
+                if (schedule == null || schedule.courses.isEmpty()) {
                     container.backgroundSyncError.value = "自动同步没有读取到课表"
                     Result.retry()
                 } else {
+                    if (schedule.student.studentId.isNotBlank() && schedule.student.studentId != s.account) {
+                        container.backgroundSyncError.value = "返回的课表和当前账号不匹配，已保留原课表"
+                        return Result.success()
+                    }
                     container.cache.save(schedule)
                     outcome.snapshot?.let { container.grades.save(it) }
                     container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())

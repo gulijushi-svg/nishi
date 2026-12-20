@@ -56,7 +56,7 @@ internal fun expandCourseDates(
 internal fun nextCourseAfter(
     occurrences: Map<LocalDate, List<CourseBlock>>,
     periodTimes: List<PeriodTime>,
-    now: LocalDateTime = LocalDateTime.now(),
+    now: LocalDateTime = LocalDateTime.now(com.fengkao.timetable.data.TermCalculator.campusZone),
 ): DatedCourse? {
     val today = now.toLocalDate()
     val time = now.toLocalTime()

@@ -1,5 +1,7 @@
 package com.fengkao.timetable.ui.electricity
 
+import com.fengkao.timetable.launchAcademic
+
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -41,7 +43,7 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
     fun refresh() {
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, recoveringAccount = false, message = null, error = false) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             try {
                 val settings = container.settings.first()
                 var account = ElectricityAccount.normalize(settings.electricityAccount)
@@ -55,6 +57,7 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 if (account.isNotBlank()) {
                     container.settings.setElectricityAccount(account)
+                    com.fengkao.timetable.data.electricity.ElectricityAlertScheduler.ensure(getApplication())
                 }
                 _state.update { it.copy(account = account) }
                 val hasWatched = withContext(Dispatchers.IO) {
@@ -71,7 +74,7 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
                             error = false,
                         )
                     }
-                    return@launch
+                    return@launchAcademic
                 }
                 when (val result = container.electricityRepository.fetch(account)) {
                     is ElectricityResult.Success -> {
@@ -115,8 +118,9 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
             _state.update { it.copy(message = "请输入正确的学号", error = true) }
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             container.settings.setElectricityAccount(account)
+            com.fengkao.timetable.data.electricity.ElectricityAlertScheduler.ensure(getApplication())
             _state.update { it.copy(needsAccount = false, message = null, error = false) }
             refresh()
         }
@@ -125,7 +129,7 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
     fun setThreshold(value: Int) {
         val threshold = value.coerceIn(1, 100)
         _state.update { it.copy(threshold = threshold, message = null, error = false) }
-        viewModelScope.launch { container.settings.setElectricityThreshold(threshold) }
+        viewModelScope.launchAcademic { container.settings.setElectricityThreshold(threshold) }
     }
 
     fun unbind(room: ElectricityRoom) {
@@ -136,7 +140,7 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
         val account = _state.value.account
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, message = null, error = false) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             when (val outcome = container.electricityRepository.unbindRoom(account, room.roomVerify)) {
                 is ElectricityBindOutcome.Success -> {
                     _state.update {
@@ -159,7 +163,7 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun load() {
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             val settings = container.settings.first()
             val cached = withContext(Dispatchers.IO) { container.electricityStore.load() }
             _state.update {
