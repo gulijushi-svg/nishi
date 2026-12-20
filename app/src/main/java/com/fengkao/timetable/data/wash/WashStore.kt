@@ -15,9 +15,15 @@ class WashStore(context: Context) {
         val stored = prefs.getString(KEY_TOKEN, "").orEmpty()
         if (stored.isBlank()) return ""
         return runCatching { Crypto.decrypt(stored) }.getOrElse {
-            prefs.edit().remove(KEY_TOKEN).apply()
+            prefs.edit().remove(KEY_TOKEN).putBoolean(KEY_CREDENTIAL_INVALIDATED, true).apply()
             ""
         }
+    }
+
+    fun consumeCredentialInvalidated(): Boolean {
+        val flag = prefs.getBoolean(KEY_CREDENTIAL_INVALIDATED, false)
+        if (flag) prefs.edit().remove(KEY_CREDENTIAL_INVALIDATED).apply()
+        return flag
     }
 
     fun phone(): String = prefs.getString(KEY_PHONE, "").orEmpty()
@@ -25,7 +31,7 @@ class WashStore(context: Context) {
     fun saveSession(token: String, phone: String) {
         val encrypted = runCatching { Crypto.encrypt(token) }.getOrElse { "" }
         check(encrypted.isNotBlank()) { "登录凭据保存失败，请重试" }
-        check(prefs.edit().putString(KEY_TOKEN, encrypted).putString(KEY_PHONE, phone).commit()) {
+        check(prefs.edit().putString(KEY_TOKEN, encrypted).putString(KEY_PHONE, phone).remove(KEY_CREDENTIAL_INVALIDATED).commit()) {
             "登录凭据保存失败，请重试"
         }
     }
@@ -46,11 +52,12 @@ class WashStore(context: Context) {
     }
 
     fun clear() {
-        prefs.edit().remove(KEY_TOKEN).remove(KEY_PHONE).apply()
+        prefs.edit().remove(KEY_TOKEN).remove(KEY_PHONE).remove(KEY_CREDENTIAL_INVALIDATED).apply()
     }
 
     private companion object {
         const val KEY_TOKEN = "token_enc"
         const val KEY_PHONE = "phone"
+        const val KEY_CREDENTIAL_INVALIDATED = "credential_invalidated"
     }
 }

@@ -41,11 +41,15 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
     private val api = WaterApi()
     private val store = WaterStore(application)
     private var token = store.token()
+    private val reloginNotice = if (token.isBlank() && store.consumeCredentialInvalidated()) {
+        "本机密钥变更，喝水登录已失效，请重新登录"
+    } else null
     private var captchaKey = ""
     private var smsPhone = ""
     private val _state = MutableStateFlow(WaterUiState(
         loggedIn = token.isNotBlank(), configured = api.configured, phone = store.phone(),
         devices = store.devices(), selectedId = store.selectedId(),
+        message = reloginNotice, error = reloginNotice != null,
     ))
     val state = _state.asStateFlow()
 

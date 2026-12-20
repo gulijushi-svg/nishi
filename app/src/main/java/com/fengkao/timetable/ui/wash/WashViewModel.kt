@@ -87,8 +87,17 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = WashRepository(application)
     private val store = WashStore(application)
     private val demoMode = application.packageName.endsWith(".demo")
+    private val initialLoggedIn = repository.isLoggedIn()
+    private val initialReloginNotice = if (!initialLoggedIn && store.consumeCredentialInvalidated()) {
+        "本机密钥变更，洗衣登录已失效，请重新登录"
+    } else null
     private val _state = MutableStateFlow(
-        WashUiState(loggedIn = repository.isLoggedIn(), phone = store.phone())
+        WashUiState(
+            loggedIn = initialLoggedIn,
+            phone = store.phone(),
+            message = initialReloginNotice,
+            error = initialReloginNotice != null,
+        )
     )
     val state = _state.asStateFlow()
 

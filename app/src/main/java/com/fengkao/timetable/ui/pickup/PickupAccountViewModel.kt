@@ -108,6 +108,9 @@ class PickupAccountViewModel constructor(
                 _state.value = _state.value.copy(sfSavedMobile = savedPhone, tbMobileSuffix = suffix)
             }
         }
+        session.consumeStorageWarning()?.let { warning ->
+            _state.value = _state.value.copy(message = warning)
+        }
         refreshLoginStates()
     }
 

@@ -15,6 +15,7 @@ class PocketRepository(
     private var studentId: String = ""
     private var password: String = ""
     private var pendingSchool: PocketSchool? = null
+    private var credentialInvalidated: Boolean = false
 
     val session: PocketSession
         get() = synchronized(stateLock) { _session.snapshot() }
@@ -28,6 +29,11 @@ class PocketRepository(
                 record.school?.let { applySchool(_session, it) }
             }
         }
+        credentialInvalidated = store.consumeCredentialInvalidated()
+    }
+
+    fun consumeCredentialInvalidated(): Boolean = synchronized(stateLock) {
+        credentialInvalidated.also { credentialInvalidated = false }
     }
 
     fun loggedIn(): Boolean = synchronized(stateLock) { _session.ready }

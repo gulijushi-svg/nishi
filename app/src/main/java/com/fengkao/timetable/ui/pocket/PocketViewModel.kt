@@ -67,13 +67,19 @@ data class PocketUiState(
 class PocketViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = (application as TimetableApp).container.pocket
     private val initialSession = repo.session
+    private val initialLoggedIn = repo.loggedIn()
+    private val initialReloginNotice = if (!initialLoggedIn && repo.consumeCredentialInvalidated()) {
+        "本机密钥变更，PU 口袋登录已失效，请重新登录"
+    } else null
     private val _state = MutableStateFlow(
         PocketUiState(
-            loggedIn = repo.loggedIn(),
+            loggedIn = initialLoggedIn,
             account = repo.boundStudentId(),
             realname = initialSession.realname,
             userName = initialSession.userName,
             schoolName = PocketIdentity.SCHOOL_NAME,
+            message = initialReloginNotice,
+            error = initialReloginNotice != null,
         ),
     )
     val state = _state.asStateFlow()

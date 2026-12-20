@@ -35,6 +35,10 @@ class SessionRepository(
         }
     }.toMap())
     val credentials = _credentials.asStateFlow()
+    private var pendingStorageWarning: String? = store.consumeStorageWarning()
+
+    @Synchronized
+    fun consumeStorageWarning(): String? = pendingStorageWarning.also { pendingStorageWarning = null }
 
     private val _loginStates = MutableStateFlow(Platform.entries.associateWith {
         PlatformLoginState(it, loggedIn = it in credentials.value)

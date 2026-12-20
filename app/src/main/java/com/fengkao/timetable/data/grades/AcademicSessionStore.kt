@@ -9,21 +9,44 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** WebView 与 OkHttp 共用的教务 Cookie；落盘部分使用 Android Keystore 加密。 */
-open class AcademicSessionStore(
+open class AcademicSessionStore internal constructor(
     context: Context?,
-    private val settings: SettingsStore?,
+    private val readEncrypted: suspend () -> String?,
+    private val writeEncrypted: suspend (String) -> Unit,
+    private val clearEncrypted: suspend () -> Unit,
+    private val encrypt: (String) -> String = Crypto::encrypt,
+    private val decrypt: (String) -> String = Crypto::decrypt,
 ) {
+    constructor(context: Context?, settings: SettingsStore?) : this(
+        context = context,
+        readEncrypted = { settings?.academicCookies() },
+        writeEncrypted = { value -> settings?.saveAcademicCookies(value) },
+        clearEncrypted = { settings?.clearAcademicCookies() },
+    )
+
     @Suppress("unused")
     private val appContext = context?.applicationContext
 
     @Volatile
     private var memoryCookieHeader: String? = null
 
+    @Volatile
+    private var invalidated = false
+
+    fun consumeCredentialInvalidated(): Boolean = invalidated.also { invalidated = false }
+
     open suspend fun cookieHeader(): String? {
         memoryCookieHeader?.let { return it }
-        val store = settings ?: return null
-        val encrypted = store.academicCookies() ?: return null
-        val decrypted = runCatching { Crypto.decrypt(encrypted) }.getOrNull() ?: return null
+        val encrypted = readEncrypted() ?: return null
+        if (encrypted.isBlank()) {
+            clearEncrypted()
+            return null
+        }
+        val decrypted = runCatching { decrypt(encrypted) }.getOrNull() ?: run {
+            clearEncrypted()
+            invalidated = true
+            return null
+        }
         val normalized = normalizeCookieHeader(decrypted)
         memoryCookieHeader = normalized
         return normalized
@@ -32,13 +55,16 @@ open class AcademicSessionStore(
     open suspend fun saveCookieHeader(raw: String?) {
         val normalized = normalizeCookieHeader(raw)
         memoryCookieHeader = normalized
-        val store = settings ?: return
         if (normalized == null) {
-            store.clearAcademicCookies()
+            clearEncrypted()
             return
         }
-        val encrypted = runCatching { Crypto.encrypt(normalized) }.getOrNull() ?: return
-        store.saveAcademicCookies(encrypted)
+        val encrypted = runCatching { encrypt(normalized) }.getOrNull() ?: run {
+            clearEncrypted()
+            invalidated = true
+            return
+        }
+        writeEncrypted(encrypted)
     }
 
     suspend fun captureFromWebView(url: String = DEFAULT_JWGLXT_URL) = withContext(Dispatchers.Main) {
@@ -78,7 +104,7 @@ open class AcademicSessionStore(
 
     open suspend fun clear() {
         memoryCookieHeader = null
-        settings?.clearAcademicCookies()
+        clearEncrypted()
     }
 
     companion object {

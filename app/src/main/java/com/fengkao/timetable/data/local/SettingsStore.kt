@@ -235,7 +235,8 @@ class SettingsStore(private val context: Context) {
             if (p[Keys.account].orEmpty() != account) p.remove(Keys.electricityAlertDay)
             p[Keys.account] = account
             if (password != null && remember) {
-                p[Keys.passwordEnc] = runCatching { Crypto.encrypt(password) }.getOrDefault("")
+                val encrypted = runCatching { Crypto.encrypt(password) }.getOrNull()
+                if (encrypted.isNullOrBlank()) p.remove(Keys.passwordEnc) else p[Keys.passwordEnc] = encrypted
             } else {
                 p.remove(Keys.passwordEnc)
             }
