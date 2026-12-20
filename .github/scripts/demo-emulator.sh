@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 在 GitHub 托管的临时模拟器上安装离线演示包并截图。
 # 只使用权限最小化的 demo 变体（无 INTERNET 权限），内容全部是虚构演示数据。
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "::error title=demo-emulator::命令失败（第 $LINENO 行，退出码 $?）"' ERR
 [[ "${GITHUB_ACTIONS:-}" == true ]] || { echo "Only for the disposable GitHub Actions emulator." >&2; exit 1; }
 
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
@@ -48,14 +49,14 @@ adb shell svc power stayon true
 adb shell settings put global animator_duration_scale 0
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
-adb shell settings put system font_scale 1.0
+adb shell settings put system font_scale 1.0 || true
 # README 截图使用的画幅
 adb shell wm size 1080x2400
 adb shell wm density 420
 
 # 安装失败（签名/ABI/解析问题）直接失败
 adb install "$out/app-demo.apk"
-adb shell pm list packages com.fengkao.timetable.demo | grep -Fxq package:com.fengkao.timetable.demo
+adb shell pm list packages com.fengkao.timetable.demo | tr -d '\r' | grep -Fxq package:com.fengkao.timetable.demo
 
 ( cd "$out" && python3 -u "$GITHUB_WORKSPACE/.github/scripts/demo-screenshots.py" )
 ls -l "$out/screens"
