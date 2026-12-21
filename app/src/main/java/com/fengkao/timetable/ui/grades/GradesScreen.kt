@@ -141,7 +141,9 @@ fun GradesScreen(
                     }
                     item {
                         Text(
-                            if (snapshot.usedFallbackGradePoint) {
+                            snapshot.mixedEstimate()?.let { estimate ->
+                                "上方绩点只含教务已公布的值。按百分制补估缺失项后约为 %.2f，仅供参考。".format(estimate)
+                            } ?: if (snapshot.usedFallbackGradePoint) {
                                 "教务未提供完整绩点，当前按（百分制成绩 − 50）÷ 10 回算；60 分为 1.0，低于 60 分为 0。等级制成绩不回算。"
                             } else {
                                 "均分按课程学分加权；绩点优先采用教务官方值，缺失值不参与统计。"

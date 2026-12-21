@@ -1,16 +1,45 @@
 package com.fengkao.timetable.data.water
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.fengkao.timetable.data.local.Crypto
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** Stored separately from teaching-system credentials. */
-class WaterStore(context: Context) {
-    private val prefs = context.getSharedPreferences("water_account", Context.MODE_PRIVATE)
-    fun token(): String = prefs.getString("token", null)?.let { runCatching { Crypto.decrypt(it) }.getOrNull() }.orEmpty()
+class WaterStore internal constructor(
+    private val prefs: SharedPreferences,
+    private val encrypt: (String) -> String = Crypto::encrypt,
+    private val decrypt: (String) -> String = Crypto::decrypt,
+) {
+    constructor(context: Context) : this(
+        context.getSharedPreferences("water_account", Context.MODE_PRIVATE),
+    )
+
+    fun token(): String {
+        val stored = prefs.getString("token", null) ?: return ""
+        if (stored.isBlank()) {
+            prefs.edit().remove("token").apply()
+            return ""
+        }
+        return runCatching { decrypt(stored) }.getOrElse {
+            prefs.edit().remove("token").putBoolean(KEY_CREDENTIAL_INVALIDATED, true).apply()
+            ""
+        }
+    }
+    fun consumeCredentialInvalidated(): Boolean {
+        val flag = prefs.getBoolean(KEY_CREDENTIAL_INVALIDATED, false)
+        if (flag) prefs.edit().remove(KEY_CREDENTIAL_INVALIDATED).apply()
+        return flag
+    }
     fun saveLogin(token: String, phone: String) {
-        val editor = prefs.edit().putString("token", Crypto.encrypt(token)).putString("phone", phone)
+        val encrypted = runCatching { encrypt(token) }.getOrElse {
+            throw IllegalStateException("喝水登录信息无法安全保存（系统密钥库不可用），请重试", it)
+        }
+        val editor = prefs.edit()
+            .putString("token", encrypted)
+            .putString("phone", phone)
+            .remove(KEY_CREDENTIAL_INVALIDATED)
         if (phone != phone()) editor.remove("devices").remove("selected")
         check(editor.commit()) { "登录信息保存失败，请重试" }
     }
@@ -20,7 +49,7 @@ class WaterStore(context: Context) {
     fun controlCooldownRemaining(): Long =
         (10_000 - (System.currentTimeMillis() - prefs.getLong("last_control_attempt", 0L))).coerceIn(0, 10_000)
     fun phone(): String = prefs.getString("phone", "").orEmpty()
-    fun expire() { prefs.edit().remove("token").apply() }
+    fun expire() { prefs.edit().remove("token").remove(KEY_CREDENTIAL_INVALIDATED).apply() }
     fun selectedId(): String = prefs.getString("selected", "").orEmpty()
     fun saveDevices(devices: List<WaterDevice>, selected: String) {
         val array = JSONArray()
@@ -31,4 +60,8 @@ class WaterStore(context: Context) {
         val array = JSONArray(prefs.getString("devices", "[]"))
         (0 until array.length()).map { array.getJSONObject(it).let { device -> WaterDevice(device.getString("id"), device.getString("name")) } }
     }.getOrDefault(emptyList())
+
+    private companion object {
+        const val KEY_CREDENTIAL_INVALIDATED = "credential_invalidated"
+    }
 }

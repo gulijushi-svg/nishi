@@ -61,13 +61,21 @@ public final class KeychainStore: KeychainStoring, @unchecked Sendable {
     }
 
     public func loadString(forKey key: String) -> String? {
+        try? readString(forKey: key)
+    }
+
+    public func readString(forKey key: String) throws -> String? {
         var query = itemQuery(forKey: key)
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data,
+              let value = String(data: data, encoding: .utf8) else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+        return value
     }
 
     public func delete(forKey key: String) {

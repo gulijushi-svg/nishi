@@ -160,7 +160,8 @@ class GradeRepository(
                 return when {
                     tip.contains("用户名或密码") -> "用户名或密码不正确"
                     tip.contains("验证码") -> "需要验证码，请改用网页登录导入"
-                    tip.isNotBlank() -> tip
+                    tip.contains("锁定") || tip.contains("最大登录失败次数") -> "教务账号受限，请在教务官网核对"
+                tip.contains("不存在") -> "无法确认该教务账号，请核对学号"
                     else -> "教务登录失败，请检查账号密码"
                 }
             }
@@ -168,8 +169,7 @@ class GradeRepository(
                 !loginBody.contains("index_initMenu") &&
                 !finalUrl.contains("index_initMenu")
             ) {
-                return tip?.takeIf { it.isNotBlank() }
-                    ?: "教务登录失败：登录页没有返回有效会话，请检查账号密码或改用网页登录导入"
+                return "未取得有效的教务会话，请核对账号或改用网页登录"
             }
             val header = cookieJar.header(targetHost)
             if (header.isBlank()) {
@@ -181,7 +181,7 @@ class GradeRepository(
         } catch (e: IOException) {
             "连接教务系统失败，请检查网络后重试"
         } catch (e: Exception) {
-            e.message ?: "教务登录失败"
+            "教务登录失败"
         }
     }
 
@@ -265,7 +265,7 @@ class GradeRepository(
             }
             Outcome.Success(snapshot = snapshot, schedule = schedule)
         } catch (e: Exception) {
-            Outcome.Failure(e.message ?: "登录或读取成绩失败")
+            Outcome.Failure("登录或读取成绩失败")
         }
     }
 
@@ -309,7 +309,10 @@ class GradeRepository(
         resp.body?.string().orEmpty()
     }
 
-    private fun post(url: String, form: FormBody): String = client.newCall(
+    private val singleWrite = client.newBuilder()
+        .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
+
+    private fun post(url: String, form: FormBody, transport: OkHttpClient = client): String = transport.newCall(
         Request.Builder()
             .url(url)
             .apply { xhrHeaders.forEach { (k, v) -> header(k, v) } }
@@ -353,7 +356,7 @@ class GradeRepository(
             invalidateSession()
             return@withContext ApiResult.Err("教务会话已失效，请重新登录")
         } catch (e: Exception) {
-            return@withContext ApiResult.Err(e.message ?: "读取考试信息失败")
+            return@withContext ApiResult.Err("读取考试信息失败")
         }
         if (loginPage(body)) {
             invalidateSession()
@@ -398,7 +401,7 @@ class GradeRepository(
             invalidateSession()
             return@withContext ApiResult.Err("教务会话已失效，请重新登录")
         } catch (e: Exception) {
-            return@withContext ApiResult.Err(e.message ?: "读取通知失败")
+            return@withContext ApiResult.Err("读取通知失败")
         }
         if (loginPage(body)) {
             invalidateSession()
@@ -437,7 +440,7 @@ class GradeRepository(
             invalidateSession()
             return@withContext ApiResult.Err("教务会话已失效，请重新登录")
         } catch (e: Exception) {
-            return@withContext ApiResult.Err(e.message ?: "读取已选课程失败")
+            return@withContext ApiResult.Err("读取已选课程失败")
         }
         if (loginPage(body)) {
             invalidateSession()
@@ -534,7 +537,7 @@ class GradeRepository(
             invalidateSession()
             ApiResult.Err("教务会话已失效，请重新登录")
         } catch (e: Exception) {
-            ApiResult.Err(e.message ?: "读取板块课失败")
+            ApiResult.Err("读取板块课失败")
         }
     }
 
@@ -551,21 +554,34 @@ class GradeRepository(
                     .add("qz", "0").add("xkxnm", term.xnm.toString()).add("xkxqm", xqm)
                     .add("njdm_id", studentId.take(2)).add("zyh_id", studentId.drop(2).take(4))
                     .add("kklxdm", course.kklxdm).build(),
+                transport = singleWrite,
             )
         } catch (_: SessionExpiredException) {
             invalidateSession()
             return@withContext ApiResult.Err("教务会话已失效，请重新登录")
         } catch (e: Exception) {
-            return@withContext ApiResult.Err(e.message ?: "选课失败")
+            return@withContext ApiResult.Err("选课结果未确认，请先查看已选课程，勿重复提交")
         }
         if (loginPage(body)) {
             invalidateSession()
             return@withContext ApiResult.Err("教务会话已失效，请重新登录")
         }
+        courseSelectionResult(body)
+    }
+
+    internal fun courseSelectionResult(body: String): ApiResult<String> {
         val json = runCatching { JSONObject(body) }.getOrNull()
-        val flag = json?.optString("flag") ?: json?.optString("status") ?: body
-        if (flag.contains("1") || body.contains("成功")) ApiResult.Ok("选课成功")
-        else ApiResult.Err(json?.optString("msg").orEmpty().ifBlank { "选课失败：$body" })
+        val codes = listOf("flag", "status").filter { json?.has(it) == true }
+            .map { json?.optString(it).orEmpty().trim() }
+        val message = if (json == null) body.trim().take(128) else
+            json.optString("msg").ifBlank { json.optString("message") }.trim()
+        val positive = message.trimEnd('。', '！', '!') in setOf("选课成功", "选择成功", "成功")
+        val negative = listOf("失败", "不成功", "未成功", "错误", "冲突", "已满", "禁止", "未能").any { it in message }
+        return when {
+            negative || codes.any { it != "1" } -> ApiResult.Err("选课未获成功确认，请检查已选课程和选课条件")
+            codes.isNotEmpty() || positive || body.trim() == "1" -> ApiResult.Ok("选课成功")
+            else -> ApiResult.Err("选课结果未确认，请先查看已选课程，勿重复提交")
+        }
     }
 
     /** 学业生涯概览（GPA、学分统计）。 */
@@ -577,7 +593,7 @@ class GradeRepository(
             invalidateSession()
             return@withContext ApiResult.Err("教务会话已失效，请重新登录")
         } catch (e: Exception) {
-            return@withContext ApiResult.Err(e.message ?: "读取学业数据失败")
+            return@withContext ApiResult.Err("读取学业数据失败")
         }
         if (loginPage(body)) {
             invalidateSession()
@@ -741,11 +757,10 @@ class GradeRepository(
             GradeParser.parse(wrapped)?.let { return it }
         }
         val document = Jsoup.parse(body, pageUrl)
-        val hasTermSelectors = document.select("#xnm, #xqm").isNotEmpty()
         val hasEmptyNotice = document.body().text().let {
             it.contains("暂无成绩") || it.contains("没有成绩") || it.contains("未录入") || it.contains("无记录")
         }
-        if (hasTermSelectors || hasEmptyNotice) {
+        if (hasEmptyNotice) {
             return GradeSnapshot(xnm = term.xnm, term = term.term, fetchedAt = System.currentTimeMillis())
         }
         return null

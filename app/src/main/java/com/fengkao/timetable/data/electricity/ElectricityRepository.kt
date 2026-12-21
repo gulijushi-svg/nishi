@@ -1,5 +1,7 @@
 package com.fengkao.timetable.data.electricity
 
+import kotlinx.coroutines.ensureActive
+
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +32,14 @@ class ElectricityRepository(
             val mergedRooms = LinkedHashMap<String, ElectricityRoom>()
             var primaryResult: ElectricityParseResult? = null
             if (studentId.isNotBlank()) {
-                val parsed = ElectricityParser.parse(api.fetch(studentId, DEFAULT_ELECTRICITY_COMMAND))
+                val parsed = try {
+                    ElectricityParser.parse(api.fetch(studentId, DEFAULT_ELECTRICITY_COMMAND))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (watched.isEmpty()) return@withContext ElectricityResult.Unavailable
+                    null
+                }
                 primaryResult = parsed
                 if (parsed is ElectricityParseResult.Success) {
                     for (room in parsed.snapshot.rooms) {
@@ -40,9 +49,14 @@ class ElectricityRepository(
             }
             for (item in watched) {
                 if (item.roomVerify in mergedRooms) continue
-                val detailRaw = runCatching {
+                ensureActive()
+                val detailRaw = try {
                     api.roomDetail(studentId, item.roomVerify, item.command)
-                }.getOrNull() ?: continue
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    continue
+                }
                 val detailParsed = ElectricityParser.parse(detailRaw)
                 if (detailParsed is ElectricityParseResult.Success) {
                     for (room in detailParsed.snapshot.rooms) {
@@ -54,6 +68,7 @@ class ElectricityRepository(
                     }
                 }
             }
+            ensureActive()
             if (mergedRooms.isNotEmpty()) {
                 val snapshot = ElectricitySnapshot(
                     rooms = mergedRooms.values.toList(),

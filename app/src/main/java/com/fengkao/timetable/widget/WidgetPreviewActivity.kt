@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
  * 便于在 App 内快速核对明暗模式与各动态状态，无需反复钉到桌面。
  *
  * 演示模式：adb shell am start -n com.fengkao.timetable/.widget.WidgetPreviewActivity
- *          -e demo active|soon|urgent|next|gap|over|noclass（重复调用走 onNewIntent 即时切换）
+ *          -e demo active|soon|next|gap|over|noclass|vacation|nodata（重复调用走 onNewIntent 即时切换）
  */
 class WidgetPreviewActivity : ComponentActivity() {
 
@@ -74,10 +74,10 @@ class WidgetPreviewActivity : ComponentActivity() {
             setPadding(0, dp(18), 0, dp(8))
         }
         // 固定标准比例：2×2 正方形、4×2 横长条（2:1）
-        column.addView(label("2×2 · 小尺寸核心"))
+        column.addView(label("2×2 · 课程与教室"))
         slotSmall = LinearLayout(this).apply { id = View.generateViewId() }
         column.addView(slotSmall, LinearLayout.LayoutParams(dp(180), dp(180)))
-        column.addView(label("4×2 · 信息增强"))
+        column.addView(label("4×2 · 课程与当日日程"))
         slotMedium = LinearLayout(this).apply { id = View.generateViewId() }
         mediumWidthDp = (resources.displayMetrics.widthPixels / resources.displayMetrics.density).toInt() - 32
         column.addView(
@@ -103,8 +103,8 @@ class WidgetPreviewActivity : ComponentActivity() {
             } else {
                 WidgetData.load(app)
             }
-            val small = WidgetRenderer.render(this@WidgetPreviewActivity, medium = false, snap, 180)
-            val medium = WidgetRenderer.render(this@WidgetPreviewActivity, medium = true, snap, mediumWidthDp)
+            val small = WidgetRenderer.render(this@WidgetPreviewActivity, medium = false, snap, 180, 180)
+            val medium = WidgetRenderer.render(this@WidgetPreviewActivity, medium = true, snap, mediumWidthDp, mediumWidthDp / 2)
             runOnUiThread {
                 slotSmall.removeAllViews()
                 slotMedium.removeAllViews()

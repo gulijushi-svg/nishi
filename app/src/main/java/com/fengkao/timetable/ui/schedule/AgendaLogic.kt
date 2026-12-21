@@ -56,7 +56,7 @@ internal fun expandCourseDates(
 internal fun nextCourseAfter(
     occurrences: Map<LocalDate, List<CourseBlock>>,
     periodTimes: List<PeriodTime>,
-    now: LocalDateTime = LocalDateTime.now(),
+    now: LocalDateTime = LocalDateTime.now(com.fengkao.timetable.data.TermCalculator.campusZone),
 ): DatedCourse? {
     val today = now.toLocalDate()
     val time = now.toLocalTime()
@@ -92,6 +92,17 @@ internal fun agendaSearchDates(
         }
     }
 }
+
+/**
+ * 日程单行里的地点：去掉校区名里重复的学校全称（如「郑州师范学院 · 东校区」），
+ * 只留校区和教室，避免长前缀把教室号挤出屏幕。
+ */
+private val SchoolNamePrefix = Regex("^\\s*郑州师范学院\\s*[·•・\\-—]?\\s*")
+
+internal fun courseLocationText(campus: String, place: String): String =
+    listOf(campus.replace(SchoolNamePrefix, "").trim(), place.trim())
+        .filter { it.isNotBlank() }
+        .joinToString(" ")
 
 internal fun chineseMonth(month: Int): String =
     listOf("一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月")

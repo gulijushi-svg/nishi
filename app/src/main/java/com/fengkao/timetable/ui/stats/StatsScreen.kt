@@ -181,7 +181,12 @@ private val typeDeep: (String) -> Color = { t -> deepOf(typeColor(t)) }
 @Composable
 fun StatsContent(viewModel: MainViewModel) {
     val state = viewModel.collectMainPageState()
-    val schedule = state.schedule
+    val schedule = remember(state.schedule, state.settings.customCourses, state.settings.hiddenCourses) {
+        val all = state.schedule?.courses.orEmpty() + state.settings.customCourses.map { it.toCourseBlock() }
+        val visible = all.filter { it.dayOfWeek in 1..7 && it.stableKey !in state.settings.hiddenCourses }
+        if (state.schedule == null && visible.isEmpty()) null
+        else (state.schedule ?: com.fengkao.timetable.data.model.CachedSchedule()).copy(courses = visible)
+    }
     val bundle = remember(schedule, state.week, state.settings.termWeeks, state.settings) {
         if (schedule == null) null
         else StatsCalculator.compute(schedule.courses, state.week, state.settings.termWeeks, state.settings.periodTimes())
@@ -505,7 +510,7 @@ private fun TuitionCard(
         courses.filter { it.dayOfWeek == d + 1 && week in it.weeks }
             .sumOf { it.endPeriod - it.startPeriod + 1 }
     }
-    val todayIdx = (java.time.LocalDate.now().dayOfWeek.value - 1)
+    val todayIdx = (java.time.LocalDate.now(com.fengkao.timetable.data.TermCalculator.campusZone).dayOfWeek.value - 1)
     val todayLessons = daily.getOrElse(todayIdx) { 0 }
     val todayValue = todayLessons * perLesson
     val maxValue = (daily.maxOrNull() ?: 0) * perLesson

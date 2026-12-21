@@ -105,7 +105,7 @@ object StatsCalculator {
         termWeeks: Int,
         pts: List<PeriodTime>,
     ): Bundle {
-        val weekCourses = courses.filter { week in it.weeks }
+        val weekCourses = courses.filter { it.dayOfWeek in 1..7 && week in it.weeks }
         if (weekCourses.isEmpty()) {
             return Bundle(
                 hasData = false, week = week, weekCourses = emptyList(),
@@ -405,7 +405,7 @@ object StatsCalculator {
         pts: List<PeriodTime>,
         weekDays: Int = 7,
     ): HealthIndex {
-        val weekCourses = courses.filter { week in it.weeks }
+        val weekCourses = courses.filter { it.dayOfWeek in 1..7 && week in it.weeks }
         val days = weekDays.coerceIn(1, 7)
         val totalHalf = days * 2
 
@@ -574,7 +574,7 @@ object StatsCalculator {
         pts: List<PeriodTime>,
         weekDays: Int = 7,
     ): PrisonIndex {
-        val weekCourses = courses.filter { week in it.weeks }
+        val weekCourses = courses.filter { it.dayOfWeek in 1..7 && week in it.weeks }
         val days = weekDays.coerceIn(1, 7)
 
         if (weekCourses.isEmpty()) {
@@ -785,7 +785,7 @@ object StatsCalculator {
         val windowEnd = pts.maxOf { it.endHour * 60 + it.endMinute }
         if (windowEnd <= windowStart) return empty
         val days = weekDays.coerceIn(1, 7)
-        val weekCourses = courses.filter { week in it.weeks }
+        val weekCourses = courses.filter { it.dayOfWeek in 1..7 && week in it.weeks }
 
         // 某天的占用区间（课程按节换算成钟点 + 用户事务），合并重叠/紧邻
         fun mergedBusy(d: Int): List<Pair<Int, Int>> {

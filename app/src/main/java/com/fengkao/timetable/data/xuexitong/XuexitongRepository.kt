@@ -136,7 +136,7 @@ class XuexitongRepository(context: Context) {
                 val fetched = fetchWithRelogin(if (first) 2 else 1)
                 val old = store.notices()
                 val read = store.localReadIds()
-                val merged = mergeNotices(fetched, old, read, first)
+                val merged = mergeNotices(fetched, old, read, first, archived = store.archivedIds())
                 currentCoroutineContext().ensureActive()
                 store.saveNotices(merged.notices)
                 store.setLastFetchAt(System.currentTimeMillis())
@@ -156,7 +156,7 @@ class XuexitongRepository(context: Context) {
                 XuexitongRefresh.NeedLogin(e.message ?: "学习通登录已失效，请重新登录")
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                XuexitongRefresh.Failure(e.message ?: "学习通通知抓取失败")
+                XuexitongRefresh.Failure("暂时无法读取学习通通知，请稍后再试")
             }
         }
     }
@@ -215,16 +215,9 @@ class XuexitongRepository(context: Context) {
         val first = api.fetchSchedule()
         val maxWeek = first.maxWeek.coerceIn(1, 30)
         val merged = LinkedHashMap<String, XuexitongLesson>()
-        var emptyStreak = 0
         for (week in 1..maxWeek) {
             currentCoroutineContext().ensureActive()
             val page = if (week == first.currentWeek) first else api.fetchSchedule(week)
-            if (page.lessons.isEmpty()) {
-                emptyStreak++
-                if (emptyStreak >= 4) break
-                continue
-            }
-            emptyStreak = 0
             for (lesson in page.lessons) {
                 val key = listOf(
                     lesson.lessonId,

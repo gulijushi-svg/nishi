@@ -1,5 +1,12 @@
 package com.fengkao.timetable.ui
 
+import com.fengkao.timetable.data.model.CourseNote
+import com.fengkao.timetable.academicTasks
+
+import com.fengkao.timetable.launchAcademic
+
+import com.fengkao.timetable.data.model.resolveCourseKeys
+
 import android.app.Application
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -36,8 +43,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
+internal const val LOGOUT_EFFECTS = "将删除本机的教务与学习通登录信息、课表、成绩、课程异动、笔记和配图、自建课程、个人课表设置、电费学号与关注房间，并停止相关提醒。喝水、洗衣、快递和 PU 账户保留。"
+
 data class MainUiState(
     val bootstrapped: Boolean = false,
+    val signingOut: Boolean = false,
+    val signedOut: Boolean = false,
     val loggedIn: Boolean = false,
     val selectedTab: Int = 0,
     /** 重选当前 Tab 或打开首页通知时，仅重置目标页面。 */
@@ -148,12 +159,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         bootstrap()
         observeStoredSettings()
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             container.backgroundSyncError.collect { error ->
                 _state.update { it.copy(backgroundSyncError = error) }
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             WorkManager.getInstance(app).getWorkInfosForUniqueWorkFlow(SyncScheduler.WORK_NAME).collect { work ->
                 _state.update { it.copy(backgroundSyncing = work.any { item -> item.state == WorkInfo.State.RUNNING } && it.settings.autoSync && it.loggedIn) }
             }
@@ -161,7 +172,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 观察原有设置与后台同步结果，不创建新的同步任务。 */
-    private fun observeStoredSettings() = viewModelScope.launch {
+    private fun observeStoredSettings() = viewModelScope.launchAcademic {
         state.filter { it.bootstrapped }.first()
         container.settings.flow.collect { settings ->
             com.fengkao.timetable.ui.theme.ThemePreference.mode =
@@ -186,52 +197,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadCourseChanges() = viewModelScope.launch {
+    fun loadCourseChanges() = viewModelScope.launchAcademic {
         val changes = withContext(Dispatchers.IO) { container.changes.load() }
         _state.update { it.copy(courseChanges = changes, courseChangesLoaded = true) }
     }
 
-    fun loadCourseNotes() = viewModelScope.launch {
-        val notes = withContext(Dispatchers.IO) { container.notes.all() }
+    fun loadCourseNotes() = viewModelScope.launchAcademic {
+        val notes = withContext(Dispatchers.IO) { runCatching { container.notes.all() }.getOrNull() }
+        if (notes == null) {
+            _state.update { it.copy(courseNotesLoaded = true, syncMessage = "笔记无法读取，已保留原文件") }
+            return@launchAcademic
+        }
         _state.update { it.copy(courseNotes = notes, courseNotesLoaded = true) }
     }
 
-    /** 新增或覆盖一条课程笔记。 */
-    fun saveCourseNote(note: com.fengkao.timetable.data.model.CourseNote) = viewModelScope.launch {
-        withContext(Dispatchers.IO) {
-            container.notes.upsert(note)
-            // 提醒落库后立刻重排闹钟，否则设了提醒也不会响
-            com.fengkao.timetable.notify.NoteReminders.reschedule(getApplication())
-        }
-        loadCourseNotes()
+    suspend fun saveCourseNote(note: CourseNote): Boolean = academicTasks.run {
+        updateNotes { container.notes.upsert(note) }
     }
 
-    fun deleteCourseNote(id: String) = viewModelScope.launch {
-        withContext(Dispatchers.IO) {
-            container.notes.delete(id)
-            com.fengkao.timetable.notify.NoteReminders.reschedule(getApplication())
-        }
-        loadCourseNotes()
+    fun deleteCourseNote(id: String) = viewModelScope.launchAcademic {
+        updateNotes { container.notes.delete(id) }
     }
 
-    fun setCourseNoteDone(id: String, done: Boolean) = viewModelScope.launch {
-        withContext(Dispatchers.IO) {
-            container.notes.setDone(id, done)
-            // 已完成的提醒要撤掉，未完成的要重新排队
-            com.fengkao.timetable.notify.NoteReminders.reschedule(getApplication())
+    fun setCourseNoteDone(id: String, done: Boolean) = viewModelScope.launchAcademic {
+        updateNotes { container.notes.setDone(id, done) }
+    }
+
+    private suspend fun updateNotes(change: () -> List<CourseNote>): Boolean {
+        return try {
+            val notes = withContext(Dispatchers.IO) {
+                val result = change()
+                com.fengkao.timetable.notify.NoteReminders.reschedule(getApplication(), result)
+                result
+            }
+            _state.update { it.copy(courseNotes = notes, courseNotesLoaded = true) }
+            true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            _state.update { it.copy(syncMessage = "更新笔记失败，请检查存储空间后重试") }
+            false
         }
-        loadCourseNotes()
     }
 
     /** 把相册选中的图片复制进私有目录，返回落盘后的绝对路径。 */
     suspend fun importNoteImage(bytes: ByteArray): String? =
-        withContext(Dispatchers.IO) { container.notes.addImageBytes(bytes) }
+        academicTasks.run { withContext(Dispatchers.IO) { container.notes.addImageBytes(bytes) } }
 
-    private fun bootstrap() = viewModelScope.launch {
+    private fun bootstrap() = viewModelScope.launchAcademic {
         container.settings.migrateTermWeeksDefault18()
         container.settings.migratePeriodTimesDefault13()
         var s = container.settings.first()
         val cached = withContext(Dispatchers.IO) { container.cache.load() }
+        val hidden = s.hiddenCourses.resolveCourseKeys(cached?.courses.orEmpty() + s.customCourses.map { it.toCourseBlock() })
+        if (hidden != s.hiddenCourses) {
+            container.settings.setHiddenCourses(hidden)
+            s = s.copy(hiddenCourses = hidden)
+        }
         if (!s.welcomeInitialized) {
             container.settings.initializeWelcome(s.account.isNotBlank() || cached != null)
             s = container.settings.first()
@@ -265,7 +287,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 课表/设置变化后同步桌面 Widget 显示 */
     private fun refreshWidgets() = WidgetUpdater.requestUpdateAll(getApplication())
 
-    fun setWelcomeStep(step: Int) = viewModelScope.launch {
+    fun setWelcomeStep(step: Int) = viewModelScope.launchAcademic {
         try {
             container.settings.setWelcomeStep(step)
             _state.update { it.copy(welcomeError = null) }
@@ -276,7 +298,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun finishWelcome() {
         if (_state.value.welcomeSaving) return
         _state.update { it.copy(welcomeSaving = true, welcomeError = null) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             try {
                 container.settings.completeWelcome()
                 val settings = container.settings.first()
@@ -287,7 +309,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun reopenWelcome() = viewModelScope.launch {
+    fun reopenWelcome() = viewModelScope.launchAcademic {
         container.settings.restartWelcome()
         val settings = container.settings.first()
         _state.update { it.copy(settings = settings, welcomeError = null) }
@@ -300,6 +322,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun login(account: String, password: String, baseUrl: String, remember: Boolean) {
         if (_state.value.loginBusy || _state.value.firstFetchActive || _state.value.syncing) return
+        val owner = _state.value.settings.account.trim()
+        if (owner.isNotBlank() && owner != account.trim()) {
+            _state.update { it.copy(loginError = "请先退出当前用户，再登录其他学号") }
+            return
+        }
         if (account.isBlank() || password.isBlank()) {
             _state.update { it.copy(loginError = "请输入学号和密码") }
             return
@@ -310,7 +337,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 firstFetchActive = true, firstFetchFailed = false, fetchLogs = emptyList(),
             )
         }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             logTo("连接教务系统，登录账号…")
             when (val outcome = container.gradeRepository.loginAndFetch(account.trim(), password, includeSchedule = true)) {
                 is GradeRepository.Outcome.Success -> {
@@ -318,7 +345,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (schedule == null) {
                         logTo("获取失败：没有读取到课表")
                         _state.update { it.copy(loginBusy = false, firstFetchActive = false, firstFetchFailed = true) }
-                        return@launch
+                        return@launchAcademic
                     }
                     withContext(Dispatchers.IO) {
                         container.cache.save(schedule)
@@ -327,6 +354,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     container.settings.saveCredentials(account.trim(), password.takeIf { remember }, baseUrl, remember)
                     container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())
                     val s = container.settings.first()
+                    com.fengkao.timetable.data.electricity.ElectricityAlertScheduler.ensure(getApplication())
                     val term = TermSpec(schedule.xnm, schedule.term)
                     _state.update {
                         it.copy(
@@ -379,7 +407,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun skipFirstFetch() = _state.update { it.afterSkippingFirstFetch() }
 
     /** 网页登录导入完成后，从已经写入的缓存重新装载状态。 */
-    fun reloadAfterWebImport() = viewModelScope.launch {
+    fun reloadAfterWebImport() = viewModelScope.launchAcademic {
         val settings = container.settings.first()
         val schedule = withContext(Dispatchers.IO) { container.cache.load() }
         val term = schedule?.let { TermSpec(it.xnm, it.term) } ?: TermCalculator.autoTerm(today)
@@ -415,18 +443,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (_state.value.syncing) return
         _state.update { it.copy(syncing = true, syncMessage = null, loginError = null) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             try {
                 val timetable = container.xuexitong.fetchTimetable()
                 val term = xuexitongTerm(timetable)
                 val now = System.currentTimeMillis()
                 val cached = xuexitongSchedule(timetable, term, now)
                 if (cached.courses.isEmpty()) throw java.io.IOException("学习通当前学期没有可导入的课程")
-                container.cache.save(cached)
+                withContext(Dispatchers.IO) { container.cache.save(cached) }
                 if (timetable.firstWeekDate > 0) {
                     val firstDay = runCatching {
                         java.time.Instant.ofEpochMilli(timetable.firstWeekDate)
-                            .atZone(java.time.ZoneId.systemDefault())
+                            .atZone(TermCalculator.campusZone)
                             .toLocalDate()
                             .toEpochDay()
                     }.getOrNull()
@@ -500,9 +528,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 weeks = weeks,
                 weeksText = compressWeeks(weeks),
                 className = timetable.className,
+                source = "xuexitong",
             )
         }
         return CachedSchedule(
+            source = "xuexitong",
             xnm = term.xnm,
             term = term.term,
             fetchedAt = now,
@@ -516,22 +546,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
+        if (_state.value.signingOut) return
+        _state.update { it.copy(signingOut = true) }
         viewModelScope.launch {
-            container.backgroundSyncError.value = null
-            container.settings.logout()
-            container.gradeRepository.clearSession()
-            container.academicSession.clear()
-            container.cache.clear()
-            container.grades.clear()
-            container.electricityStore.clear()
-            _state.update {
-                MainUiState(
-                    bootstrapped = true,
-                    loggedIn = false,
-                    settings = it.settings.copy(account = "", passwordEnc = ""),
-                )
+            try {
+                container.purgeAcademicAccount()
+                manualTermSelection = false
+                refreshWidgets()
+                _state.value = MainUiState(signedOut = true)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _state.update { it.copy(signingOut = false, syncMessage = "退出未完成，请重试") }
             }
-            refreshWidgets()
         }
     }
 
@@ -556,7 +583,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Non-interactive refreshes must never silently replace a timetable from another source. */
     fun refresh() {
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             if (!tryAcademicRefresh()) {
                 val message = "教务凭据不可用，请重新登录教务或到「同步与数据」确认从学习通导入"
                 _state.update { it.copy(syncMessage = message, loginError = if (it.firstFetchFailed) message else it.loginError) }
@@ -567,13 +594,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun selectTerm(term: TermSpec) {
         if (term == _state.value.term) return
         manualTermSelection = true
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             val s = _state.value.settings
             val cached = withContext(Dispatchers.IO) { container.cache.load(term) }
             if (cached == null) {
                 // Do not blank a working timetable while an uncached term is loading.
                 sync(term)
-                return@launch
+                return@launchAcademic
             }
             _state.update {
                 it.copy(
@@ -641,7 +668,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setAutoSync(value: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             container.settings.setAutoSync(value)
             val s = container.settings.first()
             if (value && s.account.isNotBlank() && s.passwordEnc.isNotBlank()) {
@@ -653,25 +680,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setPredictiveBack(value: Boolean) = viewModelScope.launch {
+    fun setPredictiveBack(value: Boolean) = viewModelScope.launchAcademic {
         container.settings.setPredictiveBack(value)
     }
 
     fun setThemeMode(mode: com.fengkao.timetable.ui.theme.ThemeMode) {
         // 先落内存偏好，界面立即切换；随后写入设置供冷启动读取。
         com.fengkao.timetable.ui.theme.ThemePreference.mode = mode
-        viewModelScope.launch { container.settings.setThemeMode(mode.stored) }
+        viewModelScope.launchAcademic { container.settings.setThemeMode(mode.stored) }
     }
 
     fun setBaseUrl(value: String) {
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             container.settings.setBaseUrl(value.trim())
             reloadSettings()
         }
     }
 
     fun setTermStartEpochDay(value: Long) {
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             val term = _state.value.term ?: TermCalculator.autoTerm()
             container.settings.setTermStartEpochDay(value, term)
             reloadSettings()
@@ -680,7 +707,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setPeriodTimes(list: List<PeriodTime>) {
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             container.settings.setPeriodTimes(list)
             reloadSettings()
         }
@@ -688,7 +715,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 学期周数（4..30），调整后回到“当前周” */
     fun setTermWeeks(weeks: Int) {
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             container.settings.setTermWeeks(weeks)
             reloadSettings()
             jumpToday()
@@ -697,7 +724,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 是否在课表中显示周六周日 */
     fun setShowWeekend(value: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             container.settings.setShowWeekend(value)
             reloadSettings()
         }
@@ -705,7 +732,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 隐藏/恢复一门课（仅本地显示，不影响同步） */
     fun toggleCourseHidden(key: String) {
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             val s = container.settings.first()
             val next = if (key in s.hiddenCourses) s.hiddenCourses - key else s.hiddenCourses + key
             container.settings.setHiddenCourses(next)
@@ -714,32 +741,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 统计页：设置课程标签（类型/学分/硬核） */
-    fun setCourseMeta(fullName: String, meta: com.fengkao.timetable.data.model.CourseMeta) = viewModelScope.launch {
+    fun setCourseMeta(fullName: String, meta: com.fengkao.timetable.data.model.CourseMeta) = viewModelScope.launchAcademic {
         container.settings.setCourseMeta(fullName, meta)
         reloadSettings()
     }
 
     /** 统计页：设置总学费（元） */
-    fun setTuitionFee(fee: Int) = viewModelScope.launch {
+    fun setTuitionFee(fee: Int) = viewModelScope.launchAcademic {
         container.settings.setTuitionFee(fee)
         reloadSettings()
     }
 
     /** 添加用户手动课程（本地存储，与教务课表合并显示） */
-    fun addCustomCourse(c: com.fengkao.timetable.data.model.CustomCourse) = viewModelScope.launch {
+    fun addCustomCourse(c: com.fengkao.timetable.data.model.CustomCourse) = viewModelScope.launchAcademic {
         container.settings.addCustomCourse(c)
         reloadSettings()
     }
 
     /** 删除用户手动课程 */
-    fun removeCustomCourse(c: com.fengkao.timetable.data.model.CustomCourse) = viewModelScope.launch {
+    fun removeCustomCourse(c: com.fengkao.timetable.data.model.CustomCourse) = viewModelScope.launchAcademic {
         container.settings.removeCustomCourse(c)
         reloadSettings()
     }
 
     /** 恢复全部被隐藏的课程 */
     fun restoreAllCourses() {
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             container.settings.setHiddenCourses(emptySet())
             reloadSettings()
         }
@@ -748,7 +775,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 统计页「空闲时间块分析」：添加每周重复的事务占用 */
     fun addBusyBlock(title: String, dayOfWeek: Int, startMin: Int, endMin: Int) {
         if (title.isBlank() || endMin <= startMin) return
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             val s = container.settings.first()
             val nextId = (s.busyBlocks.maxOfOrNull { it.id } ?: 0L) + 1
             val block = com.fengkao.timetable.data.model.BusyBlock(
@@ -765,7 +792,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 统计页「空闲时间块分析」：删除事务占用 */
     fun removeBusyBlock(id: Long) {
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             val s = container.settings.first()
             container.settings.setBusyBlocks(s.busyBlocks.filterNot { it.id == id })
             reloadSettings()
@@ -789,7 +816,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun checkUpdate(manual: Boolean = false) {
         if (_state.value.updateChecking) return
         _state.update { it.copy(updateChecking = true, updateHint = if (manual) null else it.updateHint) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             val current = com.fengkao.timetable.BuildConfig.VERSION_NAME
             val checker = com.fengkao.timetable.data.update.UpdateChecker(currentVersion = current)
             val result = checker.check()
@@ -828,15 +855,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 用户选择「这个版本不再提示」 */
     fun skipUpdateVersion(version: String) {
         _state.update { it.copy(updateAvailable = null) }
-        viewModelScope.launch { runCatching { container.settings.skipUpdateVersion(version) } }
+        viewModelScope.launchAcademic { runCatching { container.settings.skipUpdateVersion(version) } }
     }
 
     /** 冷启动自动检查：距上次检查超过 12 小时才查，避免每次杀进程回来都打 GitHub */
     fun autoCheckUpdate() {
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             val s = container.settings.first()
             val now = System.currentTimeMillis()
-            if (now - s.lastUpdateCheckAt < 12 * 60 * 60 * 1000L) return@launch
+            if (now - s.lastUpdateCheckAt < 12 * 60 * 60 * 1000L) return@launchAcademic
             checkUpdate(manual = false)
         }
     }

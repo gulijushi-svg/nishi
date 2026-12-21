@@ -19,18 +19,16 @@ object PocketLinks {
         RegexOption.IGNORE_CASE,
     )
 
-    /**
-     * 仅允许 `https://pocketuni.net` 及其子域进入携带会话桥接的内置网页。
-     * 避免扫描二维码或外链跳转到第三方网站时泄露 PU 口袋 Token。
-     */
+    internal val trustedOrigins = setOf("pocketuni.net", "mobile.pocketuni.net", "class.pocketuni.net", "h5.pocketuni.net")
+        .mapTo(linkedSetOf()) { "https://$it" }
+
+    /** Bridge permissions apply only to exact, known TLS origins. */
     fun isTrustedWebUrl(raw: String?): Boolean {
-        val text = raw?.trim().orEmpty()
-        if (text.isEmpty()) return false
-        val uri = runCatching { URI(text) }.getOrNull() ?: return false
-        val scheme = uri.scheme?.lowercase() ?: return false
-        val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
-        if (scheme != "https" || host.isEmpty()) return false
-        return host == "pocketuni.net" || host.endsWith(".pocketuni.net")
+        val uri = runCatching { URI(raw?.trim().orEmpty()) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawUserInfo != null) return false
+        if (uri.rawAuthority?.lowercase() !in setOf(host, "$host:443")) return false
+        return "https://$host" in trustedOrigins
     }
 
     /** 从整段聊天/分享文案或纯链接中提取活动编号。 */

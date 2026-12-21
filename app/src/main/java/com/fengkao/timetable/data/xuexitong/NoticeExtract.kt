@@ -99,7 +99,7 @@ data class ScheduleChange(
  */
 object NoticeExtract {
 
-    private val ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
+    private val ZONE: ZoneId = com.fengkao.timetable.data.TermCalculator.campusZone
 
     private val courseLine = Regex("""^课程名称\s*[:：]\s*(.+)$""", RegexOption.MULTILINE)
     private val homeworkLine = Regex("""^(?:作业名称|作业标题)\s*[:：]\s*(.+)$""", RegexOption.MULTILINE)

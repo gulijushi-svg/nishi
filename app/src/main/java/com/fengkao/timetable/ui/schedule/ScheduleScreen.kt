@@ -167,6 +167,7 @@ fun ScheduleScreen(
 
     var showWeekSheet by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    var confirmLogout by remember { mutableStateOf(false) }
     var showPlusSheet by remember { mutableStateOf(false) }
     var confirmLearningImport by remember { mutableStateOf(false) }
     val refreshScope = rememberCoroutineScope()
@@ -249,12 +250,12 @@ fun ScheduleScreen(
     val scheduleBackdrop = rememberLayerBackdrop()
 
     // 一级信息：正在上 / 下一节课状态（每 30 秒刷新）
-    val nowClock by produceState(initialValue = LocalTime.now(), active) {
+    val nowClock by produceState(initialValue = LocalTime.now(com.fengkao.timetable.data.TermCalculator.campusZone), active) {
         if (!active) return@produceState
-        value = LocalTime.now()
+        value = LocalTime.now(com.fengkao.timetable.data.TermCalculator.campusZone)
         while (true) {
             kotlinx.coroutines.delay(30_000)
-            value = LocalTime.now()
+            value = LocalTime.now(com.fengkao.timetable.data.TermCalculator.campusZone)
         }
     }
     // 待办倒计时也要跟着走：「还剩 3 小时」不能停在打开页面的那一刻
@@ -517,10 +518,25 @@ fun ScheduleScreen(
                 HorizontalDivider(color = Hairline)
                 PlusAction(Icons.AutoMirrored.Outlined.Logout, "退出登录", tint = Accents.Danger.fg) {
                     showPlusSheet = false
-                    viewModel.logout()
+                    confirmLogout = true
                 }
             }
         }
+    }
+
+    if (confirmLogout) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("确认退出当前用户？") },
+            text = { Text(com.fengkao.timetable.ui.LOGOUT_EFFECTS) },
+            confirmButton = {
+                TextButton(enabled = !state.syncing && !state.signingOut, onClick = {
+                    confirmLogout = false
+                    viewModel.logout()
+                }) { Text("退出") }
+            },
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } },
+        )
     }
 
     // ---- 学期 / 周次选择 ----
@@ -668,11 +684,7 @@ fun ScheduleScreen(
                 courseName = course.name,
                 existing = noteEditor,
                 onDismiss = { noteEditorOpen = false },
-                onSave = {
-                    viewModel.saveCourseNote(it)
-                    noteEditorOpen = false
-                    Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
-                },
+                onSave = viewModel::saveCourseNote,
                 onDelete = {
                     viewModel.deleteCourseNote(it)
                     noteEditorOpen = false

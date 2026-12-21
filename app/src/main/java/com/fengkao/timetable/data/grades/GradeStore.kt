@@ -20,6 +20,7 @@ class GradeStore(private val directory: File) {
     /** 返回本次保存是否成为最新学期；旧学期仍会保存，但不会覆盖 latest。 */
     @Synchronized fun save(snapshot: GradeSnapshot): Boolean {
         migrateLegacyLocked()
+        if (snapshot.records.isEmpty() && hasGradesFor(snapshot)) return false
         val encoded = json.encodeToString(GradeSnapshot.serializer(), snapshot)
         val replaceLatest = TermCalculator.shouldReplaceLatest(
             readLatestLocked()?.let { TermSpec(it.xnm, it.term) },
@@ -28,6 +29,15 @@ class GradeStore(private val directory: File) {
         writeAtomically(termFile(snapshot.xnm, snapshot.term), encoded)
         if (replaceLatest) writeAtomically(latestFile, encoded)
         return replaceLatest
+    }
+
+    @Synchronized private fun hasGradesFor(snapshot: GradeSnapshot): Boolean =
+        !load(TermSpec(snapshot.xnm, snapshot.term))?.records.isNullOrEmpty()
+
+    /** Return the value safe to display, including a nonempty same-term cache on an empty refresh. */
+    @Synchronized fun saveAndResolve(snapshot: GradeSnapshot): GradeSnapshot {
+        save(snapshot)
+        return if (snapshot.records.isEmpty()) load(TermSpec(snapshot.xnm, snapshot.term)) ?: snapshot else snapshot
     }
 
     /** 兼容旧的无参数调用。 */

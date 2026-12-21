@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.LocalLaundryService
+import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.TermCalculator
+import com.fengkao.timetable.data.pickup.PickupGraph
 import com.fengkao.timetable.data.pocket.PocketIdentity
 import com.fengkao.timetable.ui.LocalHomeFullscreen
 import com.fengkao.timetable.ui.MainViewModel
@@ -76,6 +78,9 @@ import com.fengkao.timetable.ui.grades.AcademicToolsViewModel
 import com.fengkao.timetable.ui.grades.GradeViewModel
 import com.fengkao.timetable.ui.grades.GradesActivity
 import com.fengkao.timetable.ui.navigation.LocalPageActive
+import com.fengkao.timetable.data.pickup.model.Platform
+import com.fengkao.timetable.ui.pickup.ExpressHub
+import com.fengkao.timetable.ui.pickup.PickupAccountScreen
 import com.fengkao.timetable.ui.pocket.PocketHomeCard
 import com.fengkao.timetable.ui.pocket.PocketScreen
 import com.fengkao.timetable.ui.profile.SettingsPage
@@ -205,6 +210,7 @@ private fun HomeDashboard(
     val xuexitong by xuexitongModel.state.collectAsStateWithLifecycle()
     val electricityModel: ElectricityViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val electricity by electricityModel.state.collectAsStateWithLifecycle()
+    val expressConnected = PickupGraph.session.credentials.collectAsStateWithLifecycle().value.size
     val gradeModel: GradeViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val grades by gradeModel.state.collectAsStateWithLifecycle()
     val toolsModel: AcademicToolsViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
@@ -230,10 +236,10 @@ private fun HomeDashboard(
         }
     }
 
-    val now by produceState(LocalDateTime.now(), active) {
+    val now by produceState(LocalDateTime.now(com.fengkao.timetable.data.TermCalculator.campusZone), active) {
         if (!active) return@produceState
         while (true) {
-            value = LocalDateTime.now()
+            value = LocalDateTime.now(com.fengkao.timetable.data.TermCalculator.campusZone)
             delay(30_000)
         }
     }
@@ -326,7 +332,12 @@ private fun HomeDashboard(
                             title = "考试",
                             icon = Icons.Outlined.EventAvailable,
                             accent = Accents.Exams,
-                            subtitle = if (tools.exams.isEmpty()) "查看考试安排" else "${tools.exams.size} 场安排",
+                            subtitle = when {
+                                tools.exams.isNotEmpty() -> "${tools.exams.size} 场安排"
+                                tools.examsLoaded -> "暂无考试安排"
+                                !state.loggedIn -> "登录后查看"
+                                else -> "查看考试安排"
+                            },
                             modifier = card,
                             onClick = onOpenExams,
                         )
@@ -374,6 +385,14 @@ private fun HomeDashboard(
                             },
                             modifier = card,
                             onClick = { onOpenService(2) },
+                        )
+                        HomeShortcut(
+                            title = "快递",
+                            icon = Icons.Outlined.LocalShipping,
+                            accent = Accents.Express,
+                            subtitle = if (expressConnected == 0) "登录后查看取件码" else "已连接 $expressConnected 个平台",
+                            modifier = card,
+                            onClick = { onOpenService(3) },
                         )
                         HomeShortcut(
                             title = "学习通",
@@ -598,10 +617,17 @@ internal fun HomeServicePage(
     onBack: () -> Unit,
     waterContent: @Composable () -> Unit,
 ) {
-    val title = when (index) {
-        0 -> "喝水"
-        1 -> "洗衣"
-        else -> "电费"
+    var accountPlatform by rememberSaveable { mutableStateOf<Platform?>(null) }
+    var showIdentity by rememberSaveable { mutableStateOf(false) }
+    val manageExpress = accountPlatform != null
+    val expressState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    BackHandler(enabled = manageExpress && LocalPageActive.current) { accountPlatform = null }
+    val title = when {
+        manageExpress -> "快递账号"
+        index == 0 -> "喝水"
+        index == 1 -> "洗衣"
+        index == 2 -> "电费"
+        else -> "快递"
     }
     Column(
         Modifier.fillMaxSize().background(appBackground()).statusBarsPadding(),
@@ -610,18 +636,35 @@ internal fun HomeServicePage(
             Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回首页", tint = InkDark)
+            IconButton(onClick = if (manageExpress) ({ accountPlatform = null }) else onBack) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, if (manageExpress) "返回快递" else "返回首页", tint = InkDark)
             }
             Text(title, style = AppType.title2, color = InkDark, modifier = Modifier.semantics { heading() })
         }
         Box(Modifier.weight(1f)) {
-            when (index) {
+            if (manageExpress) {
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = bottomBarClearance()),
+                ) {
+                    PickupAccountScreen(
+                        initialPlatform = accountPlatform ?: Platform.TAOBAO,
+                        onShowCainiao = { showIdentity = true; accountPlatform = null },
+                    )
+                }
+            } else when (index) {
                 0 -> waterContent()
                 1 -> WashScreen(washModel, embedded = true)
-                else -> {
+                2 -> {
                     val electricityModel: ElectricityViewModel = viewModel()
                     ElectricityScreen(electricityModel)
+                }
+                else -> expressState.SaveableStateProvider("express") {
+                    ExpressHub(
+                        embedded = true, onOpenAccounts = { accountPlatform = it },
+                        showIdentity = showIdentity, onShowIdentity = { showIdentity = it },
+                    )
                 }
             }
         }

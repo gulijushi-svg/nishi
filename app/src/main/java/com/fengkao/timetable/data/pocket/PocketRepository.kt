@@ -15,6 +15,7 @@ class PocketRepository(
     private var studentId: String = ""
     private var password: String = ""
     private var pendingSchool: PocketSchool? = null
+    private var credentialInvalidated: Boolean = false
 
     val session: PocketSession
         get() = synchronized(stateLock) { _session.snapshot() }
@@ -28,6 +29,11 @@ class PocketRepository(
                 record.school?.let { applySchool(_session, it) }
             }
         }
+        credentialInvalidated = store.consumeCredentialInvalidated()
+    }
+
+    fun consumeCredentialInvalidated(): Boolean = synchronized(stateLock) {
+        credentialInvalidated.also { credentialInvalidated = false }
     }
 
     fun loggedIn(): Boolean = synchronized(stateLock) { _session.ready }
@@ -106,6 +112,14 @@ class PocketRepository(
         }
     }
 
+    // A read can restore an expired session. A write must never be replayed automatically.
+    private fun <T> writeOnce(block: (PocketSession) -> T): T {
+        if (demo) throw PocketException("演示模式不连接 PU 口袋")
+        val current = session
+        if (!current.ready) throw PocketAuthException()
+        return block(current)
+    }
+
     fun activities(page: Int, title: String) = authed { api.activities(it, page, 20, title) }
 
     fun monthActivities(year: Int, month: Int, mine: Boolean): List<PocketActivity> {
@@ -119,25 +133,25 @@ class PocketRepository(
     }
 
     fun scanSign(activityId: Long, mid: String, signOut: Boolean): String =
-        authed { api.scanSign(it, activityId, mid, signOut) }
+        writeOnce { api.scanSign(it, activityId, mid, signOut) }
 
     fun myActivities(type: Int, page: Int) = authed { api.myActivities(it, type, page) }
     fun activity(id: Long) = authed { api.activity(it, id) }
     fun notices(id: Long, page: Int) = authed { api.notices(it, id, page) }
     fun members(id: Long, page: Int) = authed { api.members(it, id, page) }
     fun signRecord(id: Long) = authed { api.signRecord(it, id) }
-    fun joinActivity(id: Long) = authed { api.joinActivity(it, id) }
-    fun cancelActivity(id: Long) = authed { api.cancelActivity(it, id) }
-    fun cancelApply(id: Long, reason: String) = authed { api.cancelApply(it, id, reason) }
-    fun sign(id: Long, address: String, signOut: Boolean) = authed { api.signGps(it, id, address, signOut) }
-    fun evaluate(id: Long, star: Int, content: String) = authed { api.evaluate(it, id, star, content) }
-    fun collect(id: Long, add: Boolean) = authed { api.collect(it, id, add) }
+    fun joinActivity(id: Long) = writeOnce { api.joinActivity(it, id) }
+    fun cancelActivity(id: Long) = writeOnce { api.cancelActivity(it, id) }
+    fun cancelApply(id: Long, reason: String) = writeOnce { api.cancelApply(it, id, reason) }
+    fun sign(id: Long, address: String, signOut: Boolean) = writeOnce { api.signGps(it, id, address, signOut) }
+    fun evaluate(id: Long, star: Int, content: String) = writeOnce { api.evaluate(it, id, star, content) }
+    fun collect(id: Long, add: Boolean) = writeOnce { api.collect(it, id, add) }
     fun collects(page: Int) = authed { api.collects(it, page) }
     fun tribes(page: Int, title: String) = authed { api.tribes(it, page, 20, title) }
     fun tribe(id: Long) = authed { api.tribe(it, id) }
-    fun joinTribe(id: Long) = authed { api.joinTribe(it, id) }
-    fun cancelTribe(id: Long) = authed { api.cancelTribe(it, id) }
-    fun exitTribe(id: Long) = authed { api.exitTribe(it, id) }
+    fun joinTribe(id: Long) = writeOnce { api.joinTribe(it, id) }
+    fun cancelTribe(id: Long) = writeOnce { api.cancelTribe(it, id) }
+    fun exitTribe(id: Long) = writeOnce { api.exitTribe(it, id) }
     fun messages(page: Int) = authed { api.messages(it, page) }
     fun stats() = authed { api.stats(it) }
     fun todo(name: String, page: Int) = authed { api.todo(it, name, page) }

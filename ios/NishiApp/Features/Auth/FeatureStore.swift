@@ -214,6 +214,7 @@ enum NishiSessionActions {
 
         if !startDemo {
             if let previousPhone, !previousPhone.isEmpty, previousPhone != trimmed {
+                env.discardXuexitongSchedule()
                 NishiFeatureStore.updateSettings(env) { settings in
                     settings.xuexitongReadIds = []
                     settings.xuexitongArchivedIds = []
@@ -235,10 +236,8 @@ enum NishiSessionActions {
         }
 
         // Persist fetched schedule immediately so a subsequent notices failure does not lose it.
-        env.schedule = schedule
-        if !startDemo {
-            env.localStore.saveSchedule(schedule)
-        }
+        guard !schedule.courses.isEmpty else { throw NishiError.server("未获取到有效课程，已保留原课表") }
+        env.replaceSchedule(schedule, source: .xuexitong)
         let hasMetadata = schedule.xnm > 0
             || (schedule.firstWeekDate ?? 0) > 0
             || (schedule.maxWeek ?? 0) > 0
@@ -529,6 +528,13 @@ enum NishiSessionActions {
         gradeSnapshots: [GradeSnapshot],
         account: String?
     ) -> GradeSnapshot {
+        let currentId = [env.keychain.loadString(forKey: KeychainKey.academicAccount), env.schedule?.student.studentId]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+        let newId = [student?.studentId, schedule?.student.studentId, account]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+        if !env.isDemoMode, let currentId, let newId, currentId != newId {
+            env.clearAcademicData()
+        }
         let gradeStudentName = gradeSnapshots.first(where: { !$0.studentName.isEmpty })?.studentName ?? ""
         var mergedStudent = mergeStudent(env.schedule?.student ?? StudentInfo(), schedule?.student)
         mergedStudent = mergeStudent(mergedStudent, student)
@@ -544,10 +550,7 @@ enum NishiSessionActions {
 
         if var importedSchedule = schedule, !importedSchedule.courses.isEmpty {
             importedSchedule.student = mergedStudent
-            env.schedule = importedSchedule
-            if !env.isDemoMode {
-                env.localStore.saveSchedule(importedSchedule)
-            }
+            env.replaceSchedule(importedSchedule, source: .academic)
             NishiFeatureStore.updateSettings(env, syncWidget: !env.isDemoMode, realignWeek: true) { settings in
                 applySyncedScheduleMetadata(importedSchedule, to: &settings)
             }

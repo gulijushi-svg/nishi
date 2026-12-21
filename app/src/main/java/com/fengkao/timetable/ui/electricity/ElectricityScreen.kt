@@ -140,7 +140,8 @@ fun ElectricityScreen(model: ElectricityViewModel, modifier: Modifier = Modifier
                     ) {
                         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)) {
                             Text(message, color = InkDark, style = AppType.footnote)
-                            if (!state.busy) {
+                            // 未登录教务时再刷也是同一条提示；重试入口只留给真正的网络/解析失败。
+                            if (!state.busy && !state.needsAccount) {
                                 TextButton(
                                     onClick = model::refresh,
                                     contentPadding = PaddingValues(horizontal = 0.dp),

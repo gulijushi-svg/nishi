@@ -21,7 +21,7 @@ class CourseContrastTest {
             listOf(
                 "品牌" to Accents.Brand, "喝水" to Accents.Water, "洗衣" to Accents.Laundry,
                 "电费" to Accents.Power, "成绩" to Accents.Grades, "考试" to Accents.Exams,
-                "口袋" to Accents.Pocket, "学习" to Accents.Learning, "危险" to Accents.Danger,
+                "口袋" to Accents.Pocket, "学习" to Accents.Learning, "快递" to Accents.Express, "危险" to Accents.Danger,
             ).forEach { (name, accent) ->
                 checkContrast("$mode $name 浅底", accent.fg, accent.soft)
                 checkContrast("$mode $name 卡片", accent.fg, CardWhite)

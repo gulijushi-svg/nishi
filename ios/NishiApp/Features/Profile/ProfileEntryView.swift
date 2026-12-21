@@ -590,7 +590,7 @@ private struct AcademicAccountManageView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会清除本机保存的教务 Cookie 与成绩缓存。")
+            Text("将清除此设备上的教务登录、成绩、课表、自建课程、课程笔记、异动记录和电费查询数据，并更新桌面组件。")
         }
     }
 }
@@ -647,7 +647,7 @@ private struct XuexitongAccountManageView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会清除本机课表和学习通通知。自定义课程仍会保留。")
+            Text("将清除学习通通知和从学习通导入的课表。教务课表和自定义课程保留。")
         }
     }
 }
@@ -693,6 +693,19 @@ private struct CampusAccountsManageView: View {
                         tint: NishiTheme.accentBlue,
                         title: "校园洗衣",
                         subtitle: washPhone.isEmpty ? "未绑定海狸洗衣手机号" : "已绑定 \(washPhone)"
+                    )
+                }
+            }
+
+            Section("快递") {
+                NavigationLink {
+                    PickupServiceView()
+                } label: {
+                    NishiSettingRow(
+                        icon: "shippingbox.fill",
+                        tint: NishiTheme.signalIndigo,
+                        title: "快递取件",
+                        subtitle: "拼多多、菜鸟、淘宝的取件码和快递列表"
                     )
                 }
             }
@@ -805,11 +818,11 @@ private struct CourseManageView: View {
 
 enum NishiAppVersion {
     static var short: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.2"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.3"
     }
 
     static var build: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "54"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "56"
     }
 }
 

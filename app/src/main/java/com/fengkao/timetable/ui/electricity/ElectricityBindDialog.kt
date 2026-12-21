@@ -1,5 +1,7 @@
 package com.fengkao.timetable.ui.electricity
 
+import com.fengkao.timetable.launchAcademic
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -83,13 +85,13 @@ fun ElectricityBindDialog(
     fun loadZonesAndPreloadBuildings() {
         busy = true
         error = null
-        scope.launch {
+        scope.launchAcademic {
             val loadedZones = repository.zones(accountInput)
             zones = loadedZones
             busy = false
             if (loadedZones.isEmpty()) {
                 error = "没有获取到校区列表，请检查网络后重试"
-                return@launch
+                return@launchAcademic
             }
             loadingAllBuilds = true
             allBuildings = repository.allZoneBuildings(accountInput, loadedZones)
@@ -108,7 +110,7 @@ fun ElectricityBindDialog(
         step = 2
         busy = true
         error = null
-        scope.launch {
+        scope.launchAcademic {
             floors = repository.floors(accountInput, pickedBuild.id, pickedBuild.command)
             busy = false
             if (floors.isEmpty()) fail("没有获取到楼层列表")
@@ -123,7 +125,7 @@ fun ElectricityBindDialog(
                 step = 1
                 busy = true
                 error = null
-                scope.launch {
+                scope.launchAcademic {
                     val cached = allBuildings.filter {
                         it.zone.id == item.id && it.zone.command == item.command
                     }.map { it.building }
@@ -142,7 +144,7 @@ fun ElectricityBindDialog(
                 step = 3
                 busy = true
                 error = null
-                scope.launch {
+                scope.launchAcademic {
                     rooms = repository.rooms(accountInput, item.id, item.command)
                     busy = false
                     if (rooms.isEmpty()) fail("没有获取到房间列表")
@@ -166,7 +168,7 @@ fun ElectricityBindDialog(
         busy = true
         error = null
         foundByAccount = null
-        scope.launch {
+        scope.launchAcademic {
             val found = repository.accountRoom(accountInput, num)
             busy = false
             if (found == null) {
@@ -180,7 +182,7 @@ fun ElectricityBindDialog(
     fun bindSelected() {
         busy = true
         error = null
-        scope.launch {
+        scope.launchAcademic {
             if (accountInput.isNotBlank()) {
                 container.settings.setElectricityAccount(accountInput)
             }
@@ -188,7 +190,7 @@ fun ElectricityBindDialog(
                 val target = foundByAccount
                 if (target == null) {
                     fail("请先查询房间户号")
-                    return@launch
+                    return@launchAcademic
                 }
                 repository.bindOrWatchRoom(
                     account = accountInput,
@@ -201,7 +203,7 @@ fun ElectricityBindDialog(
             } else {
                 val r = room ?: run {
                     fail("请先选择房间")
-                    return@launch
+                    return@launchAcademic
                 }
                 repository.bindOrWatchRoom(
                     account = accountInput,

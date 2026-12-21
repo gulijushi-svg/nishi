@@ -124,9 +124,11 @@ class WebActivity : ComponentActivity() {
     }
 
     private fun installBridge(web: WebView, session: PocketWebSession, onClose: () -> Unit) {
-        val origins = setOf("https://pocketuni.net", "https://*.pocketuni.net")
+        val origins = PocketLinks.trustedOrigins
         WebViewCompat.addWebMessageListener(web, "pocketNative", origins) { view, message, origin, isMainFrame, _ ->
-            if (!isMainFrame || !PocketLinks.isTrustedWebUrl(origin.toString())) return@addWebMessageListener
+            if (!isMainFrame || !PocketLinks.isTrustedWebUrl(origin.toString()) ||
+                !PocketLinks.isTrustedWebUrl(view.url) || session.token != repository.webSession().token
+            ) return@addWebMessageListener
             val body = message.data?.let { runCatching { JSONObject(it) }.getOrNull() }
                 ?: return@addWebMessageListener
             when (body.optString("action")) {

@@ -43,6 +43,8 @@ import com.fengkao.timetable.SyncScheduler
 import com.fengkao.timetable.R
 import kotlinx.coroutines.delay
 import com.fengkao.timetable.data.TermCalculator
+import com.fengkao.timetable.data.pickup.PickupGraph
+import com.fengkao.timetable.ui.pickup.PickupAccountScreen
 import com.fengkao.timetable.ui.MainUiState
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.login.AcademicLoginForm
@@ -79,7 +81,7 @@ import com.fengkao.timetable.ui.theme.SurfaceMuted
 private enum class WelcomeStep(val label: String, val title: String, val subtitle: String) {
     INTRO("欢迎", "欢迎使用泥石", "郑州师范学院校园生活，一处搞定"),
     TEACHING("教务", "连接教务账户", "使用郑州师范学院教务系统的学号和密码，自动同步课表和成绩。"),
-    SERVICES("服务", "连接校园服务", "喝水、洗衣与学习通账户分别管理，选择你需要的服务。"),
+    SERVICES("服务", "连接校园服务", "喝水、洗衣、快递与学习通账户分别管理，选择你需要的服务。"),
     PREFERENCES("偏好", "按你的习惯看课表", "调整常用设置，之后也能在“我的”里修改。"),
     READY("完成", "设置好了", "你的校园日常，准备就绪。"),
 }
@@ -94,6 +96,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
     val water by waterModel.state.collectAsStateWithLifecycle()
     val wash by washModel.state.collectAsStateWithLifecycle()
     val xuexitong by xuexitongModel.state.collectAsStateWithLifecycle()
+    val expressConnected = PickupGraph.session.credentials.collectAsStateWithLifecycle().value.size
     XuexitongNotificationPermissionEffect(xuexitongModel)
     var step by rememberSaveable { mutableIntStateOf(main.settings.welcomeStep) }
     var service by rememberSaveable { mutableStateOf<String?>(null) }
@@ -167,22 +170,24 @@ fun WelcomeScreen(mainModel: MainViewModel) {
             ) {
                 PageStack(pages, ::back, motion = PageMotion.WELCOME) { page ->
                     holder.SaveableStateProvider(page) {
-                        val current = if (page == "water" || page == "wash" || page == "xuexitong") WelcomeStep.SERVICES else WelcomeStep.valueOf(page)
+                        val current = if (page == "water" || page == "wash" || page == "express" || page == "xuexitong") WelcomeStep.SERVICES else WelcomeStep.valueOf(page)
                         WelcomeBody(step = current,
                             title = when (page) {
                                 "water" -> "登录喝水账户"
                                 "wash" -> "登录洗衣账户"
+                                "express" -> "登录快递账号"
                                 "xuexitong" -> "登录学习通账户"
                                 else -> current.title
                             },
                             subtitle = when (page) {
                                 "water" -> "使用慧生活798账户，登录后可绑定饮水设备。"
                                 "wash" -> "使用手机号和短信验证码登录，扫码即可查看洗衣机与历史订单。"
+                                "express" -> "登录顺丰、淘宝或拼多多后，可汇总包裹和取件码。"
                                 "xuexitong" -> "登录后可导入学习通课表，并自动汇总作业、签到与课程公告。"
                                 else -> if (current == WelcomeStep.READY && !main.loggedIn)
                                     "偏好已保存，接下来登录教务账户即可查看课程。" else current.subtitle
                             },
-                            isService = page == "water" || page == "wash" || page == "xuexitong",
+                            isService = page == "water" || page == "wash" || page == "express" || page == "xuexitong",
                         ) {
                             when (page) {
                                 "water" -> {
@@ -193,6 +198,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                     WashLogin(wash, washModel, showHeading = false, submitLabel = "登录洗衣账户")
                                     ServiceMessage(wash.message, wash.error)
                                 }
+                                "express" -> PickupAccountScreen()
                                 "xuexitong" -> {
                                     if (xuexitong.sessionExpired) SettingsHint("学习通登录已过期，请重新登录。", error = true)
                                     XuexitongLogin(xuexitong, xuexitongModel, showHeading = false,
@@ -211,6 +217,10 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                             SetupAccountItem("洗衣账户", Icons.Outlined.LocalLaundryService,
                                                 if (wash.loggedIn) maskAccount(wash.phone) else "手机号验证码 · 扫码洗衣",
                                                 wash.loggedIn, wash.busy) { service = "wash" }
+                                            SettingsDivider()
+                                            SetupAccountItem("快递账号", Icons.Outlined.LocalShipping,
+                                                if (expressConnected == 0) "淘宝 · 拼多多 · 顺丰" else "已连接 $expressConnected 个平台",
+                                                expressConnected > 0, false) { service = "express" }
                                             SettingsDivider()
                                             SetupAccountItem("学习通账户", Icons.Outlined.Notifications,
                                                 when {
@@ -252,6 +262,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                                 teaching == TeachingPhase.READY)
                                             SetupStatus("喝水账户", if (water.loggedIn) "已登录" else "稍后登录", water.loggedIn)
                                             SetupStatus("洗衣账户", if (wash.loggedIn) "已登录" else "稍后登录", wash.loggedIn)
+                                            SetupStatus("快递账号", if (expressConnected > 0) "已连接 $expressConnected 个平台" else "稍后登录", expressConnected > 0)
                                             SetupStatus("学习通账户", when {
                                                 xuexitong.sessionExpired -> "需重新登录"
                                                 learningReady -> "已登录"
@@ -263,7 +274,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                             SettingsValue("自动更新", autoSync.label, InkMid)
                                             SettingsValue("学期周数", "${main.settings.termWeeks} 周", InkMid)
                                         }
-                                        SettingsHint("喝水和洗衣服务可在对应页面扫码或管理设备；学习通通知可在课程页卡片中查看。")
+                                        SettingsHint("喝水、洗衣和快递可在首页快捷入口打开；学习通通知可在课程页卡片中查看。")
                                     }
                                 }
                             }
@@ -408,6 +419,8 @@ private fun WelcomeIntro() {
             WelcomeFeature("喝水", "绑定常用饮水设备", Icons.Outlined.WaterDrop, Accents.Water)
             SettingsDivider()
             WelcomeFeature("洗衣", "扫码查看洗衣机与订单", Icons.Outlined.LocalLaundryService, Accents.Laundry)
+            SettingsDivider()
+            WelcomeFeature("快递", "汇总各平台取件码", Icons.Outlined.LocalShipping, Accents.Express)
         }
     }
 }

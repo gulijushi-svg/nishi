@@ -138,6 +138,7 @@ object Accents {
     val Grades: Accent get() = if (themeDark) Accent(Color(0xFF6EE0AE), Color(0xFF0F3326)) else Accent(Color(0xFF0B7550), Color(0xFFE0F5EB))
     val Exams: Accent get() = if (themeDark) Accent(Color(0xFFFF9DB5), Color(0xFF3D1724)) else Accent(Color(0xFFB4304F), Color(0xFFFDE8EE))
     val Pocket: Accent get() = if (themeDark) Accent(Color(0xFFFFB38A), Color(0xFF3B2012)) else Accent(Color(0xFFB04A17), Color(0xFFFDEADC))
+    val Express: Accent get() = if (themeDark) Accent(Color(0xFFFFB086), Color(0xFF3D2013)) else Accent(Color(0xFFB83D0B), Color(0xFFFFEDE3))
     val Learning: Accent get() = if (themeDark) Accent(Color(0xFF9DB8FF), Color(0xFF1B2750)) else Accent(Color(0xFF3550C8), Color(0xFFE8EDFD))
     val Danger: Accent get() = if (themeDark) Accent(Color(0xFFFF9C94), Color(0xFF3D1A18)) else Accent(Color(0xFFB9302A), Color(0xFFFDECEB))
     val Success: Accent get() = Grades

@@ -349,11 +349,7 @@ fun AgendaScreen(
             courseName = detailCourse!!.name,
             existing = editingNote,
             onDismiss = { noteEditorOpen = false },
-            onSave = {
-                viewModel.saveCourseNote(it)
-                noteEditorOpen = false
-                editingNote = null
-            },
+            onSave = viewModel::saveCourseNote,
             onDelete = {
                 viewModel.deleteCourseNote(it)
                 noteEditorOpen = false
@@ -545,7 +541,7 @@ private fun AgendaCourseRow(
 ) {
     val start = periodTimes.getOrNull(course.startPeriod - 1)?.startText() ?: "--:--"
     val end = periodTimes.getOrNull(course.endPeriod - 1)?.endText() ?: "--:--"
-    val place = listOf(course.campus, course.place).filter { it.isNotBlank() }.joinToString(" ")
+    val place = courseLocationText(course.campus, course.place)
     Surface(onClick = onClick, color = CardWhite, shape = AppShape.tile, border = CardBorder) {
         Row(
             Modifier.fillMaxWidth().height(IntrinsicSize.Min)

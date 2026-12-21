@@ -1,5 +1,7 @@
 package com.fengkao.timetable.ui.xuexitong
 
+import com.fengkao.timetable.launchAcademic
+
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -131,7 +133,7 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         _state.update { it.copy(busy = true, message = null, error = false) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             try {
                 repository.login(current.loginAccount, current.loginPassword).getOrThrow()
                 XuexitongNoticeScheduler.ensure(getApplication())
@@ -146,7 +148,9 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(message = e.message ?: "学习通登录失败，请重试", error = true) }
+                _state.update { it.copy(message = e.message?.takeIf { it in setOf(
+                    "请先在学习通官方页面完成安全验证", "用户名或密码错误", "登录过于频繁，请稍后再试",
+                    "登录未成功，请核对学习通账号或稍后再试") } ?: "学习通登录失败，请重试", error = true) }
             } finally {
                 _state.update { it.copy(busy = false, loginPassword = "") }
             }
@@ -156,7 +160,7 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
     fun refresh(silent: Boolean = false) {
         if (_state.value.busy) return
         _state.update { it.copy(busy = !silent, message = if (silent) it.message else null, error = false) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             try {
                 when (val result = repository.refresh()) {
                     is XuexitongRefresh.Success -> {
@@ -232,7 +236,7 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
     fun logout() {
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, message = null, error = false) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             try {
                 repository.logout()
                 XuexitongNoticeScheduler.cancel(getApplication())

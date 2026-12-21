@@ -354,7 +354,7 @@ internal fun WaterLogin(s: WaterUiState, model: WaterViewModel, showHeading: Boo
         }
         Spacer(Modifier.height(22.dp))
         Button(onClick = model::login, enabled = !s.busy && s.validPhone && s.smsCode.isNotBlank() && s.configured,
-            modifier = Modifier.fillMaxWidth().height(52.dp), shape = AppShape.control,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = AppShape.control,
             colors = ButtonDefaults.buttonColors(containerColor = ServiceKind.Drinking.action, contentColor = Color.White,
                 disabledContainerColor = ServiceKind.Drinking.action.copy(alpha = if (IsDark) 0.45f else 0.38f),
                 disabledContentColor = Color.White.copy(alpha = 0.85f))) {

@@ -1,5 +1,7 @@
 package com.fengkao.timetable.ui.schedule
 
+import com.fengkao.timetable.notify.NoteReminders
+
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -302,8 +304,8 @@ internal fun NoteKindChip(kind: NoteKind) {
 }
 
 fun formatRemind(at: Long): String {
-    val date = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate()
-    val time = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalTime()
+    val date = Instant.ofEpochMilli(at).atZone(com.fengkao.timetable.data.TermCalculator.campusZone).toLocalDate()
+    val time = Instant.ofEpochMilli(at).atZone(com.fengkao.timetable.data.TermCalculator.campusZone).toLocalTime()
     return "%d/%d %02d:%02d".format(date.monthValue, date.dayOfMonth, time.hour, time.minute)
 }
 
@@ -314,7 +316,7 @@ fun NoteEditorSheet(
     courseName: String,
     existing: CourseNote?,
     onDismiss: () -> Unit,
-    onSave: (CourseNote) -> Unit,
+    onSave: suspend (CourseNote) -> Boolean,
     onDelete: (String) -> Unit,
     onImportImage: suspend (ByteArray) -> String?,
 ) {
@@ -327,6 +329,64 @@ fun NoteEditorSheet(
     var remindAt by remember { mutableStateOf(existing?.remindAt ?: (System.currentTimeMillis() + 24 * 3600_000L)) }
     var remindText by remember { mutableStateOf(existing?.remindText.orEmpty()) }
     var saving by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<CourseNote?>(null) }
+    var denied by remember { mutableStateOf(false) }
+    fun persist(note: CourseNote) {
+        saving = true
+        pending = null
+        denied = false
+        scope.launch {
+            if (onSave(note)) {
+                onDismiss()
+            } else {
+                saving = false
+                android.widget.Toast.makeText(context, "笔记保存失败，请重试，草稿仍在", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val requestNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        val note = pending ?: return@rememberLauncherForActivityResult
+        if (NoteReminders.canNotify(context)) persist(note) else denied = true
+    }
+    fun save(note: CourseNote) {
+        if (note.remindAt == null || note.done) {
+            persist(note)
+            return
+        }
+        NoteReminders.ensureChannel(context)
+        if (NoteReminders.canNotify(context)) {
+            persist(note)
+            return
+        }
+        pending = note
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) requestNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        else denied = true
+    }
+    if (denied) {
+        AlertDialog(
+            onDismissRequest = { denied = false; pending = null },
+            title = { Text("未开启笔记提醒") },
+            text = { Text("当前无法发送通知。可在设置中开启通知和课程笔记提醒，返回后再保存。也可以只保存笔记，不设提醒。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    denied = false
+                    pending = null
+                    runCatching {
+                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+                    }
+                }) { Text("打开设置") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pending?.let { persist(it.copy(remindAt = null, remindText = "")) }
+                }) { Text("仅保存笔记") }
+            },
+        )
+    }
 
     // 图片：用系统相册选择器（无需存储权限），选完立刻复制进私有目录
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
@@ -591,8 +651,7 @@ fun NoteEditorSheet(
                     .clip(RoundedCornerShape(14.dp))
                     .background(if (canSave) InkDark else GlassControlColor)
                     .clickable(enabled = canSave && !saving) {
-                        saving = true
-                        onSave(
+                        save(
                             CourseNote(
                                 id = existing?.id ?: UUID.randomUUID().toString(),
                                 course = courseName,
@@ -626,7 +685,7 @@ private fun RemindPickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (Long) -> Unit,
 ) {
-    val zone = remember { ZoneId.systemDefault() }
+    val zone = remember { com.fengkao.timetable.data.TermCalculator.campusZone }
     val initialZoned = remember(initial) { Instant.ofEpochMilli(initial).atZone(zone) }
     val dateState = rememberDatePickerState(
         initialSelectedDateMillis = initialZoned.toLocalDate().toEpochDay() * 86_400_000L,
@@ -678,7 +737,7 @@ private fun RemindPickerDialog(
 }
 /** 快捷提醒时间：0 今晚 20:00、1 明天 8:00、2 后天 8:00、3 本周日 20:00。 */
 private fun quickRemind(which: Int): Long {
-    val zone = ZoneId.systemDefault()
+    val zone = com.fengkao.timetable.data.TermCalculator.campusZone
     val now = Instant.now().atZone(zone)
     val target = when (which) {
         0 -> now.withHour(20).withMinute(0).withSecond(0).withNano(0)
