@@ -1,6 +1,29 @@
 package com.fengkao.timetable.ui.pickup
 
+import kotlinx.coroutines.delay
 import java.net.URI
+
+internal enum class StationLoadStage(val timeoutMessage: String) {
+    PAGE("页面加载超时，请稍后重试"),
+    CARD("获取菜鸟驿站身份码超时，请稍后重试");
+
+    suspend fun failIfStillWaiting(current: () -> StationLoadStage?, fail: (String) -> Unit) {
+        delay(35_000)
+        if (current() == this) fail(timeoutMessage)
+    }
+}
+
+internal fun stationLoadStage(
+    loading: Boolean,
+    error: String?,
+    url: String,
+    cardPhase: CainiaoCardPhase,
+): StationLoadStage? = when {
+    error != null -> null
+    loading -> StationLoadStage.PAGE
+    cardPhase == CainiaoCardPhase.LOADING && StationWeb.isCainiaoIdentityPage(url) -> StationLoadStage.CARD
+    else -> null
+}
 
 /** Only these public entry points can be selected from native UI. Never include account data in a URL. */
 internal enum class StationWeb(val label: String, val url: String) {

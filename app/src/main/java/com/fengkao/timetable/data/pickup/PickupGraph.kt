@@ -53,6 +53,12 @@ object PickupGraph {
 
     val session: SessionRepository by lazy { SessionRepository(credentials) }
 
+    val identityChoices: com.fengkao.timetable.ui.pickup.IdentityChoiceController by lazy {
+        com.fengkao.timetable.ui.pickup.IdentityChoiceController(
+            com.fengkao.timetable.ui.pickup.DeviceIdentityPreferenceStore(ctx()),
+        )
+    }
+
     val pddQrClient: PddQrClient by lazy { PddQrClient(antiContent) }
 
     fun appContextOrNull(): Context? = appContext

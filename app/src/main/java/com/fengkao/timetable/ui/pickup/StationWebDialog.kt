@@ -27,8 +27,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -57,6 +60,10 @@ private class StationBrowser(
     var error by mutableStateOf<String?>(null)
         private set
     var blocked by mutableStateOf(false)
+        private set
+    var cardPhase by mutableStateOf(CainiaoCardPhase.LOADING)
+        private set
+    var navigationId by mutableLongStateOf(0L)
         private set
     val webView get() = view
 
@@ -104,10 +111,7 @@ private class StationBrowser(
                         fail("已阻止跳转，请返回官方入口")
                         return
                     }
-                    origin = host
-                    error = null
-                    blocked = false
-                    loading = true
+                    beginNavigation(host)
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
@@ -117,6 +121,9 @@ private class StationBrowser(
                     loading = false
                     if (StationWeb.isCainiaoIdentityPage(url)) {
                         runCatching { view.evaluateJavascript(CainiaoCardScript.bootstrap(darkTheme), null) }
+                        probeCardPhase()
+                    } else {
+                        cardPhase = CainiaoCardPhase.OFFICIAL
                     }
                 }
 
@@ -139,17 +146,40 @@ private class StationBrowser(
     fun fail(reason: String) {
         error = reason
         loading = false
+        cardPhase = CainiaoCardPhase.LOADING
+    }
+
+    private fun beginNavigation(host: String) {
+        navigationId++
+        error = null
+        blocked = false
+        origin = host
+        loading = true
+        cardPhase = CainiaoCardPhase.LOADING
     }
 
     fun open(target: StationWeb) {
         entry = target
         if (!prepared || closed) return
-        error = null
-        blocked = false
-        origin = StationWeb.host(target.url).orEmpty()
-        loading = true
+        beginNavigation(StationWeb.host(target.url).orEmpty())
         view.loadUrl(target.url)
     }
+
+    fun probeCardPhase() {
+        if (closed || loading || error != null) return
+        val url = view.url.orEmpty()
+        if (!StationWeb.isCainiaoIdentityPage(url)) return
+        val id = navigationId
+        runCatching {
+            view.evaluateJavascript(CainiaoCardScript.PHASE_PROBE) { raw ->
+                if (!closed && id == navigationId && error == null && view.url == url) {
+                    cardPhase = parseCainiaoCardPhase(raw)
+                }
+            }
+        }
+    }
+
+    fun loadStage() = stationLoadStage(loading, error, view.url.orEmpty(), cardPhase)
 
     fun back(close: () -> Unit) {
         if (!closed && view.canGoBack()) {
@@ -165,6 +195,7 @@ private class StationBrowser(
         val url = view.url.orEmpty()
         if (prepared && !closed && StationWeb.isCainiaoIdentityPage(url)) {
             runCatching { view.evaluateJavascript(CainiaoCardScript.bootstrap(dark), null) }
+            probeCardPhase()
         }
     }
 
@@ -187,6 +218,27 @@ private class StationBrowser(
         runCatching { cookies?.flush() }
         view.destroy()
         if (guest) runCatching { StationWebSession.release(view.context.applicationContext, lease) }
+    }
+}
+
+@Composable
+private fun ObserveStationLoading(browser: StationBrowser) {
+    // A successful navigation can still be waiting for the code or the official login UI.
+    val stage = browser.loadStage()
+    val id = browser.navigationId
+    LaunchedEffect(browser, id, stage) {
+        stage?.failIfStillWaiting(
+            current = { if (browser.navigationId == id) browser.loadStage() else null },
+            fail = browser::fail,
+        )
+    }
+    if (!browser.loading && browser.error == null && StationWeb.isCainiaoIdentityPage(browser.webView.url.orEmpty())) {
+        LaunchedEffect(browser) {
+            while (true) {
+                kotlinx.coroutines.delay(180)
+                browser.probeCardPhase()
+            }
+        }
     }
 }
 
@@ -251,40 +303,51 @@ internal fun InlineCainiaoCard(
         }
         LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { browser.onHostPause() }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { browser.onHostResume() }
-        LaunchedEffect(browser, browser.loading, browser.origin) {
-            if (browser.loading) {
-                kotlinx.coroutines.delay(35_000)
-                if (browser.loading) browser.fail("页面加载超时，请稍后重试")
-            }
-        }
+        ObserveStationLoading(browser)
     }
+    val showPlaceholder = browser?.loadStage() != null
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(
             Modifier.fillMaxWidth().weight(1f),
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
-            Column(Modifier.fillMaxSize()) {
-                if (browser != null && browser.loading) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
-                Box(Modifier.fillMaxWidth().weight(1f)) {
-                    if (browser != null) {
-                        key(browser) {
-                            AndroidView({ browser.webView }, Modifier.fillMaxSize())
-                        }
+            Box(Modifier.fillMaxSize()) {
+                if (browser != null) {
+                    key(browser) {
+                        AndroidView(
+                            factory = { browser.webView },
+                            update = { view -> view.alpha = if (showPlaceholder || browser.error != null) 0f else 1f },
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
-                    val problem = if (browser == null) "请启用或更新 Android System WebView"
-                        else browser.error
-                    if (problem != null) {
-                        Column(
-                            Modifier.fillMaxSize().padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                        ) {
-                            Text(problem, style = MaterialTheme.typography.bodyMedium)
-                            Button(onClick = { reset++ }) { Text("重新加载") }
-                        }
+                }
+                if (showPlaceholder) {
+                    Column(
+                        Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(36.dp), strokeWidth = 3.dp)
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            CainiaoCardScript.LOADING_MESSAGE,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 19.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                val problem = if (browser == null) "请启用或更新 Android System WebView"
+                    else browser.error
+                if (problem != null) {
+                    Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                    ) {
+                        Text(problem, style = MaterialTheme.typography.bodyMedium)
+                        Button(onClick = { reset++ }) { Text("重新加载") }
                     }
                 }
             }
@@ -360,12 +423,7 @@ internal fun StationWebContent(slot: StationLease, guest: Boolean, onClose: () -
         }
         LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { browser.onHostPause() }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { browser.onHostResume() }
-        LaunchedEffect(browser, browser.loading, browser.origin) {
-            if (browser.loading) {
-                kotlinx.coroutines.delay(35_000)
-                if (browser.loading) browser.fail("页面加载超时，请稍后重试")
-            }
-        }
+        ObserveStationLoading(browser)
     }
     Dialog(
         onDismissRequest = { if (browser == null) onClose() else browser.back(onClose) },

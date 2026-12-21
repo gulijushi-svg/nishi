@@ -1,6 +1,11 @@
 package com.fengkao.timetable.ui.pickup
 
 import com.fengkao.timetable.data.pickup.model.StationRequirement
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -58,16 +63,70 @@ class StationWebTest {
         assertFalse(StationWeb.isCainiaoIdentityPage("http://page.cainiao.com/cn-app-web/identity-code/index.html#/"))
     }
 
+    @Test fun cardGetsItsOwnTimeoutAfterNavigationUntilReadyOrLogin() {
+        val page = StationWeb.CAINIAO.url
+        val waiting = CainiaoCardPhase.LOADING
+        assertEquals(StationLoadStage.PAGE, stationLoadStage(true, null, page, waiting))
+        assertEquals(StationLoadStage.CARD, stationLoadStage(false, null, page, waiting))
+        assertNull(stationLoadStage(false, null, page, CainiaoCardPhase.READY))
+        assertNull(stationLoadStage(false, null, page, CainiaoCardPhase.OFFICIAL))
+        assertNull(stationLoadStage(false, null, "https://login.taobao.com/", waiting))
+        assertNull(stationLoadStage(false, "加载失败", page, waiting))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun stalledCardTimesOutWithoutLettingThePageTimerFireEarly() = runTest {
+        var stage = StationLoadStage.PAGE
+        val errors = mutableListOf<String>()
+        launch { StationLoadStage.PAGE.failIfStillWaiting({ stage }) { errors += it } }
+        advanceTimeBy(10_000)
+        stage = StationLoadStage.CARD
+        launch { StationLoadStage.CARD.failIfStillWaiting({ stage }) { errors += it } }
+        advanceTimeBy(34_999)
+        assertTrue(errors.isEmpty())
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("获取菜鸟驿站身份码超时，请稍后重试"), errors)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun cardDeadlineDoesNotCoverTheBarcodeOrLoginForm() = runTest {
+        for (phase in listOf(CainiaoCardPhase.READY, CainiaoCardPhase.OFFICIAL)) {
+            var card = CainiaoCardPhase.LOADING
+            val timer = launch {
+                StationLoadStage.CARD.failIfStillWaiting(
+                    current = { stationLoadStage(false, null, StationWeb.CAINIAO.url, card) },
+                    fail = { fail("Timed out while showing $phase") },
+                )
+            }
+            advanceTimeBy(1_000)
+            card = phase
+            timer.join()
+        }
+    }
+
     @Test fun cainiaoCardScriptIsPresentationOnlyAndStrictlyScoped() {
         val dark = CainiaoCardScript.bootstrap(true)
         val light = CainiaoCardScript.bootstrap(false)
         assertTrue(dark.contains("https://page.cainiao.com"))
         assertTrue(dark.contains("/cn-app-web/identity-code/index.html"))
         assertTrue(dark.contains("getElementById('auth-code-id')"))
+        assertTrue(dark.contains("正在获取菜鸟驿站身份码"))
+        assertTrue(dark.contains("nishi-spinner"))
+        assertTrue(dark.contains("#nishi-cainiao-card [hidden]{display:none!important}"))
+        assertTrue(dark.contains("data-nishi-card','loading'"))
+        assertTrue(dark.contains("data-nishi-card','ready'"))
         assertTrue(dark.endsWith("window.__nishiCainiaoCard(true);"))
         assertTrue(light.endsWith("window.__nishiCainiaoCard(false);"))
         for (forbidden in listOf("document.cookie", "localStorage", "sessionStorage", "fetch(", "XMLHttpRequest", "sendBeacon")) {
             assertFalse(forbidden, dark.contains(forbidden))
         }
+        assertFalse(CainiaoCardScript.PHASE_PROBE.contains("cookie"))
+        assertEquals(CainiaoCardPhase.READY, parseCainiaoCardPhase("\"ready\""))
+        assertEquals(CainiaoCardPhase.OFFICIAL, parseCainiaoCardPhase("\"official\""))
+        assertEquals(CainiaoCardPhase.LOADING, parseCainiaoCardPhase("\"loading\""))
+        assertEquals(CainiaoCardPhase.LOADING, parseCainiaoCardPhase(null))
+        assertEquals("正在获取菜鸟驿站身份码", IdentityEntry.CAINIAO.loadingMessage())
+        assertEquals("正在获取拼多多身份码", IdentityEntry.PDD.loadingMessage())
     }
 }

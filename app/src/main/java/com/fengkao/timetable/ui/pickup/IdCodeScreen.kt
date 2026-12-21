@@ -129,6 +129,8 @@ fun IdCodeScreen(
     val context = LocalContext.current
     val countdown = state.seconds
     val accounts by vm.loginStates.collectAsState()
+    val identityChoice by vm.identityChoice.collectAsState()
+    var showChoice by remember { mutableStateOf(false) }
     var fullscreen by remember(state.entry, state.code != null) { mutableStateOf(false) }
     var showWeb by remember(state.entry) { mutableStateOf(false) }
     var useBarcode by remember(state.entry) { mutableStateOf(false) }
@@ -136,13 +138,27 @@ fun IdCodeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val active = com.fengkao.timetable.ui.navigation.LocalPageActive.current
     val supportsProfiles = remember { StationWebSession.supportsProfiles() }
-    val showInlineCainiao = supportsProfiles &&
+    val inlineCainiaoEligible = supportsProfiles &&
         BuildConfig.BUILD_TYPE != "demo" &&
         state.entry == IdentityEntry.CAINIAO &&
         state.code == null &&
-        !state.loading &&
         state.loggedIn &&
         state.requirement != null
+    var keepInlineCainiao by remember { mutableStateOf(false) }
+    LaunchedEffect(state.entry, state.code, state.loggedIn, inlineCainiaoEligible) {
+        if (inlineCainiaoEligible) keepInlineCainiao = true
+        if (state.entry != IdentityEntry.CAINIAO || state.code != null || !state.loggedIn) {
+            keepInlineCainiao = false
+        }
+    }
+    val showInlineCainiao = inlineCainiaoEligible || (
+        keepInlineCainiao &&
+            supportsProfiles &&
+            BuildConfig.BUILD_TYPE != "demo" &&
+            state.entry == IdentityEntry.CAINIAO &&
+            state.code == null &&
+            state.loggedIn
+        )
     // 保护普通卡片及最近任务预览。无网络的演示包只展示不可用的样例，用于界面测试。
     if (active && (state.code != null || showInlineCainiao) && BuildConfig.BUILD_TYPE != "demo") {
         DisposableEffect(context) {
@@ -169,58 +185,68 @@ fun IdCodeScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
             )
+            TextButton(onClick = { showChoice = true }) { Text("显示平台", fontWeight = FontWeight.SemiBold) }
             if (onOpenAccounts != null) {
                 TextButton(onClick = { onOpenAccounts(state.selected) }) { Text("管理账号", fontWeight = FontWeight.SemiBold) }
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // 按当前字号给最长的「拼多多」留出一行，窄屏切为两列。
-            val minTile = (45f * LocalDensity.current.fontScale + 14f).dp
-            val columns = if (maxWidth >= minTile * 4 + 24.dp) 4 else 2
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (row in IdentityEntry.entries.chunked(columns)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (entry in row) {
-                            val platform = entry.platform
-                            val selected = entry == state.entry
-                            val account = accounts[platform]
-                            val scheme = MaterialTheme.colorScheme
-                            val shape = RoundedCornerShape(14.dp)
-                            Column(
-                                modifier = Modifier.weight(1f).clip(shape)
-                                    .background(if (selected) scheme.primaryContainer else scheme.surface)
-                                    .border(1.dp, if (selected) scheme.primary else scheme.outlineVariant, shape)
-                                    .selectable(selected, role = Role.Tab, onClick = { vm.select(entry) })
-                                    .padding(vertical = 10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(entry.label, fontWeight = FontWeight.SemiBold, color = if (selected) scheme.primary else scheme.onSurface, fontSize = 15.sp)
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    when {
-                                        account?.needRelogin == true -> "需重登"
-                                        selected && entry == IdentityEntry.CAINIAO && showInlineCainiao -> "页内出码"
-                                        selected && state.stationLabel != null -> state.stationLabel.orEmpty()
-                                        entry == IdentityEntry.CAINIAO && selected && state.code != null -> "可出示"
-                                        entry == IdentityEntry.CAINIAO && account?.loggedIn == true -> "查出库码"
-                                        entry == IdentityEntry.CAINIAO -> "可用网页"
-                                        account?.loggedIn == true -> "已登录"
-                                        else -> "未登录"
-                                    },
-                                    color = when {
-                                        account?.needRelogin == true -> scheme.error
-                                        account?.loggedIn == true -> scheme.primary
-                                        else -> scheme.onSurfaceVariant
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
+        val visibleEntries = state.enabledEntries.ifEmpty { IdentityEntry.entries.toList() }
+        if (visibleEntries.size > 1) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // 按当前字号给最长的「拼多多」留出一行，窄屏切为两列。
+                val minTile = (45f * LocalDensity.current.fontScale + 14f).dp
+                val columns = if (maxWidth >= minTile * visibleEntries.size + 8.dp * (visibleEntries.size - 1)) {
+                    visibleEntries.size
+                } else {
+                    minOf(2, visibleEntries.size)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (row in visibleEntries.chunked(columns)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (entry in row) {
+                                val platform = entry.platform
+                                val selected = entry == state.entry
+                                val account = accounts[platform]
+                                val scheme = MaterialTheme.colorScheme
+                                val shape = RoundedCornerShape(14.dp)
+                                Column(
+                                    modifier = Modifier.weight(1f).clip(shape)
+                                        .background(if (selected) scheme.primaryContainer else scheme.surface)
+                                        .border(1.dp, if (selected) scheme.primary else scheme.outlineVariant, shape)
+                                        .selectable(selected, role = Role.Tab, onClick = { vm.select(entry) })
+                                        .padding(vertical = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(entry.label, fontWeight = FontWeight.SemiBold, color = if (selected) scheme.primary else scheme.onSurface, fontSize = 15.sp)
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        when {
+                                            account?.needRelogin == true -> "需重登"
+                                            selected && entry == IdentityEntry.CAINIAO && showInlineCainiao -> "页内出码"
+                                            selected && state.stationLabel != null -> state.stationLabel.orEmpty()
+                                            entry == IdentityEntry.CAINIAO && selected && state.code != null -> "可出示"
+                                            entry == IdentityEntry.CAINIAO && account?.loggedIn == true -> "查出库码"
+                                            entry == IdentityEntry.CAINIAO -> "可用网页"
+                                            account?.loggedIn == true -> "已登录"
+                                            else -> "未登录"
+                                        },
+                                        color = when {
+                                            account?.needRelogin == true -> scheme.error
+                                            account?.loggedIn == true -> scheme.primary
+                                            else -> scheme.onSurfaceVariant
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+            Spacer(Modifier.height(16.dp))
+        } else {
+            Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(16.dp))
         val code = state.code
         val loggedIn = state.loggedIn
         if (showInlineCainiao) {
@@ -392,6 +418,14 @@ fun IdCodeScreen(
                 }
             }
         }
+    }
+    if (showChoice) {
+        IdentityChoiceDialog(
+            choice = identityChoice,
+            loginStates = accounts,
+            onDismiss = { showChoice = false },
+            onToggle = vm::setEntryEnabled,
+        )
     }
     LaunchedEffect(active, state.offerStationWeb, showInlineCainiao) {
         if (active && state.offerStationWeb && vm.consumeStationWeb() && !showInlineCainiao) {

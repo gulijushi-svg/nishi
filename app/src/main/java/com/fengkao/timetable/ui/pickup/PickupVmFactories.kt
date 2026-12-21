@@ -31,6 +31,7 @@ object PickupVmFactories {
                 PickupGraph.registry,
                 PickupGraph.session,
                 savedState = createSavedStateHandle(),
+                identityChoices = PickupGraph.identityChoices,
             )
         }
     }

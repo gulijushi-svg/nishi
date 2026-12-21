@@ -641,6 +641,88 @@ def check_parcel_detail():
     print("Parcel details, exact local lookup and collected status on restart OK")
 
 
+def tap_bounds(node):
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node["bounds"]))
+    assert x2 > x1 and y2 > y1
+    shell("input", "tap", (x1+x2)//2, (y1+y2)//2)
+    time.sleep(0.5)
+
+
+def picker_boxes():
+    boxes = [n for n in nodes() if n.get("package") == DEMO and n.get("checkable") == "true"]
+    boxes.sort(key=lambda n: (int(re.findall(r"\d+", n["bounds"])[1]), int(re.findall(r"\d+", n["bounds"])[0])))
+    return boxes
+
+
+def visible_platform_tiles():
+    return {n["text"] for n in nodes() if n.get("package") == DEMO and n.get("text") in ("顺丰", "淘宝", "菜鸟", "拼多多")}
+
+
+def check_cainiao_loading():
+    # Demo skips the inline WebView card; this still checks the shared native loading card.
+    shell("pm", "clear", DEMO)
+    launch(DEMO, "--es", "screen", "express-sample", "--es", "station", "slow-cainiao")
+    tap("身份码")
+    tap("菜鸟")
+    has("正在获取菜鸟驿站身份码")
+    assert not find("菜鸟出库码", "content-desc")
+    shot("37-cainiao-loading")
+    assert_code("菜鸟出库码", "CAINIAO", "38-cainiao-after-loading")
+    print("Cainiao loading card kept the placeholder copy until the barcode was ready OK")
+
+
+def check_identity_display():
+    shell("pm", "clear", DEMO)
+    launch(DEMO, "--es", "screen", "express-sample")
+    tap("身份码")
+    has("显示平台")
+    has("管理账号")
+    assert visible_platform_tiles() == {"顺丰", "淘宝", "菜鸟", "拼多多"}
+    tap("显示平台")
+    has("选择显示的平台")
+    has("勾选后，身份码页只显示这些取件平台。至少保留 1 个。")
+    boxes = wait_for(lambda: picker_boxes() if len(picker_boxes()) == 4 else None, "platform checkboxes")
+    shot("39-platform-picker")
+    tap_bounds(boxes[1])  # 淘宝
+    tap_bounds(picker_boxes()[3])  # 拼多多
+    tap("完成")
+    wait_for(lambda: visible_platform_tiles() == {"顺丰", "菜鸟"}, "hidden unused platforms")
+    assert not find("淘宝")
+    assert not find("拼多多")
+    shot("40-two-platforms")
+    tap("顺丰")
+    has("顺丰身份码", "content-desc")
+    tap("显示平台")
+    has("选择显示的平台")
+    tap_bounds(picker_boxes()[0])  # hide the current 顺丰 tile
+    tap("完成")
+    assert_code("菜鸟出库码", "CAINIAO", "41-switched-after-hide")
+    assert visible_platform_tiles() == set()
+    shot("42-single-platform")
+    tap("显示平台")
+    has("选择显示的平台")
+    last = wait_for(lambda: picker_boxes() if len(picker_boxes()) == 4 else None, "remaining platform checkbox")
+    assert last[2].get("checked") == "true"
+    assert last[2].get("enabled") == "false"
+    tap_bounds(last[2])
+    tap("完成")
+    has("菜鸟出库码", "content-desc")
+    launch(DEMO, "--es", "screen", "express-sample")
+    tap("身份码")
+    has("菜鸟出库码", "content-desc")
+    assert visible_platform_tiles() == set()
+    shot("43-platform-choice-persisted")
+    tap("显示平台")
+    has("选择显示的平台")
+    boxes = wait_for(lambda: picker_boxes() if len(picker_boxes()) == 4 else None, "restore platform checkboxes")
+    for index in (0, 1, 3):
+        if picker_boxes()[index].get("checked") != "true":
+            tap_bounds(picker_boxes()[index])
+    tap("完成")
+    wait_for(lambda: visible_platform_tiles() == {"顺丰", "淘宝", "菜鸟", "拼多多"}, "restored platforms")
+    print("Identity page platform picker hide, switch, single-platform and persistence OK")
+
+
 def check_large_font():
     shell("pm", "clear", DEMO)
     shell("settings", "put", "system", "font_scale", "1.4")
@@ -676,7 +758,8 @@ failures = []
 scenarios = [
     check_installation, check_account_forms, check_paste_without_permissions, check_sms,
     check_offline_web_cancel, check_offline_sms_login, check_codes, check_binding, check_station_steps, check_station_return,
-    check_independent_station, check_inline_web, check_web_from_account, check_public_entry, check_parcel_detail, check_large_font,
+    check_independent_station, check_inline_web, check_web_from_account, check_public_entry, check_parcel_detail,
+    check_cainiao_loading, check_identity_display, check_large_font,
 ]
 if os.getenv("PICKUP_WEB_ONLY") == "true":
     scenarios = [check_public_entry]

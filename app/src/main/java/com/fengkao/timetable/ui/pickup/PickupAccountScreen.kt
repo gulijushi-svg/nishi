@@ -96,6 +96,44 @@ fun PickupAccountScreen(
         Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+            val identityChoices = remember {
+                com.fengkao.timetable.data.pickup.PickupGraph.appContextOrNull()?.let {
+                    com.fengkao.timetable.data.pickup.PickupGraph.identityChoices
+                }
+            }
+            var showIdentityChoice by remember { mutableStateOf(false) }
+            if (identityChoices != null) {
+                val identityChoice by identityChoices.choice.collectAsState()
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("身份码显示平台", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "选择身份码页要显示的取件平台。至少保留 1 个，选择会保存在本机。",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        TextButton(onClick = { showIdentityChoice = true }) {
+                            val shown = identityChoice.normalized().orderedEnabled().joinToString("、") { it.label }
+                            Text("当前显示：$shown", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (showIdentityChoice) {
+                    IdentityChoiceDialog(
+                        choice = identityChoice,
+                        loginStates = state.loginStates,
+                        onDismiss = { showIdentityChoice = false },
+                        onToggle = { entry, enabled ->
+                            val current = identityChoices.current()
+                            if (!enabled && current.enabled.size <= 1) return@IdentityChoiceDialog
+                            val nextEnabled = if (enabled) current.enabled + entry else current.enabled - entry
+                            val nextDefault = current.defaultEntry?.takeIf { it in nextEnabled }
+                                ?: IdentityEntry.entries.first { it in nextEnabled }
+                            identityChoices.save(IdentityChoice(nextEnabled, nextDefault))
+                        },
+                    )
+                }
+            }
             // ===== 顶部：3 平台登录态总览（点击展开对应登录表单）=====
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ID_CODE_PLATFORMS.forEach { p ->
