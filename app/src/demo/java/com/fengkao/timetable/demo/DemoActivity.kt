@@ -25,6 +25,7 @@ import com.fengkao.timetable.ui.*
 import com.fengkao.timetable.ui.grades.GradesPage
 import com.fengkao.timetable.ui.home.HomeServicePage
 import com.fengkao.timetable.ui.login.LoginScreen
+import com.fengkao.timetable.ui.schedule.AgendaNavigation
 import com.fengkao.timetable.ui.service.rememberDeviceQrScanner
 import com.fengkao.timetable.ui.theme.ThemeMode
 import com.fengkao.timetable.ui.theme.TimetableTheme
@@ -52,6 +53,11 @@ class DemoActivity : ComponentActivity() {
             withContext(Dispatchers.IO) {
                 if (!container.settings.first().welcomeInitialized) {
                     container.settings.setThemeMode(ThemeMode.Dark.stored)
+                }
+                // Screenshot runs pin the appearance instead of driving the settings dialog.
+                when (intent.getStringExtra("theme")) {
+                    "light" -> container.settings.setThemeMode(ThemeMode.Light.stored)
+                    "dark" -> container.settings.setThemeMode(ThemeMode.Dark.stored)
                 }
                 container.settings.setAutoSync(false)
                 container.settings.saveCredentials("DEMO-STUDENT", null, DEFAULT_BASE_URL, false)
@@ -136,7 +142,15 @@ class DemoActivity : ComponentActivity() {
                     ),
                 ))
             }
+            val agendaMode = when (screen) {
+                "agenda" -> "LIST"
+                "week" -> "WEEK"
+                "month" -> "MONTH"
+                else -> null
+            }
+            if (agendaMode != null) AgendaNavigation.open(TermCalculator.today(), agendaMode)
             main.setTab(when (screen) {
+                "agenda", "week", "month" -> 1
                 "learning", "grades" -> 2
                 "profile" -> 3
                 else -> 0
