@@ -217,26 +217,29 @@ struct Index {
     return true
   }
 
+  private bump(signal: string): void {
+    AppStorage.setOrCreate<number>(signal, (AppStorage.get<number>(signal) ?? 0) + 1)
+  }
+
   private commitTab(next: number, resetCurrent: boolean): void {
     this.guard.clear()
     if (resetCurrent && this.tab === next) {
       if (next === 0) {
         this.home = ''
         AppStorage.setOrCreate<boolean>('nishiNoticeDetailOpen', false)
-        const revision = AppStorage.get<number>('nishiHomeReset') ?? 0
-        AppStorage.setOrCreate<number>('nishiHomeReset', revision + 1)
+        this.bump('nishiHomeReset')
       } else if (next === 1) {
-        this.scheduleVersion++
+        this.bump('nishiScheduleToday')
       } else if (next === 2) {
         this.studyNotice = false
         AppStorage.setOrCreate<boolean>('nishiNoticeDetailOpen', false)
-        this.studyVersion++
+        this.bump('nishiStudyReselect')
       } else if (next === 3) {
         this.serviceDestination = ''
-        this.serviceVersion++
+        this.bump('nishiServiceReselect')
       } else if (next === 4) {
         this.profileDestination = ''
-        this.profileVersion++
+        this.bump('nishiProfileReselect')
       }
     }
     if (next === 1) this.hasSchedule = true
@@ -260,7 +263,7 @@ struct Index {
     if (section === 'learning') this.commitTab(2, false)
     else if (section === 'services') {
       this.serviceDestination = ''
-      this.serviceVersion++
+      this.bump('nishiServiceReselect')
       this.commitTab(3, false)
     } else if (section === 'notices') this.home = 'notices'
     else if (section === 'pocket') this.pocketOpen = true
@@ -275,7 +278,7 @@ struct Index {
     this.studyNotice = false
     this.home = ''
     this.profileDestination = section
-    this.profileVersion++
+    this.bump('nishiProfileOpen')
     this.commitTab(4, false)
   }
 
@@ -304,7 +307,7 @@ struct Index {
         this.commitTab(1, false)
       } else if (route === 'laundry') {
         this.serviceDestination = 'wash'
-        this.serviceVersion++
+        this.bump('nishiServiceOpen')
         this.commitTab(3, false)
       } else if (route.startsWith('courseNote:')) {
         this.openCourseNote(noteIdFromRoute(route))
@@ -436,6 +439,7 @@ struct Index {
     .width('100%').height('100%')
     .opacity(this.tab === 0 ? 1 : 0)
     .animation({ duration: 220, curve: Curve.EaseOut })
+    .visibility(this.tab === 0 ? Visibility.Visible : Visibility.Hidden)
     .hitTestBehavior(this.tab === 0 ? HitTestMode.Default : HitTestMode.None)
     .accessibilityLevel(this.tab === 0 ? 'auto' : 'no-hide-descendants')
   }
@@ -690,6 +694,7 @@ struct Index {
         .width('100%').height('100%')
         .opacity(this.tab === 1 ? 1 : 0)
         .animation({ duration: 220, curve: Curve.EaseOut })
+        .visibility(this.tab === 1 ? Visibility.Visible : Visibility.Hidden)
         .hitTestBehavior(this.tab === 1 ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel(this.tab === 1 ? 'auto' : 'no-hide-descendants')
       }
@@ -720,6 +725,7 @@ struct Index {
         }.width('100%').height('100%')
         .opacity(this.tab === 2 ? 1 : 0)
         .animation({ duration: 220, curve: Curve.EaseOut })
+        .visibility(this.tab === 2 ? Visibility.Visible : Visibility.Hidden)
         .hitTestBehavior(this.tab === 2 ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel(this.tab === 2 ? 'auto' : 'no-hide-descendants')
       }
@@ -732,6 +738,7 @@ struct Index {
         .width('100%').height('100%')
         .opacity(this.tab === 3 ? 1 : 0)
         .animation({ duration: 220, curve: Curve.EaseOut })
+        .visibility(this.tab === 3 ? Visibility.Visible : Visibility.Hidden)
         .hitTestBehavior(this.tab === 3 ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel(this.tab === 3 ? 'auto' : 'no-hide-descendants')
       }
@@ -748,6 +755,7 @@ struct Index {
         .width('100%').height('100%')
         .opacity(this.tab === 4 ? 1 : 0)
         .animation({ duration: 220, curve: Curve.EaseOut })
+        .visibility(this.tab === 4 ? Visibility.Visible : Visibility.Hidden)
         .hitTestBehavior(this.tab === 4 ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel(this.tab === 4 ? 'auto' : 'no-hide-descendants')
       }

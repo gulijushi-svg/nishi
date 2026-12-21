@@ -15,6 +15,11 @@ import { saveAppearance } from './ProfilePreferences'
 import { iosDormLabel } from '../../ui/ios/IOSHomeModel'
 import { IOSProfileHome } from '../../ui/ios/IOSProfileHome'
 import { IOSSettingRow } from '../../ui/ios/IOSVisuals'
+import { ProfileAvatar } from './ProfileAvatar'
+import { AvatarEditor } from './AvatarEditor'
+import {
+  clearProfileAvatar, loadProfileAvatar, profileAvatarOwner, profileAvatarUri
+} from './AvatarStore'
 
 /** The navigation stack and credential sheets follow ProfileEntryView.swift. */
 @Component
@@ -22,6 +27,8 @@ export struct ProfilePage {
   @Prop @Watch('routeChanged') destination: string = ''
   @Prop active: boolean = true
   @StorageProp('nishiProfileBack') @Watch('goBack') backSignal: number = 0
+  @StorageProp('nishiProfileOpen') @Watch('routeChanged') openSignal: number = 0
+  @StorageProp('nishiProfileReselect') @Watch('returnHome') reselectSignal: number = 0
   @StorageProp('nishiSchedulePreferencesActive') schedulePreferencesActive: boolean = false
   @StorageProp('nishiTeachingConnected') teachingConnected: boolean = false
   @StorageProp('nishiScheduleRevision') @Watch('refreshSummary') scheduleRevision: number = 0
@@ -65,7 +72,13 @@ export struct ProfilePage {
   @State private courseCount: number = 0
   @State private termCount: number = 0
   @State private noticeCount: number = 0
-  @State @Watch('publishEditing') private nativeForm: boolean = false
+  @State @Watch('syncSheet') private nativeForm: boolean = false
+  @State @Watch('syncSheet') private avatarOpen: boolean = false
+  @State @Watch('publishEditing') private avatarBusy: boolean = false
+  @State private profileSheet: boolean = false
+  @State private avatarFile: string = ''
+  @State private avatarSource: string = ''
+  private avatarTicket: number = 0
   @State private learningForm: boolean = false
   @State private nativeFormBusy: boolean = false
   @State private nativeFormPortal: boolean = false
@@ -81,12 +94,14 @@ export struct ProfilePage {
     this.alive = true
     this.routeChanged()
     this.refreshSummary()
+    this.refreshAvatar()
   }
 
   aboutToDisappear(): void {
     this.alive = false
     this.ticket++
     this.summaryTicket++
+    this.avatarTicket++
     AppStorage.setOrCreate<boolean>('nishiProfileNested', false)
     AppStorage.setOrCreate<boolean>('nishiProfileEditing', false)
   }
@@ -105,10 +120,82 @@ export struct ProfilePage {
 
   private publishEditing(): void {
     AppStorage.setOrCreate<boolean>('nishiProfileEditing', this.alive &&
-      (this.busy || this.nativeForm || (this.campusDetail() && this.serviceEditing)))
+      (this.busy || this.nativeForm || this.avatarOpen || this.avatarBusy ||
+        (this.campusDetail() && this.serviceEditing)))
+  }
+
+  /** One sheet host: two bindSheet calls on the same node close the first sheet immediately. */
+  private syncSheet(): void {
+    this.profileSheet = this.avatarOpen || this.nativeForm
+    this.publishEditing()
+  }
+
+  private avatarOwner(): string {
+    return profileAvatarOwner(this.demo, this.teachingOwner, this.learningOwner)
+  }
+
+  private async refreshAvatar(): Promise<void> {
+    const ctx = this.getUIContext().getHostContext()
+    if (!ctx || !this.alive) return
+    const ticket: number = ++this.avatarTicket
+    const owner: string = this.avatarOwner()
+    if (owner === 'demo') {
+      if (this.avatarFile !== '' && this.avatarFile.indexOf('nishi-avatar-demo') === 0) {
+        this.avatarSource = profileAvatarUri(ctx, this.avatarFile)
+      } else {
+        this.avatarFile = ''
+        this.avatarSource = ''
+      }
+      return
+    }
+    try {
+      const fileName: string = await loadProfileAvatar(ctx, owner)
+      if (!this.alive || ticket !== this.avatarTicket) return
+      this.avatarFile = fileName
+      this.avatarSource = fileName === '' ? '' : profileAvatarUri(ctx, fileName)
+    } catch {
+      if (this.alive && ticket === this.avatarTicket) {
+        this.avatarFile = ''
+        this.avatarSource = ''
+      }
+    }
+  }
+
+  private async restoreAvatar(): Promise<void> {
+    const ctx = this.getUIContext().getHostContext()
+    if (!ctx) return
+    const owner: string = this.avatarOwner()
+    try {
+      if (owner !== 'demo') await clearProfileAvatar(ctx, owner)
+      this.avatarFile = ''
+      this.avatarSource = ''
+      this.avatarOpen = false
+    } catch {
+      this.status = '未能恢复默认头像'
+    }
+  }
+
+  private avatarSaved(fileName: string): void {
+    const ctx = this.getUIContext().getHostContext()
+    this.avatarFile = fileName
+    this.avatarSource = ctx && fileName !== '' ? profileAvatarUri(ctx, fileName) : ''
+    this.avatarOpen = false
+  }
+
+  private returnHome(): void {
+    if (!this.alive) return
+    if (this.nativeForm || this.avatarOpen || this.avatarBusy) return
+    this.pages = ['home']
+    this.page = 'home'
+    this.status = ''
+    this.compact = false
+    this.homeOffset = 0
+    AppStorage.setOrCreate<boolean>('nishiProfileNested', false)
+    if (this.scrollMounted) this.scrollController.scrollEdge(Edge.Top)
   }
 
   private async refreshSummary(): Promise<void> {
+    this.refreshAvatar()
     if (!this.alive) return
     const ctx = this.getUIContext().getHostContext()
     if (!ctx) return
@@ -150,6 +237,10 @@ export struct ProfilePage {
 
   private goBack(): void {
     if (this.busy) return
+    if (this.avatarOpen) {
+      if (!this.avatarBusy) this.avatarOpen = false
+      return
+    }
     if (this.nativeForm) {
       if (this.nativeFormBusy) return
       if (this.nativeFormPortal) this.nativeFormBack++
@@ -300,6 +391,7 @@ export struct ProfilePage {
     IOSProfileHome({ studentName: this.studentName || this.learningName, studentId: this.studentId,
       className: this.studentClass || this.learningClass, teachingConnected: this.teachingConnected || this.teachingOwner !== '',
       learningConnected: this.learningConnected, pocketReady: true, theme: this.theme,
+      avatarSource: this.avatarSource, onAvatar: () => { this.avatarOpen = true },
       open: (target: string) => this.openProfileHome(target),
       updateReady: this.onUpdateCheck !== undefined && !this.checking, updating: this.checking, updateSummary: this.updateSummary,
       checkUpdate: () => { this.checkUpdate() }, clearCaches: () => this.confirm('cache'),
@@ -348,16 +440,7 @@ export struct ProfilePage {
   @Builder
   private accountDetail() {
     Row({ space: 14 }) {
-      if (this.name() === '未登录') {
-        Stack() {
-          Image($r('app.media.nishi_ios_person_selected')).width(29).height(29).fillColor(Color.White)
-        }.width(60).height(60).borderRadius(30).backgroundColor($r('app.color.nishi_ios_tertiary'))
-      } else {
-        Stack() {
-          Text(this.name().slice(0, 1)).fontSize(28).fontWeight(600).fontColor(Color.White)
-        }.width(60).height(60).borderRadius(30)
-          .linearGradient({ direction: GradientDirection.RightBottom, colors: [['#2086FF', 0], ['#6554FF', 1]] })
-      }
+      ProfileAvatar({ source: this.avatarSource, avatarSize: 60, onTap: () => { this.avatarOpen = true } })
       Column({ space: 4 }) {
         Text(this.name()).fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.nishi_ios_ink'))
         Text(this.demo ? '离线演示账号' : this.studentClass || this.learningClass || '尚未同步班级信息')
@@ -476,6 +559,24 @@ export struct ProfilePage {
   }
 
   @Builder
+  private avatarSheet() {
+    AvatarEditor({ ownerKey: this.avatarOwner(),
+      onBusy: (busy: boolean) => { this.avatarBusy = busy },
+      onCancel: () => { if (!this.avatarBusy) this.avatarOpen = false },
+      onSaved: (fileName: string) => this.avatarSaved(fileName),
+      onRestore: () => { this.restoreAvatar() } })
+  }
+
+  @Builder
+  private profileSheetBody() {
+    if (this.avatarOpen) {
+      this.avatarSheet()
+    } else {
+      this.teachingSheet()
+    }
+  }
+
+  @Builder
   private teachingSheet() {
     TeachingLoginScreen({ firstRun: false, modalBack: this.nativeFormBack, learningOnly: this.learningForm,
       onDone: () => {
@@ -572,14 +673,26 @@ export struct ProfilePage {
           ).animation({ duration: 280, curve: Curve.FastOutSlowIn }))
       }
     }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
-      .bindSheet(this.nativeForm, this.teachingSheet(), {
+      .bindSheet(this.profileSheet, this.profileSheetBody(), {
         height: SheetSize.LARGE, backgroundColor: $r('app.color.nishi_ios_canvas'), dragBar: true, showClose: false,
         shouldDismiss: (action: SheetDismiss) => {
+          if (this.avatarOpen) {
+            if (!this.avatarBusy) action.dismiss()
+            return
+          }
           if (this.nativeFormBusy) return
           if (this.nativeFormPortal) this.nativeFormBack++
           else action.dismiss()
         },
-        onDisappear: () => { this.nativeForm = false; this.nativeFormPortal = false; this.nativeFormBusy = false }
+        onDisappear: () => {
+          if (this.avatarOpen) {
+            if (!this.avatarBusy) this.avatarOpen = false
+            return
+          }
+          this.nativeForm = false
+          this.nativeFormPortal = false
+          this.nativeFormBusy = false
+        }
       })
   }
 }

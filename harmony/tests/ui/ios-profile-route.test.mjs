@@ -25,7 +25,8 @@ test('iOS Profile exposes the actual teaching form, guarded Web import, and iOS 
   assert.match(profile, /IOSProfileHome\(\{/);
   assert.match(profile, /target:\s*string\)\s*=>\s*this\.openProfileHome\(target\)/);
   assert.match(profile, /TeachingLoginScreen\(\{ firstRun: false,/);
-  assert.match(profile, /\.bindSheet\(this\.nativeForm, this\.teachingSheet\(\),/);
+  assert.match(profile, /\.bindSheet\(this\.profileSheet, this\.profileSheetBody\(\),/);
+  assert.match(profile, /this\.teachingSheet\(\)/);
   assert.match(profile, /this\.actionRow\(learning \? '同步学习通课表与通知' : '登录或重新同步教务'/);
   assert.match(profile, /await signOutTeaching\(ctx\)/);
   assert.match(login, /NativeTeachingForm\(\{/);

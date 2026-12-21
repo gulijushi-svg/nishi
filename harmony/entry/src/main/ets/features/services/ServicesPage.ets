@@ -33,6 +33,8 @@ export struct ServicesPage {
   @State private balance: string = ''
   @StorageProp('nishiServiceEditing') serviceEditing: boolean = false
   @StorageProp('nishiServiceBack') @Watch('requestBack') backSignal: number = 0
+  @StorageProp('nishiServiceReselect') @Watch('returnHub') hubSignal: number = 0
+  @StorageProp('nishiServiceOpen') @Watch('destinationChanged') openSignal: number = 0
   @StorageProp('nishiFontScale') textScale: number = 1
   @State private tab: string = ''
   @State private busy: boolean = false
@@ -90,6 +92,11 @@ export struct ServicesPage {
 
   private destinationChanged(): void {
     if (this.destination !== '') this.select(serviceTab(this.destination))
+  }
+
+  private returnHub(): void {
+    if (!this.alive || this.embedded || this.serviceEditing) return
+    this.select('')
   }
 
   private requestBack(): void {
