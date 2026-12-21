@@ -168,7 +168,7 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
         Button(
             onClick = { requestScan() },
             enabled = !state.busy,
-            modifier = Modifier.fillMaxWidth().height(54.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = ServiceKind.Laundry.action,
@@ -652,7 +652,7 @@ private fun WashTimedOptions(
     Button(
         onClick = { if (selected != null && tier != null) onReview(selected, tier.minutes) },
         enabled = price != null && !paying,
-        modifier = Modifier.fillMaxWidth().height(52.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = ServiceKind.Laundry.action,
@@ -870,7 +870,7 @@ fun WashLogin(
         Button(
             onClick = model::login,
             enabled = state.canSubmitCode,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = ServiceKind.Laundry.action, contentColor = Color.White),
         ) {

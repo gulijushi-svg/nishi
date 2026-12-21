@@ -334,7 +334,12 @@ private fun HomeDashboard(
                         HomeShortcut(
                             title = "考试",
                             icon = Icons.Outlined.EventAvailable,
-                            subtitle = if (tools.exams.isEmpty()) "查看考试安排" else "${tools.exams.size} 场安排",
+                            subtitle = when {
+                                tools.exams.isNotEmpty() -> "${tools.exams.size} 场安排"
+                                tools.examsLoaded -> "暂无考试安排"
+                                !state.loggedIn -> "登录后查看"
+                                else -> "查看考试安排"
+                            },
                             modifier = card,
                             onClick = onOpenExams,
                         )

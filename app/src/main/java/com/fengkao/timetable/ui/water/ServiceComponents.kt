@@ -31,7 +31,7 @@ internal fun ServiceActionButton(label: String, icon: ImageVector, enabled: Bool
     // 颜色只表达「可用/按压」：可用时恒为品牌色（busy 也不变色，只换转圈图标），
     // 按压时同色加深；灰色只留给 Material 默认的禁用态（真的不可用时）。
     Button(onClick = onClick, enabled = enabled, interactionSource = interactionSource,
-        modifier = Modifier.fillMaxWidth().height(54.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (pressed) kind.actionPressed else kind.action,

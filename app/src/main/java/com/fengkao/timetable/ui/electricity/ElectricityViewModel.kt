@@ -70,7 +70,7 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
                             busy = false,
                             recoveringAccount = false,
                             needsAccount = true,
-                            message = "教务系统未登录，请单独填写电费学号，或直接点击右上角「绑定房间」按楼栋查询",
+                            message = "教务系统未登录，可填写电费学号，或点右上角「绑定房间」按楼栋查询。",
                             error = false,
                         )
                     }

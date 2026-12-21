@@ -126,7 +126,8 @@ fun ElectricityScreen(model: ElectricityViewModel, modifier: Modifier = Modifier
                     ) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(message, color = InkDark, fontSize = 13.sp, lineHeight = 19.sp)
-                            if (!state.busy) {
+                            // 未登录教务时再刷也是同一条提示；重试入口只留给真正的网络/解析失败。
+                            if (!state.busy && !state.needsAccount) {
                                 TextButton(onClick = model::refresh) { Text("重新查询") }
                             }
                         }

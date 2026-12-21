@@ -26,6 +26,8 @@ import android.os.Build
 
 data class AcademicToolsState(
     val exams: List<ExamRecord> = emptyList(),
+    /** 考试接口至少成功返回过一次；用来区分「确实没考试」和「还没查」。 */
+    val examsLoaded: Boolean = false,
     val notices: List<AcademicNotice> = emptyList(),
     val selected: List<SelectedCourse> = emptyList(),
     val blocks: List<BlockCourse> = emptyList(),
@@ -43,7 +45,7 @@ class AcademicToolsViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<AcademicToolsState> = _state.asStateFlow()
 
     fun loadExams() = request("考试信息", { repository.fetchExams() }) {
-        _state.update { state -> state.copy(exams = it) }
+        _state.update { state -> state.copy(exams = it, examsLoaded = true) }
     }
 
     fun loadNotices() = request("通知消息", { repository.fetchNotifications() }) {
