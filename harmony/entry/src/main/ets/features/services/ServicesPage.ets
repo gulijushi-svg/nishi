@@ -12,6 +12,7 @@ import { ElectricityParity } from './ElectricityParity'
 import { WashParity } from './WashParity'
 import { WaterParity } from './WaterParity'
 import { WaterDevice } from './WaterParityRead'
+import { PickupPage } from './PickupPage'
 import { IOSIconBadge, IOSInlineNavigationBar, IOSLargeTitle, IOSStatusPill } from '../../ui/ios/IOSVisuals'
 
 /** SwiftUI ServicesEntryView order and visual structure. Detail components own all real service actions. */
@@ -337,6 +338,7 @@ export struct ServicesPage {
           $r('app.color.nishi_ios_teal_soft'))
         this.serviceCard('wash', $r('app.media.nishi_ios_wash'), $r('app.color.nishi_ios_accent'),
           $r('app.color.nishi_ios_accent_soft'))
+        this.pickupCard()
         if (this.problem.length > 0) Text(this.problem).fontSize(14).fontColor($r('app.color.nishi_ios_secondary'))
       }.width('100%').constraintSize({ maxWidth: 650 }).alignItems(HorizontalAlign.Start)
         .padding({ left: 16, right: 16, top: 5, bottom: 28 })
@@ -344,10 +346,36 @@ export struct ServicesPage {
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
   }
 
+  @Builder
+  private pickupCard() {
+    Column({ space: 12 }) {
+      Row({ space: 12 }) {
+        IOSIconBadge({ icon: $r('app.media.nishi_ios_parcel'), tint: $r('app.color.nishi_ios_indigo'),
+          back: $r('app.color.nishi_ios_indigo_soft'), badgeSize: 42 })
+        Column({ space: 2 }) {
+          Text('快递取件').fontSize(17).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+          Text('拼多多、菜鸟、淘宝').fontSize(12).fontColor($r('app.color.nishi_ios_secondary')).maxLines(2)
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        Image($r('app.media.nishi_ios_arrow')).width(13).height(13).accessibilityLevel('no')
+      }.width('100%')
+      Divider().strokeWidth(0.5).color($r('app.color.nishi_ios_line'))
+      Row({ space: 8 }) {
+        Text('取件码和快递列表').fontSize(15).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+          .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        IOSStatusPill({ text: '去取件', tint: $r('app.color.nishi_ios_indigo'),
+          back: $r('app.color.nishi_ios_indigo_soft') })
+      }.width('100%').constraintSize({ minHeight: 34 })
+    }.width('100%').constraintSize({ minHeight: 124 }).alignItems(HorizontalAlign.Start)
+      .padding(18).borderRadius(20).backgroundColor($r('app.color.nishi_ios_card'))
+      .focusable(true).accessibilityGroup(true).accessibilityText('快递取件，拼多多、菜鸟、淘宝，取件码和快递列表，去取件')
+      .onClick(() => this.select('pickup'))
+  }
+
   /** The pushed screen uses the original iOS destination, not the longer hub card name. */
   private detailTitle(): string {
     if (this.tab === 'water') return '喝水'
     if (this.tab === 'wash') return '洗衣'
+    if (this.tab === 'pickup') return '快递'
     return '宿舍电费'
   }
 
@@ -358,19 +386,24 @@ export struct ServicesPage {
         IOSInlineNavigationBar({ title: this.detailTitle(), backLabel: '返回校园服务',
           onBack: () => this.backTapped() })
       }
-      Scroll() {
-        Column() {
-          if (this.tab === 'water') {
-            WaterParity({ active: this.active && this.visible })
-          } else if (this.tab === 'wash') {
-            WashParity({ active: this.active && this.visible })
-          } else {
-            ElectricityParity({ active: this.active && this.visible })
-          }
-        }.width('100%').constraintSize({ maxWidth: 650 }).alignItems(HorizontalAlign.Start)
-          .padding({ left: 16, right: 16, top: 8, bottom: 28 })
+      if (this.tab === 'pickup') {
+        PickupPage({ active: this.active && this.visible }).width('100%').layoutWeight(1)
+      } else {
+        Scroll() {
+          Column() {
+            if (this.tab === 'water') {
+              WaterParity({ active: this.active && this.visible })
+            } else if (this.tab === 'wash') {
+              WashParity({ active: this.active && this.visible })
+            } else {
+              ElectricityParity({ active: this.active && this.visible })
+            }
+          }.width('100%').constraintSize({ maxWidth: 650 }).alignItems(HorizontalAlign.Start)
+            .padding({ left: 16, right: 16, top: 8, bottom: 28 })
+        }
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).width('100%').layoutWeight(1)
+        .align(Alignment.Top).scrollBar(BarState.Off)
       }
-      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
     }.width('100%').height('100%')
   }
 
