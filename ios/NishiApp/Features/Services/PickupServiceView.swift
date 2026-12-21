@@ -5,8 +5,64 @@ struct PickupServiceView: View {
     @State private var notice: String?
     @State private var failure: String?
     @State private var opening = false
+    @State private var showIdentity = PickupIdentityLaunch.openIdentityTab
 
     var body: some View {
+        VStack(spacing: 0) {
+            pagePicker
+            if showIdentity {
+                PickupIdentityView()
+            } else {
+                packagesPage
+            }
+        }
+        .background(NishiTheme.canvasBackground)
+        .navigationTitle("快递")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("无法打开快递服务", isPresented: Binding(
+            get: { failure != nil },
+            set: { if !$0 { failure = nil } }
+        )) {
+            Button("知道了", role: .cancel) { failure = nil }
+        } message: {
+            Text(failure ?? "")
+        }
+    }
+
+    private var pagePicker: some View {
+        HStack(spacing: 0) {
+            pageTab(title: "包裹", systemImage: "shippingbox", selected: !showIdentity, identifier: "pickup.tab.packages") {
+                showIdentity = false
+            }
+            pageTab(title: "身份码", systemImage: "qrcode", selected: showIdentity, identifier: "pickup.tab.identity") {
+                showIdentity = true
+            }
+        }
+        .padding(3)
+        .background(NishiTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+    }
+
+    private func pageTab(title: String, systemImage: String, selected: Bool, identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(title)
+                    .font(.subheadline.weight(selected ? .bold : .medium))
+            }
+            .foregroundStyle(selected ? NishiTheme.accentBlue : NishiTheme.inkSecondary)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(selected ? NishiTheme.cardBackground : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var packagesPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -30,17 +86,6 @@ struct PickupServiceView: View {
                 destinationSection(.list, tint: NishiTheme.signalOrange)
             }
             .padding(16)
-        }
-        .background(NishiTheme.canvasBackground)
-        .navigationTitle("快递取件")
-        .navigationBarTitleDisplayMode(.inline)
-        .alert("无法打开快递服务", isPresented: Binding(
-            get: { failure != nil },
-            set: { if !$0 { failure = nil } }
-        )) {
-            Button("知道了", role: .cancel) { failure = nil }
-        } message: {
-            Text(failure ?? "")
         }
     }
 
