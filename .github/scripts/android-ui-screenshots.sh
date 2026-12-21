@@ -71,9 +71,17 @@ tuesday = (now - timedelta(days=now.weekday() - 1)).replace(hour=8, minute=30, s
 print(int(tuesday.timestamp()))
 PY
 )"
-if adb root > /dev/null 2>&1; then adb wait-for-device; fi
-adb shell settings put global auto_time 0
-adb shell settings put global auto_time_zone 0
+# adb root restarts adbd. wait-for-device returns while the transport is still dropping commands.
+if adb root > /dev/null 2>&1; then
+    ready=
+    for _ in $(seq 1 30); do
+        if [[ "$(adb shell echo ok 2> /dev/null | tr -d '\r')" == ok ]]; then ready=1; break; fi
+        sleep 1
+    done
+    [[ -n "$ready" ]] || echo "::warning title=android-ui-screenshots::adb stayed offline after root"
+fi
+adb shell settings put global auto_time 0 || echo "::warning title=android-ui-screenshots::could not disable automatic time"
+adb shell settings put global auto_time_zone 0 || true
 adb shell cmd alarm set-timezone Asia/Shanghai > /dev/null 2>&1 || adb shell setprop persist.sys.timezone Asia/Shanghai || true
 adb shell cmd alarm set-time "${stamp}000" > /dev/null 2>&1 || adb shell date "@$stamp" > /dev/null 2>&1 || true
 device_now="$(adb shell date +%s | tr -dc '0-9')"
