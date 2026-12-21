@@ -5,10 +5,8 @@ import kotlinx.coroutines.launch
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
@@ -21,11 +19,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel as composeViewModel
 import com.fengkao.timetable.SyncScheduler
@@ -42,6 +38,13 @@ import com.fengkao.timetable.ui.pocket.PocketAccountPage
 import com.fengkao.timetable.ui.pocket.PocketViewModel
 import com.fengkao.timetable.ui.theme.*
 import com.fengkao.timetable.ui.navigation.PageStack
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.Role
+import com.fengkao.timetable.ui.design.cardSurface
+import com.fengkao.timetable.ui.theme.AppShape
+import com.fengkao.timetable.ui.theme.AppType
+import com.fengkao.timetable.ui.theme.InkFaint
+import com.fengkao.timetable.ui.theme.SheetColor
 
 @Composable
 fun ProfileScreen(
@@ -103,15 +106,15 @@ fun ProfileScreen(
         SettingsPage(page.title, if (page == ProfilePage.HOME) null else ::back) {
             when (page) {
                 ProfilePage.HOME -> {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardWhite)
-                        .clickable { go(ProfilePage.ACCOUNT) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(Modifier.fillMaxWidth().cardSurface(AppShape.card)
+                        .clickable(role = Role.Button) { go(ProfilePage.ACCOUNT) }.padding(18.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         StudentAvatar(name)
                         Column(Modifier.weight(1f)) {
-                            Text(name, color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            Text("学号 ${studentId.ifBlank { "暂无信息" }}", color = InkGray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                            Text(name, color = InkDark, style = AppType.title3, fontWeight = FontWeight.Bold)
+                            Text("学号 ${studentId.ifBlank { "暂无信息" }}", color = InkGray, style = AppType.footnote, modifier = Modifier.padding(top = 2.dp))
                         }
-                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkGray)
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkFaint, modifier = Modifier.size(20.dp))
                     }
                     SettingsSection("课程与同步") {
                         SettingsItem("课程表设置", Icons.Outlined.CalendarMonth, "学期、上课时间、显示设置", divider = true) { go(ProfilePage.SCHEDULE) }
@@ -128,8 +131,8 @@ fun ProfileScreen(
                     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         StudentAvatar(name, large = true)
-                        Text(name, fontSize = 21.sp, fontWeight = FontWeight.Bold, color = InkDark)
-                        Text("学号 ${studentId.ifBlank { "暂无信息" }}", color = InkGray, fontSize = 13.sp)
+                        Text(name, style = AppType.title2, color = InkDark)
+                        Text("学号 ${studentId.ifBlank { "暂无信息" }}", color = InkGray, style = AppType.footnote)
                     }
                     SettingsSection {
                         SettingsItem("个人信息", Icons.Outlined.Person, divider = true) { go(ProfilePage.PERSONAL_INFO) }
@@ -287,7 +290,7 @@ fun ProfileScreen(
                     confirm = null
                     if (user) viewModel.logout() else if (waterAction) waterModel.logout() else washModel.logout()
                 }) { Text(if (relogin) "重新登录" else "退出", color = DangerFg) } },
-                dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } }, containerColor = CardWhite)
+                dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } }, containerColor = SheetColor)
         }
     }
 }

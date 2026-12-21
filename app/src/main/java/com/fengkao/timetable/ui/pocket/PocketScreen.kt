@@ -1,16 +1,12 @@
 package com.fengkao.timetable.ui.pocket
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -49,9 +45,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.data.pocket.PocketIdentity
-import com.fengkao.timetable.ui.theme.CampusCard
-import com.fengkao.timetable.ui.theme.CampusCardEdge
+import com.fengkao.timetable.ui.design.CardBorder
+import com.fengkao.timetable.ui.design.IconBadge
+import com.fengkao.timetable.ui.theme.Accents
+import com.fengkao.timetable.ui.theme.AppShape
+import com.fengkao.timetable.ui.theme.AppType
+import com.fengkao.timetable.ui.theme.CardWhite
 import com.fengkao.timetable.ui.theme.InkDark
+import com.fengkao.timetable.ui.theme.InkFaint
+import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid as ThemeInkMid
 
 @Composable
@@ -69,27 +71,22 @@ fun PocketHomeCard(studentId: String, onClick: () -> Unit) {
     }
     Surface(
         onClick = onClick,
-        color = CampusCard,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, CampusCardEdge),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+        color = CardWhite,
+        shape = AppShape.card,
+        border = CardBorder,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp),
     ) {
         Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier.size(40.dp).background(BrandSoft, RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.MenuBook, null, Modifier.size(22.dp), tint = OnBrandSoft)
-            }
+            IconBadge(Icons.AutoMirrored.Outlined.MenuBook, Accents.Pocket, size = 44.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("PU 口袋", color = InkDark, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, color = ThemeInkMid, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("PU 口袋", color = InkDark, style = AppType.headline)
+                Text(subtitle, color = InkGray, style = AppType.footnote, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ThemeInkMid)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = InkFaint)
         }
     }
 }
