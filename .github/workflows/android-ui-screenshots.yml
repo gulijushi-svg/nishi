@@ -1,0 +1,61 @@
+name: Android UI Screenshots
+
+# Installs the offline demo build (fictional data, no INTERNET permission) on a KVM-accelerated
+# emulator and uploads light and dark captures of the main screens as the `android-ui-screenshots`
+# artifact, so a UI change can be reviewed without a local device.
+
+on:
+  pull_request:
+    paths:
+      - "app/src/main/java/com/fengkao/timetable/ui/**"
+      - "app/src/main/res/**"
+      - "app/src/demo/**"
+      - ".github/scripts/android-ui-screenshots.*"
+      - ".github/workflows/android-ui-screenshots.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: android-ui-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    name: demo screens, light + dark
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build offline demo APK
+        run: |
+          sed -i 's#https\\://mirrors.cloud.tencent.com/gradle/#https\\://services.gradle.org/distributions/#' gradle/wrapper/gradle-wrapper.properties
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleDemo
+
+      - name: Capture screens on the emulator
+        run: bash .github/scripts/android-ui-screenshots.sh
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-ui-screenshots
+          path: |
+            build/ui-screenshots/screens/
+            build/ui-screenshots/unverified/
+            build/ui-screenshots/*.log
+            build/ui-screenshots/logcat.txt
+          if-no-files-found: warn
+          retention-days: 14
