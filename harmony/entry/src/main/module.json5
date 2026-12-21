@@ -4,7 +4,7 @@
     "type": "entry",
     "description": "$string:module_desc",
     "mainElement": "EntryAbility",
-    "querySchemes": ["https"],
+    "querySchemes": ["https", "pinduoduo", "cainiao", "taobao"],
     "deviceTypes": [
       "phone",
       "tablet"

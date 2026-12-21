@@ -1,6 +1,7 @@
 // Domain equivalents of Android Nishi 1.3.2 (41eb0368). No provider calls.
 export function serviceTab(raw: string): string {
-  return raw === 'wash' || raw === 'electricity' ? raw : 'water'
+  if (raw === 'wash' || raw === 'electricity' || raw === 'pickup') return raw
+  return 'water'
 }
 
 export class WashInput {
