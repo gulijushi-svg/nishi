@@ -192,6 +192,9 @@ class PickupStateTest {
         assertEquals(1, outboundCalls)
         visible.cancelAndJoin()
         assertNull(vm.state.value.code)
+        // Code expires while hidden: never re-fetches in background, then re-fetches once on return.
+        advanceTimeBy(3_000)
+        assertEquals(1, outboundCalls)
         via.outbound = { throw PlatformError.NeedActivate(tb, "private") }
         val next = backgroundScope.launch { vm.showWhileVisible() }
         runCurrent()

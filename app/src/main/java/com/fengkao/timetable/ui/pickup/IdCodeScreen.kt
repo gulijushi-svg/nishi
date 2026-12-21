@@ -1,15 +1,23 @@
 package com.fengkao.timetable.ui.pickup
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.foundation.clickable
@@ -19,7 +27,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -133,13 +140,16 @@ fun IdCodeScreen(
     var showChoice by remember { mutableStateOf(false) }
     var fullscreen by remember(state.entry, state.code != null) { mutableStateOf(false) }
     var showWeb by remember(state.entry) { mutableStateOf(false) }
-    var useBarcode by remember(state.entry) { mutableStateOf(false) }
-    val type = if (useBarcode) CodeType.BARCODE else state.code?.type ?: CodeType.BARCODE
+    var preferredBarcode by remember(state.entry) { mutableStateOf<Boolean?>(null) }
+    val displayCode = state.code
+    val type = displayCode?.let { resolveDisplayCodeType(it, preferredBarcode) } ?: CodeType.BARCODE
+    val canToggleFormat = displayCode?.let { canToggleBarcodeFormat(it) } == true
+    val isDemo = BuildConfig.BUILD_TYPE == "demo"
     val lifecycleOwner = LocalLifecycleOwner.current
     val active = com.fengkao.timetable.ui.navigation.LocalPageActive.current
     val supportsProfiles = remember { StationWebSession.supportsProfiles() }
     val inlineCainiaoEligible = supportsProfiles &&
-        BuildConfig.BUILD_TYPE != "demo" &&
+        !isDemo &&
         state.entry == IdentityEntry.CAINIAO &&
         state.code == null &&
         state.loggedIn &&
@@ -154,13 +164,25 @@ fun IdCodeScreen(
     val showInlineCainiao = inlineCainiaoEligible || (
         keepInlineCainiao &&
             supportsProfiles &&
-            BuildConfig.BUILD_TYPE != "demo" &&
+            !isDemo &&
             state.entry == IdentityEntry.CAINIAO &&
             state.code == null &&
             state.loggedIn
         )
-    // 保护普通卡片及最近任务预览。无网络的演示包只展示不可用的样例，用于界面测试。
-    if (active && (state.code != null || showInlineCainiao) && BuildConfig.BUILD_TYPE != "demo") {
+    LaunchedEffect(active) {
+        if (!active) fullscreen = false
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        fullscreen = false
+    }
+    LaunchedEffect(active, state.refreshNoticeId) {
+        val message = state.error
+        if (active && state.refreshNoticeId > 0L && state.code != null && !message.isNullOrBlank()) {
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+    // 在身份码页活跃期间持续防截屏（切平台或刷新不闪烁解除）。无网络的演示包只展示不可用的样例。
+    if (active && !isDemo) {
         DisposableEffect(context) {
             val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
             val window = context.findActivity()?.window?.takeIf { (it.attributes.flags and secure) == 0 }
@@ -171,37 +193,48 @@ fun IdCodeScreen(
     LaunchedEffect(lifecycleOwner, vm, active) {
         if (active) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.showWhileVisible() }
     }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .then(if (showInlineCainiao) Modifier else Modifier.verticalScroll(rememberScrollState()))
-            .padding(horizontal = if (embedded) 16.dp else 20.dp)
-            .padding(bottom = if (embedded) bottomBarClearance() else 24.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "选择取件平台",
-                modifier = Modifier.weight(1f),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 13.sp,
-            )
-            TextButton(onClick = { showChoice = true }) { Text("显示平台", fontWeight = FontWeight.SemiBold) }
-            if (onOpenAccounts != null) {
-                TextButton(onClick = { onOpenAccounts(state.selected) }) { Text("管理账号", fontWeight = FontWeight.SemiBold) }
-            }
-        }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val visibleEntries = state.enabledEntries.ifEmpty { IdentityEntry.entries.toList() }
-        if (visibleEntries.size > 1) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                // 按当前字号给最长的「拼多多」留出一行，窄屏切为两列。
-                val minTile = (45f * LocalDensity.current.fontScale + 14f).dp
-                val columns = if (maxWidth >= minTile * visibleEntries.size + 8.dp * (visibleEntries.size - 1)) {
-                    visibleEntries.size
-                } else {
-                    minOf(2, visibleEntries.size)
+        val fontScale = LocalDensity.current.fontScale
+        val pickerHorizontalPadding = if (embedded) 32.dp else 40.dp
+        val pickerWidth = (maxWidth - pickerHorizontalPadding).coerceAtLeast(0.dp)
+        // 按当前字号给最长的「拼多多」留出一行，窄屏切为两列。
+        val minTile = (45f * fontScale + 14f).dp
+        val pickerColumns = if (visibleEntries.size <= 1) {
+            1
+        } else if (pickerWidth >= minTile * visibleEntries.size + 8.dp * (visibleEntries.size - 1)) {
+            visibleEntries.size
+        } else {
+            minOf(2, visibleEntries.size)
+        }
+        val pickerRows = if (visibleEntries.size > 1) {
+            (visibleEntries.size + pickerColumns - 1) / pickerColumns
+        } else {
+            0
+        }
+        val cardHeightDp = computeIdentityCardHeightDp(maxHeight.value, pickerRows, fontScale)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .then(if (showInlineCainiao) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .padding(horizontal = if (embedded) 16.dp else 20.dp)
+                .padding(bottom = if (embedded) bottomBarClearance() else 24.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "选择取件平台",
+                    modifier = Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                )
+                TextButton(onClick = { showChoice = true }) { Text("显示平台", fontWeight = FontWeight.SemiBold) }
+                if (onOpenAccounts != null) {
+                    TextButton(onClick = { onOpenAccounts(state.selected) }) { Text("管理账号", fontWeight = FontWeight.SemiBold) }
                 }
+            }
+            if (visibleEntries.size > 1) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (row in visibleEntries.chunked(columns)) {
+                    for (row in visibleEntries.chunked(pickerColumns)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             for (entry in row) {
                                 val platform = entry.platform
@@ -242,179 +275,266 @@ fun IdCodeScreen(
                         }
                     }
                 }
+                Spacer(Modifier.height(16.dp))
+            } else {
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(16.dp))
-        } else {
-            Spacer(Modifier.height(8.dp))
-        }
-        val code = state.code
-        val loggedIn = state.loggedIn
-        if (showInlineCainiao) {
-            InlineCainiaoCard(
-                account = vm.stationAccount.takeIf { accounts[Platform.TAOBAO]?.needRelogin != true },
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                onRefreshNative = vm::refresh,
-                onOpenFullWeb = { showWeb = true },
-                onUseNotification = onUseNotification,
-            )
-        } else if (code == null) {
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    val failed = state.error != null && !state.needsActivation
-                    if (state.loading) CircularProgressIndicator(Modifier.size(36.dp), strokeWidth = 3.dp)
-                    else Box(
-                        Modifier.size(60.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(18.dp)),
-                        contentAlignment = Alignment.Center,
+            val code = state.code
+            val loggedIn = state.loggedIn
+            if (showInlineCainiao) {
+                InlineCainiaoCard(
+                    account = vm.stationAccount.takeIf { accounts[Platform.TAOBAO]?.needRelogin != true },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    onRefreshNative = vm::refresh,
+                    onOpenFullWeb = { showWeb = true },
+                    onUseNotification = onUseNotification,
+                )
+            } else if (code == null) {
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Icon(
-                            if (failed) Icons.Outlined.WarningAmber else if (state.needsActivation) Icons.Outlined.VerifiedUser
-                            else Icons.Outlined.QrCode2,
-                            null, Modifier.size(34.dp), MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        state.title,
-                        fontWeight = FontWeight.Bold, fontSize = 19.sp, textAlign = TextAlign.Center,
-                    )
-                    if (!state.loading) {
-                        Spacer(Modifier.height(8.dp))
+                        val failed = state.error != null && !state.needsActivation
+                        if (state.loading) CircularProgressIndicator(Modifier.size(36.dp), strokeWidth = 3.dp)
+                        else Box(
+                            Modifier.size(60.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(18.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (failed) Icons.Outlined.WarningAmber else if (state.needsActivation) Icons.Outlined.VerifiedUser
+                                else Icons.Outlined.QrCode2,
+                                null, Modifier.size(34.dp), MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
                         Text(
-                            state.error ?: if (state.entry == IdentityEntry.CAINIAO) {
-                                "登录淘宝可直接查码。也可以在泥石内打开菜鸟官方网页，按提示登录、绑定或出示出库码。"
-                            } else "登录后可在这里出示身份码，到站时点按放大。",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+                            state.title,
+                            fontWeight = FontWeight.Bold, fontSize = 19.sp, textAlign = TextAlign.Center,
                         )
-                        if (state.selected == Platform.TAOBAO && (loggedIn || state.entry == IdentityEntry.CAINIAO)) {
-                            Spacer(Modifier.height(16.dp))
-                            if (state.entry == IdentityEntry.TAOBAO) {
-                                Button(
-                                    onClick = vm::openCainiao,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
-                                ) { Text("查看菜鸟出库码") }
-                                Spacer(Modifier.height(6.dp))
-                                OutlinedButton(
-                                    onClick = { showWeb = true },
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
-                                ) { Text("在泥石内打开菜鸟网页") }
-                            } else {
-                                Button(
-                                    onClick = { showWeb = true },
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
-                                ) { Text("在泥石内打开菜鸟网页") }
-                            }
+                        if (!state.loading) {
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                "网页可能需要单独登录，请核对收件账号。",
-                                style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
+                                state.error ?: if (state.entry == IdentityEntry.CAINIAO) {
+                                    "登录淘宝可直接查码。也可以在泥石内打开菜鸟官方网页，按提示登录、绑定或出示出库码。"
+                                } else "登录后可在这里出示身份码，到站时点按放大。",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
                             )
-                            if (loggedIn && onUseNotification != null) {
-                                Spacer(Modifier.height(6.dp))
-                                TextButton(onClick = onUseNotification) { Text("粘贴取件通知") }
+                            if (state.selected == Platform.TAOBAO && (loggedIn || state.entry == IdentityEntry.CAINIAO)) {
+                                Spacer(Modifier.height(16.dp))
+                                if (state.entry == IdentityEntry.TAOBAO) {
+                                    Button(
+                                        onClick = vm::openCainiao,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
+                                    ) { Text("查看菜鸟出库码") }
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedButton(
+                                        onClick = { showWeb = true },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
+                                    ) { Text("在泥石内打开菜鸟网页") }
+                                } else {
+                                    Button(
+                                        onClick = { showWeb = true },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp),
+                                    ) { Text("在泥石内打开菜鸟网页") }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "网页可能需要单独登录，请核对收件账号。",
+                                    style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (loggedIn && onUseNotification != null) {
+                                    Spacer(Modifier.height(6.dp))
+                                    TextButton(onClick = onUseNotification) { Text("粘贴取件通知") }
+                                }
+                            }
+                            if (!loggedIn && onOpenAccounts != null) {
+                                Spacer(Modifier.height(22.dp))
+                                Button(onClick = { onOpenAccounts(state.selected) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp)) {
+                                    Text("登录${state.selected.label}", fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
-                        if (!loggedIn && onOpenAccounts != null) {
-                            Spacer(Modifier.height(22.dp))
-                            Button(onClick = { onOpenAccounts(state.selected) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp)) {
-                                Text("登录${state.selected.label}", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                Card(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(cardHeightDp.dp)
+                        .clickable(enabled = active) { fullscreen = true },
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 26.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                state.entry.title,
+                                modifier = Modifier.weight(1f),
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF1A1B23),
+                                fontSize = 17.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val countdownLabel = formatIdentityCountdown(countdown)
+                            if (countdownLabel.isNotEmpty()) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    countdownLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF005FB8),
+                                    modifier = Modifier
+                                        .background(Color(0xFFEAF3FF), RoundedCornerShape(13.dp))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                        BoxWithConstraints(
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (type == CodeType.BARCODE) {
+                                val barHeight = minOf(maxHeight, 104.dp)
+                                BarcodeImage(
+                                    content = code.content,
+                                    type = CodeType.BARCODE,
+                                    modifier = Modifier.fillMaxWidth().height(barHeight),
+                                    contentDescription = "${state.entry.title}条形码",
+                                    contentScale = ContentScale.FillBounds,
+                                )
+                            } else {
+                                val qrSide = minOf(maxWidth, maxHeight)
+                                BarcodeImage(
+                                    content = code.content,
+                                    type = CodeType.QR,
+                                    modifier = Modifier.size(qrSide),
+                                    contentDescription = "${state.entry.title}二维码",
+                                    contentScale = ContentScale.Fit,
+                                )
+                            }
+                        }
+                        Text(
+                            code.content,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFeatureSettings = "tnum",
+                                lineBreak = androidx.compose.ui.text.style.LineBreak.Heading,
+                            ),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 17.sp,
+                            lineHeight = 22.sp,
+                            letterSpacing = 0.4.sp,
+                            color = Color(0xFF1A1B23),
+                            textAlign = TextAlign.Center,
+                            maxLines = if (code.content.length > 32) 2 else 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Box(Modifier.fillMaxWidth().heightIn(min = 18.dp), contentAlignment = Alignment.Center) {
+                            if (isDemo) {
+                                DemoIdentityNotice()
+                            } else {
+                                Text(
+                                    if (type == CodeType.BARCODE) "点按条码放大" else "点按二维码放大",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF646B78),
+                                )
                             }
                         }
                     }
                 }
             }
-        } else {
-            Card(
-                Modifier.fillMaxWidth().clickable { fullscreen = true },
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+            if (!showInlineCainiao && loggedIn && (!state.loading || code != null)) {
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(state.entry.title, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold, color = Color(0xFF1A1B23), fontSize = 16.sp)
-                        if (countdown != null) {
-                            Text(formatRemain(countdown), fontSize = 12.sp, color = Color(0xFF174B8E),
-                                modifier = Modifier.background(Color(0xFFEDF3FC), RoundedCornerShape(20.dp))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp))
+                    if (canToggleFormat) {
+                        OutlinedButton(
+                            onClick = { preferredBarcode = type != CodeType.BARCODE },
+                            enabled = active,
+                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                        ) { Text(if (type == CodeType.BARCODE) "显示二维码" else "显示条形码") }
+                    }
+                    if (state.selected == Platform.TAOBAO && code == null) {
+                        TextButton(onClick = vm::refresh, modifier = Modifier.weight(1f).heightIn(min = 46.dp)) {
+                            Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (state.needsActivation) "重新查询" else "重新获取")
+                        }
+                    } else {
+                        Button(
+                            onClick = vm::refresh,
+                            enabled = active && !state.loading,
+                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            if (state.loading) {
+                                CircularProgressIndicator(
+                                    Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("刷新中…")
+                            } else {
+                                Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(when {
+                                    code == null -> "重新获取"
+                                    state.entry == IdentityEntry.CAINIAO -> "刷新出库码"
+                                    else -> "刷新身份码"
+                                })
+                            }
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    BarcodeImage(
-                        content = code.content,
-                        type = type,
-                        modifier = Modifier.fillMaxWidth(if (type == CodeType.QR) 0.75f else 1f).aspectRatio(if (type == CodeType.QR) 1f else 10f / 3f),
-                        contentDescription = state.entry.title,
-                    )
-                    Spacer(Modifier.height(12.dp))
+                }
+            }
+            if (code != null) {
+                val refreshWarning = state.error
+                if (!refreshWarning.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        code.content,
+                        refreshWarning,
                         modifier = Modifier.fillMaxWidth(),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            lineBreak = androidx.compose.ui.text.style.LineBreak.Heading,
-                        ),
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        lineHeight = 24.sp,
-                        letterSpacing = 0.5.sp,
-                        color = Color(0xFF1A1B23),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Fullscreen, null, Modifier.size(18.dp), Color(0xFF46464F))
-                        Text("点按全屏出示", fontSize = 12.sp, color = Color(0xFF46464F))
-                    }
                 }
-            }
-        }
-        if (!showInlineCainiao && !state.loading && loggedIn) {
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (code?.type == CodeType.QR) {
-                    androidx.compose.material3.OutlinedButton(
-                        onClick = { useBarcode = !useBarcode }, modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                        shape = RoundedCornerShape(14.dp),
-                    ) { Text(if (useBarcode) "显示二维码" else "显示条形码") }
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.VerifiedUser, null, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(5.dp))
+                    Text("仅供本人取件，请勿转发", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
-                if (state.selected == Platform.TAOBAO && code == null) {
-                    TextButton(onClick = vm::refresh, modifier = Modifier.weight(1f).heightIn(min = 46.dp)) {
-                        Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (state.needsActivation) "重新查询" else "重新获取")
+                if (state.entry == IdentityEntry.CAINIAO) {
+                    TextButton(onClick = { showWeb = true }, Modifier.align(Alignment.CenterHorizontally)) {
+                        Text("在泥石内打开菜鸟网页")
                     }
-                } else {
-                    Button(onClick = vm::refresh, modifier = Modifier.weight(1f).heightIn(min = 46.dp), shape = RoundedCornerShape(14.dp)) {
-                        Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(when {
-                            code == null -> "重新获取"
-                            state.entry == IdentityEntry.CAINIAO -> "刷新出库码"
-                            else -> "刷新身份码"
-                        })
-                    }
-                }
-            }
-        }
-        if (code != null) {
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.VerifiedUser, null, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(5.dp))
-                Text("仅供本人取件，请勿转发", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            }
-            if (state.entry == IdentityEntry.CAINIAO) {
-                TextButton(onClick = { showWeb = true }, Modifier.align(Alignment.CenterHorizontally)) {
-                    Text("在泥石内打开菜鸟网页")
                 }
             }
         }
@@ -442,10 +562,11 @@ fun IdCodeScreen(
             }),
         )
     }
-    if (active && fullscreen && state.code != null) {
-        val shown = state.code
+    val fullscreenCode = state.code
+    if (active && fullscreen && fullscreenCode != null) {
+        val shown = fullscreenCode
         val activity = LocalContext.current.findActivity()
-        DisposableEffect(Unit) {
+        DisposableEffect(activity) {
             val previous = activity?.window?.attributes?.screenBrightness
             activity?.window?.let { window ->
                 val attrs = window.attributes
@@ -460,36 +581,149 @@ fun IdCodeScreen(
                 }
             }
         }
-        Dialog(onDismissRequest = { fullscreen = false }, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
-            Column(
-                Modifier.fillMaxSize().background(Color.White).clickable { fullscreen = false }.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(state.entry.title, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.Black)
-                if (shown != null) {
-                    Spacer(Modifier.height(16.dp))
-                    BarcodeImage(
-                        content = shown.content,
-                        type = type,
-                        modifier = Modifier.fillMaxWidth(if (type == CodeType.QR) 0.75f else 1f).aspectRatio(if (type == CodeType.QR) 1f else 10f / 3f),
-                        contentDescription = "全屏身份码",
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Text(shown.content, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = Color.Black)
+        Dialog(
+            onDismissRequest = { fullscreen = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                securePolicy = if (isDemo) SecureFlagPolicy.Inherit else SecureFlagPolicy.SecureOn,
+            ),
+        ) {
+            val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+            DisposableEffect(dialogWindow) {
+                val previousDialog = dialogWindow?.attributes?.screenBrightness
+                dialogWindow?.let { window ->
+                    val attrs = window.attributes
+                    attrs.screenBrightness = 1f
+                    window.attributes = attrs
                 }
-                Spacer(Modifier.height(12.dp))
-                Text("点按任意处退出", color = Color.Gray, fontSize = 13.sp)
+                onDispose {
+                    if (dialogWindow != null && previousDialog != null) {
+                        val attrs = dialogWindow.attributes
+                        attrs.screenBrightness = previousDialog
+                        dialogWindow.attributes = attrs
+                    }
+                }
+            }
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.White)
+                    .clickable { fullscreen = false },
+            ) {
+                val fsLayout = computeFullscreenCodeLayout(
+                    widthDp = maxWidth.value,
+                    heightDp = maxHeight.value,
+                    type = type,
+                    demo = isDemo,
+                )
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        state.entry.title,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 18.sp,
+                        color = Color.Black,
+                    )
+                    Box(
+                        Modifier.fillMaxWidth().weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .then(
+                                    if (fsLayout.rotationDegrees != 0f) {
+                                        Modifier.layout { measurable, constraints ->
+                                            val placeable = measurable.measure(
+                                                Constraints(
+                                                    minWidth = 0,
+                                                    maxWidth = constraints.maxHeight,
+                                                    minHeight = 0,
+                                                    maxHeight = constraints.maxWidth,
+                                                ),
+                                            )
+                                            layout(placeable.height, placeable.width) {
+                                                placeable.placeWithLayer(
+                                                    x = (placeable.height - placeable.width) / 2,
+                                                    y = (placeable.width - placeable.height) / 2,
+                                                ) {
+                                                    rotationZ = fsLayout.rotationDegrees
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .then(
+                                    if (type == CodeType.BARCODE) Modifier.width(fsLayout.barcodeLengthDp.dp)
+                                    else Modifier.fillMaxWidth(),
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (type == CodeType.BARCODE) {
+                                BarcodeImage(
+                                    content = shown.content,
+                                    type = CodeType.BARCODE,
+                                    modifier = Modifier
+                                        .width(fsLayout.barcodeLengthDp.dp)
+                                        .height(fsLayout.barcodeHeightDp.dp),
+                                    contentDescription = "全屏${state.entry.title}条形码",
+                                    contentScale = ContentScale.FillBounds,
+                                )
+                            } else {
+                                BarcodeImage(
+                                    content = shown.content,
+                                    type = CodeType.QR,
+                                    modifier = Modifier.size(fsLayout.qrSizeDp.dp),
+                                    contentDescription = "全屏${state.entry.title}二维码",
+                                    contentScale = ContentScale.Fit,
+                                )
+                            }
+                            Text(
+                                shown.content,
+                                modifier = Modifier.fillMaxWidth(),
+                                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 20.sp,
+                                letterSpacing = if (type == CodeType.BARCODE) 1.25.sp else 0.4.sp,
+                                color = Color(0xFF1A1B23),
+                                textAlign = TextAlign.Center,
+                                maxLines = if (shown.content.length > 32) 2 else 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (isDemo) {
+                        DemoIdentityNotice()
+                    }
+                    Text("点按任意处退出", color = Color(0xFF646B78), fontSize = 13.sp)
+                }
             }
         }
     }
 }
 
-private fun formatRemain(seconds: Long?): String {
-    if (seconds == null) return ""
-    val m = seconds / 60
-    val s = seconds % 60
-    return "%d:%02d 后刷新".format(m, s)
+@Composable
+private fun DemoIdentityNotice() {
+    Text(
+        "离线演示样例，不能用于取件。",
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        color = Color(0xFF914500),
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .background(Color(0xFFFFF1DC), RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
 }
 
 internal fun android.content.Context.findActivity(): android.app.Activity? {

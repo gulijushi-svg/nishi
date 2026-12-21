@@ -9,10 +9,12 @@ import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.IdentityCode
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
+import com.fengkao.timetable.data.pickup.model.PlatformLoginState
 import com.fengkao.timetable.data.pickup.model.StationRequirement
 import com.fengkao.timetable.data.pickup.platform.sf.SfAdapter
 import com.fengkao.timetable.data.pickup.platform.taobao.CainiaoOutboundProvider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 val ID_CODE_PLATFORMS: List<Platform> = listOf(Platform.SF, Platform.TAOBAO, Platform.PDD)
 
@@ -47,6 +50,7 @@ data class IdCodeUiState(
     val offerStationWeb: Boolean = false,
     val enabledEntries: List<IdentityEntry> = IdentityEntry.entries.toList(),
     val defaultEntry: IdentityEntry? = null,
+    val refreshNoticeId: Long = 0L,
 ) {
     val selected: Platform get() = entry.platform
     val needsActivation: Boolean get() = requirement != null
@@ -95,6 +99,12 @@ class IdCodeViewModel(
     private data class Request(val entry: IdentityEntry, val revision: Long = 0) {
         val platform get() = entry.platform
     }
+    /** 仅留在内存中的未过期码缓存。淘宝身份码和菜鸟出库码按 IdentityEntry 分开保存，绝不落盘。 */
+    private data class CachedIdentityCode(
+        val ownerCapturedAt: Long,
+        val code: IdentityCode,
+        val deadline: Long,
+    )
     // The OS may recreate this screen after an official app visit. Only remember the tab, never the code.
     private val initialChoice = identityChoices.current()
     private val initialResolved = resolveInitialIdentityEntry(
@@ -111,8 +121,16 @@ class IdCodeViewModel(
     private var seenTaobao = session.credentials.value[Platform.TAOBAO]
     private var webForSelection: Long? = null
     private var lastSeenAccounts = session.credentials.value.mapValues { it.value.capturedAt }
+    private val cachedCodes = mutableMapOf<IdentityEntry, CachedIdentityCode>()
+    private var refreshRequestedRevision: Long? = null
+    private var refreshNoticeSeq: Long = 0L
     private val _state = MutableStateFlow(decorate(IdCodeUiState(request.value.entry)))
     val state = _state.asStateFlow()
+
+    override fun onCleared() {
+        cachedCodes.clear()
+        super.onCleared()
+    }
 
     /** Account screen CTA is an explicit choice. Do not auto-select a different newly added platform. */
     fun openCainiao() {
@@ -132,8 +150,14 @@ class IdCodeViewModel(
         manuallySelected = true
         savedState?.set("identityEntry", IdentityEntry.CAINIAO.name)
         persistDefault(IdentityEntry.CAINIAO)
-        if (request.value.entry == IdentityEntry.CAINIAO) request.value = request.value.copy(revision = request.value.revision + 1)
-        else changeEntry(IdentityEntry.CAINIAO)
+        cachedCodes.remove(IdentityEntry.CAINIAO)
+        val nextRev = request.value.revision + 1
+        refreshRequestedRevision = nextRev
+        if (request.value.entry == IdentityEntry.CAINIAO) {
+            request.value = request.value.copy(revision = nextRev)
+        } else {
+            changeEntry(IdentityEntry.CAINIAO, nextRev)
+        }
     }
 
     fun consumeStationWeb(): Boolean {
@@ -168,6 +192,7 @@ class IdCodeViewModel(
     fun setEntryEnabled(entry: IdentityEntry, enabled: Boolean) {
         val current = identityChoices.current()
         if (!enabled && current.enabled.size <= 1) return
+        if (!enabled) cachedCodes.remove(entry)
         val nextEnabled = if (enabled) current.enabled + entry else current.enabled - entry
         var nextDefault = current.defaultEntry
         if (nextDefault != null && nextDefault !in nextEnabled) {
@@ -189,23 +214,44 @@ class IdCodeViewModel(
         _state.value = decorate(_state.value)
     }
 
-    private fun changeEntry(entry: IdentityEntry) {
+    private fun changeEntry(entry: IdentityEntry, nextRevision: Long = request.value.revision + 1) {
         if (entry == request.value.entry) {
             _state.value = decorate(_state.value)
             return
         }
-        _state.value = decorate(IdCodeUiState(entry, loading = true))
-        request.value = Request(entry, revision = request.value.revision + 1)
+        pruneCache(session.credentials.value, session.loginStates.value)
+        val cached = validCachedCode(entry)
+        val nextState = if (cached != null) {
+            IdCodeUiState(
+                entry = entry,
+                code = cached.code,
+                loggedIn = true,
+                loading = false,
+                seconds = remainingSeconds(cached.deadline - now()),
+            )
+        } else {
+            val loggedIn = session.credentials.value[entry.platform] != null &&
+                session.loginStates.value[entry.platform]?.needRelogin != true
+            IdCodeUiState(entry, loggedIn = loggedIn, loading = loggedIn)
+        }
+        _state.value = decorate(nextState)
+        request.value = Request(entry, revision = nextRevision)
     }
 
     fun refresh() {
         webForSelection = null
-        if (!_state.value.loading) request.value = request.value.copy(revision = request.value.revision + 1)
+        val currentRev = request.value.revision
+        if (!_state.value.loading && refreshRequestedRevision != currentRev) {
+            val nextRev = currentRev + 1
+            refreshRequestedRevision = nextRev
+            request.value = request.value.copy(revision = nextRev)
+        }
     }
 
-    /** 由界面的 RESUMED 生命周期托管。切平台、换号、离开页面均取消旧请求和倒计时。 */
+    /** 由界面的 RESUMED 生命周期托管。切平台保留未过期码，换号、退出或登录失效立即清码，离开页面停止后台请求。 */
     suspend fun showWhileVisible() {
         applyStoredChoice()
+        pruneCache(session.credentials.value, session.loginStates.value)
         // 从账号管理返回时优先显示新登录的平台，已有选择仍可用时保留用户选择。
         val accounts = session.credentials.value
         val enabled = identityChoices.current().enabled
@@ -233,8 +279,11 @@ class IdCodeViewModel(
         }
         try {
             combine(request, session.credentials, session.loginStates) { req, creds, states ->
+                pruneCache(creds, states)
                 Triple(req, creds[req.platform]?.capturedAt, states[req.platform]?.needRelogin == true)
             }.distinctUntilChanged().collectLatest { (req, capturedAt, expired) ->
+                var manualRefresh = refreshRequestedRevision == req.revision
+                if (manualRefresh) refreshRequestedRevision = null
                 val platform = req.platform
                 val cred = session.credentials.value[platform]
                 val selectedStation = req.entry == IdentityEntry.CAINIAO
@@ -249,70 +298,249 @@ class IdCodeViewModel(
                 }
                 webForSelection = null
                 if (cred == null || expired || cred.capturedAt != capturedAt) {
+                    evictPlatform(platform)
                     _state.value = decorate(IdCodeUiState(req.entry, error = if (expired) "登录已失效，请重新登录" else null))
                     return@collectLatest
                 }
                 while (true) {
                     val current = session.credentials.value[platform]?.takeIf { it.capturedAt == capturedAt } ?: break
-                    // Platform preferences may change during the request or the countdown.
-                    val loading = IdCodeUiState(req.entry, loggedIn = true, loading = true)
-                    _state.value = decorate(loading)
-                    val code = try {
-                        val adapter = registry.adapters.getValue(platform)
-                        if (req.entry == IdentityEntry.CAINIAO) {
-                            val provider = adapter as? CainiaoOutboundProvider
-                                ?: throw PlatformError.ParseFailed(platform, "当前版本不支持菜鸟出库码")
-                            provider.fetchCainiaoOutbound(current)
-                        } else adapter.fetchIdentityCode(current)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
+                    val cached = validCachedCode(req.entry, capturedAt)
+                    val activeCode: CachedIdentityCode
+                    var refreshError: String? = null
+                    var noticeId = _state.value.refreshNoticeId
+                    if (!manualRefresh && cached != null) {
+                        activeCode = cached
+                        allowWeb = false
+                    } else {
+                        val preserved = cached?.takeIf { manualRefresh }
+                        manualRefresh = false
+                        val initialRemaining = preserved?.let { it.deadline - now() } ?: 0L
+                        // Platform preferences may change during the request or the countdown.
+                        val initialLoading = if (preserved != null && initialRemaining > 0L) {
+                            IdCodeUiState(
+                                entry = req.entry,
+                                code = preserved.code,
+                                loggedIn = true,
+                                loading = true,
+                                seconds = remainingSeconds(initialRemaining),
+                                refreshNoticeId = noticeId,
+                            )
+                        } else {
+                            IdCodeUiState(req.entry, loggedIn = true, loading = true)
+                        }
+                        _state.value = decorate(initialLoading)
+                        val fetchedResult: Result<IdentityCode> = coroutineScope {
+                            // Keep ticking the existing code during manual refresh; drop immediately if it expires mid-request.
+                            val expiryGuard = if (preserved != null) {
+                                launch {
+                                    while (true) {
+                                        val left = preserved.deadline - now()
+                                        if (left <= 0L) {
+                                            evictIfSame(req.entry, preserved)
+                                            _state.value = decorate(
+                                                IdCodeUiState(req.entry, loggedIn = true, loading = true),
+                                            )
+                                            break
+                                        }
+                                        val secs = remainingSeconds(left)
+                                        _state.value = decorate(
+                                            IdCodeUiState(
+                                                entry = req.entry,
+                                                code = preserved.code,
+                                                loggedIn = true,
+                                                loading = true,
+                                                seconds = secs,
+                                                refreshNoticeId = noticeId,
+                                            ),
+                                        )
+                                        delay(nextTickDelayMs(left, secs))
+                                    }
+                                }
+                            } else null
+                            try {
+                                val adapter = registry.adapters.getValue(platform)
+                                val fetched = if (req.entry == IdentityEntry.CAINIAO) {
+                                    val provider = adapter as? CainiaoOutboundProvider
+                                        ?: throw PlatformError.ParseFailed(platform, "当前版本不支持菜鸟出库码")
+                                    provider.fetchCainiaoOutbound(current)
+                                } else adapter.fetchIdentityCode(current)
+                                Result.success(fetched)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Result.failure(e)
+                            } finally {
+                                expiryGuard?.cancel()
+                            }
+                        }
                         currentCoroutineContext().ensureActive()
                         if (!session.isCurrent(current) || request.value != req) break
-                        if (e is PlatformError.NeedRelogin) session.markChecked(current, false)
-                        _state.value = decorate(loading.copy(
-                            loading = false, loggedIn = e !is PlatformError.NeedRelogin,
-                            offerStationWeb = allowWeb && e is PlatformError.NeedActivate &&
-                                e.requirement in setOf(StationRequirement.CHECK_WEB, StationRequirement.VERIFICATION),
-                            requirement = (e as? PlatformError.NeedActivate)?.requirement
-                                ?.takeIf { platform == Platform.TAOBAO },
-                            error = when (e) {
-                                is PlatformError.NeedRelogin -> "登录已失效，请重新登录"
-                                is PlatformError.NeedActivate -> if (platform == Platform.TAOBAO) e.requirement.instructions(req.entry)
-                                    else "请在官方应用完成取件授权"
+
+                        val failure = fetchedResult.exceptionOrNull()
+                        if (failure != null) {
+                            if (failure is PlatformError.NeedRelogin) {
+                                evictPlatform(platform)
+                                session.markChecked(current, false)
+                                _state.value = decorate(
+                                    IdCodeUiState(
+                                        entry = req.entry,
+                                        loggedIn = false,
+                                        loading = false,
+                                        error = "登录已失效，请重新登录",
+                                    ),
+                                )
+                                break
+                            }
+                            if (failure is PlatformError.NeedActivate) {
+                                cachedCodes.remove(req.entry)
+                                _state.value = decorate(
+                                    IdCodeUiState(
+                                        entry = req.entry,
+                                        loggedIn = true,
+                                        loading = false,
+                                        offerStationWeb = allowWeb &&
+                                            failure.requirement in setOf(StationRequirement.CHECK_WEB, StationRequirement.VERIFICATION),
+                                        requirement = failure.requirement.takeIf { platform == Platform.TAOBAO },
+                                        error = if (platform == Platform.TAOBAO) failure.requirement.instructions(req.entry)
+                                            else "请在官方应用完成取件授权",
+                                    ),
+                                )
+                                break
+                            }
+                            val message = when (failure) {
                                 is PlatformError.ParseFailed -> "平台暂未提供可用的${req.entry.title}，请稍后重试。"
                                 is PlatformError.RateLimited -> "请求过于频繁，请稍后再试"
                                 else -> "获取身份码失败，请检查网络后刷新"
-                            },
-                        ))
-                        break
+                            }
+                            val stillValid = preserved?.takeIf { now() < it.deadline }
+                            if (stillValid != null) {
+                                activeCode = stillValid
+                                refreshError = message
+                                noticeId = ++refreshNoticeSeq
+                            } else {
+                                if (preserved != null) evictIfSame(req.entry, preserved)
+                                _state.value = decorate(
+                                    IdCodeUiState(
+                                        entry = req.entry,
+                                        loggedIn = true,
+                                        loading = false,
+                                        error = message,
+                                    ),
+                                )
+                                break
+                            }
+                        } else {
+                            allowWeb = false
+                            val code = fetchedResult.getOrThrow()
+                            if (code.platform != platform ||
+                                !canRenderIdentityCode(code.content, code.type) ||
+                                (code.expireAt ?: Long.MAX_VALUE) <= now()
+                            ) {
+                                val message = "身份码无效或已过期，请手动刷新"
+                                val stillValid = preserved?.takeIf { now() < it.deadline }
+                                if (stillValid != null) {
+                                    activeCode = stillValid
+                                    refreshError = message
+                                    noticeId = ++refreshNoticeSeq
+                                } else {
+                                    if (preserved != null) evictIfSame(req.entry, preserved)
+                                    _state.value = decorate(
+                                        IdCodeUiState(
+                                            entry = req.entry,
+                                            loggedIn = true,
+                                            loading = false,
+                                            error = message,
+                                        ),
+                                    )
+                                    break
+                                }
+                            } else {
+                                if (platform == Platform.SF) {
+                                    // 本地生成的码不能证明服务端会话仍有效。
+                                    if (current.extra["staticSeg"] == null) rememberSegment(current, code)
+                                } else session.markChecked(current, true)
+                                val deadline = code.expireAt ?: (now() + 180_000L)
+                                activeCode = CachedIdentityCode(capturedAt, code, deadline)
+                                cachedCodes[req.entry] = activeCode
+                            }
+                        }
                     }
-                    currentCoroutineContext().ensureActive()
-                    if (!session.isCurrent(current) || request.value != req) break
-                    allowWeb = false
-                    if (code.platform != platform || code.content.isBlank() || code.content.length > 512 ||
-                        code.content.equals("null", ignoreCase = true) || (code.expireAt ?: Long.MAX_VALUE) <= now()
-                    ) {
-                        _state.value = decorate(loading.copy(loading = false, error = "身份码无效或已过期，请手动刷新"))
-                        break
-                    }
-                    if (platform == Platform.SF) {
-                        // 本地生成的码不能证明服务端会话仍有效。
-                        if (current.extra["staticSeg"] == null) rememberSegment(current, code)
-                    } else session.markChecked(current, true)
-                    val deadline = code.expireAt ?: (now() + 180_000L)
+
                     while (true) {
-                        val remaining = deadline - now()
-                        if (remaining <= 0) break
-                        _state.value = decorate(loading.copy(loading = false, code = code, seconds = 1 + (remaining - 1) / 1000))
-                        delay(minOf(1000L, remaining))
+                        val remaining = activeCode.deadline - now()
+                        if (remaining <= 0L) {
+                            evictIfSame(req.entry, activeCode)
+                            // 过期后立即清掉旧码并收起全屏层，再在前台可见时重新取码。
+                            _state.value = decorate(IdCodeUiState(req.entry, loggedIn = true, loading = false))
+                            break
+                        }
+                        val secs = remainingSeconds(remaining)
+                        _state.value = decorate(
+                            IdCodeUiState(
+                                entry = req.entry,
+                                code = activeCode.code,
+                                loggedIn = true,
+                                loading = false,
+                                error = refreshError,
+                                seconds = secs,
+                                refreshNoticeId = noticeId,
+                            ),
+                        )
+                        delay(nextTickDelayMs(remaining, secs))
                     }
                 }
             }
         } finally {
+            pruneCache(session.credentials.value, session.loginStates.value)
             _state.value = decorate(IdCodeUiState(request.value.entry))
         }
     }
+
+    private fun pruneCache(
+        credentials: Map<Platform, Credential>,
+        loginStates: Map<Platform, PlatformLoginState>,
+    ) {
+        val currentNow = now()
+        val iterator = cachedCodes.entries.iterator()
+        while (iterator.hasNext()) {
+            val (entry, cached) = iterator.next()
+            val cred = credentials[entry.platform]
+            val needRelogin = loginStates[entry.platform]?.needRelogin == true
+            if (cred == null || needRelogin || cred.capturedAt != cached.ownerCapturedAt || cached.deadline <= currentNow) {
+                iterator.remove()
+            }
+        }
+    }
+
+    private fun validCachedCode(entry: IdentityEntry, expectedCapturedAt: Long? = null): CachedIdentityCode? {
+        val cached = cachedCodes[entry] ?: return null
+        val cred = session.credentials.value[entry.platform]
+        val needRelogin = session.loginStates.value[entry.platform]?.needRelogin == true
+        val ownerOk = cred != null && !needRelogin &&
+            cred.capturedAt == cached.ownerCapturedAt &&
+            (expectedCapturedAt == null || expectedCapturedAt == cached.ownerCapturedAt)
+        if (!ownerOk || cached.deadline <= now()) {
+            cachedCodes.remove(entry)
+            return null
+        }
+        return cached
+    }
+
+    private fun evictPlatform(platform: Platform) {
+        val iterator = cachedCodes.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().key.platform == platform) iterator.remove()
+        }
+    }
+
+    private fun evictIfSame(entry: IdentityEntry, expected: CachedIdentityCode) {
+        if (cachedCodes[entry] === expected) cachedCodes.remove(entry)
+    }
+
+    private fun remainingSeconds(remainingMs: Long): Long = 1L + (remainingMs - 1L) / 1000L
+
+    private fun nextTickDelayMs(remainingMs: Long, displayedSeconds: Long): Long =
+        (remainingMs - (displayedSeconds - 1L) * 1000L).coerceAtLeast(1L)
 
     private fun applyStoredChoice() {
         val stored = identityChoices.current()
