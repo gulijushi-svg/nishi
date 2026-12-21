@@ -81,5 +81,7 @@ adb shell date
 adb install -r "$apk"
 installed="$(adb shell pm list packages com.fengkao.timetable.demo | tr -d '\r')"
 grep -Fxq package:com.fengkao.timetable.demo <<< "$installed"
+# The home screen asks for this on first launch, and the system dialog would cover every capture.
+adb shell pm grant com.fengkao.timetable.demo android.permission.POST_NOTIFICATIONS
 
 python3 -u "$GITHUB_WORKSPACE/.github/scripts/android-ui-screenshots.py" "$out"

@@ -134,7 +134,7 @@ def diagnose(out):
     log = adb("logcat", "-d", "-t", "4000").stdout
     (out / "logcat.txt").write_bytes(log)
     for line in log.decode("utf-8", "replace").splitlines():
-        if "AndroidRuntime" in line or "FATAL EXCEPTION" in line or "ANR in" in line:
+        if " E AndroidRuntime" in line or "ANR in" in line:
             print("logcat:", line[:300], flush=True)
 
 
