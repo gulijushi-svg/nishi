@@ -883,7 +883,9 @@ fun WashLogin(
             enabled = state.canSubmitCode,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             shape = AppShape.control,
-            colors = ButtonDefaults.buttonColors(containerColor = ServiceKind.Laundry.action, contentColor = Color.White),
+            colors = ButtonDefaults.buttonColors(containerColor = ServiceKind.Laundry.action, contentColor = Color.White,
+                disabledContainerColor = ServiceKind.Laundry.action.copy(alpha = if (IsDark) 0.45f else 0.38f),
+                disabledContentColor = Color.White.copy(alpha = 0.85f)),
         ) {
             if (state.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
             else Text(submitLabel, fontWeight = FontWeight.SemiBold)
