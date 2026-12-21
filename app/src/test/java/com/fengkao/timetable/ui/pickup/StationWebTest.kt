@@ -64,10 +64,21 @@ class StationWebTest {
         assertTrue(dark.contains("https://page.cainiao.com"))
         assertTrue(dark.contains("/cn-app-web/identity-code/index.html"))
         assertTrue(dark.contains("getElementById('auth-code-id')"))
+        assertTrue(dark.contains("正在获取菜鸟驿站身份码"))
+        assertTrue(dark.contains("nishi-spinner"))
+        assertTrue(dark.contains("data-nishi-card','loading'"))
+        assertTrue(dark.contains("data-nishi-card','ready'"))
         assertTrue(dark.endsWith("window.__nishiCainiaoCard(true);"))
         assertTrue(light.endsWith("window.__nishiCainiaoCard(false);"))
         for (forbidden in listOf("document.cookie", "localStorage", "sessionStorage", "fetch(", "XMLHttpRequest", "sendBeacon")) {
             assertFalse(forbidden, dark.contains(forbidden))
         }
+        assertFalse(CainiaoCardScript.PHASE_PROBE.contains("cookie"))
+        assertEquals(CainiaoCardPhase.READY, parseCainiaoCardPhase("\"ready\""))
+        assertEquals(CainiaoCardPhase.OFFICIAL, parseCainiaoCardPhase("\"official\""))
+        assertEquals(CainiaoCardPhase.LOADING, parseCainiaoCardPhase("\"loading\""))
+        assertEquals(CainiaoCardPhase.LOADING, parseCainiaoCardPhase(null))
+        assertEquals("正在获取菜鸟驿站身份码", IdentityEntry.CAINIAO.loadingMessage())
+        assertEquals("正在获取拼多多身份码", IdentityEntry.PDD.loadingMessage())
     }
 }

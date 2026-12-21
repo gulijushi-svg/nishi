@@ -36,7 +36,15 @@ internal fun installPickupSample(activity: DemoActivity, unbound: Boolean = fals
     val accountRegistry = PlatformRegistry(registry.adapters + (Platform.TAOBAO to offlineTaobao()))
     val provider = ViewModelProvider(activity, viewModelFactory {
         initializer { ExpressViewModel(registry, session, DeviceExpressStore(activity.applicationContext)) }
-        initializer { IdCodeViewModel(registry, session) }
+        initializer {
+            IdCodeViewModel(
+                registry,
+                session,
+                identityChoices = com.fengkao.timetable.ui.pickup.IdentityChoiceController(
+                    com.fengkao.timetable.ui.pickup.DeviceIdentityPreferenceStore(activity.applicationContext),
+                ),
+            )
+        }
         initializer { PickupAccountViewModel(accountRegistry, session, PickupGraph.pddQrClient, activity.applicationContext) }
     })
     provider[ExpressViewModel::class.java]

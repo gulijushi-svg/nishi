@@ -11,6 +11,8 @@ package com.fengkao.timetable.ui.pickup
  *   or an unrecognized DOM layout appears.
  */
 internal object CainiaoCardScript {
+    const val LOADING_MESSAGE = "正在获取菜鸟驿站身份码"
+
     private const val SCRIPT = """(function(){
 'use strict';
 var ORIGIN='https://page.cainiao.com';
@@ -33,13 +35,18 @@ if(!window.__nishiCainiaoCard){
     '#nishi-cainiao-card [data-nishi-barcode][data-enlarged="true"]{height:144px}',
     '#nishi-cainiao-card .nishi-expiry{margin-top:10px;display:inline-block;padding:3px 10px;border-radius:999px;background:#EDF3FC;color:#174B8E;font-size:12px;font-weight:500}',
     '#nishi-cainiao-card .nishi-hint{margin-top:10px;font-size:12px;color:#5D6470}',
+    '#nishi-cainiao-card .nishi-loading{padding:28px 12px 20px;display:flex;flex-direction:column;align-items:center;gap:16px}',
+    '#nishi-cainiao-card .nishi-spinner{width:36px;height:36px;border:3px solid rgba(23,75,142,0.18);border-top-color:#174B8E;border-radius:50%;animation:nishi-spin 0.8s linear infinite}',
+    '#nishi-cainiao-card .nishi-loading-text{font-size:19px;font-weight:700;line-height:1.35}',
+    '@keyframes nishi-spin{to{transform:rotate(360deg)}}',
     'html[data-nishi-theme="dark"] #nishi-cainiao-card{color:#F2F5FA}',
     'html[data-nishi-theme="dark"] #nishi-cainiao-card .nishi-refresh{background:rgba(168,199,250,0.16);color:#A8C7FA}',
     'html[data-nishi-theme="dark"] #nishi-cainiao-card .nishi-expiry{background:rgba(168,199,250,0.14);color:#B8D2FB}',
-    'html[data-nishi-theme="dark"] #nishi-cainiao-card .nishi-hint{color:#A6B0C2}'
+    'html[data-nishi-theme="dark"] #nishi-cainiao-card .nishi-hint{color:#A6B0C2}',
+    'html[data-nishi-theme="dark"] #nishi-cainiao-card .nishi-spinner{border-color:rgba(168,199,250,0.22);border-top-color:#A8C7FA}'
   ].join('\n');
   (document.head||document.documentElement).appendChild(style);
-  var card,barcode,phone,expiry,sourceRoot,darkMode=false,scheduled=false,observer,timer;
+  var card,barcode,phone,expiry,readyPane,loadingPane,sourceRoot,darkMode=false,scheduled=false,observer,timer;
   function visible(el){
     if(!el||!el.getClientRects||!el.getClientRects().length)return false;
     var s=getComputedStyle(el);
@@ -73,14 +80,20 @@ if(!window.__nishiCainiaoCard){
     if(visible(document.querySelector('[class^="bind-phone-root-"]')))return true;
     return false;
   }
-  function showSource(){
+  function hideCard(){
     if(card){
       card.hidden=true;
-      barcode.removeAttribute('src');
-      barcode.removeAttribute('data-enlarged');
+      if(barcode){
+        barcode.removeAttribute('src');
+        barcode.removeAttribute('data-enlarged');
+      }
     }
     document.documentElement.removeAttribute('data-nishi-card');
     if(sourceRoot)sourceRoot.removeAttribute('inert');
+  }
+  function showSource(){
+    hideCard();
+    document.documentElement.setAttribute('data-nishi-official','1');
   }
   function updateText(el,selector,pattern){
     var orig=sourceRoot&&sourceRoot.querySelector(selector);
@@ -93,11 +106,16 @@ if(!window.__nishiCainiaoCard){
     card=document.createElement('section');
     card.id='nishi-cainiao-card';
     card.hidden=true;
-    card.innerHTML='<header><h2>菜鸟出库码</h2><button type="button" class="nishi-refresh">刷新</button></header>'+
+    card.innerHTML='<div class="nishi-loading"><div class="nishi-spinner" aria-hidden="true"></div>'+
+      '<div class="nishi-loading-text">正在获取菜鸟驿站身份码</div></div>'+
+      '<div class="nishi-ready" hidden>'+
+      '<header><h2>菜鸟出库码</h2><button type="button" class="nishi-refresh">刷新</button></header>'+
       '<div class="nishi-phone" hidden></div>'+
       '<div class="nishi-code-box"><img data-nishi-barcode alt="菜鸟出库码"></div>'+
       '<div class="nishi-expiry" hidden></div>'+
-      '<div class="nishi-hint">点按条码可放大 · 仅供本人取件</div>';
+      '<div class="nishi-hint">点按条码可放大 · 仅供本人取件</div></div>';
+    loadingPane=card.querySelector('.nishi-loading');
+    readyPane=card.querySelector('.nishi-ready');
     barcode=card.querySelector('[data-nishi-barcode]');
     phone=card.querySelector('.nishi-phone');
     expiry=card.querySelector('.nishi-expiry');
@@ -111,6 +129,31 @@ if(!window.__nishiCainiaoCard){
     });
     document.body.appendChild(card);
   }
+  function pinRoot(){
+    var root=document.getElementById('root');
+    if(root){
+      sourceRoot=root;
+      sourceRoot.setAttribute('inert','');
+    }
+  }
+  function showLoading(){
+    if(!document.body)return;
+    document.documentElement.removeAttribute('data-nishi-official');
+    if(!card)mount();
+    loadingPane.hidden=false;
+    readyPane.hidden=true;
+    card.hidden=false;
+    document.documentElement.setAttribute('data-nishi-card','loading');
+    pinRoot();
+  }
+  function showReady(){
+    loadingPane.hidden=true;
+    readyPane.hidden=false;
+    card.hidden=false;
+    document.documentElement.removeAttribute('data-nishi-official');
+    document.documentElement.setAttribute('data-nishi-card','ready');
+    pinRoot();
+  }
   function sync(){
     scheduled=false;
     if(!document.body)return;
@@ -119,20 +162,21 @@ if(!window.__nishiCainiaoCard){
     var code=document.getElementById('auth-code-id');
     var root=document.getElementById('root');
     if(!root||!code||!root.contains(code)||!visible(code)||!code.complete||!code.naturalWidth){
-      showSource();
+      showLoading();
       return;
     }
     sourceRoot=root;
     if(!card)mount();
     var src=code.currentSrc||code.src;
-    if(!src){showSource();return;}
+    if(!src){showLoading();return;}
     if(barcode.getAttribute('src')!==src)barcode.src=src;
-    if(!barcode.complete||!barcode.naturalWidth)return;
+    if(!barcode.complete||!barcode.naturalWidth){
+      showLoading();
+      return;
+    }
     updateText(phone,'[class^="home-name-"]',/\b1\d{2}[*＊•]{4}\d{4}\b/);
     updateText(expiry,'[class^="info-bottom-root-"]',/\d+(?:分钟|秒)后自动刷新/);
-    card.hidden=false;
-    document.documentElement.setAttribute('data-nishi-card','');
-    sourceRoot.setAttribute('inert','');
+    showReady();
   }
   function queue(){
     if(scheduled)return;
@@ -153,6 +197,24 @@ if(!window.__nishiCainiaoCard){
 }
 })();"""
 
+    /** Reads only presentation flags written by this script. Never inspects cookies or storage. */
+    const val PHASE_PROBE =
+        "(function(){var h=document.documentElement;" +
+            "if(h.getAttribute('data-nishi-official')==='1')return 'official';" +
+            "if(h.getAttribute('data-nishi-card')==='ready')return 'ready';" +
+            "return 'loading';})()"
+
     internal fun bootstrap(dark: Boolean): String =
         "$SCRIPT\nwindow.__nishiCainiaoCard && window.__nishiCainiaoCard($dark);"
+}
+
+internal enum class CainiaoCardPhase { LOADING, READY, OFFICIAL }
+
+internal fun parseCainiaoCardPhase(raw: String?): CainiaoCardPhase {
+    val value = raw?.trim()?.removeSurrounding("\"")?.removeSurrounding("'")
+    return when (value) {
+        "ready" -> CainiaoCardPhase.READY
+        "official" -> CainiaoCardPhase.OFFICIAL
+        else -> CainiaoCardPhase.LOADING
+    }
 }

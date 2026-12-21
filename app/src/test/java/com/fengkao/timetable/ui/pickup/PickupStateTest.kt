@@ -1032,4 +1032,90 @@ class PickupStateTest {
         assertFalse(vm.consumeStationWeb())
         resumed.cancelAndJoin()
     }
+
+    @Test fun persistedDefaultIdentityIsRestoredAndDisabledEntriesStayHidden() = runTest {
+        val session = SessionRepository(MemoryStore(), backgroundScope)
+        session.upsert(first)
+        session.upsert(Credential(pdd, "fake-pdd", capturedAt = 102))
+        val choices = IdentityChoiceController.memory(
+            IdentityChoice(enabled = setOf(IdentityEntry.PDD, IdentityEntry.CAINIAO), defaultEntry = IdentityEntry.PDD),
+        )
+        val via = Adapter(pdd).apply { identity = { IdentityCode(pdd, CodeType.BARCODE, "PDD-DEFAULT") } }
+        val station = Adapter(tb)
+        val vm = IdCodeViewModel(registry(via, station), session, identityChoices = choices) { currentTime }
+        assertEquals(IdentityEntry.PDD, vm.state.value.entry)
+        assertEquals(listOf(IdentityEntry.CAINIAO, IdentityEntry.PDD), vm.state.value.enabledEntries)
+        val visible = backgroundScope.launch { vm.showWhileVisible() }
+        runCurrent()
+        assertEquals("PDD-DEFAULT", vm.state.value.code?.content)
+        vm.setEntryEnabled(IdentityEntry.PDD, false)
+        runCurrent()
+        assertEquals(listOf(IdentityEntry.CAINIAO), vm.state.value.enabledEntries)
+        assertEquals(IdentityEntry.CAINIAO, vm.state.value.entry)
+        vm.setEntryEnabled(IdentityEntry.SF, true)
+        vm.select(IdentityEntry.SF)
+        vm.setEntryEnabled(IdentityEntry.SF, false)
+        assertEquals(IdentityEntry.CAINIAO, vm.state.value.entry)
+        vm.setEntryEnabled(IdentityEntry.CAINIAO, false)
+        assertEquals(listOf(IdentityEntry.CAINIAO), vm.state.value.enabledEntries)
+        visible.cancelAndJoin()
+    }
+
+    @Test fun firstVisitWithoutSavedChoiceStillOpensTheLoggedInPlatform() {
+        val session = SessionRepository(MemoryStore())
+        session.upsert(Credential(pdd, "fake-pdd", capturedAt = 100))
+        val vm = IdCodeViewModel(registry(Adapter(pdd)), session)
+        assertEquals(IdentityEntry.PDD, vm.state.value.entry)
+        assertEquals(IdentityEntry.entries.toList(), vm.state.value.enabledEntries)
+        assertNull(vm.state.value.defaultEntry)
+    }
+
+    @Test fun choosingIdentityPersistsDefaultAndSurvivesANewViewModel() = runTest {
+        val session = SessionRepository(MemoryStore(), backgroundScope)
+        session.upsert(first)
+        session.upsert(Credential(pdd, "fake-pdd", capturedAt = 102))
+        val store = IdentityPreferenceStore.Memory()
+        val choices = IdentityChoiceController(store)
+        val viaSf = Adapter(sf)
+        val viaPdd = Adapter(pdd).apply { identity = { IdentityCode(pdd, CodeType.BARCODE, "PDD-KEEP") } }
+        val firstVm = IdCodeViewModel(registry(viaSf, viaPdd), session, identityChoices = choices) { currentTime }
+        firstVm.select(IdentityEntry.PDD)
+        assertEquals(IdentityEntry.PDD, store.load().defaultEntry)
+        val restored = IdCodeViewModel(registry(viaSf, viaPdd), session, identityChoices = IdentityChoiceController(store)) { currentTime }
+        assertEquals(IdentityEntry.PDD, restored.state.value.entry)
+        val visible = backgroundScope.launch { restored.showWhileVisible() }
+        runCurrent()
+        assertEquals("PDD-KEEP", restored.state.value.code?.content)
+        visible.cancelAndJoin()
+    }
+
+    @Test fun unloggedDefaultIdentityStaysSelectedAndAsksForLogin() = runTest {
+        val session = SessionRepository(MemoryStore(), backgroundScope)
+        session.upsert(first)
+        val choices = IdentityChoiceController.memory(
+            IdentityChoice(defaultEntry = IdentityEntry.PDD),
+        )
+        val vm = IdCodeViewModel(registry(Adapter(sf), Adapter(pdd)), session, identityChoices = choices) { currentTime }
+        val visible = backgroundScope.launch { vm.showWhileVisible() }
+        runCurrent()
+        assertEquals(IdentityEntry.PDD, vm.state.value.entry)
+        assertFalse(vm.state.value.loggedIn)
+        assertNull(vm.state.value.code)
+        visible.cancelAndJoin()
+    }
+
+    @Test fun switchingDefaultDoesNotDropTheLastEnabledIdentity() {
+        val choices = IdentityChoiceController.memory()
+        val session = SessionRepository(MemoryStore())
+        val vm = IdCodeViewModel(registry(Adapter(sf)), session, identityChoices = choices)
+        vm.select(IdentityEntry.TAOBAO)
+        assertEquals(IdentityEntry.TAOBAO, vm.state.value.entry)
+        assertEquals(IdentityEntry.TAOBAO, choices.current().defaultEntry)
+        vm.setEntryEnabled(IdentityEntry.SF, false)
+        vm.setEntryEnabled(IdentityEntry.TAOBAO, false)
+        vm.setEntryEnabled(IdentityEntry.CAINIAO, false)
+        vm.setEntryEnabled(IdentityEntry.PDD, false)
+        assertEquals(setOf(IdentityEntry.PDD), choices.current().enabled)
+        assertEquals(IdentityEntry.PDD, vm.state.value.entry)
+    }
 }

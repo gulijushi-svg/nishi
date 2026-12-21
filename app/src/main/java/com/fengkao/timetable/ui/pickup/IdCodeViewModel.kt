@@ -45,6 +45,8 @@ data class IdCodeUiState(
     val seconds: Long? = null,
     val requirement: StationRequirement? = null,
     val offerStationWeb: Boolean = false,
+    val enabledEntries: List<IdentityEntry> = IdentityEntry.entries.toList(),
+    val defaultEntry: IdentityEntry? = null,
 ) {
     val selected: Platform get() = entry.platform
     val needsActivation: Boolean get() = requirement != null
@@ -59,7 +61,7 @@ data class IdCodeUiState(
     }
 
     val title: String get() = when {
-        loading -> "正在获取${entry.title}"
+        loading -> entry.loadingMessage()
         requirement == StationRequirement.MOBILE -> "请绑定本人收件手机号"
         requirement == StationRequirement.PROFILE -> if (entry == IdentityEntry.TAOBAO)
             "淘宝暂未查到驿站档案" else "菜鸟暂未查到驿站档案"
@@ -84,31 +86,40 @@ class IdCodeViewModel(
     private val registry: PlatformRegistry,
     private val session: SessionRepository,
     private val savedState: SavedStateHandle? = null,
+    private val identityChoices: IdentityChoiceController = IdentityChoiceController.transient(),
     private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     val loginStates = session.loginStates
+    val identityChoice = identityChoices.choice
     internal val stationAccount get() = session.credentials.value[Platform.TAOBAO]?.capturedAt
     private data class Request(val entry: IdentityEntry, val revision: Long = 0) {
         val platform get() = entry.platform
     }
     // The OS may recreate this screen after an official app visit. Only remember the tab, never the code.
-    private val restoredEntry = IdentityEntry.entries.firstOrNull { it.name == savedState?.get<String>("identityEntry") }
-    private val request = MutableStateFlow(Request(
-        restoredEntry ?: IdentityEntry.primary(ID_CODE_PLATFORMS.firstOrNull { it in session.credentials.value } ?: Platform.SF),
-    ))
-    private var manuallySelected = restoredEntry != null
+    private val initialChoice = identityChoices.current()
+    private val initialResolved = resolveInitialIdentityEntry(
+        savedState?.get<String>("identityEntry"),
+        initialChoice,
+        session.credentials.value.keys,
+    )
+    private val restoredEntry = initialResolved.first
+    private val request = MutableStateFlow(Request(restoredEntry))
+    private var manuallySelected = initialResolved.second
     // The user's request for Cainiao can span a login. Never automatically continue
     // to a different owner, a background retry or a renewed barcode.
     private var awaitingLogin = false
     private var seenTaobao = session.credentials.value[Platform.TAOBAO]
     private var webForSelection: Long? = null
     private var lastSeenAccounts = session.credentials.value.mapValues { it.value.capturedAt }
-    private val _state = MutableStateFlow(IdCodeUiState(request.value.entry))
+    private val _state = MutableStateFlow(decorate(IdCodeUiState(request.value.entry)))
     val state = _state.asStateFlow()
 
     /** Account screen CTA is an explicit choice. Do not auto-select a different newly added platform. */
     fun openCainiao() {
         lastSeenAccounts = session.credentials.value.mapValues { it.value.capturedAt }
+        if (IdentityEntry.CAINIAO !in identityChoices.current().enabled) {
+            setEntryEnabled(IdentityEntry.CAINIAO, true)
+        }
         select(IdentityEntry.CAINIAO)
     }
 
@@ -120,6 +131,7 @@ class IdCodeViewModel(
         lastSeenAccounts = session.credentials.value.mapValues { it.value.capturedAt }
         manuallySelected = true
         savedState?.set("identityEntry", IdentityEntry.CAINIAO.name)
+        persistDefault(IdentityEntry.CAINIAO)
         if (request.value.entry == IdentityEntry.CAINIAO) request.value = request.value.copy(revision = request.value.revision + 1)
         else changeEntry(IdentityEntry.CAINIAO)
     }
@@ -134,19 +146,55 @@ class IdCodeViewModel(
     fun select(platform: Platform) = select(IdentityEntry.primary(platform))
 
     fun select(entry: IdentityEntry) {
+        val enabled = identityChoices.current().enabled
+        val target = entry.takeIf { it in enabled } ?: identityChoices.current().orderedEnabled().first()
         manuallySelected = true
         seenTaobao = session.credentials.value[Platform.TAOBAO]
-        awaitingLogin = entry == IdentityEntry.CAINIAO && seenTaobao == null
+        awaitingLogin = target == IdentityEntry.CAINIAO && seenTaobao == null
         webForSelection = stationAccount?.takeIf {
-            entry == IdentityEntry.CAINIAO && session.loginStates.value[Platform.TAOBAO]?.needRelogin != true
+            target == IdentityEntry.CAINIAO && session.loginStates.value[Platform.TAOBAO]?.needRelogin != true
         }
-        savedState?.set("identityEntry", entry.name)
-        changeEntry(entry)
+        savedState?.set("identityEntry", target.name)
+        persistDefault(target)
+        changeEntry(target)
+    }
+
+    fun setDefaultEntry(entry: IdentityEntry) {
+        if (entry !in identityChoices.current().enabled) return
+        persistDefault(entry)
+        select(entry)
+    }
+
+    fun setEntryEnabled(entry: IdentityEntry, enabled: Boolean) {
+        val current = identityChoices.current()
+        if (!enabled && current.enabled.size <= 1) return
+        val nextEnabled = if (enabled) current.enabled + entry else current.enabled - entry
+        var nextDefault = current.defaultEntry
+        if (nextDefault != null && nextDefault !in nextEnabled) {
+            nextDefault = IdentityEntry.entries.first { it in nextEnabled }
+        }
+        identityChoices.save(IdentityChoice(nextEnabled, nextDefault))
+        val selected = request.value.entry
+        if (selected !in nextEnabled) {
+            select(IdentityEntry.entries.first { it in nextEnabled })
+        } else {
+            _state.value = decorate(_state.value)
+        }
+    }
+
+    private fun persistDefault(entry: IdentityEntry) {
+        val current = identityChoices.current()
+        val enabled = if (entry in current.enabled) current.enabled else current.enabled + entry
+        identityChoices.save(IdentityChoice(enabled, entry))
+        _state.value = decorate(_state.value)
     }
 
     private fun changeEntry(entry: IdentityEntry) {
-        if (entry == request.value.entry) return
-        _state.value = IdCodeUiState(entry, loading = true)
+        if (entry == request.value.entry) {
+            _state.value = decorate(_state.value)
+            return
+        }
+        _state.value = decorate(IdCodeUiState(entry, loading = true))
         request.value = Request(entry, revision = request.value.revision + 1)
     }
 
@@ -157,9 +205,14 @@ class IdCodeViewModel(
 
     /** 由界面的 RESUMED 生命周期托管。切平台、换号、离开页面均取消旧请求和倒计时。 */
     suspend fun showWhileVisible() {
+        applyStoredChoice()
         // 从账号管理返回时优先显示新登录的平台，已有选择仍可用时保留用户选择。
         val accounts = session.credentials.value
-        val available = ID_CODE_PLATFORMS.filter { it in accounts && loginStates.value[it]?.needRelogin != true }
+        val enabled = identityChoices.current().enabled
+        val available = ID_CODE_PLATFORMS.filter { platform ->
+            platform in accounts && loginStates.value[platform]?.needRelogin != true &&
+                entryForPlatform(platform, enabled) != null
+        }
         val recent = available.filter { lastSeenAccounts[it] != accounts[it]?.capturedAt }
             .maxByOrNull { accounts.getValue(it).capturedAt }
         lastSeenAccounts = accounts.mapValues { it.value.capturedAt }
@@ -167,9 +220,16 @@ class IdCodeViewModel(
         val preferred = recent ?: request.value.platform.takeIf { manuallySelected || it in available }
             ?: available.firstOrNull()
         if (preferred != null && preferred != request.value.platform) {
-            manuallySelected = false
-            savedState?.remove<String>("identityEntry")
-            changeEntry(IdentityEntry.primary(preferred))
+            val next = entryForPlatform(preferred, enabled) ?: IdentityEntry.primary(preferred)
+            if (next in enabled) {
+                manuallySelected = false
+                savedState?.remove<String>("identityEntry")
+                changeEntry(next)
+            }
+        } else if (request.value.entry !in enabled) {
+            val fallback = identityChoices.current().defaultEntry
+                ?: identityChoices.current().orderedEnabled().first()
+            changeEntry(fallback)
         }
         try {
             combine(request, session.credentials, session.loginStates) { req, creds, states ->
@@ -189,12 +249,12 @@ class IdCodeViewModel(
                 }
                 webForSelection = null
                 if (cred == null || expired || cred.capturedAt != capturedAt) {
-                    _state.value = IdCodeUiState(req.entry, error = if (expired) "登录已失效，请重新登录" else null)
+                    _state.value = decorate(IdCodeUiState(req.entry, error = if (expired) "登录已失效，请重新登录" else null))
                     return@collectLatest
                 }
                 while (true) {
                     val current = session.credentials.value[platform]?.takeIf { it.capturedAt == capturedAt } ?: break
-                    val loading = IdCodeUiState(req.entry, loggedIn = true, loading = true)
+                    val loading = decorate(IdCodeUiState(req.entry, loggedIn = true, loading = true))
                     _state.value = loading
                     val code = try {
                         val adapter = registry.adapters.getValue(platform)
@@ -249,8 +309,24 @@ class IdCodeViewModel(
                 }
             }
         } finally {
-            _state.value = IdCodeUiState(request.value.entry)
+            _state.value = decorate(IdCodeUiState(request.value.entry))
         }
+    }
+
+    private fun applyStoredChoice() {
+        val stored = identityChoices.current()
+        _state.value = decorate(_state.value)
+        if (request.value.entry !in stored.enabled) {
+            val fallback = stored.defaultEntry ?: stored.orderedEnabled().first()
+            manuallySelected = true
+            savedState?.set("identityEntry", fallback.name)
+            changeEntry(fallback)
+        }
+    }
+
+    private fun decorate(state: IdCodeUiState): IdCodeUiState {
+        val choice = identityChoices.current()
+        return state.copy(enabledEntries = choice.orderedEnabled(), defaultEntry = choice.defaultEntry)
     }
 
     private fun rememberSegment(cred: Credential, code: IdentityCode) {

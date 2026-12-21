@@ -27,8 +27,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -57,6 +60,8 @@ private class StationBrowser(
     var error by mutableStateOf<String?>(null)
         private set
     var blocked by mutableStateOf(false)
+        private set
+    var cardPhase by mutableStateOf(CainiaoCardPhase.LOADING)
         private set
     val webView get() = view
 
@@ -108,6 +113,7 @@ private class StationBrowser(
                     error = null
                     blocked = false
                     loading = true
+                    cardPhase = CainiaoCardPhase.LOADING
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
@@ -117,6 +123,9 @@ private class StationBrowser(
                     loading = false
                     if (StationWeb.isCainiaoIdentityPage(url)) {
                         runCatching { view.evaluateJavascript(CainiaoCardScript.bootstrap(darkTheme), null) }
+                        probeCardPhase()
+                    } else {
+                        cardPhase = CainiaoCardPhase.OFFICIAL
                     }
                 }
 
@@ -139,6 +148,7 @@ private class StationBrowser(
     fun fail(reason: String) {
         error = reason
         loading = false
+        cardPhase = CainiaoCardPhase.LOADING
     }
 
     fun open(target: StationWeb) {
@@ -148,7 +158,30 @@ private class StationBrowser(
         blocked = false
         origin = StationWeb.host(target.url).orEmpty()
         loading = true
+        cardPhase = CainiaoCardPhase.LOADING
         view.loadUrl(target.url)
+    }
+
+    fun probeCardPhase() {
+        if (closed) return
+        val url = view.url.orEmpty()
+        if (!StationWeb.isCainiaoIdentityPage(url)) {
+            if (!loading) cardPhase = CainiaoCardPhase.OFFICIAL
+            return
+        }
+        runCatching {
+            view.evaluateJavascript(CainiaoCardScript.PHASE_PROBE) { raw ->
+                if (!closed) cardPhase = parseCainiaoCardPhase(raw)
+            }
+        }
+    }
+
+    fun showIdentityPlaceholder(): Boolean {
+        if (error != null) return false
+        if (loading) return true
+        val url = view.url.orEmpty()
+        if (url.isNotEmpty() && !StationWeb.isCainiaoIdentityPage(url)) return false
+        return cardPhase == CainiaoCardPhase.LOADING
     }
 
     fun back(close: () -> Unit) {
@@ -165,6 +198,7 @@ private class StationBrowser(
         val url = view.url.orEmpty()
         if (prepared && !closed && StationWeb.isCainiaoIdentityPage(url)) {
             runCatching { view.evaluateJavascript(CainiaoCardScript.bootstrap(dark), null) }
+            probeCardPhase()
         }
     }
 
@@ -257,34 +291,56 @@ internal fun InlineCainiaoCard(
                 if (browser.loading) browser.fail("页面加载超时，请稍后重试")
             }
         }
+        LaunchedEffect(browser) {
+            while (true) {
+                browser.probeCardPhase()
+                kotlinx.coroutines.delay(180)
+            }
+        }
     }
+    val showPlaceholder = browser != null && browser.showIdentityPlaceholder()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(
             Modifier.fillMaxWidth().weight(1f),
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
-            Column(Modifier.fillMaxSize()) {
-                if (browser != null && browser.loading) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
-                Box(Modifier.fillMaxWidth().weight(1f)) {
-                    if (browser != null) {
-                        key(browser) {
-                            AndroidView({ browser.webView }, Modifier.fillMaxSize())
-                        }
+            Box(Modifier.fillMaxSize()) {
+                if (browser != null) {
+                    key(browser) {
+                        AndroidView(
+                            factory = { browser.webView },
+                            update = { view -> view.alpha = if (showPlaceholder && browser.error == null) 0f else 1f },
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
-                    val problem = if (browser == null) "请启用或更新 Android System WebView"
-                        else browser.error
-                    if (problem != null) {
-                        Column(
-                            Modifier.fillMaxSize().padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                        ) {
-                            Text(problem, style = MaterialTheme.typography.bodyMedium)
-                            Button(onClick = { reset++ }) { Text("重新加载") }
-                        }
+                }
+                if (showPlaceholder && browser.error == null) {
+                    Column(
+                        Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(36.dp), strokeWidth = 3.dp)
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            CainiaoCardScript.LOADING_MESSAGE,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 19.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                val problem = if (browser == null) "请启用或更新 Android System WebView"
+                    else browser.error
+                if (problem != null) {
+                    Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                    ) {
+                        Text(problem, style = MaterialTheme.typography.bodyMedium)
+                        Button(onClick = { reset++ }) { Text("重新加载") }
                     }
                 }
             }
