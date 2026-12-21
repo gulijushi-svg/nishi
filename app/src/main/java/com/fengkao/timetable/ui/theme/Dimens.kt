@@ -7,11 +7,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** 浮动底栏自身高度：56dp 按钮 + 上下 4dp 内边距 + 描边，再加底部 10dp 外边距。 */
-private val FloatingBarFootprint = 80.dp
+/**
+ * 底栏从导航条上沿算起的高度。实测比「56 + 内边距」更高：标签行 56、卡片内边距 10、
+ * 描边 2、底部外边距 10，再给一行被切到的文字留出空档。
+ */
+private val FloatingBarFootprint = 120.dp
 
 /** 底栏上方额外留出的呼吸空间 */
-private val FloatingBarGap = 16.dp
+private val FloatingBarGap = 24.dp
 
 /**
  * 主 Tab 页面可滚动内容底部需要留出的高度，保证最后一项能完整滚出浮动底栏。
@@ -22,5 +25,6 @@ private val FloatingBarGap = 16.dp
 @Composable
 fun bottomBarClearance(): Dp {
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    return maxOf(116.dp, nav + FloatingBarFootprint + FloatingBarGap)
+    // 116 挡不住三键导航：底栏实际顶到内容上，首页最后一张卡的标题被切掉。
+    return maxOf(168.dp, nav + FloatingBarFootprint + FloatingBarGap)
 }

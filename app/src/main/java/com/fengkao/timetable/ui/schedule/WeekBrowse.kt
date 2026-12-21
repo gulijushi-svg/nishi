@@ -10,13 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,6 +52,7 @@ import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.PeriodTime
 import com.fengkao.timetable.ui.design.cardSurface
 import com.fengkao.timetable.ui.theme.AppShape
+import com.fengkao.timetable.ui.theme.bottomBarClearance
 import com.fengkao.timetable.ui.theme.AppType
 import com.fengkao.timetable.ui.theme.BrandGreen
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
@@ -70,9 +68,6 @@ import com.fengkao.timetable.widget.WidgetText
 import java.time.LocalDate
 
 private val DayChars = listOf("一", "二", "三", "四", "五", "六", "日")
-
-/** 底栏是浮在内容上的，高度按底栏本体估算，系统导航条另加。 */
-internal val FloatingTabClearance = 112.dp
 
 private val LeftColumn = 36.dp
 private val BlockShape = RoundedCornerShape(8.dp)
@@ -151,11 +146,10 @@ internal fun WeekBrowseGrid(
     }
     val scroll = rememberScrollState()
     val swipe by rememberUpdatedState(onWeekSwipe)
-    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Column(
         modifier
             .fillMaxSize()
-            .padding(bottom = FloatingTabClearance + nav)
+            .padding(bottom = bottomBarClearance())
             .pointerInput(Unit) {
                 var acc = 0f
                 detectHorizontalDragGestures(
@@ -411,5 +405,4 @@ private fun browseName(course: CourseBlock, overrides: Map<String, String>): Str
 
 /** 浏览页底部让开浮层底栏和系统导航条。列表、月历共用同一段空隙。 */
 @Composable
-internal fun agendaBottomPadding(): Dp =
-    FloatingTabClearance + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+internal fun agendaBottomPadding(): Dp = bottomBarClearance()
