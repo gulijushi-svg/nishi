@@ -1,5 +1,6 @@
 package com.fengkao.timetable.data.wash
 
+import com.fengkao.timetable.data.ProtocolConstants
 import okhttp3.Interceptor
 import okhttp3.Response
 import java.security.MessageDigest
@@ -8,9 +9,9 @@ import java.security.MessageDigest
  * 洗衣接口签名。字段顺序和拼接方式必须与原客户端一致：
  * appSecret、channel、timestamp、token、version、请求路径。
  */
-internal const val WASH_APP_SECRET = "nFU9pbG8YQoAe1kFh+E7eyrdlSLglwEJeA0wwHB1j5o="
-internal const val WASH_CHANNEL = "android_app"
-internal const val WASH_VERSION = "1.60.3"
+internal const val WASH_APP_SECRET = ProtocolConstants.WASH_APP_SECRET
+internal const val WASH_CHANNEL = ProtocolConstants.WASH_CHANNEL
+internal const val WASH_VERSION = ProtocolConstants.WASH_VERSION
 
 internal fun washSignature(path: String, token: String, timestamp: String): String {
     val raw = "appSecret=$WASH_APP_SECRET&channel=$WASH_CHANNEL&timestamp=$timestamp&token=$token&version=$WASH_VERSION&$path"

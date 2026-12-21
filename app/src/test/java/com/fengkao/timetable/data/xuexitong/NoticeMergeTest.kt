@@ -71,4 +71,11 @@ class NoticeMergeTest {
         )
         assertEquals(listOf("new", "mid", "old"), result.notices.map { it.id })
     }
+
+    @Test fun archivedServerUnreadIsNeitherCountedNorPushed() {
+        val result = mergeNotices(listOf(notice("A", 10)), emptyList(), emptySet(), false, archived = setOf("A"))
+        assertEquals(0, result.unreadCount)
+        assertTrue(result.newUnread.isEmpty())
+        assertEquals("A", result.notices.single().id)
+    }
 }

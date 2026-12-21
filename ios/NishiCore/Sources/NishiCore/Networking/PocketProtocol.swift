@@ -948,15 +948,16 @@ public enum PocketLinks {
         options: [.caseInsensitive]
     )
 
-    /// 仅允许 `https://pocketuni.net` 及其子域进入携带会话桥接的内置网页。
+    public static let webHosts = ["pocketuni.net", "mobile.pocketuni.net", "class.pocketuni.net", "h5.pocketuni.net"]
     public static func isTrustedWebUrl(_ raw: String?) -> Bool {
         let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty, let components = URLComponents(string: text) else { return false }
         let scheme = components.scheme?.lowercased() ?? ""
         var host = components.host?.lowercased() ?? ""
         while host.hasSuffix(".") { host.removeLast() }
-        guard scheme == "https", !host.isEmpty else { return false }
-        return host == "pocketuni.net" || host.hasSuffix(".pocketuni.net")
+        guard scheme == "https", components.user == nil, components.password == nil,
+              components.port == nil || components.port == 443 else { return false }
+        return webHosts.contains(host)
     }
 
     /// 从整段聊天/分享文案或纯链接中提取活动编号。

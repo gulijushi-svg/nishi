@@ -20,7 +20,9 @@ object TermCalculator {
     fun automaticTarget(calendar: TermSpec, cached: TermSpec?): TermSpec =
         cached?.takeIf { it.rank > calendar.rank } ?: calendar
 
-    fun today(): LocalDate = LocalDate.now()
+    /** Campus notices and lesson times refer to the school, even while travelling. */
+    val campusZone: java.time.ZoneId = java.time.ZoneId.of("Asia/Shanghai")
+    fun today(): LocalDate = LocalDate.now(campusZone)
 
     /**
      * 按校历规则推断“当前”学期：

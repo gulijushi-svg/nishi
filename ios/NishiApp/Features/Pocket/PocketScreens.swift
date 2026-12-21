@@ -241,6 +241,7 @@ final class PocketModel {
 
     func logout() {
         service.logout()
+        PocketSiteData.removeLegacy()
         account = service.snapshot()
         activities = []
         activitiesMore = false
@@ -1018,6 +1019,25 @@ struct PocketActivityRow: View {
     }
 }
 
+@MainActor
+enum PocketWrite {
+    /// Never replay a write to recover a failed read. Report acceptance before waiting on the read.
+    static func submit<T>(
+        write: () async throws -> String,
+        accepted: (String) -> Void,
+        read: () async throws -> T
+    ) async throws -> T? {
+        let message = try await write()
+        accepted(message)
+        return try? await read()
+    }
+
+    static func uncertain(_ error: Error) -> Bool {
+        if let known = error as? PocketError { return known.isTransient }
+        return true
+    }
+}
+
 struct PocketDetailView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.colorScheme) private var colorScheme
@@ -1034,6 +1054,7 @@ struct PocketDetailView: View {
     @State private var showReason = false
     @State private var reason = ""
     @State private var showCancelConfirm = false
+    @State private var needsRecheck = false
 
     var body: some View {
         Group {
@@ -1047,17 +1068,23 @@ struct PocketDetailView: View {
                             }
                             metricsRow(detail)
                             quickActionBar(detail)
+                                .disabled(needsRecheck || busy)
                             scheduleCard(detail)
                             signRuleCard(detail)
                             detailStory(detail)
                             organizerCard(detail)
-                            if let message {
-                                NishiBanner(text: message, tint: isError ? NishiTheme.signalRed : NishiTheme.signalGreen)
-                            }
                         }
                         .padding(16)
                     }
-                    stickyActionBar(detail)
+                    if let message {
+                        NishiBanner(text: message, tint: isError ? NishiTheme.signalRed : NishiTheme.signalGreen)
+                    }
+                    if needsRecheck {
+                        Button("仅刷新活动详情") { Task { await reload() } }
+                            .disabled(busy).padding()
+                    } else {
+                        stickyActionBar(detail)
+                    }
                 }
             } else if busy {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1512,32 +1539,48 @@ struct PocketDetailView: View {
     }
 
     private func reload() async {
+        guard !busy else { return }
         busy = true
         defer { busy = false }
         do {
             detail = try await env.pocketService.activity(id: id)
+            needsRecheck = false
             message = nil
             isError = false
         } catch is CancellationError {
             return
         } catch {
-            message = error.localizedDescription
-            isError = true
+            if !needsRecheck {
+                message = error.localizedDescription
+                isError = true
+            }
         }
     }
 
     private func perform(_ event: String, reason: String = "", address: String = "", star: Int = 5, content: String = "") async {
+        guard !busy, !needsRecheck else { return }
         busy = true
         defer { busy = false }
         do {
-            message = try await env.pocketService.perform(id: id, event: event, reason: reason, address: address, star: star, content: content)
-            isError = false
-            NishiHaptics.notify(.success)
-            detail = try await env.pocketService.activity(id: id)
-        } catch is CancellationError {
-            return
+            let refreshed = try await PocketWrite.submit {
+                try await env.pocketService.perform(id: id, event: event, reason: reason, address: address, star: star, content: content)
+            } accepted: { result in
+                message = result.isEmpty ? "操作成功" : result
+                needsRecheck = true
+                isError = false
+                NishiHaptics.notify(.success)
+            } read: {
+                try await env.pocketService.activity(id: id)
+            }
+            if let refreshed {
+                detail = refreshed
+                needsRecheck = false
+            } else {
+                message = (message ?? "操作成功") + "，详情刷新失败，请刷新核对，勿重复提交。"
+            }
         } catch {
-            message = error.localizedDescription
+            needsRecheck = PocketWrite.uncertain(error)
+            message = needsRecheck ? "操作结果未确认，请刷新活动详情，勿重复提交。" : error.localizedDescription
             isError = true
             NishiHaptics.notify(.error)
         }

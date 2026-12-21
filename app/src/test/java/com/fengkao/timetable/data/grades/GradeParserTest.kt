@@ -228,4 +228,29 @@ class GradeParserTest {
         assertNotNull(actual)
         assertEquals(expected, actual!!, 0.0001)
     }
+
+    @Test fun emptyResponseCannotEraseEitherAnOldTermOrTheLatest() {
+        val store = GradeStore(folder.root)
+        val previous = snapshot(2025, 2, "历史", 1)
+        val current = snapshot(2026, 1, "当前", 2)
+        store.save(previous)
+        store.save(current)
+        for (item in listOf(previous, current)) {
+            val empty = item.copy(records = emptyList(), fetchedAt = 10)
+            assertFalse(store.save(empty))
+            assertEquals(item, store.saveAndResolve(empty))
+        }
+        assertEquals(current, GradeStore(folder.root).loadLatest())
+        assertNull(GradeParser.parse(JSONObject("""{"items":[{"unknown":"bad row"}]}""")))
+    }
+
+    @Test fun exactRepeatsDoNotMultiplyCreditsAndRetakesKeepOfficialZero() {
+        val row = JSONObject("""{"kcmc":"课程","xf":2,"cj":55,"jd":0,"ksxz":"正常考试"}""")
+        val again = JSONObject("""{"kcmc":"课程","xf":2,"cj":75,"ksxz":"重修"}""")
+        val snapshot = GradeParser.parse(JSONObject().put("items", JSONArray().put(row).put(row).put(again)))!!
+        assertEquals(2, snapshot.totalCount())
+        assertNear(0.0, snapshot.gpa())
+        assertNear(1.25, snapshot.mixedEstimate())
+        assertNull(snapshot.records.last().gradePoint)
+    }
 }

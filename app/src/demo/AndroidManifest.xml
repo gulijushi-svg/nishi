@@ -3,6 +3,7 @@
     <!-- Screenshots cannot contact accounts, SMS gateways, or water/laundry devices. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <application>
+        <service android:name=".data.pickup.sms.CainiaoNotificationListenerService" tools:node="remove" />
         <activity android:name=".MainActivity">
             <intent-filter tools:node="removeAll" />
         </activity>

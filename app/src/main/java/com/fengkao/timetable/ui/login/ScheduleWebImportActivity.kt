@@ -1,5 +1,7 @@
 package com.fengkao.timetable.ui.login
 
+import com.fengkao.timetable.launchAcademic
+
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
@@ -107,11 +109,12 @@ private fun WebImportScreen(
             error = "没有读取到课程，请确认已打开个人课表页并选择了正确学期"
             return
         }
-        scope.launch {
+        scope.launchAcademic {
             try {
                 val account = withContext(Dispatchers.IO) {
                     val existingAccount = container.settings.first().account.trim()
                     val id = schedule.student.studentId.trim()
+                    check(existingAccount.isBlank() || id == existingAccount) { "请先退出当前用户，再导入其他学号的课表" }
                     val savedAccount = id.ifBlank { existingAccount }
                     container.settings.saveCredentials(savedAccount, null, DEFAULT_BASE_URL, false)
                     container.settings.setAutoSync(false)
@@ -121,6 +124,7 @@ private fun WebImportScreen(
                         TermSpec(schedule.xnm, schedule.term),
                     )
                     container.cache.save(schedule)
+                    if (savedAccount.isNotBlank()) com.fengkao.timetable.data.electricity.ElectricityAlertScheduler.ensure(context)
                     savedAccount
                 }
                 error = null
@@ -134,7 +138,7 @@ private fun WebImportScreen(
 
     val bridge = remember {
         NishiBridge { raw ->
-            scope.launch(Dispatchers.Main) { handleResult(raw) }
+            scope.launchAcademic(Dispatchers.Main) { handleResult(raw) }
         }
     }
     val webView = remember {
@@ -168,7 +172,7 @@ private fun WebImportScreen(
                     if (url?.startsWith("https://jwgl.zznu.edu.cn/jwglxt/") == true &&
                         !url.contains("login_slogin")
                     ) {
-                        scope.launch { container.academicSession.captureFromWebView(url) }
+                        scope.launchAcademic { container.academicSession.captureFromWebView(url) }
                     }
                     status = if (url?.contains("xskbcx") == true) {
                         "已进入个人课表页，点击“读取当前课表”"

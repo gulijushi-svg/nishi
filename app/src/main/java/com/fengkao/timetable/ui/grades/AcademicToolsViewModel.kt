@@ -1,5 +1,7 @@
 package com.fengkao.timetable.ui.grades
 
+import com.fengkao.timetable.launchAcademic
+
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,6 +26,8 @@ import android.os.Build
 
 data class AcademicToolsState(
     val exams: List<ExamRecord> = emptyList(),
+    /** 考试接口至少成功返回过一次；用来区分「确实没考试」和「还没查」。 */
+    val examsLoaded: Boolean = false,
     val notices: List<AcademicNotice> = emptyList(),
     val selected: List<SelectedCourse> = emptyList(),
     val blocks: List<BlockCourse> = emptyList(),
@@ -41,7 +45,7 @@ class AcademicToolsViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<AcademicToolsState> = _state.asStateFlow()
 
     fun loadExams() = request("考试信息", { repository.fetchExams() }) {
-        _state.update { state -> state.copy(exams = it) }
+        _state.update { state -> state.copy(exams = it, examsLoaded = true) }
     }
 
     fun loadNotices() = request("通知消息", { repository.fetchNotifications() }) {
@@ -82,11 +86,11 @@ class AcademicToolsViewModel(app: Application) : AndroidViewModel(app) {
     private fun export(label: String, failMessage: String, write: () -> String) {
         if (_state.value.loading != null) return
         _state.update { it.copy(loading = "导出$label", message = null, error = false) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             val path = runCatching { withContext(Dispatchers.IO) { write() } }.getOrElse {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 fail(it.message ?: failMessage)
-                return@launch
+                return@launchAcademic
             }
             // Android 9 及以下写入的是 App 专属目录（Android/data/.../Download/泥石），不是公共“下载”目录，提示要说实话。
             val where = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "下载/泥石 目录" else "Android/data/${getApplication<Application>().packageName}/files/Download/泥石"
@@ -105,21 +109,22 @@ class AcademicToolsViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         if (_state.value.loading != null) return
         _state.update { it.copy(loading = label, message = null, error = false) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             if (!repository.hasSession()) {
                 val settings = container.settings.first()
                 val password = runCatching { Crypto.decrypt(settings.passwordEnc) }.getOrNull().orEmpty()
                 when (val restored = repository.ensureSession(settings.account, password)) {
                     is GradeRepository.ApiResult.Err -> {
                         fail(restored.message)
-                        return@launch
+                        return@launchAcademic
                     }
                     is GradeRepository.ApiResult.Ok -> Unit
                 }
             }
             when (val result = runCatching { block() }.getOrElse {
-                fail(it.message ?: "读取失败")
-                return@launch
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                fail(if (label == "选课") "选课结果未确认，请先查看已选课程" else "读取失败")
+                return@launchAcademic
             }) {
                 is GradeRepository.ApiResult.Ok -> {
                     onOk(result.value)

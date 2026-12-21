@@ -336,7 +336,7 @@ internal fun WaterLogin(s: WaterUiState, model: WaterViewModel, showHeading: Boo
         }
         Spacer(Modifier.height(22.dp))
         Button(onClick = model::login, enabled = !s.busy && s.validPhone && s.smsCode.isNotBlank() && s.configured,
-            modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = ServiceKind.Drinking.action, contentColor = Color.White)) {
             if (s.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
             else Text(submitLabel, fontWeight = FontWeight.SemiBold)

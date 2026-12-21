@@ -342,11 +342,7 @@ fun AgendaScreen(
             courseName = detailCourse!!.name,
             existing = editingNote,
             onDismiss = { noteEditorOpen = false },
-            onSave = {
-                viewModel.saveCourseNote(it)
-                noteEditorOpen = false
-                editingNote = null
-            },
+            onSave = viewModel::saveCourseNote,
             onDelete = {
                 viewModel.deleteCourseNote(it)
                 noteEditorOpen = false
@@ -544,7 +540,7 @@ private fun AgendaCourseRow(
                 Icon(Icons.Outlined.LocationOn, null, Modifier.size(15.dp), tint = InkGray)
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    listOf(course.campus, course.place).filter { it.isNotBlank() }.joinToString(" "),
+                    courseLocationText(course.campus, course.place),
                     color = InkGray,
                     fontSize = 13.sp,
                     maxLines = 1,

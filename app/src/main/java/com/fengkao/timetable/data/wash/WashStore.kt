@@ -15,9 +15,15 @@ class WashStore(context: Context) {
         val stored = prefs.getString(KEY_TOKEN, "").orEmpty()
         if (stored.isBlank()) return ""
         return runCatching { Crypto.decrypt(stored) }.getOrElse {
-            prefs.edit().remove(KEY_TOKEN).apply()
+            prefs.edit().remove(KEY_TOKEN).putBoolean(KEY_CREDENTIAL_INVALIDATED, true).apply()
             ""
         }
+    }
+
+    fun consumeCredentialInvalidated(): Boolean {
+        val flag = prefs.getBoolean(KEY_CREDENTIAL_INVALIDATED, false)
+        if (flag) prefs.edit().remove(KEY_CREDENTIAL_INVALIDATED).apply()
+        return flag
     }
 
     fun phone(): String = prefs.getString(KEY_PHONE, "").orEmpty()
@@ -25,17 +31,33 @@ class WashStore(context: Context) {
     fun saveSession(token: String, phone: String) {
         val encrypted = runCatching { Crypto.encrypt(token) }.getOrElse { "" }
         check(encrypted.isNotBlank()) { "登录凭据保存失败，请重试" }
-        check(prefs.edit().putString(KEY_TOKEN, encrypted).putString(KEY_PHONE, phone).commit()) {
+        check(prefs.edit().putString(KEY_TOKEN, encrypted).putString(KEY_PHONE, phone).remove(KEY_CREDENTIAL_INVALIDATED).commit()) {
             "登录凭据保存失败，请重试"
         }
     }
 
+    internal fun journal(): WashTradeJournal {
+        val account = phone().trim()
+        check(account.isNotBlank()) { "无法确认洗衣账户，请重新登录" }
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(account.toByteArray())
+        val key = "pending." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+        return WashTradeJournal(
+            read = { prefs.getString(key, null)?.let { Crypto.decrypt(it) } },
+            write = { raw ->
+                val edit = prefs.edit()
+                if (raw == null) edit.remove(key) else edit.putString(key, Crypto.encrypt(raw))
+                check(edit.commit()) { "待核对订单保存失败" }
+            },
+        )
+    }
+
     fun clear() {
-        prefs.edit().remove(KEY_TOKEN).remove(KEY_PHONE).apply()
+        prefs.edit().remove(KEY_TOKEN).remove(KEY_PHONE).remove(KEY_CREDENTIAL_INVALIDATED).apply()
     }
 
     private companion object {
         const val KEY_TOKEN = "token_enc"
         const val KEY_PHONE = "phone"
+        const val KEY_CREDENTIAL_INVALIDATED = "credential_invalidated"
     }
 }

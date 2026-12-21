@@ -590,7 +590,7 @@ private struct AcademicAccountManageView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会清除本机保存的教务 Cookie 与成绩缓存。")
+            Text("将清除此设备上的教务登录、成绩、课表、自建课程、课程笔记、异动记录和电费查询数据，并更新桌面组件。")
         }
     }
 }
@@ -647,7 +647,7 @@ private struct XuexitongAccountManageView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会清除本机课表和学习通通知。自定义课程仍会保留。")
+            Text("将清除学习通通知和从学习通导入的课表。教务课表和自定义课程保留。")
         }
     }
 }
@@ -818,11 +818,11 @@ private struct CourseManageView: View {
 
 enum NishiAppVersion {
     static var short: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.2"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.3"
     }
 
     static var build: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "54"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "56"
     }
 }
 

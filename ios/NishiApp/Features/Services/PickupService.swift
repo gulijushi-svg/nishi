@@ -19,7 +19,7 @@ struct PickupDestination: Identifiable, Equatable {
 
     var detail: String {
         if webURL != nil {
-            return "打开\(appName)，未安装时用 Safari"
+            return "打开\(appName)，无法打开时用浏览器"
         }
         return "打开\(appName)"
     }
@@ -96,10 +96,16 @@ struct PickupDestination: Identifiable, Equatable {
     /// The Taobao shortcut opens an app link whose `h5Url` is the same page.
     static func webFallback(from appURL: URL) -> URL? {
         guard appURL.scheme == "taobao",
+              appURL.host == "m.taobao.com",
+              appURL.path == "/tbopen/index.html",
+              appURL.user == nil, appURL.password == nil, appURL.port == nil,
               let components = URLComponents(url: appURL, resolvingAgainstBaseURL: false),
-              let raw = components.queryItems?.first(where: { $0.name == "h5Url" })?.value,
+              let items = components.queryItems, items.count == 1,
+              items[0].name == "h5Url",
+              let raw = items[0].value,
               let web = URL(string: raw),
               web.scheme == "https",
+              web.user == nil, web.password == nil, web.port == nil,
               web.host == "pages-fast.m.taobao.com" else {
             return nil
         }
@@ -111,6 +117,23 @@ enum PickupLaunch: Equatable {
     case app(URL)
     case web(URL)
     case unavailable(appName: String, title: String)
+    case failed(title: String)
+
+    /// canOpenURL 只表示系统有处理程序。等待实际打开结果，失败时最多尝试一次网页。
+    @MainActor
+    static func launch(
+        _ destination: PickupDestination,
+        canOpen: (URL) -> Bool,
+        open: (URL) async -> Bool
+    ) async -> PickupLaunch {
+        let choice = choose(destination, canOpen: canOpen)
+        guard let url = choice.url else { return choice }
+        if await open(url) { return choice }
+        if case .app = choice, let fallback = destination.webURL, await open(fallback) {
+            return .web(fallback)
+        }
+        return .failed(title: destination.title)
+    }
 
     static func choose(_ destination: PickupDestination, canOpen: (URL) -> Bool) -> PickupLaunch {
         if canOpen(destination.appURL) {
@@ -126,7 +149,7 @@ enum PickupLaunch: Equatable {
         switch self {
         case .app(let url), .web(let url):
             return url
-        case .unavailable:
+        case .unavailable, .failed:
             return nil
         }
     }
@@ -136,7 +159,9 @@ enum PickupLaunch: Equatable {
         case .app:
             return nil
         case .web:
-            return "未安装淘宝，已改在 Safari 打开。"
+            return "已通过浏览器打开淘宝页面。"
+        case .failed(let title):
+            return "未能打开「\(title)」，请稍后重试。"
         case .unavailable(let appName, let title):
             return "请先安装\(appName)，再打开\(title)。"
         }

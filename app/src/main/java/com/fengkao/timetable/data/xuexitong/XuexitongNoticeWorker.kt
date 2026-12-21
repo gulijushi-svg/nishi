@@ -19,13 +19,17 @@ class XuexitongNoticeWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = com.fengkao.timetable.academicTasks.run { refreshOnce() }
+
+    private suspend fun refreshOnce(): Result {
         val app = applicationContext as? TimetableApp ?: return Result.failure()
         val repository = app.container.xuexitong
         if (!repository.hasSession() || !repository.notifyEnabled()) return Result.success()
+        val owner = repository.phone()
         return when (val result = repository.refresh()) {
             is XuexitongRefresh.Success -> {
-                if (!result.firstBaseline && result.newUnread.isNotEmpty()) {
+                if (!isStopped && owner == repository.phone() && repository.hasSession() && repository.notifyEnabled() &&
+                    !result.firstBaseline && result.newUnread.isNotEmpty()) {
                     XuexitongNotifier.notifyNew(app, result.newUnread)
                 }
                 Result.success()

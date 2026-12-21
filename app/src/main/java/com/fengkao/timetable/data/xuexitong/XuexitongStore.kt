@@ -1,32 +1,54 @@
 package com.fengkao.timetable.data.xuexitong
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.fengkao.timetable.data.local.Crypto
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 /** 学习通账号、Cookie 与通知缓存；与教务、喝水、洗衣的凭据完全隔离。 */
-class XuexitongStore(context: Context) {
+class XuexitongStore internal constructor(
+    private val prefs: SharedPreferences,
+    private val encrypt: (String) -> String = Crypto::encrypt,
+    private val decrypt: (String) -> String = Crypto::decrypt,
+) {
+    constructor(context: Context) : this(
+        context.getSharedPreferences("xuexitong_account", Context.MODE_PRIVATE),
+    )
 
-    private val prefs = context.getSharedPreferences("xuexitong_account", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
 
     fun phone(): String = prefs.getString(KEY_PHONE, "").orEmpty()
 
-    fun password(): String? = prefs.getString(KEY_PASSWORD, null)
-        ?.let { runCatching { Crypto.decrypt(it) }.getOrNull() }
-        ?.takeIf { it.isNotBlank() }
+    fun password(): String? {
+        val stored = prefs.getString(KEY_PASSWORD, null) ?: return null
+        if (stored.isBlank()) {
+            prefs.edit().remove(KEY_PASSWORD).apply()
+            return null
+        }
+        val decrypted = runCatching { decrypt(stored) }.getOrNull() ?: run {
+            prefs.edit().remove(KEY_PASSWORD).putBoolean(KEY_SESSION_EXPIRED, true).apply()
+            return null
+        }
+        return decrypted.takeIf { it.isNotBlank() }
+    }
 
     fun saveLogin(phone: String, password: String, cookiesJson: String) {
         val changed = phone() != phone
+        val encryptedPassword = runCatching { encrypt(password) }.getOrElse {
+            throw IllegalStateException("学习通密码无法安全保存（系统密钥库不可用），请重试")
+        }
+        val encryptedCookies = if (cookiesJson.isBlank()) "" else {
+            runCatching { encrypt(cookiesJson) }.getOrElse {
+                throw IllegalStateException("学习通登录态无法安全保存（系统密钥库不可用），请重试")
+            }
+        }
         val editor = prefs.edit()
             .putString(KEY_PHONE, phone)
             // 加密失败时不能存空串假装成功：后台通知轮询会因此静默失效。直接报错让用户重试。
-            .putString(KEY_PASSWORD, runCatching { Crypto.encrypt(password) }.getOrElse {
-                throw IllegalStateException("学习通密码无法安全保存（系统密钥库不可用），请重试")
-            })
-            .putString(KEY_COOKIES, runCatching { Crypto.encrypt(cookiesJson) }.getOrDefault(""))
+            .putString(KEY_PASSWORD, encryptedPassword)
             .putBoolean(KEY_SESSION_EXPIRED, false)
+        if (encryptedCookies.isBlank()) editor.remove(KEY_COOKIES) else editor.putString(KEY_COOKIES, encryptedCookies)
         if (changed) {
             editor.remove(KEY_NOTICES)
                 .remove(KEY_LOCAL_READ)
@@ -38,14 +60,28 @@ class XuexitongStore(context: Context) {
         check(editor.commit()) { "学习通登录信息保存失败，请重试" }
     }
 
-    fun cookies(): String = prefs.getString(KEY_COOKIES, null)
-        ?.let { runCatching { Crypto.decrypt(it) }.getOrNull() }
-        .orEmpty()
+    fun cookies(): String {
+        val stored = prefs.getString(KEY_COOKIES, null) ?: return ""
+        if (stored.isBlank()) {
+            prefs.edit().remove(KEY_COOKIES).apply()
+            return ""
+        }
+        return runCatching { decrypt(stored) }.getOrElse {
+            prefs.edit().remove(KEY_COOKIES).putBoolean(KEY_SESSION_EXPIRED, true).apply()
+            ""
+        }
+    }
 
     fun saveCookies(cookiesJson: String) {
-        prefs.edit()
-            .putString(KEY_COOKIES, runCatching { Crypto.encrypt(cookiesJson) }.getOrDefault(""))
-            .apply()
+        if (cookiesJson.isBlank()) {
+            prefs.edit().remove(KEY_COOKIES).apply()
+            return
+        }
+        val encrypted = runCatching { encrypt(cookiesJson) }.getOrNull() ?: run {
+            prefs.edit().remove(KEY_COOKIES).putBoolean(KEY_SESSION_EXPIRED, true).apply()
+            return
+        }
+        prefs.edit().putString(KEY_COOKIES, encrypted).apply()
     }
 
     fun notices(): List<XuexitongNotice> = runCatching {

@@ -33,7 +33,7 @@ final class PickupDestinationTests: XCTestCase {
         )
     }
 
-    func testInstalledAppWinsAndMissingTaobaoUsesSafari() throws {
+    func testInstalledAppWinsAndMissingTaobaoUsesBrowser() throws {
         let taobao = try XCTUnwrap(PickupDestination.latest.first { $0.id == "taobao-code" })
         let cainiao = try XCTUnwrap(PickupDestination.latest.first { $0.id == "cainiao-code" })
 
@@ -43,7 +43,7 @@ final class PickupDestinationTests: XCTestCase {
 
         let browser = PickupLaunch.choose(taobao) { _ in false }
         XCTAssertEqual(browser, .web(try XCTUnwrap(taobao.webURL)))
-        XCTAssertEqual(browser.notice, "未安装淘宝，已改在 Safari 打开。")
+        XCTAssertEqual(browser.notice, "已通过浏览器打开淘宝页面。")
 
         let missing = PickupLaunch.choose(cainiao) { _ in false }
         XCTAssertEqual(missing, .unavailable(appName: "菜鸟", title: "菜鸟取件码"))
@@ -56,5 +56,56 @@ final class PickupDestinationTests: XCTestCase {
         XCTAssertNil(PickupDestination.webFallback(from: foreign))
         let plain = try XCTUnwrap(URL(string: "cainiao://desktop/station_code"))
         XCTAssertNil(PickupDestination.webFallback(from: plain))
+    }
+
+    @MainActor
+    func testOpenResultControlsFallbackAndFailure() async throws {
+        let taobao = try XCTUnwrap(PickupDestination.latest.first { $0.id == "taobao-list" })
+        let web = try XCTUnwrap(taobao.webURL)
+        var attempts = [URL]()
+        let retry = await PickupLaunch.launch(taobao, canOpen: { _ in true }) { url in
+            attempts.append(url)
+            return url == web
+        }
+        XCTAssertEqual(retry, .web(web))
+        XCTAssertEqual(attempts, [taobao.appURL, web])
+
+        attempts.removeAll()
+        let failed = await PickupLaunch.launch(taobao, canOpen: { _ in false }) { url in
+            attempts.append(url)
+            return false
+        }
+        XCTAssertEqual(attempts, [web])
+        XCTAssertEqual(failed, .failed(title: taobao.title))
+        XCTAssertNil(failed.url)
+
+        let success = await PickupLaunch.launch(taobao, canOpen: { _ in true }) { $0 == taobao.appURL }
+        XCTAssertEqual(success, .app(taobao.appURL))
+    }
+
+    @MainActor
+    func testAppOnlyEntryNeverOpensAnUnrelatedPage() async throws {
+        let pdd = try XCTUnwrap(PickupDestination.latest.first { $0.id == "pdd-code" })
+        let absent = await PickupLaunch.launch(pdd, canOpen: { _ in false }) { _ in
+            XCTFail("No application or fallback is available")
+            return false
+        }
+        XCTAssertEqual(absent, .unavailable(appName: pdd.appName, title: pdd.title))
+        let failed = await PickupLaunch.launch(pdd, canOpen: { _ in true }) { _ in false }
+        XCTAssertEqual(failed, .failed(title: pdd.title))
+    }
+
+    func testWebFallbackRequiresAUniqueTrustedLink() throws {
+        let base = "taobao://m.taobao.com/tbopen/index.html?h5Url="
+        let page = "https%3A%2F%2Fpages-fast.m.taobao.com%2Fcode"
+        for raw in [
+            base + page + "&h5Url=" + page,
+            base.replacingOccurrences(of: "m.taobao.com", with: "example.org") + page,
+            base + "http%3A%2F%2Fpages-fast.m.taobao.com%2Fcode",
+            base + "https%3A%2F%2Fpages-fast.m.taobao.com%3A8443%2Fcode",
+            base + "https%3A%2F%2Fuser%40pages-fast.m.taobao.com%2Fcode",
+        ] {
+            XCTAssertNil(PickupDestination.webFallback(from: try XCTUnwrap(URL(string: raw))))
+        }
     }
 }

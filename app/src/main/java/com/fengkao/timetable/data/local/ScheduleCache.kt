@@ -6,18 +6,19 @@ import com.fengkao.timetable.data.TermSpec
 import com.fengkao.timetable.data.TermCalculator
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /** 课表本地缓存（应用私有目录 JSON 文件），保证离线可看、秒开 */
 class ScheduleCache(directory: File) {
     constructor(context: Context) : this(context.filesDir)
 
     private val file: File = File(directory, "schedule_cache.json")
+    private val changes = CourseChangeStore(directory)
     private val terms = File(directory, "schedule_terms")
     private val json = Json { ignoreUnknownKeys = true }
 
     @Synchronized fun save(schedule: CachedSchedule): Boolean {
+        val previous = load(TermSpec(schedule.xnm, schedule.term))
+        if (schedule.courses.isEmpty() && !previous?.courses.isNullOrEmpty()) return false
         val encoded = json.encodeToString(CachedSchedule.serializer(), schedule)
         // Preserve the pre-v1.5 single-file cache before replacing it with a new semester.
         val legacy = read(file)
@@ -30,7 +31,10 @@ class ScheduleCache(directory: File) {
         val newerOrSame = TermCalculator.shouldReplaceLatest(
             latest?.let { TermSpec(it.xnm, it.term) }, TermSpec(schedule.xnm, schedule.term))
         writeAtomically(File(terms, "${schedule.xnm}_${schedule.term}.json"), encoded)
-        if (newerOrSame) writeAtomically(file, encoded)
+        if (newerOrSame) {
+            writeAtomically(file, encoded)
+            changes.save(scheduleChanges(previous, schedule))
+        }
         return newerOrSame
     }
 
@@ -46,18 +50,9 @@ class ScheduleCache(directory: File) {
         if (!target.exists()) null else json.decodeFromString(CachedSchedule.serializer(), target.readText())
     }.getOrNull()
 
-    private fun writeAtomically(target: File, text: String) {
-        target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        tmp.writeText(text)
-        try {
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
-    }
-
-    fun clear() {
+    @Synchronized fun clear() {
+        changes.clear()
+        File(file.parentFile, "${file.name}.tmp").delete()
         runCatching { file.delete() }
         runCatching { terms.deleteRecursively() }
     }

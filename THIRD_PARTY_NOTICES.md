@@ -12,6 +12,8 @@
 - school-sdk：MIT（下附许可）
 - life-798：MIT（下附许可）
 - Night-stars-1/wash：洗衣服务接口字段与交互参考（原仓库未声明独立许可证）
+- zzhouse666/nigong-HAUTers：快递取件的平台适配、取件码汇总与登录流程（MIT，下附许可）
+- njpemo/MaShangQu-APP：多平台取件码实现的上游参考，经由 nigong-HAUTers 引入（MIT）
 - Scwizard/vibe-pu-lite：PU 口袋接口与登录流程参考（MIT，下附许可）
 - IMSX3D/Classy：WebView 教务导入流程与 zf_new 页面抓取思路参考（GPL-3.0）
 - openschoolcn/zfn_api：成绩查询接口字段与请求参数参考（MPL-2.0）
@@ -76,6 +78,39 @@ SOFTWARE.
 
 洗衣服务的接口字段、短信登录流程与订单页面结构参考
 https://github.com/Night-stars-1/wash 。本项目只保留洗衣业务，删除了原项目的 Hilt 依赖与动态电费模块，并按「泥石」的手工依赖容器重新实现。
+
+## zzhouse666/nigong-HAUTers
+
+快递取件的平台适配、取件码汇总、短信/通知识别与账号登录流程来自
+https://github.com/zzhouse666/nigong-HAUTers （MIT）。泥石把它放进首页「快递」和「我的 → 校园服务账户 → 快递账号」，界面按泥石的服务页重排。另接入顺丰、淘宝、拼多多的身份码展示，补充本机识别、账号隔离和刷新控制。上游说明该能力参考 https://github.com/njpemo/MaShangQu-APP （MIT）。
+
+菜鸟出库码与淘宝身份码的区分、有效期字段及官方页面地址参考下列公开项目。相关解析、校验和界面由泥石独立实现。
+- https://github.com/O96u/ParcelHelper
+- https://github.com/HotKids/pipi-deliveries
+- https://github.com/shynekoo/CampusKit
+
+
+MIT License
+
+Copyright (c) 2026 Youwu contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## Scwizard/vibe-pu-lite
 

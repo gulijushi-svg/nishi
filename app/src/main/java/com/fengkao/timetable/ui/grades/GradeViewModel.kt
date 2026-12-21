@@ -1,5 +1,7 @@
 package com.fengkao.timetable.ui.grades
 
+import com.fengkao.timetable.launchAcademic
+
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -56,13 +58,13 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
     fun selectTerm(term: TermSpec) {
         if (term == _state.value.selectedTerm) return
         _state.update { it.copy(selectedTerm = term, message = null, error = false, offline = term in it.snapshots) }
-        viewModelScope.launch { refreshIfSignedIn(term) }
+        viewModelScope.launchAcademic { refreshIfSignedIn(term) }
     }
 
     fun refresh(term: TermSpec = _state.value.selectedTerm) {
         if (_state.value.refreshingTerm != null || _state.value.selectedTerm != term) return
         _state.update { it.copy(refreshingTerm = term, message = null, error = false) }
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             try {
                 val s = settings.first()
                 val password = runCatching { Crypto.decrypt(s.passwordEnc) }.getOrNull().orEmpty()
@@ -84,10 +86,14 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
                     is GradeRepository.Outcome.Success -> {
                         val snapshot = result.snapshot
                         if (snapshot != null) {
-                            withContext(Dispatchers.IO) { store.save(snapshot) }
+                            val resolved = withContext(Dispatchers.IO) { store.saveAndResolve(snapshot) }
+                            val retained = snapshot.records.isEmpty() && resolved.records.isNotEmpty()
                             _state.update {
-                                val updated = it.copy(snapshots = it.snapshots + (term to snapshot), loggedIn = true)
-                                if (it.selectedTerm == term) updated.copy(offline = false) else updated
+                                val updated = it.copy(snapshots = it.snapshots + (term to resolved), loggedIn = true)
+                                if (it.selectedTerm == term) updated.copy(
+                                    offline = retained,
+                                    message = if (retained) "教务本次未返回成绩，已保留本学期的本地记录" else null,
+                                ) else updated
                             }
                         } else {
                             reportFailure(term, "没有读取到成绩")
@@ -126,7 +132,7 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun load() {
         val initialTerm = _state.value.selectedTerm
-        viewModelScope.launch {
+        viewModelScope.launchAcademic {
             val cached = withContext(Dispatchers.IO) {
                 store.terms().associateWith { term -> store.load(term) }
                     .mapNotNull { (term, snapshot) -> snapshot?.let { term to it } }

@@ -18,12 +18,16 @@ data class CourseBlock(
     val weeks: List<Int>,
     val weeksText: String,
     val className: String = "",
+    val source: String = "academic",
 ) {
     fun coversWeek(week: Int): Boolean = week in weeks
 
     /** 本地管理（隐藏/恢复）用的稳定标识：同一门课的同一格子 */
-    val stableKey: String
+    val legacyKey: String
         get() = listOf(name, dayOfWeek, startPeriod, endPeriod, teacher, className).joinToString("|")
+
+    val stableKey: String
+        get() = listOf(legacyKey, source, campus, place).joinToString("|")
 }
 
 @Serializable
@@ -56,6 +60,7 @@ data class CachedSchedule(
     val fetchedAt: Long = 0L,
     val student: StudentInfo = StudentInfo(),
     val courses: List<CourseBlock> = emptyList(),
+    val source: String = "academic",
 ) {
     fun isEmpty() = courses.isEmpty()
 }
@@ -94,7 +99,7 @@ data class CustomCourse(
         return CourseBlock(
             name = name, place = place, teacher = teacher, campus = "",
             dayOfWeek = dayOfWeek, startPeriod = startPeriod, endPeriod = endPeriod,
-            weeks = weeks, weeksText = "",
+            weeks = weeks, weeksText = "", source = "custom:${weeks.joinToString(",")}",
         )
     }
 }
@@ -145,3 +150,13 @@ fun defaultPeriodTimes(): List<PeriodTime> = listOf(
     PeriodTime(12, 19, 25, 20, 10),
     PeriodTime(13, 20, 20, 21, 5),
 )
+
+/** Resolve old keys only against existing courses. Never apply a legacy academic key to a new manual course. */
+fun Set<String>.resolveCourseKeys(blocks: List<CourseBlock>): Set<String> {
+    if (isEmpty()) return this
+    val old = blocks.filter { it.legacyKey in this }.groupBy { it.legacyKey }
+    if (old.isEmpty()) return this
+    return (this - old.keys) + old.values.flatMap { matches ->
+        matches.filterNot { it.source.startsWith("custom:") }.ifEmpty { matches }.map { it.stableKey }
+    }
+}

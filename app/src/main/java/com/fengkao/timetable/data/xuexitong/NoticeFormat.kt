@@ -12,7 +12,7 @@ import java.util.Locale
 /** 学习通通知的纯函数解析：HTML 清洗、分类、截止时间与相对时间。 */
 object NoticeFormat {
 
-    private val ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
+    private val ZONE: ZoneId = com.fengkao.timetable.data.TermCalculator.campusZone
 
     fun stripHtml(raw: String): String {
         if (raw.isBlank()) return ""

@@ -356,63 +356,70 @@ fun ActivityDetailPage(
                 item(key = "note") { PocketNote(message, state.error, model::dismissMessage) }
             }
         }
-        HorizontalDivider(thickness = 0.5.dp, color = CardBorder)
-        val isDestructive = detail.actionEvent == "cancel" || detail.actionEvent == "cancel_apply"
-        Surface(color = CardBg) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Surface(
-                    onClick = { model.perform(detail.id, if (detail.collected) "cancelCollect" else "collect") },
-                    enabled = !state.busy,
-                    color = if (detail.collected) DotAccent.copy(alpha = 0.14f) else PageBg,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.size(width = 56.dp, height = 48.dp),
+        val waitingForRead = state.pendingWrites["activity:${detail.id}"]
+        if (waitingForRead != null) {
+            Text(waitingForRead, modifier = Modifier.padding(horizontal = 16.dp), color = Ink)
+            TextButton(onClick = { model.openActivity(detail.id, forceRefresh = true) },
+                enabled = !state.busy, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) { Text("刷新详情") }
+        } else {
+            HorizontalDivider(thickness = 0.5.dp, color = CardBorder)
+            val isDestructive = detail.actionEvent == "cancel" || detail.actionEvent == "cancel_apply"
+            Surface(color = CardBg) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
+                    Surface(
+                        onClick = { model.perform(detail.id, if (detail.collected) "cancelCollect" else "collect") },
+                        enabled = !state.busy,
+                        color = if (detail.collected) DotAccent.copy(alpha = 0.14f) else PageBg,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.size(width = 56.dp, height = 48.dp),
                     ) {
-                        Icon(
-                            if (detail.collected) Icons.Outlined.Star else Icons.Outlined.StarBorder,
-                            contentDescription = "收藏",
-                            tint = if (detail.collected) DotAccent else InkMid,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            if (detail.collected) "已藏" else "收藏",
-                            color = if (detail.collected) DotAccent else InkMid,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-                Button(
-                    onClick = {
-                        when (detail.actionEvent) {
-                            "cancel" -> confirm = "cancel"
-                            "cancel_apply" -> confirm = "cancel_apply"
-                            "signIn" -> onOpen("sign:${detail.id}:in")
-                            "signOut" -> onOpen("sign:${detail.id}:out")
-                            "evaluate" -> onOpen("evaluate:${detail.id}")
-                            else -> if (detail.actionEnabled) model.perform(detail.id, detail.actionEvent)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                if (detail.collected) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+                                contentDescription = "收藏",
+                                tint = if (detail.collected) DotAccent else InkMid,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                if (detail.collected) "已藏" else "收藏",
+                                color = if (detail.collected) DotAccent else InkMid,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
                         }
-                    },
-                    enabled = !state.busy && detail.actionEnabled,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = if (isDestructive) {
-                        ButtonDefaults.buttonColors(containerColor = AccentRed, contentColor = Color.White)
-                    } else {
-                        ButtonDefaults.buttonColors()
-                    },
-                    modifier = Modifier.weight(1f).height(48.dp),
-                ) {
-                    Text(detail.actionLabel, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = {
+                            when (detail.actionEvent) {
+                                "cancel" -> confirm = "cancel"
+                                "cancel_apply" -> confirm = "cancel_apply"
+                                "signIn" -> onOpen("sign:${detail.id}:in")
+                                "signOut" -> onOpen("sign:${detail.id}:out")
+                                "evaluate" -> onOpen("evaluate:${detail.id}")
+                                else -> if (detail.actionEnabled) model.perform(detail.id, detail.actionEvent)
+                            }
+                        },
+                        enabled = !state.busy && detail.actionEnabled,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = if (isDestructive) {
+                            ButtonDefaults.buttonColors(containerColor = AccentRed, contentColor = Color.White)
+                        } else {
+                            ButtonDefaults.buttonColors()
+                        },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) {
+                        Text(detail.actionLabel, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -914,6 +921,9 @@ fun TribeDetailPage(state: PocketUiState, model: PocketViewModel, tribeId: Long)
         if (tribe.intro.isNotBlank()) Text(tribe.intro, color = Ink, fontSize = 14.sp, lineHeight = 22.sp)
         state.message?.let { PocketNote(it, state.error, model::dismissMessage) }
         when {
+            "tribe:${tribe.id}" in state.pendingWrites -> OutlinedButton(
+                onClick = { model.openTribe(tribe.id) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth(),
+            ) { Text("刷新部落详情") }
             tribe.member -> OutlinedButton(onClick = { model.exitTribe(tribe.id) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("退出部落") }
             tribe.pending -> OutlinedButton(onClick = { model.cancelTribe(tribe.id) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("取消申请") }
             else -> Button(onClick = { model.joinTribe(tribe.id) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("申请加入") }

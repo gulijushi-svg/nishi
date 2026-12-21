@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/day_row"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:paddingHorizontal="6dp"
+    android:background="@drawable/w_row_hl_blue">
+
+    <TextView
+        android:id="@+id/row_time"
+        style="@style/WidgetTime"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textColor="@color/w_blue"
+        android:textSize="13sp"
+        android:text="08:10" />
+
+    <TextView
+        android:id="@+id/row_name"
+        style="@style/WidgetSemibold"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginStart="7dp"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="@color/w_blue"
+        android:textSize="13sp"
+        android:text="高等数学" />
+
+    <TextView
+        android:id="@+id/row_room"
+        style="@style/WidgetMedium"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:visibility="gone"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textColor="@color/w_text2"
+        android:textSize="12sp" />
+</LinearLayout>

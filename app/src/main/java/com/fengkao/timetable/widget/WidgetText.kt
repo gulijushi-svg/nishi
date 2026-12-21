@@ -9,7 +9,7 @@ import android.text.TextPaint
  * - 教室缩写（明科楼1309→明科1309、明理楼S-205→明理S205、第3教学楼301→3教301、
  *   风雨球馆2楼实训室→球馆2F实训、C 栋 305→C305、运动场/田径场→操场）
  * - 课名清洗（去括号备注）；简称仅使用用户自定义，无内置词典
- * - 测量驱动的阶梯降级（sp→px、fitChars 保底截断）
+ * - 使用已经考虑系统字号偏好和容器上限的 dp 测量，长文本交由控件省略
  */
 object WidgetText {
 
@@ -40,8 +40,8 @@ object WidgetText {
 
     // ------------------------------------------------------------ 测量
 
-    private fun paint(context: Context, sp: Float, bold: Boolean): TextPaint = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
-        textSize = sp * context.resources.displayMetrics.scaledDensity
+    private fun paint(context: Context, dp: Float, bold: Boolean): TextPaint = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
+        textSize = dp * context.resources.displayMetrics.density
         typeface = if (bold) {
             Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         } else {
@@ -49,14 +49,6 @@ object WidgetText {
         }
     }
 
-    fun width(context: Context, text: String, sp: Float, bold: Boolean = false): Float =
-        paint(context, sp, bold).measureText(text)
-
-    /** 在 maxPx 内截断为「前 n 字 + …」，且保底不少于 minChars 个字符 */
-    fun ellipsize(context: Context, text: String, sp: Float, maxPx: Float, minChars: Int = 4, bold: Boolean = false): String {
-        val p = paint(context, sp, bold)
-        if (p.measureText(text) <= maxPx) return text
-        val cut = android.text.TextUtils.ellipsize(text, p, maxPx, android.text.TextUtils.TruncateAt.END).toString()
-        return if (cut.length >= minChars) cut else text.take(minChars) + "…"
-    }
+    fun width(context: Context, text: String, dp: Float, bold: Boolean = false): Float =
+        paint(context, dp, bold).measureText(text)
 }

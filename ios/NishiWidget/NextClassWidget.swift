@@ -129,8 +129,18 @@ struct NextClassProvider: TimelineProvider {
             snapshot = loaded
         }
         let termStart = Date(timeIntervalSince1970: snapshot.termStartTimestamp)
-        let week = TermCalculator.weekOf(termStart: termStart, today: date)
         let weekday = TermCalculator.isoWeekday(of: date)
+        guard !snapshot.courses.isEmpty,
+              let week = TermCalculator.teachingWeek(termStart: termStart, termWeeks: snapshot.termWeeks, on: date) else {
+            let empty = snapshot.courses.isEmpty
+            return NextClassEntry(
+                date: date, week: 0, weekdayLabel: weekdayLabel(weekday),
+                status: empty ? "泥石课表" : "非教学周",
+                courseName: empty ? "打开应用同步" : (date < termStart ? "学期尚未开始" : "学期已结束"),
+                place: "", timeRange: "", periodText: "", periodShort: "",
+                isInProgress: false, refreshAt: nextMorning(after: date), lines: []
+            )
+        }
         let today = resolve(snapshot.courses.filter { $0.coversWeek(week) && $0.dayOfWeek == weekday }, periods: snapshot.periodTimes)
         let nowMin = minutes(on: date)
         let current = today.first { nowMin >= $0.startMin && nowMin < $0.endMin }
@@ -148,8 +158,7 @@ struct NextClassProvider: TimelineProvider {
         }
 
         let tomorrow = shanghaiCalendar().date(byAdding: .day, value: 1, to: date) ?? date
-        let tomorrowWeek = TermCalculator.weekOf(termStart: termStart, today: tomorrow)
-        if tomorrowWeek >= 1, tomorrowWeek <= snapshot.termWeeks {
+        if let tomorrowWeek = TermCalculator.teachingWeek(termStart: termStart, termWeeks: snapshot.termWeeks, on: tomorrow) {
             let tomorrowWeekday = TermCalculator.isoWeekday(of: tomorrow)
             let tomorrowCourses = resolve(
                 snapshot.courses.filter { $0.coversWeek(tomorrowWeek) && $0.dayOfWeek == tomorrowWeekday },
@@ -341,7 +350,7 @@ struct NextClassWidgetView: View {
             HStack {
                 Text("泥石")
                 Spacer()
-                Text("第\(entry.week)周 \(entry.weekdayLabel)")
+                Text(entry.week > 0 ? "第\(entry.week)周 \(entry.weekdayLabel)" : entry.weekdayLabel)
             }
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.secondary)
@@ -388,7 +397,7 @@ struct NextClassWidgetView: View {
                 Text(entry.timeRange)
                     .font(.caption.weight(.semibold))
                     .monospacedDigit()
-                Text("\(entry.weekdayLabel) · 第\(entry.week)周")
+                Text(entry.week > 0 ? "\(entry.weekdayLabel) · 第\(entry.week)周" : entry.weekdayLabel)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

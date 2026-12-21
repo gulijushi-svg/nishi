@@ -162,6 +162,14 @@ public final class NishiLocalStore: @unchecked Sendable {
         save(schedule, filename: "schedule.json")
     }
 
+    public func clearSchedule() {
+        try? FileManager.default.removeItem(at: baseDirectory.appendingPathComponent("schedule.json"))
+    }
+
+    public func clearElectricity() {
+        try? FileManager.default.removeItem(at: baseDirectory.appendingPathComponent("electricity.json"))
+    }
+
     public func loadCustomCourses() -> [CustomCourse] {
         load([CustomCourse].self, filename: "custom_courses.json") ?? []
     }

@@ -1113,6 +1113,9 @@ struct PocketCreditFormView: View {
     @State private var sharedTemplateFile: PocketCreditTempFile?
     @State private var downloadingTemplate = false
     @State private var showSubmitSuccess = false
+    @State private var confirmSubmission = false
+    @State private var submissionUncertain = false
+    @State private var showUncertain = false
 
     var body: some View {
         Group {
@@ -1279,6 +1282,20 @@ struct PocketCreditFormView: View {
         }
         .sheet(item: $sharedTemplateFile) { file in
             PocketCreditFileShareSheet(url: file.url)
+        }
+        .confirmationDialog("确认提交学分认定申请？", isPresented: $confirmSubmission, titleVisibility: .visible) {
+            Button("确认提交") {
+                if let schema { Task { await submit(schema) } }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("请核对申请内容、附件和审核人。提交后请在历史记录查看进度。")
+        }
+        .alert("提交结果未确认", isPresented: $showUncertain) {
+            Button("查看申请记录") { onSubmittedGoHistory() }
+            Button("留在此页", role: .cancel) {}
+        } message: {
+            Text("申请可能已经送达，请先核对历史申请记录，勿重复提交。")
         }
         .alert("提交成功", isPresented: $showSubmitSuccess) {
             Button("返回", role: .cancel) {
@@ -1655,13 +1672,14 @@ struct PocketCreditFormView: View {
         VStack(spacing: 0) {
             Divider()
             Button {
-                Task { await submit(schema) }
+                if submissionUncertain { onSubmittedGoHistory() }
+                else { confirmSubmission = true }
             } label: {
                 HStack(spacing: 8) {
                     if submitting || uploadingCount > 0 {
                         ProgressView().tint(.white)
                     }
-                    Text(uploadingCount > 0 ? "附件上传中..." : (submitting ? "正在提交..." : "提交申请"))
+                    Text(submissionUncertain ? "查看申请记录" : (uploadingCount > 0 ? "附件上传中..." : (submitting ? "正在提交..." : "提交申请")))
                         .font(.body.weight(.semibold))
                 }
                 .foregroundStyle(.white)
@@ -1792,6 +1810,7 @@ struct PocketCreditFormView: View {
     }
 
     private func submit(_ schema: PocketCreditFormSchema) async {
+        guard !submitting, !submissionUncertain, !showSubmitSuccess else { return }
         guard uploadingCount == 0 else {
             errorMessage = "请等待文件上传完成"
             return
@@ -1819,10 +1838,10 @@ struct PocketCreditFormView: View {
             errorMessage = nil
             NishiHaptics.notify(.success)
             showSubmitSuccess = true
-        } catch is CancellationError {
-            return
         } catch {
-            errorMessage = error.localizedDescription
+            submissionUncertain = PocketWrite.uncertain(error)
+            showUncertain = submissionUncertain
+            errorMessage = submissionUncertain ? "提交结果未确认，请先查看申请记录。" : error.localizedDescription
             NishiHaptics.notify(.error)
         }
     }

@@ -28,6 +28,7 @@ struct PocketWebPageView: View {
                     onLogout: {
                         if !session.token.isEmpty, env.pocketService.webSession().token == session.token {
                             env.pocketService.logout()
+                            PocketSiteData.removeLegacy()
                         }
                         dismiss()
                     },
@@ -147,7 +148,8 @@ private struct PocketWebRepresentable: UIViewRepresentable {
             return web
         }
         let configuration = WKWebViewConfiguration()
-        // 仅向主文档注入，并在 JS 内再做一次 https + *.pocketuni.net 域名校验。
+        configuration.websiteDataStore = .nonPersistent()
+        // The bridge and native navigation share the same small host list.
         let script = WKUserScript(
             source: pocketAndroidBridge(session),
             injectionTime: .atDocumentStart,
@@ -230,6 +232,7 @@ private struct PocketWebRepresentable: UIViewRepresentable {
 
         private func isTrusted(_ frame: WKFrameInfo) -> Bool {
             frame.isMainFrame && frame.securityOrigin.protocol == "https"
+                && [0, 443].contains(frame.securityOrigin.port)
                 && PocketLinks.isTrustedWebUrl("https://\(frame.securityOrigin.host)")
         }
 
@@ -435,7 +438,7 @@ private func pocketAndroidBridge(_ session: PocketWebSession) -> String {
       var host = (window.location && window.location.hostname || "").toLowerCase();
       var proto = (window.location && window.location.protocol || "").toLowerCase();
       host = host.replace(/\\.+$/, "");
-      if (proto !== "https:" || (host !== "pocketuni.net" && !host.endsWith(".pocketuni.net"))) {
+      if (proto !== "https:" || window.location.port || ![\(PocketLinks.webHosts.map(js).joined(separator: ","))].includes(host)) {
         return;
       }
       window.Android = {
@@ -458,4 +461,19 @@ private func pocketAndroidBridge(_ session: PocketWebSession) -> String {
       };
     })();
     """
+}
+
+@MainActor
+enum PocketSiteData {
+    static func removeLegacy() {
+        let store = WKWebsiteDataStore.default()
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        store.fetchDataRecords(ofTypes: types) { records in
+            let owned = records.filter {
+                let host = $0.displayName.lowercased()
+                return host == "pocketuni.net" || host.hasSuffix(".pocketuni.net")
+            }
+            if !owned.isEmpty { store.removeData(ofTypes: types, for: owned) {} }
+        }
+    }
 }

@@ -262,4 +262,18 @@ class GradeRepositoryTest {
             header = null
         }
     }
+
+    @Test fun emptySelectorsAreNotGradesAndSelectionRejectsAmbiguousValues() {
+        assertNull(repository.parseGradePayload("<select id='xnm'></select><select id='xqm'></select>", TermSpec(2026, 1)))
+        assertTrue(repository.parseGradePayload("<p>暂无成绩</p>", TermSpec(2026, 1))?.records?.isEmpty() == true)
+        for (raw in listOf("""{"flag":-1}""", """{"status":"10"}""", "未成功", "<html>成功</html>",
+            """{"flag":"1","msg":"选课未成功"}""", """{"status":"1","flag":"-1"}""",
+            """{"msg":"https://invalid.example/private"}""")) {
+            val outcome = repository.courseSelectionResult(raw)
+            assertTrue(outcome is GradeRepository.ApiResult.Err && "private" !in outcome.message)
+        }
+        for (raw in listOf("""{"flag":1}""", """{"status":"1"}""", """{"msg":"选课成功！"}""")) {
+            assertTrue(repository.courseSelectionResult(raw) is GradeRepository.ApiResult.Ok)
+        }
+    }
 }

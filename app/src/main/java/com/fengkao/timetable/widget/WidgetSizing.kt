@@ -10,7 +10,14 @@ object WidgetSizing {
             ?: (if (landscape) minWidth else maxWidth).takeIf { it > 0 }
             ?: if (defaultMedium) 360 else 180
         val height = (if (landscape) minHeight else maxHeight).coerceAtLeast(0)
-        return Size(width, height, width >= 200)
+        return Size(width, height, width >= 248)
+    }
+
+    /** Prioritize legible, tappable rows over forcing four tiny rows into a short host. */
+    fun rowLimit(height: Int, fontScale: Float): Int {
+        val budget = (height - 16) * .75f
+        val row = 36f * fontScale.coerceIn(1f, 1.5f)
+        return (budget / row).toInt().coerceIn(1, 4)
     }
 
     /** Preserve normal resizing; cap only abnormally tall launcher allocations. */

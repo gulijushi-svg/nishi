@@ -459,7 +459,7 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
     }
 
     public func perform(id: Int64, event: String, reason: String, address: String, star: Int, content: String) async throws -> String {
-        try await authed { session in
+        try await authed(allowReplay: false) { session in
             switch event {
             case "join":
                 return try self.okMessage(try await self.post(session: session, path: "apis/activity/join", body: ["activityId": NSNumber(value: id)]), fallback: "已报名")
@@ -748,13 +748,13 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
     public func submitCreditApplication(_ submission: PocketCreditSubmission) async throws {
         let body = try pocketBuildCreditSubmitBody(submission)
         let path = (submission.applicationId ?? 0) > 0 ? "apis/apply/edit" : "apis/apply/add"
-        try await authed { session in
+        try await authed(allowReplay: false) { session in
             _ = try pocketEnsureOk(try await self.post(session: session, path: path, body: body))
         }
     }
 
     public func deleteCreditRecord(id: Int64) async throws {
-        try await authed { session in
+        try await authed(allowReplay: false) { session in
             _ = try pocketEnsureOk(try await self.post(session: session, path: "apis/apply/del", body: ["id": NSNumber(value: id)]))
         }
     }
@@ -775,12 +775,13 @@ public final class PocketClient: PocketServicing, @unchecked Sendable {
         }
     }
 
-    private func authed<T>(_ block: (PocketSession) async throws -> T) async throws -> T {
+    private func authed<T>(allowReplay: Bool = true, _ block: (PocketSession) async throws -> T) async throws -> T {
         let initial = currentSession()
         guard initial.ready else { throw PocketError.auth("登录已过期，请重新输入密码") }
         do {
             return try await block(initial)
         } catch let error as PocketError where error.isAuth {
+            guard allowReplay else { throw error }
             let latest = currentSession()
             if latest.ready && latest.lutToken != initial.lutToken {
                 return try await block(latest)

@@ -242,4 +242,11 @@ class XuexitongApiTest {
         }
         assertEquals(1, server.requestCount)
     }
+
+    @Test fun platformTextDoesNotReachLoginErrors() {
+        server.enqueue(MockResponse().setBody("""{"status":false,"msg2":"密码错误 https://invalid.example/?uid=demo"}"""))
+        val result = api.login("00000000000", "wrong")
+        assertFalse(result.ok)
+        assertEquals("用户名或密码错误", result.message)
+    }
 }

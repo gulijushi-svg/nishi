@@ -49,6 +49,10 @@ class ElectricityStore(private val directory: File) {
         }
     }
 
+    fun purge() = synchronized(lock) {
+        listOf(file, temporaryFile, watchedFile, watchedTempFile).forEach { it.delete() }
+    }
+
     fun loadWatchedRooms(): List<WatchedElectricityRoom> = synchronized(lock) {
         runCatching {
             if (!watchedFile.isFile) emptyList()

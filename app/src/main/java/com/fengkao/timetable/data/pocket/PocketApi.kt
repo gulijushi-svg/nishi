@@ -23,6 +23,12 @@ class PocketApi(
         ByteArray(16).also { bytes -> java.security.SecureRandom().nextBytes(bytes) }
     },
 ) {
+    private val submitClient = client.newBuilder()
+        .retryOnConnectionFailure(false)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
     fun schoolList(): List<PocketSchool> {
@@ -317,10 +323,12 @@ class PocketApi(
     private fun lut(path: String): String = lutBase.trimEnd('/') + "/" + path.trimStart('/')
 
     private fun call(request: Request): String = try {
-        client.newCall(request).execute().use { response ->
+        val transport = if (request.method == "POST") submitClient else client
+        transport.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
+            if (response.code == 401) throw PocketAuthException()
+            if (response.isRedirect) throw PocketException("请求返回了跳转，结果未确认，请先刷新核对", transient = true)
             if (text.isEmpty()) {
-                if (response.code == 401) throw PocketAuthException()
                 throw PocketException("PU 口袋没有返回数据（${response.code}）", transient = true)
             }
             if (response.code >= 500 && !text.trimStart().startsWith("{")) {

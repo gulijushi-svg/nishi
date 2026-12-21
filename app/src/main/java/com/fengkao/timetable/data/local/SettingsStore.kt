@@ -232,9 +232,11 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveCredentials(account: String, password: String?, baseUrl: String, remember: Boolean) {
         context.dataStore.edit { p ->
+            if (p[Keys.account].orEmpty() != account) p.remove(Keys.electricityAlertDay)
             p[Keys.account] = account
             if (password != null && remember) {
-                p[Keys.passwordEnc] = runCatching { Crypto.encrypt(password) }.getOrDefault("")
+                val encrypted = runCatching { Crypto.encrypt(password) }.getOrNull()
+                if (encrypted.isNullOrBlank()) p.remove(Keys.passwordEnc) else p[Keys.passwordEnc] = encrypted
             } else {
                 p.remove(Keys.passwordEnc)
             }
@@ -244,8 +246,12 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setBaseUrl(value: String) = context.dataStore.edit { it[Keys.baseUrl] = value }
-    suspend fun setAccount(value: String) = context.dataStore.edit { it[Keys.account] = value.trim() }
+    suspend fun setAccount(value: String) = context.dataStore.edit {
+        if (it[Keys.account].orEmpty() != value.trim()) it.remove(Keys.electricityAlertDay)
+        it[Keys.account] = value.trim()
+    }
     suspend fun setElectricityAccount(value: String) = context.dataStore.edit {
+        if (it[Keys.electricityAccount].orEmpty() != value.trim()) it.remove(Keys.electricityAlertDay)
         it[Keys.electricityAccount] = value.trim()
     }
     suspend fun academicCookies(): String? = context.dataStore.data.first()[Keys.academicCookiesEnc]
@@ -256,8 +262,10 @@ class SettingsStore(private val context: Context) {
     suspend fun setElectricityThreshold(value: Int) = context.dataStore.edit {
         it[Keys.electricityThreshold] = value.coerceIn(1, 100)
     }
-    suspend fun setElectricityAlertDay(value: Long) = context.dataStore.edit {
-        it[Keys.electricityAlertDay] = value
+    suspend fun setElectricityAlertDay(value: Long, owner: String, electricityOwner: String) = context.dataStore.edit {
+        if (it[Keys.account].orEmpty() == owner && it[Keys.electricityAccount].orEmpty() == electricityOwner) {
+            it[Keys.electricityAlertDay] = value
+        }
     }
     suspend fun setAutoSync(value: Boolean) = context.dataStore.edit { it[Keys.autoSync] = value }
     suspend fun setPredictiveBack(value: Boolean) = context.dataStore.edit { it[Keys.predictiveBack] = value }
@@ -388,7 +396,17 @@ class SettingsStore(private val context: Context) {
         it.remove(Keys.account)
         it.remove(Keys.passwordEnc)
         it.remove(Keys.academicCookiesEnc)
-        it.remove(Keys.electricityThreshold)
+        it.remove(Keys.electricityAccount)
+        it.remove(Keys.customCourses)
+        it.remove(Keys.hiddenCourses)
+        it.remove(Keys.nameOverrides)
+        it.remove(Keys.courseMeta)
+        it.remove(Keys.tuitionFee)
+        it.remove(Keys.busyBlocks)
+        it.remove(Keys.termStart)
+        it.remove(Keys.termStartXnm)
+        it.remove(Keys.termStartTerm)
+        it.remove(Keys.autoSync)
         it.remove(Keys.electricityAlertDay)
         it.remove(Keys.lastXnm)
         it.remove(Keys.lastTerm)

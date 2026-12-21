@@ -65,6 +65,7 @@ private fun WashMainPage(model: WashViewModel, state: WashUiState, embedded: Boo
             WashLogin(state, model, showHeading = true)
         } else {
             WashServiceSwitch(state, model)
+            if (state.paymentBlocked) PendingOrderCard(state, model)
             if (!state.showOrders) WashHome(state, model)
         }
         ServiceMessage(
@@ -76,6 +77,25 @@ private fun WashMainPage(model: WashViewModel, state: WashUiState, embedded: Boo
         )
         if (state.loggedIn && state.showOrders) WashOrders(state, model)
     }
+}
+
+@Composable
+private fun PendingOrderCard(state: WashUiState, model: WashViewModel) {
+    var confirm by remember { mutableStateOf(false) }
+    LifeCard {
+        Text(state.pendingOrder ?: "暂时无法核对订单", color = InkDark, fontWeight = FontWeight.Bold)
+        Text("下单已暂停。请先刷新历史订单，核对支付记录，避免重复付款。", color = InkMid)
+        if (state.allowOrderConfirmation && !state.ordersLoading && !state.ordersOutdated) {
+            TextButton(onClick = { confirm = true }) { Text("未返回编号，已在官方渠道核对") }
+        }
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("确认原订单未创建或已结束？") },
+        text = { Text("请核对官方洗衣订单与支付记录。解除提醒不会撤销订单或退款。") },
+        confirmButton = { TextButton(onClick = { confirm = false; model.confirmNoOrder() }) { Text("已核对，解除提醒") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("继续核对") } },
+    )
 }
 
 @Composable
@@ -95,7 +115,7 @@ private fun WashServiceSwitch(state: WashUiState, model: WashViewModel) {
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (selected) ServiceKind.Laundry.soft else Color.Transparent)
-                    .clickable { model.selectService(orders) },
+                    .clickable(enabled = orders || !state.paymentBlocked) { model.selectService(orders) },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -148,7 +168,7 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
         Button(
             onClick = { requestScan() },
             enabled = !state.busy,
-            modifier = Modifier.fillMaxWidth().height(54.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = ServiceKind.Laundry.action,
@@ -498,7 +518,7 @@ private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: B
             text = { Text(summary) },
             confirmButton = {
                 TextButton(
-                    enabled = !state.busy && !state.detailLoading && state.payingSkuId == null,
+                    enabled = !state.paymentBlocked && !state.busy && !state.detailLoading && state.payingSkuId == null,
                     onClick = {
                         review = null
                         model.pay(activity, detail.goodsId, sku, minutes)
@@ -632,7 +652,7 @@ private fun WashTimedOptions(
     Button(
         onClick = { if (selected != null && tier != null) onReview(selected, tier.minutes) },
         enabled = price != null && !paying,
-        modifier = Modifier.fillMaxWidth().height(52.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = ServiceKind.Laundry.action,
@@ -850,7 +870,7 @@ fun WashLogin(
         Button(
             onClick = model::login,
             enabled = state.canSubmitCode,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = ServiceKind.Laundry.action, contentColor = Color.White),
         ) {
