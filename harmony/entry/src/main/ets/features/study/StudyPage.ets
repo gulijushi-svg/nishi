@@ -20,6 +20,7 @@ export struct StudyPage {
   @StorageProp('nishiTeachingIdentity') @Watch('ownerChanged') realOwner: string = ''
   @StorageProp('nishiAcademicRevision') @Watch('readCachedGrades') revision: number = 0
   @StorageProp('nishiStudyBack') @Watch('backRoute') backSignal: number = 0
+  @StorageProp('nishiStudyReselect') @Watch('returnRoot') reselectSignal: number = 0
   onTeachingLogin: () => void = () => {}
   onNotices: (() => void) | undefined = undefined
   loadAcademic: ((scope: string, term: AcademicTerm) => Promise<AcademicData>) | undefined = undefined
@@ -73,6 +74,13 @@ export struct StudyPage {
       this.alternatePage = ''
       this.publishNested()
     }
+  }
+
+  private returnRoot(): void {
+    if (!this.active) return
+    if (this.webOpen) this.closeWeb++
+    this.alternatePage = ''
+    this.publishNested()
   }
 
   private ownerChanged(): void {

@@ -4,6 +4,7 @@ import { commitSchedule, readSchedule } from '../../features/schedule/ScheduleSt
 import { YearTerm, termLabel, termOf } from '../../features/schedule/ScheduleParity'
 import { iosDormLabel } from './IOSHomeModel'
 import { IOSIconBadge, IOSLargeTitle, IOSSettingRow } from './IOSVisuals'
+import { ProfileAvatar } from '../../features/profile/ProfileAvatar'
 
 /** SwiftUI ProfileEntryView's root list; original subpages stay owned by ProfilePage. */
 @Component
@@ -32,6 +33,8 @@ export struct IOSProfileHome {
   @StorageProp('nishiVersionName') bundleVersion: string = ''
   @StorageProp('nishiScheduleRevision') @Watch('refreshSchedule') revision: number = 0
   open: (target: string) => void = () => {}
+  @Prop avatarSource: string = ''
+  onAvatar: () => void = () => {}
   checkUpdate: () => void = () => {}
   @State private book: ScheduleData = initialSchedule()
   @State private reread: boolean = false
@@ -104,19 +107,6 @@ export struct IOSProfileHome {
     }
   }
 
-  private signedIn(): boolean {
-    return this.demo || this.studentName.trim() !== '' || this.studentId !== '' ||
-      this.teachingConnected || this.learningConnected
-  }
-
-  private monogram(): string {
-    if (this.demo) return '演'
-    const name: string = this.studentName.trim()
-    if (name !== '') return name.slice(0, 1)
-    if (this.studentId !== '') return '同'
-    return ''
-  }
-
   private courseStatus(): string {
     const custom: number = this.book.courses.filter((row: Course): boolean => row.source === 'manual').length
     const hidden: number = this.book.courses.filter((row: Course): boolean => row.hidden).length
@@ -186,36 +176,21 @@ export struct IOSProfileHome {
   }
 
   @Builder
-  private profileMark() {
-    if (this.monogram() !== '') {
-      Text(this.monogram()).fontSize(29).fontWeight(600).fontColor(Color.White)
-    } else {
-      Image($r('app.media.nishi_ios_person_selected')).width(29).height(29).fillColor(Color.White)
-    }
-  }
-
-  @Builder
   private profileCard() {
     Row({ space: 14 }) {
-      if (this.signedIn()) {
-        Stack() { this.profileMark() }.width(58).height(58).borderRadius(29)
-          .linearGradient({ direction: GradientDirection.RightBottom, colors: [['#2086FF', 0], ['#6554FF', 1]] })
-          .accessibilityLevel('no')
-      } else {
-        Stack() { this.profileMark() }.width(58).height(58).borderRadius(29)
-          .backgroundColor($r('app.color.nishi_ios_tertiary'))
-          .accessibilityLevel('no')
-      }
-      Column({ space: 4 }) {
-        Text(this.displayName()).fontSize(20).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
-        Text(this.profileSubtitle()).fontSize(14).minFontSize(11).maxFontSize(14).maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.nishi_ios_secondary'))
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Image($r('app.media.nishi_ios_arrow')).width(14).height(14).accessibilityLevel('no')
+      ProfileAvatar({ source: this.avatarSource, avatarSize: 58, onTap: () => this.onAvatar() })
+      Row({ space: 14 }) {
+        Column({ space: 4 }) {
+          Text(this.displayName()).fontSize(20).fontWeight(600).fontColor($r('app.color.nishi_ios_ink'))
+          Text(this.profileSubtitle()).fontSize(14).minFontSize(11).maxFontSize(14).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.nishi_ios_secondary'))
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        Image($r('app.media.nishi_ios_arrow')).width(14).height(14).accessibilityLevel('no')
+      }.layoutWeight(1).focusable(true)
+        .accessibilityGroup(true).accessibilityText(this.displayName() + '，' + this.profileSubtitle())
+        .onClick(() => this.open('account'))
     }.width('100%').constraintSize({ minHeight: 81 }).padding({ left: 15, right: 15, top: 12, bottom: 12 })
-      .borderRadius(11).backgroundColor($r('app.color.nishi_ios_card')).focusable(true)
-      .accessibilityGroup(true).accessibilityText(this.displayName() + '，' + this.profileSubtitle())
-      .onClick(() => this.open('account'))
+      .borderRadius(11).backgroundColor($r('app.color.nishi_ios_card'))
   }
 
   @Builder
