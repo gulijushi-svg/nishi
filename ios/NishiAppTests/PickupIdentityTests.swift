@@ -1,3 +1,4 @@
+import NishiCore
 import XCTest
 @testable import NishiApp
 
@@ -48,6 +49,37 @@ final class PickupIdentityTests: XCTestCase {
         XCTAssertEqual(restored.visibleEntries, [.cainiao, .pdd])
         XCTAssertEqual(restored.selected, .pdd)
         XCTAssertEqual(store.load().defaultEntry, .pdd)
+    }
+
+    @MainActor
+    func testPickupEntryPointsShareChoicesAndDemoDoesNotOverwriteDeviceSettings() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let env = AppEnvironment(
+            localStore: NishiLocalStore(baseDirectory: directory),
+            keychain: InMemoryKeychainStore()
+        )
+        let device = env.pickupIdentity
+        let saved = device.choice
+
+        env.enableDemoMode()
+        let services = env.pickupIdentity
+        let profile = env.pickupIdentity
+        XCTAssertFalse(services === device)
+        services.select(.pdd)
+        profile.setEntryEnabled(.pdd, enabled: false)
+        XCTAssertEqual(services.selected, .sf)
+        services.select(.taobao)
+        XCTAssertEqual(profile.selected, .taobao)
+        XCTAssertEqual(profile.visibleEntries, [.sf, .taobao, .cainiao])
+        XCTAssertEqual(services.visibleEntries, profile.visibleEntries)
+
+        env.exitDemoMode()
+        XCTAssertTrue(env.pickupIdentity === device)
+        XCTAssertEqual(env.pickupIdentity.choice, saved)
+        XCTAssertEqual(DeviceIdentityPreferenceStore.shared.load(), saved)
+        env.enableDemoMode()
+        XCTAssertEqual(env.pickupIdentity.visibleEntries, IdentityEntry.allCases)
     }
 
     func testCainiaoIdentityPageAndHostAllowlist() {

@@ -132,6 +132,13 @@ public final class AppEnvironment {
     public private(set) var isDemoMode: Bool = false
     public var hasAcademicSession: Bool = false
 
+    // The Services and Profile navigation stacks can both keep the pickup page open.
+    @ObservationIgnored private lazy var devicePickupIdentity = PickupIdentityModel()
+    private var demoPickupIdentity: PickupIdentityModel?
+    var pickupIdentity: PickupIdentityModel {
+        demoPickupIdentity ?? devicePickupIdentity
+    }
+
     private var xuexitongCookieStore: MemoryCookieStore
     private var academicCookieStore: MemoryCookieStore
 
@@ -225,6 +232,7 @@ public final class AppEnvironment {
     public func enableDemoMode() {
         sessionEpoch &+= 1
         isDemoMode = true
+        demoPickupIdentity = PickupIdentityModel(store: MemoryIdentityPreferenceStore())
         hasAcademicSession = true
         xuexitongService = DemoXuexitongService()
         academicService = DemoAcademicService()
@@ -261,6 +269,7 @@ public final class AppEnvironment {
     public func exitDemoMode() {
         sessionEpoch &+= 1
         isDemoMode = false
+        demoPickupIdentity = nil
 
         let xxtStore = MemoryCookieStore(initialSerialized: keychain.loadString(forKey: KeychainKey.xuexitongCookies))
         let acadStore = MemoryCookieStore()

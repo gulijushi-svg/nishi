@@ -6,9 +6,9 @@ final class PickupIdentityUITests: XCTestCase {
     }
 
     @MainActor
-    func testCainiaoLoadingCardAndDisplayPlatforms() throws {
+    private func openIdentity(arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-pickup-identity", "-slow-cainiao", "-reset-identity"]
+        app.launchArguments = ["-demo", "-pickup-identity"] + arguments
         app.launch()
 
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 12))
@@ -19,6 +19,20 @@ final class PickupIdentityUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["pickup.tab.identity"].waitForExistence(timeout: 8))
         app.buttons["pickup.tab.identity"].tap()
+        return app
+    }
+
+    @MainActor
+    func testLiveSFCardHasNoRefreshAction() {
+        let app = openIdentity(arguments: ["-live-identity"])
+        XCTAssertTrue(app.staticTexts["顺丰身份码"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["pickup.identity.refresh"].exists)
+    }
+
+    @MainActor
+    func testCainiaoLoadingCardAndDisplayPlatforms() throws {
+        let app = openIdentity(arguments: ["-slow-cainiao"])
+        XCTAssertTrue(app.buttons["pickup.identity.refresh"].waitForExistence(timeout: 8))
 
         let cainiao = app.buttons["pickup.identity.platform.cainiao"]
         XCTAssertTrue(cainiao.waitForExistence(timeout: 8))

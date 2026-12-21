@@ -1,10 +1,10 @@
 import SwiftUI
 import UIKit
 
+@MainActor
 struct PickupIdentityView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.colorScheme) private var colorScheme
-    @State private var model = PickupIdentityModel()
     @State private var showChoice = false
     @State private var browsers: [IdentityEntry: PickupIdentityBrowser] = PickupIdentityView.makeBrowsers()
     @State private var demoLoading = true
@@ -12,6 +12,12 @@ struct PickupIdentityView: View {
     @State private var openingApp = false
     @State private var appNotice: String?
     @State private var webReset = 0
+    @State private var sessionToClear: PickupWebSession?
+
+    private var model: PickupIdentityModel { env.pickupIdentity }
+    private var session: PickupWebSession? {
+        usesDemoIdentity ? nil : PickupWebSession.session(for: model.selected)
+    }
 
     private var usesDemoIdentity: Bool {
         env.isDemoMode && !PickupIdentityLaunch.liveIdentity
@@ -24,7 +30,9 @@ struct PickupIdentityView: View {
                 platformTiles
             }
             identityCard
-            actionRow
+            if usesDemoIdentity || model.selected.officialPage != nil {
+                actionRow
+            }
             if let appNotice {
                 NishiBanner(text: appNotice, tint: NishiTheme.inkSecondary)
             }
@@ -39,7 +47,17 @@ struct PickupIdentityView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(NishiTheme.canvasBackground)
         .sheet(isPresented: $showChoice) {
-            IdentityChoiceSheet(model: model)
+            IdentityChoiceSheet(model: model, isDemoMode: env.isDemoMode)
+        }
+        .alert(item: $sessionToClear) { account in
+            Alert(
+                title: Text("切换\(account.platforms)账号？"),
+                message: Text("将清除泥石内\(account.platforms)的网页登录并重新打开取件页。其他平台和官方 App 的登录不受影响。"),
+                primaryButton: .destructive(Text("清除并重新登录")) {
+                    Task { await account.clearLogin() }
+                },
+                secondaryButton: .cancel(Text("取消"))
+            )
         }
         .task(id: demoTaskID) {
             await runDemoLoadIfNeeded()
@@ -62,6 +80,12 @@ struct PickupIdentityView: View {
                 .font(.footnote)
                 .foregroundStyle(NishiTheme.inkSecondary)
             Spacer(minLength: 8)
+            if let session {
+                Button("切换账号") { sessionToClear = session }
+                    .font(.subheadline.weight(.semibold))
+                    .disabled(session.isClearing)
+                    .accessibilityIdentifier("pickup.identity.switchAccount")
+            }
             Button("显示平台") { showChoice = true }
                 .font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("pickup.identity.display")
@@ -117,8 +141,12 @@ struct PickupIdentityView: View {
                     title: entry.title,
                     message: "顺丰身份码目前只能在顺丰速运 App 或微信小程序里出示。泥石 iOS 还没有顺丰登录，也无法嵌入官方身份码页。"
                 )
-            } else {
-                liveWebCard(entry)
+            } else if let session {
+                if session.isClearing {
+                    loadingContent("正在清除网页登录")
+                } else {
+                    liveWebCard(entry, session: session)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -155,12 +183,12 @@ struct PickupIdentityView: View {
         .accessibilityIdentifier(demoLoading ? "pickup.identity.loading" : "pickup.identity.demo")
     }
 
-    private func liveWebCard(_ entry: IdentityEntry) -> some View {
+    private func liveWebCard(_ entry: IdentityEntry, session: PickupWebSession) -> some View {
         let browser = browsers[entry] ?? PickupIdentityBrowser(entry: entry)
         return ZStack {
-            PickupIdentityWebView(browser: browser, dark: colorScheme == .dark)
-                .opacity(browser.showsPlaceholder ? 0 : 1)
-                .id("\(entry.rawValue)-\(webReset)")
+            PickupIdentityWebView(browser: browser, session: session, dark: colorScheme == .dark)
+                .opacity(browser.showsPlaceholder || browser.error != nil ? 0 : 1)
+                .id("\(entry.rawValue)-\(webReset)-\(session.revision)")
             if browser.showsPlaceholder {
                 loadingContent(entry.loadingMessage)
                     .padding(.horizontal, 22)
@@ -230,6 +258,7 @@ struct PickupIdentityView: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.bordered)
+            .disabled(session?.isClearing == true)
             .accessibilityIdentifier("pickup.identity.refresh")
 
             if model.selected.officialAppDestinationID != nil {
@@ -265,8 +294,7 @@ struct PickupIdentityView: View {
             demoRevision += 1
             return
         }
-        if model.selected == .sf { return }
-        browsers[model.selected]?.reload(dark: colorScheme == .dark)
+        browsers[model.selected]?.reload()
     }
 
     private func runDemoLoadIfNeeded() async {
@@ -299,13 +327,16 @@ struct PickupIdentityView: View {
 
 private struct IdentityChoiceSheet: View {
     @Bindable var model: PickupIdentityModel
+    let isDemoMode: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Text("勾选后，身份码页只显示这些取件平台。至少保留 1 个。选择会保存在本机。")
+                    Text(isDemoMode
+                         ? "勾选后，身份码页只显示这些取件平台。至少保留 1 个。更改仅在本次演示中生效。"
+                         : "勾选后，身份码页只显示这些取件平台。至少保留 1 个。选择会保存在本机。")
                         .font(.subheadline)
                         .foregroundStyle(NishiTheme.inkSecondary)
                         .listRowBackground(Color.clear)

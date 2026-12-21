@@ -1,98 +1,82 @@
 import SwiftUI
 import WebKit
 
+@MainActor
 @Observable
 final class PickupIdentityBrowser {
-    var loading = true
-    var error: String?
-    var origin = ""
-    var cardPhase: CainiaoCardPhase = .loading
+    private enum Stage: String {
+        case page = "页面加载超时，请稍后重试"
+        case card = "获取菜鸟驿站身份码超时，请稍后重试"
+    }
+
+    private var stage: Stage? = .page
+    private(set) var error: String?
+    private(set) var cardPhase: CainiaoCardPhase = .loading
     var blocked = false
-    weak var webView: WKWebView?
+    @ObservationIgnored private(set) weak var webView: WKWebView?
 
     let entry: IdentityEntry
-    private var timeoutTask: Task<Void, Never>?
-    private var probeTask: Task<Void, Never>?
+    private let timeout: Duration
+    @ObservationIgnored private var timeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var probeTask: Task<Void, Never>?
 
-    init(entry: IdentityEntry) {
+    init(entry: IdentityEntry, timeout: Duration = .seconds(35)) {
         self.entry = entry
+        self.timeout = timeout
     }
 
-    var showsPlaceholder: Bool {
-        if error != nil { return false }
-        if loading { return true }
-        if entry == .cainiao {
-            let url = webView?.url?.absoluteString ?? ""
-            if !url.isEmpty && !PickupIdentityWeb.isCainiaoIdentityPage(url) { return false }
-            return cardPhase == .loading
-        }
-        return false
-    }
+    var showsPlaceholder: Bool { stage != nil }
 
     func attach(_ webView: WKWebView) {
         self.webView = webView
     }
 
-    func start(dark: Bool) {
+    func start() {
         guard let url = entry.officialPage else { return }
-        load(url, dark: dark)
-    }
-
-    func reload(dark: Bool) {
-        error = nil
-        blocked = false
-        if let current = webView?.url, PickupIdentityWeb.allowsNavigation(current.absoluteString, for: entry) {
-            loading = true
-            cardPhase = .loading
-            webView?.reload()
-            armTimeout()
-        } else if let url = entry.officialPage {
-            load(url, dark: dark)
-        }
-    }
-
-    func load(_ url: URL, dark: Bool) {
-        error = nil
-        blocked = false
-        loading = true
-        cardPhase = .loading
-        origin = PickupIdentityWeb.host(of: url.absoluteString) ?? ""
+        handleStarted()
         webView?.load(URLRequest(url: url))
-        armTimeout()
-        _ = dark
     }
 
-    func handleStarted(_ url: URL?) {
-        if let raw = url?.absoluteString, let host = PickupIdentityWeb.host(of: raw) {
-            origin = host
+    func reload() {
+        if let current = webView?.url, PickupIdentityWeb.allowsNavigation(current.absoluteString, for: entry) {
+            handleStarted()
+            webView?.reload()
+        } else {
+            start()
         }
+    }
+
+    func handleStarted() {
+        probeTask?.cancel()
         error = nil
         blocked = false
-        loading = true
         cardPhase = .loading
-        armTimeout()
+        setStage(.page)
     }
 
     func handleFinished(_ url: URL?, dark: Bool) {
-        timeoutTask?.cancel()
-        loading = false
-        if let raw = url?.absoluteString {
-            origin = PickupIdentityWeb.host(of: raw) ?? origin
-            if entry == .cainiao, PickupIdentityWeb.isCainiaoIdentityPage(raw) {
-                injectCainiaoCard(dark: dark)
-                probeCainiaoPhase()
-                startProbing()
-                return
-            }
+        guard stage == .page else { return }
+        if entry == .cainiao, let url, PickupIdentityWeb.isCainiaoIdentityPage(url.absoluteString) {
+            // didFinish only covers the document. The barcode can arrive much later.
+            setStage(.card)
+            injectCainiaoCard(dark: dark)
+            startProbing()
+        } else {
+            cardPhase = .official
+            setStage(nil)
         }
-        cardPhase = .official
-        probeTask?.cancel()
+    }
+
+    func handleCardPhase(_ phase: CainiaoCardPhase) {
+        // Repeated loading samples must not restart the deadline. A later auto-refresh may.
+        guard entry == .cainiao, error == nil, stage != .page, phase != cardPhase else { return }
+        cardPhase = phase
+        setStage(phase == .loading ? .card : nil)
     }
 
     func handleFailure(_ message: String) {
-        timeoutTask?.cancel()
+        setStage(nil)
         probeTask?.cancel()
-        loading = false
         cardPhase = .loading
         error = message
     }
@@ -101,35 +85,35 @@ final class PickupIdentityBrowser {
         webView?.evaluateJavaScript(CainiaoCardScript.bootstrap(dark: dark), completionHandler: nil)
     }
 
-    func probeCainiaoPhase() {
-        webView?.evaluateJavaScript(CainiaoCardScript.phaseProbe) { [weak self] raw, _ in
-            DispatchQueue.main.async {
-                self?.cardPhase = parseCainiaoCardPhase(raw)
-            }
-        }
-    }
-
     func stop() {
-        timeoutTask?.cancel()
+        setStage(nil)
         probeTask?.cancel()
+        webView?.navigationDelegate = nil
+        webView?.uiDelegate = nil
         webView?.stopLoading()
+        webView = nil
     }
 
-    private func armTimeout() {
+    private func setStage(_ next: Stage?) {
         timeoutTask?.cancel()
-        timeoutTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 35_000_000_000)
-            guard !Task.isCancelled, loading else { return }
-            handleFailure("页面加载超时，请稍后重试")
+        stage = next
+        guard let next else { return }
+        timeoutTask = Task { [weak self, timeout] in
+            do { try await Task.sleep(for: timeout) } catch { return }
+            guard !Task.isCancelled, let self, self.stage == next else { return }
+            self.handleFailure(next.rawValue)
+            self.webView?.stopLoading()
         }
     }
 
     private func startProbing() {
         probeTask?.cancel()
-        probeTask = Task { @MainActor in
-            while !Task.isCancelled {
-                probeCainiaoPhase()
-                try? await Task.sleep(nanoseconds: 180_000_000)
+        probeTask = Task { [weak self] in
+            while !Task.isCancelled, let webView = self?.webView {
+                let raw = try? await webView.evaluateJavaScript(CainiaoCardScript.phaseProbe)
+                guard !Task.isCancelled, self?.webView === webView else { return }
+                self?.handleCardPhase(parseCainiaoCardPhase(raw))
+                try? await Task.sleep(for: .milliseconds(180))
             }
         }
     }
@@ -137,6 +121,7 @@ final class PickupIdentityBrowser {
 
 struct PickupIdentityWebView: UIViewRepresentable {
     let browser: PickupIdentityBrowser
+    let session: PickupWebSession
     var dark: Bool
 
     func makeCoordinator() -> Coordinator {
@@ -145,7 +130,7 @@ struct PickupIdentityWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .default()
+        configuration.websiteDataStore = session.dataStore
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
@@ -155,29 +140,30 @@ struct PickupIdentityWebView: UIViewRepresentable {
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
         webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        session.register(browser)
         browser.attach(webView)
-        browser.start(dark: dark)
+        browser.start()
         return webView
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        context.coordinator.browser = browser
+        guard context.coordinator.dark != dark else { return }
         context.coordinator.dark = dark
-        browser.attach(uiView)
         if browser.entry == .cainiao, let raw = uiView.url?.absoluteString, PickupIdentityWeb.isCainiaoIdentityPage(raw) {
             browser.injectCainiaoCard(dark: dark)
         }
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
-        coordinator.browser.stop()
+        if coordinator.browser.webView === uiView { coordinator.browser.stop() }
         uiView.stopLoading()
         uiView.navigationDelegate = nil
         uiView.uiDelegate = nil
     }
 
+    @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        var browser: PickupIdentityBrowser
+        let browser: PickupIdentityBrowser
         var dark: Bool
 
         init(browser: PickupIdentityBrowser, dark: Bool) {
@@ -214,11 +200,11 @@ struct PickupIdentityWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            DispatchQueue.main.async { self.browser.handleStarted(webView.url) }
+            browser.handleStarted()
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            DispatchQueue.main.async { self.browser.handleFinished(webView.url, dark: self.dark) }
+            browser.handleFinished(webView.url, dark: dark)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -245,9 +231,7 @@ struct PickupIdentityWebView: UIViewRepresentable {
         private func report(_ error: Error) {
             let nsError = error as NSError
             if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled { return }
-            DispatchQueue.main.async {
-                self.browser.handleFailure("网页加载失败，请检查网络后重试")
-            }
+            browser.handleFailure("网页加载失败，请检查网络后重试")
         }
     }
 }
