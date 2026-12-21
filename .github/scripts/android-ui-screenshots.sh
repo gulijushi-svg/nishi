@@ -20,9 +20,14 @@ mkdir -p "$out" "$ANDROID_AVD_HOME"
 
 [[ -r /dev/kvm && -w /dev/kvm ]] || sudo chmod a+rw /dev/kvm
 
-(yes || true) | sdkmanager --licenses > /dev/null
+(yes 2> /dev/null || true) | sdkmanager --licenses > /dev/null
 sdkmanager --install "$image" emulator platform-tools > "$out/sdkmanager.log" || { tail -n 30 "$out/sdkmanager.log"; exit 1; }
-echo no | avdmanager create avd --force --name "$avd" --package "$image" --device pixel_6
+# A generic 1080x2400 profile. The Pixel profiles switch on a cutout overlay after boot, and the status
+# bar then keeps its old height and clips its own clock.
+profiles="$(avdmanager list device -c)"
+profile=medium_phone
+grep -Fxq "$profile" <<< "$profiles" || profile="Nexus 5X"
+echo no | avdmanager create avd --force --name "$avd" --package "$image" --device "$profile"
 # Captured first: under pipefail a grep -q that exits early turns the writer's SIGPIPE into a failure.
 avds="$(emulator -list-avds)"
 grep -Fxq "$avd" <<< "$avds"
