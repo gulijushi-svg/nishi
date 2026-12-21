@@ -73,7 +73,7 @@ internal val CampusCardEdge: Color get() = Hairline
 
 /** 主视觉卡（今日课程、成绩概览、饮水）上的文字：卡片是品牌蓝渐变，深浅模式同一套。 */
 internal val CampusHighlightInk = Color.White
-internal val CampusHighlightMuted = Color(0xFFD5E3F8)
+internal val CampusHighlightMuted = Color(0xFFDCE8FA)
 /** 主视觉卡上的实心按钮：白底蓝字。 */
 internal val CampusHighlightOnInk = Color(0xFF123D76)
 /** 主视觉卡渐变最亮的一端，对比度测试以它为底。 */
