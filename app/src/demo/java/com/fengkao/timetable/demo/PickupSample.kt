@@ -17,6 +17,7 @@ import com.fengkao.timetable.ui.pickup.ExpressViewModel
 import com.fengkao.timetable.ui.pickup.IdCodeViewModel
 import com.fengkao.timetable.data.pickup.platform.taobao.CainiaoOutboundProvider
 import com.fengkao.timetable.data.pickup.platform.taobao.TaobaoAdapter
+import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -66,6 +67,8 @@ private class SamplePlatform(
     }
     private var checks = 0
     override suspend fun fetchCainiaoOutbound(cred: Credential): IdentityCode {
+        // Keep the native loading card on screen long enough for the offline UI check.
+        if (station == "slow-cainiao") delay(6_000)
         val required = when (station) {
             "expired" -> throw PlatformError.NeedRelogin(platform)
             "unavailable" -> throw PlatformError.ParseFailed(platform, "演示")
