@@ -1,5 +1,23 @@
 package com.fengkao.timetable.ui
 
+import com.fengkao.timetable.ui.theme.IsDark
+import com.fengkao.timetable.ui.theme.InkGray
+import com.fengkao.timetable.ui.theme.Hairline
+import com.fengkao.timetable.ui.theme.CardWhite
+import com.fengkao.timetable.ui.theme.BrandInk
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.animateColorAsState
 import android.annotation.SuppressLint
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -28,7 +46,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,9 +82,7 @@ import com.fengkao.timetable.ui.navigation.LocalPredictiveBack
 import com.fengkao.timetable.ui.profile.ProfileScreen
 import com.fengkao.timetable.ui.schedule.AgendaScreen
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
-import com.fengkao.timetable.ui.theme.CampusCard
-import com.fengkao.timetable.ui.theme.CampusCardEdge
-import com.fengkao.timetable.ui.theme.InkMid
+
 import com.fengkao.timetable.ui.theme.appBackground
 import com.fengkao.timetable.ui.wash.WashViewModel
 import com.fengkao.timetable.ui.water.WaterScreen
@@ -76,11 +92,13 @@ import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
+private class TabDef(val icon: ImageVector, val selectedIcon: ImageVector, val label: String)
+
 private val TabDefs = listOf(
-    Icons.Outlined.Home to "首页",
-    Icons.Outlined.CalendarMonth to "日程",
-    Icons.Outlined.School to "学习",
-    Icons.Outlined.Person to "我的",
+    TabDef(Icons.Outlined.Home, Icons.Filled.Home, "首页"),
+    TabDef(Icons.Outlined.CalendarMonth, Icons.Filled.CalendarMonth, "日程"),
+    TabDef(Icons.Outlined.School, Icons.Filled.School, "学习"),
+    TabDef(Icons.Outlined.Person, Icons.Filled.Person, "我的"),
 )
 
 private data class ScaffoldState(
@@ -217,45 +235,76 @@ private fun BottomTabs(
     val latestSelection by rememberUpdatedState(onTabSelected)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var dragTab by remember { mutableStateOf<Int?>(null) }
+    val highlightedTab = dragTab ?: selected
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = CircleShape,
-        color = CampusCard,
-        border = BorderStroke(1.dp, CampusCardEdge),
+        color = CardWhite,
+        border = BorderStroke(1.dp, Hairline),
+        shadowElevation = if (IsDark) 0.dp else 8.dp,
     ) {
-        Row(
-            Modifier.selectableGroup().padding(4.dp).pointerInput(rtl) {
-                fun tabAt(x: Float): Int {
-                    val index = (x * TabDefs.size / size.width).toInt().coerceIn(TabDefs.indices)
-                    return if (rtl) TabDefs.lastIndex - index else index
-                }
-                detectHorizontalDragGestures(
-                    onDragStart = { dragTab = tabAt(it.x) },
-                    onDragCancel = { dragTab = null },
-                    onDragEnd = {
-                        dragTab?.let(latestSelection)
-                        dragTab = null
-                    },
-                ) { change, _ ->
-                    dragTab = tabAt(change.position.x)
-                }
-            },
-        ) {
-            TabDefs.forEachIndexed { index, (icon, label) ->
-                val highlighted = index == (dragTab ?: selected)
-                val ink = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else InkMid
-                Column(
-                    Modifier.weight(1f)
-                        .heightIn(min = 56.dp)
-                        .clip(CircleShape)
-                        .then(if (highlighted) Modifier.background(BrandGreenSoft) else Modifier)
-                        .selectable(selected = index == selected, role = Role.Tab) { onTabSelected(index) }
-                        .padding(vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-                ) {
-                    Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(22.dp))
-                    Text(label, fontSize = 12.sp, color = ink, fontWeight = FontWeight.Medium, maxLines = 1)
+        BoxWithConstraints(Modifier.padding(5.dp)) {
+            // 选中底块跟着手指和选中项滑动，而不是逐个 tab 闪现。
+            val tabWidth = maxWidth / TabDefs.size
+            val indicatorOffset by animateDpAsState(
+                tabWidth * highlightedTab,
+                spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                label = "tabIndicator",
+            )
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .offset(x = indicatorOffset)
+                    .wrapContentWidth(Alignment.Start)
+                    .width(tabWidth)
+                    .clip(CircleShape)
+                    .background(BrandGreenSoft),
+            )
+            Row(
+                Modifier.selectableGroup().pointerInput(rtl) {
+                    fun tabAt(x: Float): Int {
+                        val index = (x * TabDefs.size / size.width).toInt().coerceIn(TabDefs.indices)
+                        return if (rtl) TabDefs.lastIndex - index else index
+                    }
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragTab = tabAt(it.x) },
+                        onDragCancel = { dragTab = null },
+                        onDragEnd = {
+                            dragTab?.let(latestSelection)
+                            dragTab = null
+                        },
+                    ) { change, _ ->
+                        dragTab = tabAt(change.position.x)
+                    }
+                },
+            ) {
+                TabDefs.forEachIndexed { index, tab ->
+                    val highlighted = index == highlightedTab
+                    val ink by animateColorAsState(if (highlighted) BrandInk else InkGray, label = "tabInk")
+                    Column(
+                        Modifier.weight(1f)
+                            .heightIn(min = 56.dp)
+                            .clip(CircleShape)
+                            .selectable(selected = index == selected, role = Role.Tab) { onTabSelected(index) }
+                            .padding(vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                    ) {
+                        Icon(
+                            if (highlighted) tab.selectedIcon else tab.icon,
+                            contentDescription = null,
+                            tint = ink,
+                            modifier = Modifier.size(23.dp),
+                        )
+                        Text(
+                            tab.label,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = ink,
+                            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }

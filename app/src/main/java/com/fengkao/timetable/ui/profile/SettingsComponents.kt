@@ -1,5 +1,8 @@
 package com.fengkao.timetable.ui.profile
 
+import com.fengkao.timetable.ui.design.cardSurface
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,8 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fengkao.timetable.ui.theme.*
 
-internal val DangerBg: Color get() = if (IsDark) Color(0x33C0392B) else Color(0xFFFFF1F0)
-internal val DangerFg: Color get() = if (IsDark) Color(0xFFFF9B95) else Color(0xFFD64541)
+internal val DangerBg: Color get() = Accents.Danger.soft
+internal val DangerFg: Color get() = Accents.Danger.fg
 
 @Composable
 internal fun SettingsTheme(content: @Composable () -> Unit) {
@@ -32,16 +35,21 @@ internal fun SettingsTheme(content: @Composable () -> Unit) {
         surface = CardWhite, onSurface = InkDark, onSurfaceVariant = InkMid, background = SageBg, onBackground = InkDark), content = content)
 }
 
+/**
+ * 设置类页面骨架：顶部标题（一级页面是大标题，二级页面带返回），下面是一组组卡片。
+ * 和首页、日程用同一块画布和同样的 20dp 页边距。
+ */
 @Composable
 internal fun SettingsPage(title: String, onBack: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().background(appBackground()).statusBarsPadding().imePadding()
-        .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = bottomBarClearance()),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = if (onBack == null) 14.dp else 6.dp, bottom = bottomBarClearance()),
+        verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) IconButton(onClick = onBack) {
+            if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.offset(x = (-12).dp)) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = InkDark, modifier = Modifier.size(24.dp))
             }
-            Text(title, color = InkDark, fontSize = if (onBack == null) 28.sp else 22.sp, fontWeight = FontWeight.Bold)
+            Text(title, color = InkDark, style = if (onBack == null) AppType.title1 else AppType.title2,
+                modifier = Modifier.then(if (onBack != null) Modifier.offset(x = (-8).dp) else Modifier).semantics { heading() })
         }
         content()
     }
@@ -50,9 +58,13 @@ internal fun SettingsPage(title: String, onBack: (() -> Unit)? = null, content: 
 @Composable
 internal fun SettingsSection(title: String? = null, danger: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Column {
-        if (title != null) Text(title, color = InkGray, fontSize = 13.sp,
-            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp))
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (danger) DangerBg else CardWhite), content = content)
+        if (title != null) Text(title, color = InkGray, style = AppType.footnote, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 8.dp).semantics { heading() })
+        Column(
+            Modifier.fillMaxWidth().cardSurface(AppShape.card, if (danger) DangerBg else CardWhite,
+                if (danger) DangerFg.copy(alpha = 0.18f) else Hairline),
+            content = content,
+        )
     }
 }
 
@@ -61,8 +73,8 @@ internal fun SettingsItem(title: String, icon: ImageVector, subtitle: String? = 
     enabled: Boolean = true, danger: Boolean = false, divider: Boolean = false,
     valueColor: Color = InkGray, iconTint: Color = BrandInk, onClick: () -> Unit) {
     SettingsRow(title, icon, subtitle, enabled, danger, onClick, iconTint = iconTint) {
-        if (value != null) Text(value, color = valueColor, fontSize = 12.sp)
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = if (danger) DangerFg else InkGray, modifier = Modifier.size(20.dp))
+        if (value != null) Text(value, color = valueColor, style = AppType.footnote)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = if (danger) DangerFg else InkFaint, modifier = Modifier.size(20.dp))
     }
     if (divider) SettingsDivider()
 }
@@ -71,7 +83,9 @@ internal fun SettingsItem(title: String, icon: ImageVector, subtitle: String? = 
 internal fun SettingsSwitchItem(title: String, icon: ImageVector, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit,
     enabled: Boolean = true, divider: Boolean = false, subtitleColor: Color = InkGray) {
     SettingsRow(title, icon, subtitle, enabled, false, { onChange(!checked) }, subtitleColor, role = null) {
-        Switch(checked, onChange, enabled = enabled, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = BrandGreen))
+        Switch(checked, onChange, enabled = enabled, colors = SwitchDefaults.colors(
+            checkedThumbColor = Color.White, checkedTrackColor = BrandGreen, checkedBorderColor = BrandGreen,
+            uncheckedThumbColor = InkGray, uncheckedTrackColor = SurfaceMuted, uncheckedBorderColor = HairlineStrong))
     }
     if (divider) SettingsDivider()
 }
@@ -79,11 +93,11 @@ internal fun SettingsSwitchItem(title: String, icon: ImageVector, subtitle: Stri
 @Composable
 internal fun AccountItem(title: String, icon: ImageVector, account: String, loggedIn: Boolean, busy: Boolean, onClick: () -> Unit, divider: Boolean = false) {
     SettingsRow(title, icon, account.ifBlank { "未登录" }, true, false, onClick) {
-        val tint = if (loggedIn) BrandInk else InkGray
+        val accent = if (loggedIn) Accents.Success else Accents.Neutral
         if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = BrandInk)
-        else Text(if (loggedIn) "已登录" else "未登录", color = tint, fontSize = 11.sp,
-            modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(tint.copy(alpha = 0.10f)).padding(horizontal = 9.dp, vertical = 5.dp))
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkGray, modifier = Modifier.size(20.dp))
+        else Text(if (loggedIn) "已登录" else "未登录", color = accent.fg, style = AppType.caption,
+            modifier = Modifier.clip(CircleShape).background(accent.soft).padding(horizontal = 10.dp, vertical = 4.dp))
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = InkFaint, modifier = Modifier.size(20.dp))
     }
     if (divider) SettingsDivider()
 }
@@ -93,38 +107,44 @@ private fun SettingsRow(title: String, icon: ImageVector, subtitle: String?, ena
     onClick: () -> Unit, subtitleColor: Color = InkGray, iconTint: Color = BrandInk, role: Role? = Role.Button,
     trailing: @Composable RowScope.() -> Unit) {
     // 默认声明为按钮，读屏会播报“按钮”；开关行由 Switch 自己承担语义（role = null）。
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = role, onClick = onClick).heightIn(min = if (subtitle == null) 56.dp else 72.dp)
-        .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, null, tint = (if (danger) DangerFg else iconTint).copy(alpha = if (enabled) 1f else .4f), modifier = Modifier.size(24.dp))
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = role, onClick = onClick).heightIn(min = if (subtitle == null) 60.dp else 72.dp)
+        .padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        val tint = (if (danger) DangerFg else iconTint).copy(alpha = if (enabled) 1f else .45f)
+        // 图标坐在同色相的浅底里，一列看下来是整齐的色块而不是零散的线条。
+        Box(Modifier.size(36.dp).background(tint.copy(alpha = if (IsDark) 0.16f else 0.10f), RoundedCornerShape(11.dp)),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+        }
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (danger) DangerFg else InkDark)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, fontSize = 12.sp, lineHeight = 17.sp, color = subtitleColor, modifier = Modifier.padding(top = 3.dp))
+            Text(title, style = AppType.body, fontWeight = FontWeight.Medium,
+                color = (if (danger) DangerFg else InkDark).copy(alpha = if (enabled) 1f else .55f))
+            if (!subtitle.isNullOrBlank()) Text(subtitle, style = AppType.caption, color = subtitleColor, modifier = Modifier.padding(top = 2.dp))
         }
         trailing()
     }
 }
 
 @Composable
-internal fun SettingsDivider() { HorizontalDivider(Modifier.padding(start = 52.dp), thickness = .5.dp, color = Hairline) }
+internal fun SettingsDivider() { HorizontalDivider(Modifier.padding(start = 66.dp), thickness = 1.dp, color = Hairline) }
 
 @Composable
 internal fun SettingsValue(label: String, value: String, valueColor: Color = InkGray) {
-    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, color = InkMid, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        Text(value.ifBlank { "暂无信息" }, color = valueColor, fontSize = 13.sp, modifier = Modifier.weight(1.5f))
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, color = InkMid, style = AppType.callout, modifier = Modifier.weight(1f))
+        Text(value.ifBlank { "暂无信息" }, color = valueColor, style = AppType.callout, modifier = Modifier.weight(1.5f))
     }
 }
 
 @Composable
 internal fun SettingsHint(text: String, error: Boolean = false) {
-    Text(text, color = if (error) MaterialTheme.colorScheme.error else InkGray, fontSize = 12.sp, lineHeight = 18.sp,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+    Text(text, color = if (error) MaterialTheme.colorScheme.error else InkGray, style = AppType.caption.copy(lineHeight = 18.sp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp))
 }
 
 @Composable
 internal fun StudentAvatar(name: String, large: Boolean = false) {
-    Box(Modifier.size(if (large) 76.dp else 52.dp).clip(CircleShape).background(BrandGreen), contentAlignment = Alignment.Center) {
-        Text(name.trim().take(1).ifBlank { "学" }, color = Color.White, fontSize = if (large) 30.sp else 22.sp, fontWeight = FontWeight.Bold)
+    Box(Modifier.size(if (large) 76.dp else 56.dp).clip(CircleShape).background(campusHighlight()), contentAlignment = Alignment.Center) {
+        Text(name.trim().take(1).ifBlank { "学" }, color = Color.White, fontSize = if (large) 30.sp else 23.sp, fontWeight = FontWeight.Bold)
     }
 }

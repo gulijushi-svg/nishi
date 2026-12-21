@@ -1,5 +1,21 @@
 package com.fengkao.timetable.ui.home
 
+import com.fengkao.timetable.ui.theme.InkFaint
+import com.fengkao.timetable.ui.theme.CardWhite
+import com.fengkao.timetable.ui.theme.CampusHighlightOnInk
+import com.fengkao.timetable.ui.theme.AppType
+import com.fengkao.timetable.ui.theme.AppShape
+import com.fengkao.timetable.ui.theme.Accents
+import com.fengkao.timetable.ui.theme.Accent
+import com.fengkao.timetable.ui.design.SectionTitle
+import com.fengkao.timetable.ui.design.Pill
+import com.fengkao.timetable.ui.design.IconBadge
+import com.fengkao.timetable.ui.design.HeroCard
+import com.fengkao.timetable.ui.design.CardBorder
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -267,24 +283,25 @@ private fun HomeDashboard(
     val studentId = PocketIdentity.academicStudentId(state.schedule?.student?.studentId, settings.account)
 
     Box(
-        Modifier.fillMaxSize().background(campusBackground()).statusBarsPadding(),
+        Modifier.fillMaxSize().background(appBackground()).statusBarsPadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(
             Modifier.widthIn(max = 600.dp).fillMaxSize().verticalScroll(scrollState)
-                .padding(horizontal = 20.dp).padding(top = 20.dp, bottom = bottomBarClearance()),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+                .padding(horizontal = 20.dp).padding(top = 14.dp, bottom = bottomBarClearance()),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(
-                    greeting,
-                    color = InkDark,
-                    fontSize = 30.sp,
-                    lineHeight = 37.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Text(if (week == null) date else "$date · 第 $week 周", color = InkMid, fontSize = 14.sp)
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(date, style = AppType.callout, color = InkGray)
+                    Text(
+                        greeting,
+                        style = AppType.display,
+                        color = InkDark,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                }
+                if (week != null) Pill("第 $week 周", Accents.Brand, Modifier.padding(bottom = 8.dp))
             }
             TodayCourseCard(
                 todayTitle = homeDayTitle(
@@ -299,27 +316,22 @@ private fun HomeDashboard(
                 onToday = { onOpenAgenda(today) },
                 onNext = { onOpenAgenda(next?.date ?: today) },
             )
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "快捷入口",
-                    color = InkDark,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.semantics { heading() },
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionTitle("快捷入口")
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val columns = homeShortcutColumns(maxWidth.value, LocalDensity.current.fontScale)
                     // FlowRow 按最小内在宽度预估等高行。保留列宽，避免三字标题被按单字折行计算。
-                    val minCardWidth = if (columns == 1) maxWidth else (maxWidth - 12.dp) / 2
+                    val minCardWidth = if (columns == 1) maxWidth else (maxWidth - 14.dp) / 2
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         maxItemsInEachRow = columns,
                     ) {
                         val card = Modifier.weight(1f).widthIn(min = minCardWidth).fillMaxRowHeight()
                         HomeShortcut(
                             title = "成绩",
                             icon = Icons.Outlined.EmojiEvents,
+                            accent = Accents.Grades,
                             value = gradeSummary?.first,
                             subtitle = gradeSummary?.second ?: "查看绩点与学分",
                             modifier = card,
@@ -328,6 +340,7 @@ private fun HomeDashboard(
                         HomeShortcut(
                             title = "考试",
                             icon = Icons.Outlined.EventAvailable,
+                            accent = Accents.Exams,
                             subtitle = if (tools.exams.isEmpty()) "查看考试安排" else "${tools.exams.size} 场安排",
                             modifier = card,
                             onClick = onOpenExams,
@@ -335,6 +348,7 @@ private fun HomeDashboard(
                         HomeShortcut(
                             title = "喝水",
                             icon = Icons.Outlined.WaterDrop,
+                            accent = Accents.Water,
                             subtitle = when {
                                 !water.loggedIn -> "登录后查看饮水机"
                                 water.refreshFailed -> "设备状态待刷新"
@@ -346,6 +360,7 @@ private fun HomeDashboard(
                         HomeShortcut(
                             title = "洗衣",
                             icon = Icons.Outlined.LocalLaundryService,
+                            accent = Accents.Laundry,
                             subtitle = when {
                                 !wash.loggedIn -> "登录后查看洗衣机"
                                 wash.loadingDevices -> "正在查询设备"
@@ -362,6 +377,8 @@ private fun HomeDashboard(
                         HomeShortcut(
                             title = "电费",
                             icon = Icons.Outlined.Bolt,
+                            accent = Accents.Power,
+                            alert = room != null && (!room.isPoweredOn || room.remainingKwh < electricity.threshold),
                             value = room?.remainingKwh?.let { "%.1f 度".format(it) },
                             subtitle = when {
                                 room == null -> "查看宿舍电量"
@@ -376,6 +393,8 @@ private fun HomeDashboard(
                         HomeShortcut(
                             title = "学习通",
                             icon = Icons.Outlined.Notifications,
+                            accent = Accents.Learning,
+                            alert = xuexitong.sessionExpired || xuexitong.unreadCount > 0,
                             subtitle = when {
                                 xuexitong.sessionExpired -> "登录已失效，点此重连"
                                 xuexitong.unreadCount > 0 -> "${xuexitong.unreadCount} 条未读通知"
@@ -453,67 +472,83 @@ private fun TodayCourseCard(
     onToday: () -> Unit,
     onNext: () -> Unit,
 ) {
-    val ink = if (IsDark) Color(0xFFEAF2FF) else CampusHighlightInk
-    val muted = if (IsDark) Color(0xFFBCD3F2) else CampusHighlightMuted
-    val background = if (IsDark) {
-        Brush.horizontalGradient(listOf(Color(0xFF25466F), Color(0xFF193455)))
-    } else campusHighlight()
-    Surface(
-        color = Color.Transparent,
-        shape = RoundedCornerShape(25.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            Modifier.background(background).drawBehind {
-                val center = Offset(size.width - 20.dp.toPx(), 12.dp.toPx())
-                for (radius in 36..78 step 21) {
-                    drawCircle(ink.copy(alpha = 0.08f), radius.dp.toPx(), center, style = Stroke(1.dp.toPx()))
-                }
-            }.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    val ink = CampusHighlightInk
+    val muted = CampusHighlightMuted
+    HeroCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(
-                Modifier.fillMaxWidth().clickable(onClickLabel = "查看今天的日程", role = Role.Button, onClick = onToday)
-                    .heightIn(min = 48.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                    .clickable(onClickLabel = "查看今天的日程", role = Role.Button, onClick = onToday)
+                    .heightIn(min = 48.dp).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(16.dp), tint = muted)
+                            Text("今日课程", style = AppType.footnote, color = muted)
+                        }
+                        Text(todayTitle, style = AppType.title1, color = ink)
+                    }
                     Box(
-                        Modifier.size(42.dp).background(ink.copy(alpha = 0.10f), RoundedCornerShape(14.dp)),
+                        Modifier.size(36.dp).background(ink.copy(alpha = 0.14f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(23.dp), tint = ink)
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = ink)
                     }
-                    Text(
-                        todayTitle,
-                        modifier = Modifier.weight(1f),
-                        color = ink,
-                        fontSize = 22.sp,
-                        lineHeight = 29.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ink)
                 }
                 if (currentName != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("正在上课 · $currentName", color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        if (currentDetails != null) Text(currentDetails, color = muted, fontSize = 13.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "正在上课",
+                                style = AppType.micro,
+                                color = CampusHighlightOnInk,
+                                modifier = Modifier.background(ink, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                            Text(
+                                currentName,
+                                style = AppType.headline,
+                                color = ink,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (currentDetails != null) Text(currentDetails, style = AppType.footnote, color = muted)
                     }
                 }
             }
             if (nextName != null) {
-                HorizontalDivider(color = ink.copy(alpha = 0.15f))
-                Column(
-                    Modifier.fillMaxWidth().clickable(onClickLabel = "查看下节课的日程", role = Role.Button, onClick = onNext)
-                        .heightIn(min = 48.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                        .background(ink.copy(alpha = 0.12f))
+                        .clickable(onClickLabel = "查看下节课的日程", role = Role.Button, onClick = onNext)
+                        .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("下节课 · $nextName", color = ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    if (nextDetails != null) Text(nextDetails, color = muted, fontSize = 13.sp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "下节课 · $nextName",
+                            style = AppType.body,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ink,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (nextDetails != null) Text(nextDetails, style = AppType.footnote, color = muted)
+                    }
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = muted)
                 }
             }
         }
@@ -526,33 +561,46 @@ private fun HomeShortcut(
     icon: ImageVector,
     subtitle: String,
     modifier: Modifier = Modifier,
+    accent: Accent = Accents.Brand,
     value: String? = null,
+    alert: Boolean = false,
     onClick: () -> Unit,
 ) {
     Surface(
         onClick = onClick,
-        color = CampusCard,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, CampusCardEdge),
-        modifier = modifier.heightIn(min = 108.dp).semantics { role = Role.Button },
+        color = CardWhite,
+        shape = AppShape.card,
+        border = CardBorder,
+        modifier = modifier.heightIn(min = 124.dp).semantics { role = Role.Button },
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier.size(32.dp).background(BrandGreenSoft, RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(icon, accent, size = 38.dp)
+                Spacer(Modifier.weight(1f))
+                if (alert) {
+                    // 有待处理的事（未读、欠费、断电）时，用同色相小圆点提示；具体内容仍写在副标题里。
+                    Box(Modifier.size(8.dp).background(accent.fg, CircleShape))
+                } else {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = InkFaint)
                 }
-                Text(title, Modifier.weight(1f), color = InkDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = InkMid)
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (value != null) Text(value, color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, color = InkMid, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Text(title, style = AppType.headline, color = InkDark, maxLines = 1)
+                    if (value != null) {
+                        Text(
+                            value,
+                            style = AppType.headline.copy(fontFeatureSettings = AppType.TabularNumbers),
+                            color = accent.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Text(subtitle, style = AppType.footnote, color = InkGray, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -571,7 +619,7 @@ internal fun HomeServicePage(
         else -> "电费"
     }
     Column(
-        Modifier.fillMaxSize().background(if (index == 0) campusBackground() else appBackground()).statusBarsPadding(),
+        Modifier.fillMaxSize().background(appBackground()).statusBarsPadding(),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 6.dp),
@@ -580,7 +628,7 @@ internal fun HomeServicePage(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回首页", tint = InkDark)
             }
-            Text(title, color = InkDark, fontSize = 25.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+            Text(title, style = AppType.title2, color = InkDark, modifier = Modifier.semantics { heading() })
         }
         Box(Modifier.weight(1f)) {
             when (index) {
