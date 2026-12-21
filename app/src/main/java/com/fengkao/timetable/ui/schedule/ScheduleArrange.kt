@@ -49,11 +49,13 @@ import com.fengkao.timetable.ui.theme.BrandGreen
 import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.GlassControlColor
 import com.fengkao.timetable.ui.theme.GlassEdge
-import com.fengkao.timetable.ui.theme.IsDark
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.SheetColor
+import com.fengkao.timetable.ui.theme.Accents
+import com.fengkao.timetable.ui.theme.Hairline
+import com.fengkao.timetable.ui.theme.SurfaceMuted
 
 /**
  * 画布排课模式（对照 demo 的方案 A）。
@@ -491,15 +493,15 @@ fun ArrangePanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFFFFF5F5))
-                    .border(1.dp, Color(0xFFFED7D7), RoundedCornerShape(10.dp))
+                    .background(Accents.Danger.soft)
+                    .border(1.dp, Accents.Danger.fg.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
                     .padding(horizontal = 9.dp, vertical = 6.dp)
             ) {
                 Text(
                     "⚠ 与《${conflicts.first()}》时间重叠",
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
-                    color = Color(0xFFC53030),
+                    color = Accents.Danger.fg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -509,7 +511,7 @@ fun ArrangePanel(
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFFC53030),
+                    color = Accents.Danger.fg,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { state.findFreeForActive() }
@@ -682,8 +684,8 @@ private fun ArrangeField(
             .clip(RoundedCornerShape(11.dp))
             // 表单在白色抽屉上：GlassControlColor 是半透明白，压在白底上等于没有边界，
             // 所以输入框改用实心浅灰底 + 略深的描边，让人一眼看出这里可以打字
-            .background(if (IsDark) Color.White.copy(alpha = 0.10f) else Color(0xFFF1F5F9))
-            .border(1.dp, if (IsDark) GlassEdge else Color(0xFFE2E8F0), RoundedCornerShape(11.dp))
+            .background(SurfaceMuted)
+            .border(1.dp, Hairline, RoundedCornerShape(11.dp))
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,
     ) {

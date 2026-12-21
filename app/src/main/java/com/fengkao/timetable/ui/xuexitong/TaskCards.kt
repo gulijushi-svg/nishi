@@ -45,7 +45,9 @@ import com.fengkao.timetable.data.xuexitong.TaskKind
 import com.fengkao.timetable.data.xuexitong.TaskStatus
 import com.fengkao.timetable.data.xuexitong.XuexitongNotice
 import com.fengkao.timetable.ui.glass.liquidPress
+import com.fengkao.timetable.ui.theme.Accents
 import com.fengkao.timetable.ui.theme.IsDark
+import com.fengkao.timetable.ui.theme.OnBrandInk
 
 /**
  * 待办卡：一张卡 = 同一份作业/考试的所有提醒（可能 1~3 条通知）。
@@ -129,9 +131,9 @@ fun TaskCard(
                     closed -> StatusTag("已结束", NoticeMeta, NoticeCapsule)
                     hasCountdown -> StatusTag(
                         if (urgent) "⏰ $countdown" else countdown,
-                        if (urgent) Color(0xFFE94814) else NoticeSub,
-                        if (urgent) Color(0xFFFFF1EC) else NoticeCapsule,
-                        borderColor = if (urgent) Color(0x33E94814) else null,
+                        if (urgent) Accents.Pocket.fg else NoticeSub,
+                        if (urgent) Accents.Pocket.soft else NoticeCapsule,
+                        borderColor = if (urgent) Accents.Pocket.fg.copy(alpha = 0.2f) else null,
                     )
                 }
             }
@@ -186,7 +188,7 @@ private fun DoneToggle(done: Boolean, onToggle: () -> Unit) {
     // 不像按钮，用户不会去点它。
     Text(
         if (done) "✓ 已完成" else "标记完成",
-        color = if (done) Color.White else Color(0xFF1560BD),
+        color = if (done) OnBrandInk else NoticeBlue,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Bold,
@@ -194,7 +196,7 @@ private fun DoneToggle(done: Boolean, onToggle: () -> Unit) {
         softWrap = false,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (done) NoticeBlue else Color(0xFFE5F2FF))
+            .background(if (done) NoticeBlue else NoticeBlueSoft)
             .liquidPress(pressedScale = 0.92f, onClick = onToggle)
             .padding(horizontal = 13.dp, vertical = 6.dp),
     )
@@ -253,7 +255,7 @@ fun ChangeCard(
     }
     val (badgeText, accent) = when (change.kind) {
         ChangeKind.MOVE -> "调课" to NoticeBlue
-        ChangeKind.SWAP -> "互调" to Color(0xFFB7791F)
+        ChangeKind.SWAP -> "互调" to Accents.Warning.fg
         ChangeKind.CANCEL -> "停课" to NoticeDangerFg
         ChangeKind.SYNC_HINT -> "待确认" to NoticeMeta
     }
@@ -346,7 +348,7 @@ fun ChangeCard(
                 ChangeKind.CANCEL -> CancelBlock(change)
                 ChangeKind.SYNC_HINT -> Text(
                     "⚠︎ ${change.excerpt.ifBlank { "原文未给出具体时间，需到教务系统确认" }}",
-                    color = Color(0xFF92400E),
+                    color = Accents.Warning.fg,
                     fontSize = 12.sp,
                     lineHeight = 18.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -355,8 +357,8 @@ fun ChangeCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFFFEF6E7))
-                        .border(1.dp, Color(0x33B7791F), RoundedCornerShape(12.dp))
+                        .background(Accents.Warning.soft)
+                        .border(1.dp, Accents.Warning.fg.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                 )
             }
@@ -385,7 +387,7 @@ fun ChangeCard(
                 Spacer(Modifier.weight(1f))
                 Text(
                     if (applied) "✓ 已写入课表" else "改课表",
-                    color = if (applied) Color(0xFF047857) else Color.White,
+                    color = if (applied) Accents.Success.fg else OnBrandInk,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                     fontWeight = FontWeight.Bold,
@@ -393,7 +395,7 @@ fun ChangeCard(
                     softWrap = false,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(if (applied) Color(0xFFECFDF5) else NoticeBlue)
+                        .background(if (applied) Accents.Success.soft else NoticeBlue)
                         .then(
                             if (applied) Modifier
                             else Modifier.liquidPress(pressedScale = 0.94f, onClick = onApply)
@@ -494,7 +496,7 @@ private fun CompareBlock(    oldLabel: String,
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (IsDark) NoticeCapsule else Color(0xFFF5F7FA))
+            .background(NoticeCapsule)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -533,7 +535,7 @@ private fun CompareBlock(    oldLabel: String,
             Modifier
                 .weight(1.45f)
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (IsDark) Color(0xFF16324F) else Color(0xFFEFF6FF))
+                .background(NoticeBlueSoft)
                 .border(1.dp, NoticeBlue.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
                 .padding(horizontal = 8.dp, vertical = 7.dp),
         ) {
@@ -557,7 +559,7 @@ private fun CompareBlock(    oldLabel: String,
             )
             Text(
                 newPlace,
-                color = if (IsDark) NoticeBlueSoft else Color(0xFF1D4ED8),
+                color = NoticeBlue,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
                 fontWeight = FontWeight.Bold,
@@ -575,7 +577,7 @@ private fun CancelBlock(change: ScheduleChange) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (IsDark) NoticeCapsule else Color(0xFFF5F7FA))
+            .background(NoticeCapsule)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

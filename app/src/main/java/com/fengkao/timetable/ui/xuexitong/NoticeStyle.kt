@@ -1,45 +1,52 @@
 package com.fengkao.timetable.ui.xuexitong
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.unit.dp
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.xuexitong.NoticeCategory
 import com.fengkao.timetable.data.xuexitong.NoticeFormat
 import com.fengkao.timetable.data.xuexitong.XuexitongNotice
+import com.fengkao.timetable.ui.theme.Accents
+import com.fengkao.timetable.ui.theme.AppShape
+import com.fengkao.timetable.ui.theme.BrandGreenSoft
+import com.fengkao.timetable.ui.theme.BrandInk
+import com.fengkao.timetable.ui.theme.CardWhite
+import com.fengkao.timetable.ui.theme.Hairline
+import com.fengkao.timetable.ui.theme.InkDark
+import com.fengkao.timetable.ui.theme.InkFaint
+import com.fengkao.timetable.ui.theme.InkGray
+import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.IsDark
+import com.fengkao.timetable.ui.theme.SageBg
+import com.fengkao.timetable.ui.theme.SurfaceMuted
 import com.fengkao.timetable.ui.theme.paletteFor
 
-// 设计稿强调色：科技蓝
-val NoticeBlue: Color get() = if (IsDark) Color(0xFF8EC3F0) else Color(0xFF2B6CB0)
-val NoticeBlueSoft: Color get() = if (IsDark) Color(0xFF17324D) else Color(0xFFEBF8FF)
-val NoticeBg: Color get() = if (IsDark) Color(0xFF0A0A0D) else Color(0xFFF7F8FA)
-val NoticeCard: Color get() = if (IsDark) Color(0xFF1C1C20) else Color(0xFFFFFFFF)
-val NoticeHairline: Color get() = if (IsDark) Color(0xFF2C2F37) else Color(0xFFF0F4F8)
-val NoticeCapsule: Color get() = if (IsDark) Color(0xFF2A2D36) else Color(0xFFEDF2F7)
-val NoticeInk: Color get() = if (IsDark) Color(0xFFF0F1F5) else Color(0xFF1A202C)
-val NoticeSub: Color get() = if (IsDark) Color(0xFFC3C8D2) else Color(0xFF4A5568)
+// 通知中心沿用应用的表面、文字和强调色，只保留自己的语义名。
+val NoticeBlue: Color get() = BrandInk
+val NoticeBlueSoft: Color get() = BrandGreenSoft
+val NoticeBg: Color get() = SageBg
+val NoticeCard: Color get() = CardWhite
+val NoticeHairline: Color get() = Hairline
+val NoticeCapsule: Color get() = SurfaceMuted
+val NoticeInk: Color get() = InkDark
+val NoticeSub: Color get() = InkMid
 
-// 11–12sp 的 meta 文字按 WCAG AA 要 4.5:1。#718096 在白底只有 4.02、
-// 在画布 #F7F8FA 上 3.78，属不合格；#667085 是 4.97 / 4.68，跨这两种底都过线。
-val NoticeMeta: Color get() = if (IsDark) Color(0xFF98A0AE) else Color(0xFF667085)
+// 11–12sp 的 meta 文字按 WCAG AA 要 4.5:1；InkGray 在卡片、画布和内嵌块上都过线（见 CourseContrastTest）。
+val NoticeMeta: Color get() = InkGray
 
-// 只用于「非文字」场景（图标 tint、轨道、占位装饰）。任何会被阅读的小字
-// 都不该用它：它在白底只有 2.26:1，正是 P4 那批不合格文字的来源。
-val NoticeFaint: Color get() = if (IsDark) Color(0xFF737B89) else Color(0xFFA0AEC0)
+// 只用于「非文字」场景（图标 tint、轨道、占位装饰）。任何会被阅读的小字都不该用它。
+val NoticeFaint: Color get() = InkFaint
 
-// 作业红：原来的 #E53E3E 落在 #FFF5F5 上只有 3.86:1，#C53030 是 5.11:1。
-val NoticeDangerFg: Color get() = if (IsDark) Color(0xFFF3A0A0) else Color(0xFFC53030)
-val NoticeDangerBg: Color get() = if (IsDark) Color(0xFF3A1F1F) else Color(0xFFFFF5F5)
-val NoticeDangerBorder: Color get() = if (IsDark) Color(0xFF7C3A3A) else Color(0xFFFEB2B2)
-val NoticeNeutral: Color get() = if (IsDark) Color(0xFF56606E) else Color(0xFFCBD5E0)
+val NoticeDangerFg: Color get() = Accents.Danger.fg
+val NoticeDangerBg: Color get() = Accents.Danger.soft
+val NoticeDangerBorder: Color get() = Accents.Danger.fg.copy(alpha = 0.32f)
+val NoticeNeutral: Color get() = InkFaint
 
-/** 玻璃卡外缘描边：白卡落在浅灰背景上，需要一点冷灰对比才看得出玻璃边 */
-val GlassEdgeShadow: Color get() = if (IsDark) Color(0xFF11131A) else Color(0x1A2B3441)
+/** 玻璃卡外缘描边：和卡片同一条发丝线。 */
+val GlassEdgeShadow: Color get() = Hairline
 
-val NoticeCardShape = RoundedCornerShape(20.dp)
-val NoticeSheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+val NoticeCardShape = AppShape.card
+val NoticeSheetShape = AppShape.sheet
 
 data class NoticeCourseVisual(
     val courseName: String,

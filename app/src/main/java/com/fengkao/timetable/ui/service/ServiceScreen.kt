@@ -50,6 +50,7 @@ import com.fengkao.timetable.ui.electricity.ElectricityScreen
 import com.fengkao.timetable.ui.electricity.ElectricityViewModel
 import com.fengkao.timetable.ui.glass.GlassElevation
 import com.fengkao.timetable.ui.glass.liquidGlassSurface
+import com.fengkao.timetable.ui.theme.Accents
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
@@ -139,7 +140,7 @@ private fun ServiceSwitcher(
     val items = listOf(
         Triple(ServiceKind.Drinking.ink, Icons.Outlined.WaterDrop, "喝水"),
         Triple(ServiceKind.Laundry.ink, Icons.Outlined.LocalLaundryService, "洗衣"),
-        Triple(if (IsDark) Color(0xFFFFD18A) else Color(0xFFB7791F), Icons.Outlined.Bolt, "电费"),
+        Triple(Accents.Power.fg, Icons.Outlined.Bolt, "电费"),
     )
     BoxWithConstraints(
         modifier.fillMaxWidth().height(44.dp),

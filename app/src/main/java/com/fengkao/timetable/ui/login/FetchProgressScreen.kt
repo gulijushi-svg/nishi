@@ -48,6 +48,8 @@ import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.SageBg
+import com.fengkao.timetable.ui.theme.Accents
+import com.fengkao.timetable.ui.theme.SurfaceMuted
 
 /**
  * 登录后的首次课表获取进度页：进度条 + 实时日志，获取完成才进入主界面。
@@ -90,13 +92,13 @@ fun FetchProgressScreen(
                     Modifier
                         .size(56.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFFDECEC)),
+                        .background(Accents.Danger.soft),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Outlined.ErrorOutline,
                         contentDescription = null,
-                        tint = Color(0xFFD64545),
+                        tint = Accents.Danger.fg,
                         modifier = Modifier.size(30.dp),
                     )
                 }
@@ -128,14 +130,14 @@ fun FetchProgressScreen(
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth(),
                     color = BrandInk,
-                    trackColor = Color(0xFFE8ECDF),
+                    trackColor = SurfaceMuted,
                 )
             } else {
                 LinearProgressIndicator(
                     progress = { 1f },
                     modifier = Modifier.fillMaxWidth(),
-                    color = Color(0xFFD64545),
-                    trackColor = Color(0xFFE8ECDF),
+                    color = Accents.Danger.fg,
+                    trackColor = SurfaceMuted,
                 )
             }
 
@@ -145,7 +147,7 @@ fun FetchProgressScreen(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFFF6F8F1))
+                    .background(SurfaceMuted)
                     .verticalScroll(logScroll)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .height(132.dp),

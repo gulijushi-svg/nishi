@@ -86,6 +86,7 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import com.fengkao.timetable.ui.theme.Accents
 
 /**
  * 课程图标：用课程名首字 + 课程自身的马卡龙底色。
@@ -283,9 +284,9 @@ private fun NoteRow(note: CourseNote, onOpen: () -> Unit, onToggleDone: () -> Un
 @Composable
 internal fun NoteKindChip(kind: NoteKind) {
     val (fg, bg) = when (kind) {
-        NoteKind.HOMEWORK -> Color(0xFFB7791F) to Color(0xFFFEF3C7)
-        NoteKind.NOTE -> Color(0xFF2B6CB0) to Color(0xFFEBF8FF)
-        NoteKind.POINT -> Color(0xFF805AD5) to Color(0xFFF3E8FF)
+        NoteKind.HOMEWORK -> Accents.Warning.fg to Accents.Warning.soft
+        NoteKind.NOTE -> Accents.Brand.fg to Accents.Brand.soft
+        NoteKind.POINT -> Accents.Laundry.fg to Accents.Laundry.soft
     }
     Text(
         kind.label,

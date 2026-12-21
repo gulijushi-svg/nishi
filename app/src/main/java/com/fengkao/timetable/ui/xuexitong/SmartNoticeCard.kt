@@ -65,6 +65,11 @@ import com.kyant.backdrop.Backdrop
 import kotlinx.coroutines.launch
 import kotlin.math.floor
 import kotlinx.coroutines.CoroutineScope
+import com.fengkao.timetable.ui.theme.Accents
+import com.fengkao.timetable.ui.theme.BrandInk
+import com.fengkao.timetable.ui.theme.InkFaint
+import com.fengkao.timetable.ui.theme.InkMid
+import com.fengkao.timetable.ui.theme.SurfaceMuted
 
 data class NextClassUi(
     val statusTitle: String,
@@ -247,11 +252,11 @@ fun SmartNoticeCard(
     ) {
         StackDot(
             active = classFace,
-            color = if (IsDark) Color(0xFF7FB2FF) else Color(0xFF2563EB),
+            color = BrandInk,
         )
         StackDot(
             active = !classFace,
-            color = if (IsDark) Color(0xFFFF93A8) else Color(0xFFF43F5E),
+            color = Accents.Exams.fg,
         )
     }
     }
@@ -262,7 +267,7 @@ fun SmartNoticeCard(
 private fun StackDot(active: Boolean, color: Color) {
     val h by animateDpAsState(if (active) 14.dp else 6.dp, tween(260), label = "dot-h")
     val c by animateColorAsState(
-        if (active) color else if (IsDark) Color(0xFF3A3F4B) else Color(0xFFCBD5E1),
+        if (active) color else InkFaint,
         tween(260),
         label = "dot-c",
     )
@@ -441,12 +446,12 @@ private fun GlassModeCard(backdrop: Backdrop, content: @Composable () -> Unit) {
 }
 
 /** 课程绿：下节课卡的主色，与课表格子的绿色胶囊呼应。 */
-private val ClassAccent: Color get() = if (IsDark) Color(0xFF7FD9BC) else Color(0xFF11644B)
-private val ClassSoft: Color get() = if (IsDark) Color(0xFF12332B) else Color(0xFFE6FAF3)
+private val ClassAccent: Color get() = Accents.Grades.fg
+private val ClassSoft: Color get() = Accents.Grades.soft
 
 /** 中性小胶囊的底色：和白卡只差一点点，用来把「标签」和「正文」分开。 */
-private val ChipNeutral: Color get() = if (IsDark) Color(0xFF2A2D36) else Color(0xFFF2F5F9)
-private val ChipNeutralText: Color get() = if (IsDark) Color(0xFFC3C8D2) else Color(0xFF4A5568)
+private val ChipNeutral: Color get() = SurfaceMuted
+private val ChipNeutralText: Color get() = InkMid
 
 /**
  * 通知视图（学习通那一面）。

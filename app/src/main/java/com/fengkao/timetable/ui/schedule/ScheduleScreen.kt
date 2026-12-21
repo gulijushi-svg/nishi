@@ -99,7 +99,6 @@ import com.fengkao.timetable.ui.glass.GlassElevation
 import com.fengkao.timetable.ui.glass.liquidGlassSurface
 import com.fengkao.timetable.ui.theme.BrandGreen
 import com.fengkao.timetable.ui.theme.BrandInk
-import com.fengkao.timetable.ui.theme.IsDark
 import com.fengkao.timetable.ui.theme.GlassControlColor
 import com.fengkao.timetable.ui.theme.GlassEdge
 import com.fengkao.timetable.ui.theme.GlassSelectedColor
@@ -125,14 +124,17 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.time.LocalDate
 import java.time.LocalTime
+import com.fengkao.timetable.ui.theme.Accents
+import com.fengkao.timetable.ui.theme.Hairline
+import com.fengkao.timetable.ui.theme.SurfaceMuted
 
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 // 学期/周次选框 chip 配色（浅/暗自适应，保证深色下可读）
-private val ChipBg get() = if (IsDark) Color(0xFF3A3A42) else Color(0xFFEFF0F3)
-private val ChipSelBg get() = if (IsDark) Color(0xFF2E5AAC) else Color(0xFFD8E2FF)
-private val ChipText get() = if (IsDark) Color(0xFFE6E6ED) else Color(0xFF3C3C43)
-private val ChipSelText get() = if (IsDark) Color(0xFFFFFFFF) else Color(0xFF0B2666)
+private val ChipBg get() = SurfaceMuted
+private val ChipSelBg get() = BrandGreen
+private val ChipText get() = InkMid
+private val ChipSelText get() = Color.White
 
 private fun periodRangeText(pts: List<PeriodTime>, s: Int, e: Int): String {
     val st = pts.getOrNull(s - 1)?.startText() ?: "--:--"
@@ -512,8 +514,8 @@ fun ScheduleScreen(
                     }
                 }
                 PlusAction(Icons.Filled.Today, "回到本周") { showPlusSheet = false; viewModel.jumpToday() }
-                HorizontalDivider(color = Color(0xFFE0E0E0))
-                PlusAction(Icons.AutoMirrored.Outlined.Logout, "退出登录", tint = Color(0xFFD64541)) {
+                HorizontalDivider(color = Hairline)
+                PlusAction(Icons.AutoMirrored.Outlined.Logout, "退出登录", tint = Accents.Danger.fg) {
                     showPlusSheet = false
                     viewModel.logout()
                 }
