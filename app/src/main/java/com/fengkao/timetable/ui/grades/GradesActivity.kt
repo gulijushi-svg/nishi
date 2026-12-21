@@ -32,7 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.ui.login.GradeWebImportActivity
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.TimetableTheme
-import com.fengkao.timetable.ui.theme.campusBackground
+import com.fengkao.timetable.ui.theme.appBackground
 
 class GradesActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,7 +55,7 @@ internal fun GradesPage(onBack: () -> Unit) {
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) model.reload()
     }
-    Box(Modifier.fillMaxSize().background(campusBackground())) {
+    Box(Modifier.fillMaxSize().background(appBackground())) {
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {

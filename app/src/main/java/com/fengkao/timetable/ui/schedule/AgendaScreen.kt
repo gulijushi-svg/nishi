@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
@@ -31,9 +30,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -47,7 +44,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import com.fengkao.timetable.ui.theme.campusBackground
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -70,7 +66,6 @@ import com.fengkao.timetable.ui.collectMainPageState
 import com.fengkao.timetable.ui.theme.BrandGreen
 import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
-import com.fengkao.timetable.ui.theme.Hairline
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
@@ -80,6 +75,18 @@ import com.fengkao.timetable.ui.theme.paletteFor
 import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
 import java.time.LocalDate
 import java.time.YearMonth
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material3.Surface
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import com.fengkao.timetable.ui.design.CardBorder
+import com.fengkao.timetable.ui.design.CircleIconButton
+import com.fengkao.timetable.ui.design.SegmentedTabs
+import com.fengkao.timetable.ui.theme.AppShape
+import com.fengkao.timetable.ui.theme.AppType
+import com.fengkao.timetable.ui.theme.CardWhite
+import com.fengkao.timetable.ui.theme.InkFaint
 
 private enum class AgendaMode(val label: String) {
     LIST("日程"),
@@ -160,7 +167,7 @@ fun AgendaScreen(
     }
 
     Column(
-        Modifier.fillMaxSize().background(campusBackground()).statusBarsPadding(),
+        Modifier.fillMaxSize().background(appBackground()).statusBarsPadding(),
     ) {
         AgendaTopBar(
             mode = mode,
@@ -385,59 +392,72 @@ private fun AgendaTopBar(
         )
     } else {
         Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 8.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
-            IconButton(onClick = onPrevious) {
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上个月", tint = InkDark)
+            Column {
+                Text("${anchor.year}年", color = InkGray, style = AppType.footnote)
+                Text(
+                    chineseMonth(anchor.monthValue),
+                    color = InkDark,
+                    style = AppType.title1,
+                    modifier = Modifier.semantics { heading() },
+                )
             }
-            Column(Modifier.padding(horizontal = 2.dp)) {
-                Text("${anchor.year}年", color = InkGray, fontSize = 12.sp)
-                Text(chineseMonth(anchor.monthValue), color = InkDark, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            IconButton(onClick = onPrevious, modifier = Modifier.padding(start = 4.dp).size(40.dp)) {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上个月", tint = InkMid)
             }
-            IconButton(onClick = onNext) {
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下个月", tint = InkDark)
+            IconButton(onClick = onNext, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下个月", tint = InkMid)
             }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "搜索课程", tint = BrandInk) }
-            IconButton(onClick = onAdd) { Icon(Icons.Outlined.Add, "添加课程", tint = BrandInk) }
+            CircleIconButton(Icons.Outlined.Search, "搜索课程", onSearch, size = 40.dp)
+            Spacer(Modifier.width(8.dp))
+            CircleIconButton(
+                Icons.Outlined.Add,
+                "添加课程",
+                onAdd,
+                container = BrandGreen,
+                tint = Color.White,
+                size = 40.dp,
+            )
         }
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(onClick = onToday) {
-            Text(
-                if (mode == AgendaMode.WEEK) "本周" else "今天",
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                fontSize = 13.sp,
-            )
+        Surface(
+            onClick = onToday,
+            shape = AppShape.pill,
+            color = BrandGreenSoft,
+            modifier = Modifier.height(40.dp),
+        ) {
+            Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    if (mode == AgendaMode.WEEK) "本周" else "今天",
+                    color = BrandInk,
+                    style = AppType.callout,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
         if (mode == AgendaMode.WEEK) {
-            IconButton(onClick = onNotice) {
-                Icon(Icons.Outlined.Notifications, "通知", tint = BrandInk)
+            IconButton(onClick = onNotice, modifier = Modifier.padding(start = 2.dp).size(40.dp)) {
+                Icon(Icons.Outlined.Notifications, "通知", tint = InkMid)
             }
-            IconButton(onClick = onAdd) {
-                Icon(Icons.Outlined.Add, "新增", tint = BrandInk)
+            IconButton(onClick = onAdd, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Outlined.Add, "新增", tint = InkMid)
             }
         }
         Spacer(Modifier.weight(1f))
-        AgendaMode.entries.forEach { item ->
-            val selected = item == mode
-            Text(
-                item.label,
-                modifier = Modifier
-                    .padding(start = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { onMode(item) }
-                    .background(if (selected) BrandGreenSoft else Color.Transparent)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else InkMid,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            )
-        }
+        SegmentedTabs(
+            options = AgendaMode.entries.map { it.label },
+            selectedIndex = mode.ordinal,
+            onSelect = { onMode(AgendaMode.entries[it]) },
+            modifier = Modifier.width(if (mode == AgendaMode.WEEK) 192.dp else 216.dp),
+            height = 40.dp,
+        )
     }
 }
 
@@ -478,21 +498,19 @@ private fun AgendaList(
             if (dayCourses.isEmpty()) {
                 Text(
                     "没有课程",
-                    color = InkGray.copy(alpha = 0.7f),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(start = 52.dp, bottom = 18.dp),
+                    color = InkGray,
+                    style = AppType.footnote,
+                    modifier = Modifier.padding(start = 24.dp, bottom = 14.dp),
                 )
             } else {
-                dayCourses.forEachIndexed { index, course ->
-                    AgendaCourseRow(course, periodTimes, onClick = { onCourseClick(course) })
-                    if (index < dayCourses.lastIndex) {
-                        HorizontalDivider(
-                            Modifier.padding(start = 80.dp, end = 48.dp),
-                            color = Hairline.copy(alpha = 0.75f),
-                        )
+                Column(
+                    Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    dayCourses.forEach { course ->
+                        AgendaCourseRow(course, periodTimes, onClick = { onCourseClick(course) })
                     }
                 }
-                Spacer(Modifier.height(24.dp))
             }
         }
     }
@@ -501,20 +519,24 @@ private fun AgendaList(
 @Composable
 private fun AgendaDayHeader(date: LocalDate, highlighted: Boolean) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (highlighted) {
+            Box(Modifier.padding(end = 8.dp).size(8.dp).background(BrandInk, CircleShape))
+        }
         Text(
             "${longWeekday(date)} ${date.monthValue}月${date.dayOfMonth}日",
             color = if (highlighted) BrandInk else InkDark,
-            fontSize = 19.sp,
-            fontWeight = FontWeight.Bold,
+            style = AppType.headline,
+            modifier = Modifier.semantics { heading() },
         )
         Spacer(Modifier.weight(1f))
-        Text(remember(date) { lunarDateFullText(date) }, color = InkGray, fontSize = 14.sp)
+        Text(remember(date) { lunarDateFullText(date) }, color = InkGray, style = AppType.footnote)
     }
 }
 
+/** 一节课一张卡：左边课程色条，中间课名和教室，右边起止时间。 */
 @Composable
 private fun AgendaCourseRow(
     course: CourseBlock,
@@ -523,39 +545,45 @@ private fun AgendaCourseRow(
 ) {
     val start = periodTimes.getOrNull(course.startPeriod - 1)?.startText() ?: "--:--"
     val end = periodTimes.getOrNull(course.endPeriod - 1)?.endText() ?: "--:--"
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick)
-            .padding(start = 48.dp, end = 48.dp, top = 11.dp, bottom = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.width(5.dp).height(64.dp).clip(RoundedCornerShape(4.dp))
-                .background(paletteFor(course.name).dot),
-        )
-        Column(Modifier.padding(start = 18.dp).weight(1f)) {
-            Text(
-                course.name,
-                color = InkDark,
-                fontSize = 18.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+    val place = listOf(course.campus, course.place).filter { it.isNotBlank() }.joinToString(" ")
+    Surface(onClick = onClick, color = CardWhite, shape = AppShape.tile, border = CardBorder) {
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+                .padding(start = 14.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.width(4.dp).fillMaxHeight().clip(CircleShape)
+                    .background(paletteFor(course.name).dot),
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.LocationOn, null, Modifier.size(15.dp), tint = InkGray)
-                Spacer(Modifier.width(4.dp))
+            Column(Modifier.padding(start = 14.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    listOf(course.campus, course.place).filter { it.isNotBlank() }.joinToString(" "),
-                    color = InkGray,
-                    fontSize = 13.sp,
-                    maxLines = 1,
+                    course.name,
+                    color = InkDark,
+                    style = AppType.headline,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (place.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.LocationOn, null, Modifier.size(14.dp), tint = InkGray)
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            place,
+                            color = InkGray,
+                            style = AppType.footnote,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            Text(timeChinese(start), color = InkDark, fontSize = 16.sp)
-            Text(timeChinese(end), color = InkGray, fontSize = 16.sp)
+            Spacer(Modifier.width(12.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                val time = AppType.callout.copy(fontFeatureSettings = AppType.TabularNumbers)
+                Text(timeChinese(start), color = InkDark, style = time, fontWeight = FontWeight.SemiBold)
+                Text(timeChinese(end), color = InkGray, style = time)
+            }
         }
     }
 }
@@ -588,16 +616,23 @@ private fun MonthGrid(
     occurrences: Map<LocalDate, List<CourseBlock>>,
     onPick: (LocalDate) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 8.dp)) {
-        listOf("一", "二", "三", "四", "五", "六", "日").forEach { day ->
-            Text(day, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, color = InkGray, fontSize = 17.sp)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        listOf("一", "二", "三", "四", "五", "六", "日").forEachIndexed { index, day ->
+            Text(
+                day,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Center,
+                color = if (index >= 5) InkFaint else InkGray,
+                style = AppType.footnote,
+                fontWeight = FontWeight.Medium,
+            )
         }
     }
     val first = month.atDay(1)
     val offset = first.dayOfWeek.value - 1
     val cells = offset + month.lengthOfMonth()
     val rows = (cells + 6) / 7
-    Column(Modifier.padding(horizontal = 48.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp)) {
         repeat(rows) { row ->
             Row(Modifier.fillMaxWidth()) {
                 repeat(7) { column ->
@@ -608,7 +643,7 @@ private fun MonthGrid(
                             MonthDayCell(date, selected, today, occurrences[date].orEmpty(), onPick)
                         }
                     } else {
-                        Spacer(Modifier.weight(1f).height(80.dp))
+                        Spacer(Modifier.weight(1f).height(76.dp))
                     }
                 }
             }
@@ -629,25 +664,34 @@ private fun MonthDayCell(
     Column(
         Modifier
             .fillMaxWidth()
-            .height(80.dp)
+            .height(76.dp)
             .padding(2.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (highlighted) BrandGreen else Color.Transparent)
-            .then(if (isToday && !highlighted) Modifier.background(BrandGreenSoft, RoundedCornerShape(18.dp)) else Modifier)
+            .clip(AppShape.tile)
+            .background(
+                when {
+                    highlighted -> BrandGreen
+                    isToday -> BrandGreenSoft
+                    else -> Color.Transparent
+                },
+            )
             .clickable { onPick(date) }
-            .padding(top = 5.dp),
+            .padding(top = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             date.dayOfMonth.toString(),
-            color = if (highlighted) Color.White else InkDark,
-            fontSize = 20.sp,
-            fontWeight = if (highlighted || isToday) FontWeight.Bold else FontWeight.Normal,
+            color = when {
+                highlighted -> Color.White
+                isToday -> BrandInk
+                else -> InkDark
+            },
+            style = AppType.title3.copy(fontFeatureSettings = AppType.TabularNumbers),
+            fontWeight = if (highlighted || isToday) FontWeight.Bold else FontWeight.Medium,
         )
         Text(
             remember(date) { lunarDateText(date) },
             color = if (highlighted) Color.White.copy(alpha = 0.85f) else InkGray,
-            fontSize = 11.sp,
+            style = AppType.micro,
             maxLines = 1,
         )
         Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -679,17 +723,17 @@ private fun DayAgendaSheet(
             Text(
                 "${longWeekday(date)} ${date.monthValue}月${date.dayOfMonth}日",
                 color = InkDark,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
+                style = AppType.title2,
             )
-            Text(remember(date) { lunarDateFullText(date) }, color = InkGray, fontSize = 14.sp)
-            Spacer(Modifier.height(12.dp))
+            Text(remember(date) { lunarDateFullText(date) }, color = InkGray, style = AppType.callout)
+            Spacer(Modifier.height(14.dp))
             if (courses.isEmpty()) {
-                Text("这一天没有课程", color = InkGray, modifier = Modifier.padding(vertical = 20.dp))
+                Text("这一天没有课程", color = InkGray, style = AppType.body, modifier = Modifier.padding(vertical = 20.dp))
             } else {
-                courses.forEachIndexed { index, course ->
-                    AgendaCourseRow(course, periodTimes, onClick = { onCourseClick(course) })
-                    if (index < courses.lastIndex) HorizontalDivider(color = Hairline)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    courses.forEach { course ->
+                        AgendaCourseRow(course, periodTimes, onClick = { onCourseClick(course) })
+                    }
                 }
             }
         }

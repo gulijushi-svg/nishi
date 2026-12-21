@@ -85,7 +85,7 @@ fun appBackground(): Brush = if (themeDark)
 else
     Brush.verticalGradient(0f to Color(0xFFE6EEFB), 0.34f to Color(0xFFF3F5F9), 1f to Color(0xFFF3F5F9))
 
-internal fun campusBackground(): Brush = appBackground()
+
 
 /** 主视觉卡渐变：左上偏亮、右下收深，和应用图标同一块蓝。 */
 internal fun campusHighlight(): Brush = Brush.linearGradient(

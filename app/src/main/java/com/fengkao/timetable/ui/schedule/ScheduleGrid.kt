@@ -30,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -42,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.PeriodTime
-import com.fengkao.timetable.ui.theme.BrandGreen
 import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.CoursePalette
 import com.fengkao.timetable.ui.theme.IsDark
@@ -51,6 +49,9 @@ import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.paletteFor
 import java.time.LocalDate
+import com.fengkao.timetable.ui.theme.Accents
+import com.fengkao.timetable.ui.theme.CardWhite
+import com.fengkao.timetable.ui.theme.Hairline
 
 private val DAY_CHARS = listOf("一", "二", "三", "四", "五", "六", "日")
 private val MONTH_EN = listOf(
@@ -72,8 +73,7 @@ private val TodayAccent: Color
 
 /** 白色网格底 + 浅灰网格线 */
 private val GridBg: Color get() = com.fengkao.timetable.ui.theme.CampusCard
-private val GridLine: Color
-    get() = if (IsDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF1F1F3)
+private val GridLine: Color get() = Hairline
 
 /**
  * 二维网格（对照参考图）：
@@ -103,7 +103,7 @@ fun ScheduleGrid(
     }
     val narrow = shownDays.last > 5
     val headerBg = GridBg
-    val weekendColor = if (IsDark) Color(0xFFA8CFFF) else BrandGreen
+    val weekendColor = BrandInk
 
     Column(modifier) {
         // ---- 横轴：交叉角月份（强调色）+ 单字星期 + 日期 + 圆点 ----
@@ -384,18 +384,18 @@ private fun GhostCard(
     narrow: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val base = if (conflict) Color(0xFFFFE4E6) else BrandGreen
-    val ink = if (conflict) Color(0xFFBE123C) else BrandGreen
+    val base = if (conflict) Accents.Danger.soft else BrandInk
+    val ink = if (conflict) Accents.Danger.fg else BrandInk
     Column(
         modifier
             .fillMaxWidth()
             .alpha(if (active) 0.96f else 0.80f)
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(base.copy(alpha = if (conflict) 0.92f else 0.14f))
             .border(
                 width = if (active) 1.5.dp else 1.dp,
                 color = ink.copy(alpha = if (active) 0.95f else 0.45f),
-                shape = RoundedCornerShape(5.dp),
+                shape = RoundedCornerShape(8.dp),
             )
             .padding(horizontal = 2.dp, vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -430,7 +430,7 @@ private fun GhostCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(3.dp))
-                    .background(Color.White.copy(alpha = 0.55f))
+                    .background(CardWhite.copy(alpha = 0.55f))
                     .padding(horizontal = 2.dp, vertical = 1.dp),
                 textAlign = TextAlign.Center,
             )
@@ -450,9 +450,8 @@ private fun CourseCard(
     val pal = paletteMap[course.name] ?: paletteFor(course.name)
     Column(
         modifier
-            .shadow(elevation = 1.dp, shape = RoundedCornerShape(5.dp), clip = false)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(pal.container)
             .clickable(onClick = onClick)
     ) {
@@ -476,7 +475,7 @@ private fun CourseCard(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(Color.White.copy(alpha = 0.5f))
+                    .background(pal.footer)
                     .padding(horizontal = 3.dp, vertical = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {

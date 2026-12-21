@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,19 +47,22 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.PeriodTime
+import com.fengkao.timetable.ui.design.cardSurface
+import com.fengkao.timetable.ui.theme.AppShape
+import com.fengkao.timetable.ui.theme.AppType
 import com.fengkao.timetable.ui.theme.BrandGreen
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
-import com.fengkao.timetable.ui.theme.CampusCard
+import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.CoursePalette
 import com.fengkao.timetable.ui.theme.Hairline
 import com.fengkao.timetable.ui.theme.InkDark
+import com.fengkao.timetable.ui.theme.InkFaint
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.paletteFor
@@ -70,7 +75,7 @@ private val DayChars = listOf("一", "二", "三", "四", "五", "六", "日")
 internal val FloatingTabClearance = 112.dp
 
 private val LeftColumn = 36.dp
-private val BlockShape = RoundedCornerShape(6.dp)
+private val BlockShape = RoundedCornerShape(8.dp)
 
 @Composable
 internal fun WeekBrowseHeader(
@@ -83,47 +88,41 @@ internal fun WeekBrowseHeader(
 ) {
     val canGoBack = week > 1
     val canGoForward = week < termWeeks
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onPrevious, enabled = canGoBack) {
-            Icon(
-                Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                contentDescription = "上一周",
-                tint = if (canGoBack) InkDark else InkGray.copy(alpha = 0.4f),
-            )
-        }
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp)) {
         Text(
-            "第 $week 周",
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onPickWeek, role = Role.Button)
-                .padding(vertical = 4.dp)
-                .semantics { contentDescription = "第${week}周，选择周次" },
-            color = InkDark,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
+            weekRangeTitle(weekStart, weekStart.plusDays(6)),
+            color = InkGray,
+            style = AppType.footnote,
             maxLines = 1,
         )
-        IconButton(onClick = onNext, enabled = canGoForward) {
-            Icon(
-                Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                contentDescription = "下一周",
-                tint = if (canGoForward) InkDark else InkGray.copy(alpha = 0.4f),
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onPickWeek, role = Role.Button)
+                    .semantics(mergeDescendants = true) { contentDescription = "第${week}周，选择周次" },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("第 $week 周", color = InkDark, style = AppType.title1, maxLines = 1)
+                Icon(Icons.Outlined.ExpandMore, null, Modifier.padding(start = 2.dp).size(22.dp), tint = InkGray)
+            }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onPrevious, enabled = canGoBack, modifier = Modifier.size(44.dp)) {
+                Icon(
+                    Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                    contentDescription = "上一周",
+                    tint = if (canGoBack) InkMid else InkFaint,
+                )
+            }
+            IconButton(onClick = onNext, enabled = canGoForward, modifier = Modifier.size(44.dp)) {
+                Icon(
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = "下一周",
+                    tint = if (canGoForward) InkMid else InkFaint,
+                )
+            }
         }
     }
-    Text(
-        weekRangeTitle(weekStart, weekStart.plusDays(6)),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
-        color = InkGray,
-        fontSize = 15.sp,
-        textAlign = TextAlign.Center,
-        maxLines = 1,
-    )
 }
 
 /**
@@ -171,7 +170,7 @@ internal fun WeekBrowseGrid(
             }
             .verticalScroll(scroll),
     ) {
-        Column(Modifier.fillMaxWidth().background(CampusCard)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).cardSurface(AppShape.tile).padding(top = 8.dp, end = 4.dp)) {
             WeekdayHeader(weekStart, highlight, today)
             Box(
                 Modifier
@@ -185,7 +184,7 @@ internal fun WeekBrowseGrid(
                         val date = weekStart.plusDays((day - 1).toLong())
                         Box(Modifier.weight(1f).fillMaxHeight()) {
                             if (date == highlight) {
-                                Box(Modifier.fillMaxSize().background(BrandGreen.copy(alpha = 0.08f)))
+                                Box(Modifier.fillMaxSize().background(BrandInk.copy(alpha = 0.07f)))
                             }
                             byDay[day].orEmpty().forEach { group ->
                                 val start = group.minOf { it.startPeriod }
@@ -200,7 +199,7 @@ internal fun WeekBrowseGrid(
                                         modifier = Modifier
                                             .offset(y = top)
                                             .height(height)
-                                            .padding(horizontal = 1.dp),
+                                            .padding(horizontal = 1.5.dp),
                                         onClick = { onCourseClick(group.first()) },
                                     )
                                 } else {
@@ -211,7 +210,7 @@ internal fun WeekBrowseGrid(
                                         modifier = Modifier
                                             .offset(y = top)
                                             .height(height)
-                                            .padding(horizontal = 1.dp),
+                                            .padding(horizontal = 1.5.dp),
                                         onCourseClick = onCourseClick,
                                     )
                                 }
@@ -239,14 +238,15 @@ private fun WeekdayHeader(weekStart: LocalDate, highlight: LocalDate, today: Loc
             val isToday = date == today
             val labelColor = when {
                 focused -> Color.White
-                isToday -> InkDark
-                else -> InkMid
+                isToday -> BrandInk
+                else -> InkDark
             }
+            val weekdayColor = if (focused || isToday) labelColor else InkGray
             Column(
                 Modifier
                     .weight(1f)
                     .padding(horizontal = 1.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(
                         when {
                             focused -> BrandGreen
@@ -254,23 +254,23 @@ private fun WeekdayHeader(weekStart: LocalDate, highlight: LocalDate, today: Loc
                             else -> Color.Transparent
                         },
                     )
-                    .padding(vertical = 3.dp),
+                    .padding(vertical = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
                     if (isToday) "今" else DayChars[day - 1],
-                    color = labelColor,
-                    fontSize = 12.sp,
+                    color = weekdayColor,
+                    fontSize = 11.sp,
                     lineHeight = 14.sp,
-                    fontWeight = if (focused || isToday) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
                 Text(
                     date.dayOfMonth.toString(),
                     color = labelColor,
-                    fontSize = 12.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = if (focused || isToday) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 14.sp,
+                    lineHeight = 17.sp,
+                    fontWeight = if (focused || isToday) FontWeight.Bold else FontWeight.SemiBold,
                     maxLines = 1,
                 )
             }
@@ -291,28 +291,25 @@ private fun TimelineAndLines(periodCount: Int, periodTimes: List<PeriodTime>, ro
                 ) {
                     Text(
                         period.toString(),
-                        color = InkDark,
+                        color = InkMid,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )
                     if (start.isNotEmpty()) {
-                        Text(start, color = InkGray, fontSize = 8.sp, maxLines = 1)
+                        Text(start, color = InkGray, fontSize = 9.sp, lineHeight = 11.sp, maxLines = 1)
                     }
                 }
             }
         }
         Canvas(Modifier.weight(1f).fillMaxHeight()) {
+            // 只画横线：竖向由课程块自己对齐成列，少一组线，课表不再像表格。
             val row = size.height / periodCount
-            val col = size.width / 7f
             val stroke = 1.dp.toPx()
-            for (period in 0..periodCount) {
+            for (period in 0 until periodCount) {
                 val y = period * row
                 drawLine(Hairline, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
-            }
-            for (day in 0..7) {
-                val x = day * col
-                drawLine(Hairline, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke)
             }
         }
     }
@@ -336,7 +333,7 @@ private fun CourseBlockView(
             .clip(BlockShape)
             .background(palette.container)
             .clickable(onClick = onClick, role = Role.Button)
-            .padding(horizontal = 3.dp, vertical = 2.dp)
+            .padding(horizontal = 4.dp, vertical = 3.dp)
             .semantics { contentDescription = course.name },
     ) {
         Text(
