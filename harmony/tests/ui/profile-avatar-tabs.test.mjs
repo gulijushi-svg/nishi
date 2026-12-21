@@ -47,6 +47,8 @@ test('profile home and account detail use the default illustration until a photo
   assert.match(page, /ProfileAvatar\(\{ source: this\.avatarSource, avatarSize: 60/)
   assert.doesNotMatch(page, /6554FF|name\(\)\.slice\(0, 1\)/)
   assert.match(page, /AvatarEditor\(\{ ownerKey: this\.avatarOwner\(\)/)
+  assert.equal([...page.matchAll(/\.bindSheet\(/g)].length, 1)
+  assert.match(page, /this\.profileSheet = this\.avatarOpen \|\| this\.nativeForm/)
   assert.match(editor, /从相册选择/)
   assert.match(editor, /恢复默认头像/)
   assert.match(editor, /Text\('取消'\)/)

@@ -72,9 +72,10 @@ export struct ProfilePage {
   @State private courseCount: number = 0
   @State private termCount: number = 0
   @State private noticeCount: number = 0
-  @State @Watch('publishEditing') private nativeForm: boolean = false
-  @State @Watch('publishEditing') private avatarOpen: boolean = false
+  @State @Watch('syncSheet') private nativeForm: boolean = false
+  @State @Watch('syncSheet') private avatarOpen: boolean = false
   @State @Watch('publishEditing') private avatarBusy: boolean = false
+  @State private profileSheet: boolean = false
   @State private avatarFile: string = ''
   @State private avatarSource: string = ''
   private avatarTicket: number = 0
@@ -121,6 +122,12 @@ export struct ProfilePage {
     AppStorage.setOrCreate<boolean>('nishiProfileEditing', this.alive &&
       (this.busy || this.nativeForm || this.avatarOpen || this.avatarBusy ||
         (this.campusDetail() && this.serviceEditing)))
+  }
+
+  /** One sheet host: two bindSheet calls on the same node close the first sheet immediately. */
+  private syncSheet(): void {
+    this.profileSheet = this.avatarOpen || this.nativeForm
+    this.publishEditing()
   }
 
   private avatarOwner(): string {
@@ -561,6 +568,15 @@ export struct ProfilePage {
   }
 
   @Builder
+  private profileSheetBody() {
+    if (this.avatarOpen) {
+      this.avatarSheet()
+    } else {
+      this.teachingSheet()
+    }
+  }
+
+  @Builder
   private teachingSheet() {
     TeachingLoginScreen({ firstRun: false, modalBack: this.nativeFormBack, learningOnly: this.learningForm,
       onDone: () => {
@@ -657,19 +673,26 @@ export struct ProfilePage {
           ).animation({ duration: 280, curve: Curve.FastOutSlowIn }))
       }
     }.width('100%').height('100%').backgroundColor($r('app.color.nishi_ios_canvas'))
-      .bindSheet(this.avatarOpen, this.avatarSheet(), {
-        height: SheetSize.LARGE, backgroundColor: $r('app.color.nishi_ios_canvas'), dragBar: true, showClose: false,
-        shouldDismiss: (action: SheetDismiss) => { if (!this.avatarBusy) action.dismiss() },
-        onDisappear: () => { if (!this.avatarBusy) this.avatarOpen = false }
-      })
-      .bindSheet(this.nativeForm, this.teachingSheet(), {
+      .bindSheet(this.profileSheet, this.profileSheetBody(), {
         height: SheetSize.LARGE, backgroundColor: $r('app.color.nishi_ios_canvas'), dragBar: true, showClose: false,
         shouldDismiss: (action: SheetDismiss) => {
+          if (this.avatarOpen) {
+            if (!this.avatarBusy) action.dismiss()
+            return
+          }
           if (this.nativeFormBusy) return
           if (this.nativeFormPortal) this.nativeFormBack++
           else action.dismiss()
         },
-        onDisappear: () => { this.nativeForm = false; this.nativeFormPortal = false; this.nativeFormBusy = false }
+        onDisappear: () => {
+          if (this.avatarOpen) {
+            if (!this.avatarBusy) this.avatarOpen = false
+            return
+          }
+          this.nativeForm = false
+          this.nativeFormPortal = false
+          this.nativeFormBusy = false
+        }
       })
   }
 }
