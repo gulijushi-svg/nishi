@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
@@ -16,9 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.fengkao.timetable.ui.profile.SettingsItem
 import com.fengkao.timetable.ui.profile.SettingsSection
 import com.fengkao.timetable.ui.theme.*
@@ -32,14 +29,16 @@ internal fun ServiceActionButton(label: String, icon: ImageVector, enabled: Bool
     // 按压时同色加深；灰色只留给 Material 默认的禁用态（真的不可用时）。
     Button(onClick = onClick, enabled = enabled, interactionSource = interactionSource,
         modifier = Modifier.fillMaxWidth().height(54.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = AppShape.control,
         colors = ButtonDefaults.buttonColors(
             containerColor = if (pressed) kind.actionPressed else kind.action,
-            contentColor = androidx.compose.ui.graphics.Color.White)) {
+            contentColor = androidx.compose.ui.graphics.Color.White,
+            disabledContainerColor = SurfaceMuted,
+            disabledContentColor = InkGray)) {
         if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
         else Icon(icon, null, Modifier.size(22.dp))
         Spacer(Modifier.width(8.dp))
-        Text(label, fontWeight = FontWeight.SemiBold)
+        Text(label, style = AppType.headline)
     }
 }
 
@@ -53,17 +52,21 @@ internal fun DeviceManagementEntry(kind: ServiceKind = ServiceKind.Drinking, tit
 internal fun DeviceManagementHeader(title: String = "设备管理", onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = InkDark) }
-        Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = InkDark)
+        Text(title, style = AppType.title2, color = InkDark)
     }
 }
 
 @Composable
 internal fun ServiceMessage(message: String?, error: Boolean, retry: Boolean = false, busy: Boolean = false, onRetry: () -> Unit = {}) {
     if (message != null) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(if (error) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(message, color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            if (retry) TextButton(onClick = onRetry, enabled = !busy) { Text("重试", fontSize = 12.sp) }
+        val accent = if (error) Accents.Danger else Accents.Brand
+        Row(Modifier.fillMaxWidth().clip(AppShape.tile).background(accent.soft).padding(start = 14.dp, end = 6.dp)
+            .heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(if (error) Icons.Outlined.ErrorOutline else Icons.Outlined.Info, null, Modifier.size(18.dp), tint = accent.fg)
+            Text(message, color = accent.fg, style = AppType.callout, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
+            if (retry) TextButton(onClick = onRetry, enabled = !busy) { Text("重试", color = accent.fg, style = AppType.callout) }
+            else Spacer(Modifier.width(2.dp))
         }
     }
 }

@@ -1,24 +1,7 @@
 package com.fengkao.timetable.ui.home
 
-import com.fengkao.timetable.ui.theme.InkFaint
-import com.fengkao.timetable.ui.theme.CardWhite
-import com.fengkao.timetable.ui.theme.CampusHighlightOnInk
-import com.fengkao.timetable.ui.theme.AppType
-import com.fengkao.timetable.ui.theme.AppShape
-import com.fengkao.timetable.ui.theme.Accents
-import com.fengkao.timetable.ui.theme.Accent
-import com.fengkao.timetable.ui.design.SectionTitle
-import com.fengkao.timetable.ui.design.Pill
-import com.fengkao.timetable.ui.design.IconBadge
-import com.fengkao.timetable.ui.design.HeroCard
-import com.fengkao.timetable.ui.design.CardBorder
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.PaddingValues
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,10 +34,8 @@ import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,11 +52,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -109,19 +85,12 @@ import com.fengkao.timetable.ui.schedule.expandCourseDates
 import com.fengkao.timetable.ui.schedule.nextCourseAfter
 import com.fengkao.timetable.ui.schedule.shortWeekday
 import com.fengkao.timetable.ui.theme.bottomBarClearance
-import com.fengkao.timetable.ui.theme.BrandGreenSoft
-import com.fengkao.timetable.ui.theme.CampusCard
-import com.fengkao.timetable.ui.theme.CampusCardEdge
 import com.fengkao.timetable.ui.theme.CampusHighlightInk
 import com.fengkao.timetable.ui.theme.CampusHighlightMuted
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
-import com.fengkao.timetable.ui.theme.InkMid
-import com.fengkao.timetable.ui.theme.IsDark
 import com.fengkao.timetable.ui.theme.SheetColor
 import com.fengkao.timetable.ui.theme.appBackground
-import com.fengkao.timetable.ui.theme.campusBackground
-import com.fengkao.timetable.ui.theme.campusHighlight
 import com.fengkao.timetable.ui.wash.WashScreen
 import com.fengkao.timetable.ui.wash.WashViewModel
 import com.fengkao.timetable.ui.water.ServiceMessage
@@ -134,6 +103,22 @@ import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
 import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import com.fengkao.timetable.ui.design.CardBorder
+import com.fengkao.timetable.ui.design.HeroCard
+import com.fengkao.timetable.ui.design.IconBadge
+import com.fengkao.timetable.ui.design.Pill
+import com.fengkao.timetable.ui.design.SectionTitle
+import com.fengkao.timetable.ui.theme.Accent
+import com.fengkao.timetable.ui.theme.Accents
+import com.fengkao.timetable.ui.theme.AppShape
+import com.fengkao.timetable.ui.theme.AppType
+import com.fengkao.timetable.ui.theme.CampusHighlightOnInk
+import com.fengkao.timetable.ui.theme.CardWhite
+import com.fengkao.timetable.ui.theme.InkFaint
 
 private enum class HomeSection { HOME, SERVICE, EXAMS, POCKET }
 

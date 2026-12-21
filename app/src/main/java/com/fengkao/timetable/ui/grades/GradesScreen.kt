@@ -10,12 +10,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -32,7 +30,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,18 +49,28 @@ import com.fengkao.timetable.data.TermSpec
 import com.fengkao.timetable.data.grades.GradeRecord
 import com.fengkao.timetable.data.grades.GradeSnapshot
 import com.fengkao.timetable.ui.theme.BrandGreen
-import com.fengkao.timetable.ui.theme.BrandGreenSoft
-import com.fengkao.timetable.ui.theme.CampusCard
-import com.fengkao.timetable.ui.theme.CampusCardEdge
 import com.fengkao.timetable.ui.theme.CampusHighlightInk
 import com.fengkao.timetable.ui.theme.CampusHighlightMuted
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkMid
-import com.fengkao.timetable.ui.theme.IsDark
-import com.fengkao.timetable.ui.theme.campusHighlight
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.ui.text.style.TextAlign
+import com.fengkao.timetable.ui.design.CardBorder
+import com.fengkao.timetable.ui.design.HeroCard
+import com.fengkao.timetable.ui.design.IconBadge
+import com.fengkao.timetable.ui.design.SectionTitle
+import com.fengkao.timetable.ui.design.SoftButton
+import com.fengkao.timetable.ui.theme.Accent
+import com.fengkao.timetable.ui.theme.Accents
+import com.fengkao.timetable.ui.theme.AppShape
+import com.fengkao.timetable.ui.theme.AppType
+import com.fengkao.timetable.ui.theme.BrandInk
+import com.fengkao.timetable.ui.theme.CardWhite
+import com.fengkao.timetable.ui.theme.Hairline
+import com.fengkao.timetable.ui.theme.InkGray
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,7 +96,7 @@ fun GradesScreen(
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 28.dp),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item { GradesHeader(state, snapshot, onRefresh) }
@@ -100,11 +107,13 @@ fun GradesScreen(
                                 selected = term == state.selectedTerm,
                                 onClick = { onSelectTerm(term) },
                                 label = { Text(shortTermLabel(term)) },
+                                shape = AppShape.pill,
+                                border = BorderStroke(1.dp, if (term == state.selectedTerm) Color.Transparent else Hairline),
                                 colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = CampusCard,
+                                    containerColor = CardWhite,
                                     labelColor = InkMid,
-                                    selectedContainerColor = BrandGreenSoft,
-                                    selectedLabelColor = gradeAccent,
+                                    selectedContainerColor = BrandGreen,
+                                    selectedLabelColor = Color.White,
                                 ),
                             )
                         }
@@ -123,13 +132,7 @@ fun GradesScreen(
                 snapshot?.let { current -> item { GradeSummary(current) } }
                 if (snapshot != null && snapshot.records.isNotEmpty()) {
                     item {
-                        Text(
-                            "课程成绩",
-                            color = InkDark,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 6.dp).semantics { heading() },
-                        )
+                        SectionTitle("课程成绩", Modifier.padding(top = 8.dp))
                     }
                     itemsIndexed(snapshot.records, key = { index, record ->
                         "${record.courseId.ifBlank { record.title }}_${record.gradeNature}_$index"
@@ -156,7 +159,7 @@ fun GradesScreen(
     }
 }
 
-private val gradeAccent: Color get() = if (IsDark) Color(0xFFA8CFFF) else BrandGreen
+private val gradeAccent: Color get() = BrandInk
 
 @Composable
 private fun GradesHeader(
@@ -172,9 +175,7 @@ private fun GradesHeader(
             Text(
                 state.selectedTerm.label,
                 color = InkDark,
-                fontSize = 19.sp,
-                lineHeight = 26.sp,
-                fontWeight = FontWeight.Bold,
+                style = AppType.title2,
                 modifier = Modifier.semantics { heading() },
             )
             val status = when {
@@ -183,7 +184,7 @@ private fun GradesHeader(
                 state.offline -> "${snapshot.totalCount()} 门课 · 本地缓存"
                 else -> "${snapshot.totalCount()} 门课 · 更新于 ${formatUpdateTime(snapshot.fetchedAt)}"
             }
-            Text(status, color = InkMid, fontSize = 13.sp)
+            Text(status, color = InkGray, style = AppType.footnote)
         }
         IconButton(onClick = { onRefresh(state.selectedTerm) }, enabled = !state.busy) {
             if (state.busy) {
@@ -206,8 +207,8 @@ private fun GradeSummary(snapshot: GradeSnapshot) {
             "通过" to "${snapshot.passedCount()}/${snapshot.totalCount()}",
         )
     }
-    Surface(shape = RoundedCornerShape(25.dp), modifier = Modifier.fillMaxWidth()) {
-        BoxWithConstraints(Modifier.background(campusHighlight()).padding(16.dp)) {
+    HeroCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+        BoxWithConstraints {
             val fontScale = LocalDensity.current.fontScale
             val columns = when {
                 maxWidth < 220.dp || fontScale >= 1.6f -> 1
@@ -223,12 +224,16 @@ private fun GradeSummary(snapshot: GradeSnapshot) {
                 metrics.forEach { (label, value) ->
                     Column(
                         Modifier.weight(1f)
-                            .background(CampusHighlightInk.copy(alpha = 0.07f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .background(CampusHighlightInk.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(label, color = CampusHighlightMuted, fontSize = 13.sp)
-                        Text(value, color = CampusHighlightInk, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
+                        Text(label, color = CampusHighlightMuted, style = AppType.footnote)
+                        Text(
+                            value,
+                            color = CampusHighlightInk,
+                            style = AppType.title1.copy(fontSize = 26.sp, fontFeatureSettings = AppType.TabularNumbers),
+                        )
                     }
                 }
             }
@@ -239,17 +244,17 @@ private fun GradeSummary(snapshot: GradeSnapshot) {
 @Composable
 private fun EmptyGrades(state: GradeUiState, snapshot: GradeSnapshot?, onImport: () -> Unit) {
     Surface(
-        color = CampusCard,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, CampusCardEdge),
+        color = CardWhite,
+        shape = AppShape.card,
+        border = CardBorder,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            IconBadge(Icons.Outlined.EmojiEvents, Accents.Grades, size = 48.dp)
             Text(
                 if (state.offline && snapshot == null) "暂无本地成绩缓存" else "本学期暂无成绩",
                 color = InkDark,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
+                style = AppType.title3,
             )
             Text(
                 if (snapshot != null) "成绩公布后，可以点右上角刷新。"
@@ -258,15 +263,12 @@ private fun EmptyGrades(state: GradeUiState, snapshot: GradeSnapshot?, onImport:
                 fontSize = 14.sp,
                 lineHeight = 21.sp,
             )
-            OutlinedButton(
+            SoftButton(
+                "使用教务网页登录读取",
                 onClick = onImport,
                 modifier = Modifier.fillMaxWidth(),
-                border = BorderStroke(1.dp, CampusCardEdge),
-            ) {
-                Icon(Icons.Outlined.CloudDownload, null, Modifier.size(18.dp), tint = gradeAccent)
-                Spacer(Modifier.width(8.dp))
-                Text("使用教务网页登录读取", color = gradeAccent)
-            }
+                icon = Icons.Outlined.CloudDownload,
+            )
         }
     }
 }
@@ -281,50 +283,48 @@ private fun GradeRow(record: GradeRecord) {
         record.teacher.takeIf(String::isNotBlank),
     ).joinToString(" · ")
     Surface(
-        color = CampusCard,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, CampusCardEdge),
+        color = CardWhite,
+        shape = AppShape.tile,
+        border = CardBorder,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(record.title, color = InkDark, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
-                if (details.isNotBlank()) Text(details, color = InkMid, fontSize = 13.sp)
+                Text(record.title, color = InkDark, style = AppType.headline)
+                if (details.isNotBlank()) Text(details, color = InkGray, style = AppType.footnote)
                 if (record.gradeNature.isNotBlank()) {
-                    Text(record.gradeNature, color = InkMid, fontSize = 12.sp)
+                    Text(record.gradeNature, color = InkGray, style = AppType.caption)
                 }
             }
             Text(
                 record.grade.ifBlank { "未公布" },
-                Modifier.widthIn(max = 108.dp)
-                    .background(accent.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                color = accent,
-                fontSize = 18.sp,
-                lineHeight = 23.sp,
-                fontWeight = FontWeight.Bold,
+                Modifier.widthIn(min = 56.dp, max = 108.dp)
+                    .background(accent.soft, AppShape.badge)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                color = accent.fg,
+                style = AppType.title3.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = AppType.TabularNumbers),
+                textAlign = TextAlign.Center,
             )
         }
     }
 }
 
-private fun scoreColor(record: GradeRecord): Color {
+/** 成绩胶囊的色相：不及格红、优良绿、其余用品牌蓝；没有成绩时是中性灰。 */
+private fun scoreColor(record: GradeRecord): Accent {
     val score = record.score
     val grade = record.grade
-    val warning = if (IsDark) Color(0xFFFFCF83) else Color(0xFF82540D)
-    val failure = if (IsDark) Color(0xFFFFA6A6) else Color(0xFFA82E32)
     return when {
-        score != null && score < 60 -> failure
-        score != null && score < 85 -> warning
-        score != null -> gradeAccent
-        grade.contains("不及格") || grade.contains("不通过") -> failure
-        grade.contains("优秀") || grade.contains("良好") -> gradeAccent
-        grade.contains("及格") || grade.contains("通过") -> warning
-        else -> InkMid
+        score != null && score < 60 -> Accents.Danger
+        score != null && score < 85 -> Accents.Brand
+        score != null -> Accents.Grades
+        grade.contains("不及格") || grade.contains("不通过") -> Accents.Danger
+        grade.contains("优秀") || grade.contains("良好") -> Accents.Grades
+        grade.contains("及格") || grade.contains("通过") -> Accents.Brand
+        else -> Accents.Neutral
     }
 }
 

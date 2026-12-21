@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,19 +26,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.collectMainPageState
+import com.fengkao.timetable.ui.design.HeroCard
 import com.fengkao.timetable.ui.navigation.PageStack
 import com.fengkao.timetable.ui.profile.SettingsPage
 import com.fengkao.timetable.ui.profile.SettingsTheme
+import com.fengkao.timetable.ui.theme.AppType
 import com.fengkao.timetable.ui.theme.CampusHighlightInk
 import com.fengkao.timetable.ui.theme.CampusHighlightMuted
-import com.fengkao.timetable.ui.theme.campusHighlight
 
 enum class LearningPage(val title: String) {
     HOME("学习"),
@@ -139,26 +137,24 @@ fun LearningScreen(
 
 @Composable
 private fun GradeEntryCard(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(22.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            Modifier.background(campusHighlight()).padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    HeroCard(Modifier.fillMaxWidth(), onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(52.dp).clip(CircleShape).background(CampusHighlightInk.copy(alpha = 0.10f)),
+                Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(CampusHighlightInk.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Outlined.EmojiEvents, null, tint = CampusHighlightInk, modifier = Modifier.size(28.dp))
             }
             Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
-                Text("成绩查询", color = CampusHighlightInk, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("绩点、学分与加权均分", color = CampusHighlightMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                Text("成绩查询", color = CampusHighlightInk, style = AppType.title2)
+                Text("绩点、学分与加权均分", color = CampusHighlightMuted, style = AppType.footnote, modifier = Modifier.padding(top = 2.dp))
             }
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = CampusHighlightInk)
+            Box(
+                Modifier.size(36.dp).background(CampusHighlightInk.copy(alpha = 0.14f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = CampusHighlightInk, modifier = Modifier.size(20.dp))
+            }
         }
     }
 }

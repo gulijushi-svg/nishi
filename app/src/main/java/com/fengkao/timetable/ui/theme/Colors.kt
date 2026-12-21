@@ -3,10 +3,10 @@ package com.fengkao.timetable.ui.theme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 
 // ---------------- 动态主题状态（TimetableTheme 按 system dark 更新，全部组合期读取） ----------------
 private var themeDark by mutableStateOf(false)

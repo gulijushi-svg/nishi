@@ -39,6 +39,11 @@ import com.fengkao.timetable.ui.service.rememberDeviceQrScanner
 import com.fengkao.timetable.ui.theme.*
 import com.fengkao.timetable.ui.water.*
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.Role
+import com.fengkao.timetable.ui.design.CardBorder
 
 @Composable
 fun WashScreen(model: WashViewModel, embedded: Boolean = false) {
@@ -83,9 +88,10 @@ private fun WashServiceSwitch(state: WashUiState, model: WashViewModel) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(CardWhite)
-            .padding(4.dp),
+            .clip(CircleShape)
+            .background(SurfaceMuted)
+            .padding(4.dp)
+            .selectableGroup(),
     ) {
         listOf(false to "附近设备", true to "历史订单").forEach { (orders, label) ->
             val selected = state.showOrders == orders
@@ -93,9 +99,9 @@ private fun WashServiceSwitch(state: WashUiState, model: WashViewModel) {
                 Modifier
                     .weight(1f)
                     .height(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (selected) ServiceKind.Laundry.soft else Color.Transparent)
-                    .clickable { model.selectService(orders) },
+                    .clip(CircleShape)
+                    .background(if (selected) SurfaceRaised else Color.Transparent)
+                    .selectable(selected = selected, role = Role.Tab) { model.selectService(orders) },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -110,7 +116,7 @@ private fun WashServiceSwitch(state: WashUiState, model: WashViewModel) {
                     label,
                     color = if (selected) ServiceKind.Laundry.ink else InkMid,
                     fontSize = 14.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 )
             }
         }
@@ -130,17 +136,17 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
     LifeCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(
-                Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(ServiceKind.Laundry.soft),
+                Modifier.size(56.dp).clip(AppShape.tile).background(ServiceKind.Laundry.soft),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Outlined.LocalLaundryService, null, Modifier.size(34.dp), tint = ServiceKind.Laundry.ink)
+                Icon(Icons.Outlined.LocalLaundryService, null, Modifier.size(30.dp), tint = ServiceKind.Laundry.ink)
             }
             Column(Modifier.weight(1f)) {
-                Text("自助洗衣", color = InkMid, fontSize = 14.sp)
-                Spacer(Modifier.height(6.dp))
+                Text("自助洗衣", color = InkGray, style = AppType.footnote)
+                Spacer(Modifier.height(2.dp))
                 Text(
                     state.devices.firstOrNull()?.orgName?.takeIf { it.isNotBlank() } ?: "扫码或选择常用洗衣机",
-                    color = InkDark, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                    color = InkDark, style = AppType.title3,
                 )
             }
         }
@@ -149,7 +155,7 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
             onClick = { requestScan() },
             enabled = !state.busy,
             modifier = Modifier.fillMaxWidth().height(54.dp),
-            shape = RoundedCornerShape(16.dp),
+            shape = AppShape.control,
             colors = ButtonDefaults.buttonColors(
                 containerColor = ServiceKind.Laundry.action,
                 contentColor = Color.White,
@@ -204,7 +210,7 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
     }
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("最近使用", color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text("最近使用", color = InkDark, style = AppType.title3, modifier = Modifier.weight(1f))
         TextButton(onClick = { model.refreshDevices() }, enabled = !state.loadingDevices && !state.busy) {
             if (state.loadingDevices) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             else Text("刷新", fontSize = 13.sp)
@@ -244,7 +250,8 @@ private fun WashDeviceCard(
             .fillMaxWidth()
             .clickable(enabled = !busy, onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        shape = RoundedCornerShape(20.dp),
+        shape = AppShape.card,
+        border = CardBorder,
     ) {
         Row(
             Modifier.fillMaxWidth().padding(18.dp),
@@ -252,7 +259,7 @@ private fun WashDeviceCard(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Box(
-                Modifier.size(50.dp).clip(RoundedCornerShape(16.dp)).background(ServiceKind.Laundry.soft),
+                Modifier.size(48.dp).clip(AppShape.control).background(ServiceKind.Laundry.soft),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Outlined.LocalLaundryService, null, Modifier.size(28.dp), tint = ServiceKind.Laundry.ink)
@@ -275,7 +282,7 @@ private fun WashDeviceCard(
                             ((running.finishAtMillis - now).coerceAtLeast(0L).toFloat() /
                                 (running.totalSeconds * 1000f).coerceAtLeast(1f)).coerceIn(0f, 1f)
                         },
-                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
                         color = ServiceKind.Laundry.action,
                         trackColor = ServiceKind.Laundry.soft,
                     )
@@ -288,7 +295,7 @@ private fun WashDeviceCard(
                         free -> "空闲"
                         else -> "使用中"
                     },
-                    color = if (free) BrandInk else if (running != null) ServiceKind.Laundry.ink else InkGray,
+                    color = if (free) Accents.Success.fg else if (running != null) ServiceKind.Laundry.ink else InkGray,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -296,7 +303,7 @@ private fun WashDeviceCard(
                     Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
-                    tint = InkGray,
+                    tint = InkFaint,
                 )
             }
         }
@@ -306,7 +313,7 @@ private fun WashDeviceCard(
 @Composable
 private fun WashOrders(state: WashUiState, model: WashViewModel) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("历史订单", color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text("历史订单", color = InkDark, style = AppType.title3, modifier = Modifier.weight(1f))
         TextButton(onClick = { model.refreshOrders() }, enabled = !state.ordersLoading) {
             Text(if (state.ordersLoading) "刷新中…" else "刷新订单")
         }
@@ -345,7 +352,8 @@ private fun WashOrderCard(item: WashOrderItem) {
     Card(
         Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        shape = RoundedCornerShape(20.dp),
+        shape = AppShape.card,
+        border = CardBorder,
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -375,7 +383,7 @@ private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: B
             IconButton(onClick = model::closeDetail, enabled = state.payingSkuId == null) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回设备列表", tint = InkDark)
             }
-            Text("${kind}详情", color = InkDark, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("${kind}详情", color = InkDark, style = AppType.title2, modifier = Modifier.weight(1f))
             val detailId = state.detail?.goodsId
             if (detailId != null && detailId > 0) {
                 IconButton(
@@ -396,13 +404,13 @@ private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: B
                 LifeCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Box(
-                            Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(ServiceKind.Laundry.soft),
+                            Modifier.size(56.dp).clip(AppShape.tile).background(ServiceKind.Laundry.soft),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Outlined.LocalLaundryService, null, Modifier.size(30.dp), tint = ServiceKind.Laundry.ink)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(detail.name.orEmpty().ifBlank { "$kind ${detail.goodsId}" }, color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text(detail.name.orEmpty().ifBlank { "$kind ${detail.goodsId}" }, color = InkDark, style = AppType.title3)
                             Text(detail.orgName.orEmpty().ifBlank { "校园洗衣房" }, color = InkGray, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                         }
                     }
@@ -412,7 +420,7 @@ private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: B
                 if (timed) {
                     WashTimedOptions(model, state, kind) { sku, minutes -> review = sku to minutes }
                 } else if (state.addons.isNotEmpty()) {
-                    Text("选配洗涤用品", color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("选配洗涤用品", color = InkDark, style = AppType.title3)
                     state.addons.groupBy { it.name }
                         .toList()
                         .sortedBy { it.first }
@@ -433,7 +441,7 @@ private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: B
                             )
                         }
                 } else if (skuAddons.isNotEmpty()) {
-                    Text("选配洗涤用品", color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("选配洗涤用品", color = InkDark, style = AppType.title3)
                     skuAddons.forEach { sku ->
                         WashAddonCard(
                             sku = sku,
@@ -450,7 +458,7 @@ private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: B
                     )
                 }
                 if (!timed) {
-                    Text("选择洗衣模式", color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("选择洗衣模式", color = InkDark, style = AppType.title3)
                     if (modes.isEmpty()) {
                         LifeCard { Text("该设备暂未配置可用的洗衣模式", color = InkMid, fontSize = 14.sp) }
                     } else {
@@ -533,7 +541,7 @@ private fun WashTimedOptions(
         return
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("选择出风口", color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text("选择出风口", color = InkDark, style = AppType.title3, modifier = Modifier.weight(1f))
         val summary = washPortSummary(ports)
         if (summary.isNotEmpty()) {
             Text(
@@ -552,15 +560,15 @@ private fun WashTimedOptions(
                 modifier = Modifier
                     .weight(1f)
                     .border(
-                        width = if (chosen) 1.5.dp else 0.dp,
-                        color = if (chosen) ServiceKind.Laundry.action else Color.Transparent,
-                        shape = RoundedCornerShape(16.dp),
+                        width = if (chosen) 1.5.dp else 1.dp,
+                        color = if (chosen) ServiceKind.Laundry.ink else Hairline,
+                        shape = AppShape.tile,
                     )
                     .clickable(enabled = enabled) { model.selectPort(port.skuId) },
                 colors = CardDefaults.cardColors(
                     containerColor = if (chosen) ServiceKind.Laundry.soft else CardWhite,
                 ),
-                shape = RoundedCornerShape(16.dp),
+                shape = AppShape.tile,
             ) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
@@ -584,7 +592,7 @@ private fun WashTimedOptions(
             }
         }
     }
-    Text("选择${kind}时间", color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    Text("选择${kind}时间", color = InkDark, style = AppType.title3)
     val tiers = selected?.timeTiers.orEmpty()
     if (freeCount == 0) {
         LifeCard { Text("这台${kind}的出风口目前都在使用中，请稍后点右上角刷新查看", color = InkMid, fontSize = 14.sp) }
@@ -599,13 +607,13 @@ private fun WashTimedOptions(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(
-                        width = if (chosen) 1.5.dp else 0.dp,
-                        color = if (chosen) ServiceKind.Laundry.action else Color.Transparent,
-                        shape = RoundedCornerShape(16.dp),
+                        width = if (chosen) 1.5.dp else 1.dp,
+                        color = if (chosen) ServiceKind.Laundry.ink else Hairline,
+                        shape = AppShape.tile,
                     )
                     .clickable(enabled = option.enabled && !paying) { model.selectMinutes(option.minutes) },
                 colors = CardDefaults.cardColors(containerColor = if (chosen) ServiceKind.Laundry.soft else CardWhite),
-                shape = RoundedCornerShape(16.dp),
+                shape = AppShape.tile,
             ) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -633,7 +641,7 @@ private fun WashTimedOptions(
         onClick = { if (selected != null && tier != null) onReview(selected, tier.minutes) },
         enabled = price != null && !paying,
         modifier = Modifier.fillMaxWidth().height(52.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = AppShape.control,
         colors = ButtonDefaults.buttonColors(
             containerColor = ServiceKind.Laundry.action,
             contentColor = Color.White,
@@ -668,7 +676,8 @@ private fun WashAddonCard(
         colors = CardDefaults.cardColors(
             containerColor = if (checked) ServiceKind.Laundry.soft else CardWhite,
         ),
-        shape = RoundedCornerShape(16.dp),
+        shape = AppShape.tile,
+        border = if (checked) null else CardBorder,
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
@@ -706,7 +715,8 @@ private fun WashOfficialAddonCard(
         colors = CardDefaults.cardColors(
             containerColor = if (checked) ServiceKind.Laundry.soft else CardWhite,
         ),
-        shape = RoundedCornerShape(16.dp),
+        shape = AppShape.tile,
+        border = if (checked) null else CardBorder,
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -771,7 +781,7 @@ private fun AddonQuantityButton(
         modifier = Modifier
             .size(28.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (enabled) CardWhite else Color.Transparent)
+            .background(if (enabled) SurfaceRaised else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -787,7 +797,8 @@ private fun WashSkuCard(sku: WashSku, payingSkuId: Int?, busy: Boolean, onClick:
             .fillMaxWidth()
             .clickable(enabled = payingSkuId == null && !busy, onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        shape = RoundedCornerShape(20.dp),
+        shape = AppShape.card,
+        border = CardBorder,
     ) {
         Row(
             Modifier.fillMaxWidth().padding(18.dp),
@@ -813,7 +824,7 @@ fun WashLogin(
 ) {
     LifeCard {
         if (showHeading) {
-            Text("登录洗衣账户", color = InkDark, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Text("登录洗衣账户", color = InkDark, style = AppType.title2)
             Spacer(Modifier.height(6.dp))
             Text("使用手机号与短信验证码登录，首次登录会自动注册。", color = InkGray, fontSize = 12.sp)
             Spacer(Modifier.height(22.dp))
@@ -851,7 +862,7 @@ fun WashLogin(
             onClick = model::login,
             enabled = state.canSubmitCode,
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(16.dp),
+            shape = AppShape.control,
             colors = ButtonDefaults.buttonColors(containerColor = ServiceKind.Laundry.action, contentColor = Color.White),
         ) {
             if (state.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
@@ -891,8 +902,8 @@ private fun orderStatus(value: Int): String = when (value) {
 
 @Composable
 private fun orderStatusColor(value: Int): Color = when (value) {
-    3 -> BrandGreen
-    2 -> Color(0xFF2F6F9F)
-    0 -> Color(0xFFB26A00)
+    3 -> Accents.Success.fg
+    2 -> Accents.Laundry.fg
+    0 -> Accents.Warning.fg
     else -> InkGray
 }

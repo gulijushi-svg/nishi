@@ -1,8 +1,5 @@
 package com.fengkao.timetable.ui.profile
 
-import com.fengkao.timetable.ui.design.cardSurface
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +22,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fengkao.timetable.ui.theme.*
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import com.fengkao.timetable.ui.design.cardSurface
 
 internal val DangerBg: Color get() = Accents.Danger.soft
 internal val DangerFg: Color get() = Accents.Danger.fg
