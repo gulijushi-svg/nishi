@@ -278,8 +278,10 @@ private fun HomeDashboard(
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(
-            Modifier.widthIn(max = 600.dp).fillMaxSize().verticalScroll(scrollState)
-                .padding(horizontal = 20.dp).padding(top = 14.dp, bottom = bottomBarClearance()),
+            Modifier.widthIn(max = 600.dp).fillMaxSize()
+                .padding(bottom = bottomBarClearance())
+                .verticalScroll(scrollState)
+                .padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

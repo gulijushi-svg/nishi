@@ -729,6 +729,7 @@ private fun WeekGrid(
     Column(
         Modifier
             .fillMaxSize()
+            .padding(bottom = bottomBarClearance())
             .verticalScroll(listScroll)
     ) {
         ScheduleGrid(
@@ -741,7 +742,7 @@ private fun WeekGrid(
             draft = draft,
             onCourseClick = onCourseClick,
         )
-        Spacer(Modifier.height(bottomBarClearance()))
+        Spacer(Modifier.height(12.dp))
     }
 }
 

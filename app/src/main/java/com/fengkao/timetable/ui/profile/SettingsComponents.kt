@@ -42,7 +42,8 @@ internal fun SettingsTheme(content: @Composable () -> Unit) {
 @Composable
 internal fun SettingsPage(title: String, onBack: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().background(appBackground()).statusBarsPadding().imePadding()
-        .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = if (onBack == null) 14.dp else 6.dp, bottom = bottomBarClearance()),
+        .padding(bottom = bottomBarClearance())
+        .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = if (onBack == null) 14.dp else 6.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.offset(x = (-12).dp)) {

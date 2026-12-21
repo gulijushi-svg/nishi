@@ -155,6 +155,7 @@ internal fun WeekBrowseGrid(
     Column(
         modifier
             .fillMaxSize()
+            .padding(bottom = FloatingTabClearance + nav)
             .pointerInput(Unit) {
                 var acc = 0f
                 detectHorizontalDragGestures(
@@ -220,7 +221,7 @@ internal fun WeekBrowseGrid(
                 }
             }
         }
-        Spacer(Modifier.height(FloatingTabClearance + nav))
+        Spacer(Modifier.height(12.dp))
     }
 }
 

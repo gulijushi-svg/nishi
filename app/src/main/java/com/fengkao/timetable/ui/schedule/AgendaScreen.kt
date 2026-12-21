@@ -485,9 +485,9 @@ private fun AgendaList(
             .collect { date -> date?.let(reportVisibleDate) }
     }
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().padding(bottom = agendaBottomPadding()),
         state = listState,
-        contentPadding = PaddingValues(bottom = agendaBottomPadding()),
+        contentPadding = PaddingValues(bottom = 12.dp),
     ) {
         items(days, key = { it.first.toString() }) { (date, dayCourses) ->
             AgendaDayHeader(date, date == today)
@@ -594,8 +594,8 @@ private fun AgendaMonth(
 ) {
     val month = YearMonth.from(anchor)
     LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = agendaBottomPadding()),
+        Modifier.fillMaxSize().padding(bottom = agendaBottomPadding()),
+        contentPadding = PaddingValues(bottom = 12.dp),
     ) {
         item {
             Spacer(Modifier.height(8.dp))
