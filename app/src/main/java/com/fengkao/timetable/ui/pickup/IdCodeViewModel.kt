@@ -254,8 +254,9 @@ class IdCodeViewModel(
                 }
                 while (true) {
                     val current = session.credentials.value[platform]?.takeIf { it.capturedAt == capturedAt } ?: break
-                    val loading = decorate(IdCodeUiState(req.entry, loggedIn = true, loading = true))
-                    _state.value = loading
+                    // Platform preferences may change during the request or the countdown.
+                    val loading = IdCodeUiState(req.entry, loggedIn = true, loading = true)
+                    _state.value = decorate(loading)
                     val code = try {
                         val adapter = registry.adapters.getValue(platform)
                         if (req.entry == IdentityEntry.CAINIAO) {
@@ -269,7 +270,7 @@ class IdCodeViewModel(
                         currentCoroutineContext().ensureActive()
                         if (!session.isCurrent(current) || request.value != req) break
                         if (e is PlatformError.NeedRelogin) session.markChecked(current, false)
-                        _state.value = loading.copy(
+                        _state.value = decorate(loading.copy(
                             loading = false, loggedIn = e !is PlatformError.NeedRelogin,
                             offerStationWeb = allowWeb && e is PlatformError.NeedActivate &&
                                 e.requirement in setOf(StationRequirement.CHECK_WEB, StationRequirement.VERIFICATION),
@@ -283,7 +284,7 @@ class IdCodeViewModel(
                                 is PlatformError.RateLimited -> "请求过于频繁，请稍后再试"
                                 else -> "获取身份码失败，请检查网络后刷新"
                             },
-                        )
+                        ))
                         break
                     }
                     currentCoroutineContext().ensureActive()
@@ -292,7 +293,7 @@ class IdCodeViewModel(
                     if (code.platform != platform || code.content.isBlank() || code.content.length > 512 ||
                         code.content.equals("null", ignoreCase = true) || (code.expireAt ?: Long.MAX_VALUE) <= now()
                     ) {
-                        _state.value = loading.copy(loading = false, error = "身份码无效或已过期，请手动刷新")
+                        _state.value = decorate(loading.copy(loading = false, error = "身份码无效或已过期，请手动刷新"))
                         break
                     }
                     if (platform == Platform.SF) {
@@ -303,7 +304,7 @@ class IdCodeViewModel(
                     while (true) {
                         val remaining = deadline - now()
                         if (remaining <= 0) break
-                        _state.value = loading.copy(loading = false, code = code, seconds = 1 + (remaining - 1) / 1000)
+                        _state.value = decorate(loading.copy(loading = false, code = code, seconds = 1 + (remaining - 1) / 1000))
                         delay(minOf(1000L, remaining))
                     }
                 }

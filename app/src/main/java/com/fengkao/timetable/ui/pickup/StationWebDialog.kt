@@ -63,6 +63,8 @@ private class StationBrowser(
         private set
     var cardPhase by mutableStateOf(CainiaoCardPhase.LOADING)
         private set
+    var navigationId by mutableLongStateOf(0L)
+        private set
     val webView get() = view
 
     fun start() {
@@ -109,11 +111,7 @@ private class StationBrowser(
                         fail("已阻止跳转，请返回官方入口")
                         return
                     }
-                    origin = host
-                    error = null
-                    blocked = false
-                    loading = true
-                    cardPhase = CainiaoCardPhase.LOADING
+                    beginNavigation(host)
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
@@ -151,38 +149,37 @@ private class StationBrowser(
         cardPhase = CainiaoCardPhase.LOADING
     }
 
+    private fun beginNavigation(host: String) {
+        navigationId++
+        error = null
+        blocked = false
+        origin = host
+        loading = true
+        cardPhase = CainiaoCardPhase.LOADING
+    }
+
     fun open(target: StationWeb) {
         entry = target
         if (!prepared || closed) return
-        error = null
-        blocked = false
-        origin = StationWeb.host(target.url).orEmpty()
-        loading = true
-        cardPhase = CainiaoCardPhase.LOADING
+        beginNavigation(StationWeb.host(target.url).orEmpty())
         view.loadUrl(target.url)
     }
 
     fun probeCardPhase() {
-        if (closed) return
+        if (closed || loading || error != null) return
         val url = view.url.orEmpty()
-        if (!StationWeb.isCainiaoIdentityPage(url)) {
-            if (!loading) cardPhase = CainiaoCardPhase.OFFICIAL
-            return
-        }
+        if (!StationWeb.isCainiaoIdentityPage(url)) return
+        val id = navigationId
         runCatching {
             view.evaluateJavascript(CainiaoCardScript.PHASE_PROBE) { raw ->
-                if (!closed) cardPhase = parseCainiaoCardPhase(raw)
+                if (!closed && id == navigationId && error == null && view.url == url) {
+                    cardPhase = parseCainiaoCardPhase(raw)
+                }
             }
         }
     }
 
-    fun showIdentityPlaceholder(): Boolean {
-        if (error != null) return false
-        if (loading) return true
-        val url = view.url.orEmpty()
-        if (url.isNotEmpty() && !StationWeb.isCainiaoIdentityPage(url)) return false
-        return cardPhase == CainiaoCardPhase.LOADING
-    }
+    fun loadStage() = stationLoadStage(loading, error, view.url.orEmpty(), cardPhase)
 
     fun back(close: () -> Unit) {
         if (!closed && view.canGoBack()) {
@@ -221,6 +218,27 @@ private class StationBrowser(
         runCatching { cookies?.flush() }
         view.destroy()
         if (guest) runCatching { StationWebSession.release(view.context.applicationContext, lease) }
+    }
+}
+
+@Composable
+private fun ObserveStationLoading(browser: StationBrowser) {
+    // A successful navigation can still be waiting for the code or the official login UI.
+    val stage = browser.loadStage()
+    val id = browser.navigationId
+    LaunchedEffect(browser, id, stage) {
+        stage?.failIfStillWaiting(
+            current = { if (browser.navigationId == id) browser.loadStage() else null },
+            fail = browser::fail,
+        )
+    }
+    if (!browser.loading && browser.error == null && StationWeb.isCainiaoIdentityPage(browser.webView.url.orEmpty())) {
+        LaunchedEffect(browser) {
+            while (true) {
+                kotlinx.coroutines.delay(180)
+                browser.probeCardPhase()
+            }
+        }
     }
 }
 
@@ -285,20 +303,9 @@ internal fun InlineCainiaoCard(
         }
         LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { browser.onHostPause() }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { browser.onHostResume() }
-        LaunchedEffect(browser, browser.loading, browser.origin) {
-            if (browser.loading) {
-                kotlinx.coroutines.delay(35_000)
-                if (browser.loading) browser.fail("页面加载超时，请稍后重试")
-            }
-        }
-        LaunchedEffect(browser) {
-            while (true) {
-                browser.probeCardPhase()
-                kotlinx.coroutines.delay(180)
-            }
-        }
+        ObserveStationLoading(browser)
     }
-    val showPlaceholder = browser != null && browser.showIdentityPlaceholder()
+    val showPlaceholder = browser?.loadStage() != null
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(
             Modifier.fillMaxWidth().weight(1f),
@@ -310,12 +317,12 @@ internal fun InlineCainiaoCard(
                     key(browser) {
                         AndroidView(
                             factory = { browser.webView },
-                            update = { view -> view.alpha = if (showPlaceholder && browser.error == null) 0f else 1f },
+                            update = { view -> view.alpha = if (showPlaceholder || browser.error != null) 0f else 1f },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
-                if (showPlaceholder && browser.error == null) {
+                if (showPlaceholder) {
                     Column(
                         Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -416,12 +423,7 @@ internal fun StationWebContent(slot: StationLease, guest: Boolean, onClose: () -
         }
         LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { browser.onHostPause() }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { browser.onHostResume() }
-        LaunchedEffect(browser, browser.loading, browser.origin) {
-            if (browser.loading) {
-                kotlinx.coroutines.delay(35_000)
-                if (browser.loading) browser.fail("页面加载超时，请稍后重试")
-            }
-        }
+        ObserveStationLoading(browser)
     }
     Dialog(
         onDismissRequest = { if (browser == null) onClose() else browser.back(onClose) },

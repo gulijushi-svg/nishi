@@ -1061,6 +1061,31 @@ class PickupStateTest {
         visible.cancelAndJoin()
     }
 
+    @Test fun hiddenPlatformsStayHiddenDuringCountdownAndFailedRefresh() = runTest {
+        val session = SessionRepository(MemoryStore(), backgroundScope)
+        session.upsert(Credential(pdd, "fake-pdd", capturedAt = 102))
+        val via = Adapter(pdd).apply { identity = { IdentityCode(pdd, CodeType.BARCODE, "PDD-KEEP") } }
+        val vm = IdCodeViewModel(registry(via), session, identityChoices = IdentityChoiceController.memory()) { currentTime }
+        val visible = backgroundScope.launch { vm.showWhileVisible() }
+        runCurrent()
+        assertEquals("PDD-KEEP", vm.state.value.code?.content)
+        vm.select(IdentityEntry.PDD)
+        vm.setEntryEnabled(IdentityEntry.SF, false)
+        advanceTimeBy(1_001)
+        assertEquals(IdentityEntry.PDD, vm.state.value.defaultEntry)
+        assertFalse(IdentityEntry.SF in vm.state.value.enabledEntries)
+
+        via.identity = { delay(500); throw IOException() }
+        vm.refresh()
+        runCurrent()
+        assertTrue(vm.state.value.loading)
+        vm.setEntryEnabled(IdentityEntry.TAOBAO, false)
+        advanceTimeBy(501)
+        assertNotNull(vm.state.value.error)
+        assertEquals(listOf(IdentityEntry.CAINIAO, IdentityEntry.PDD), vm.state.value.enabledEntries)
+        visible.cancelAndJoin()
+    }
+
     @Test fun firstVisitWithoutSavedChoiceStillOpensTheLoggedInPlatform() {
         val session = SessionRepository(MemoryStore())
         session.upsert(Credential(pdd, "fake-pdd", capturedAt = 100))

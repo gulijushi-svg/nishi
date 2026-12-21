@@ -24,7 +24,7 @@ if(!window.__nishiCainiaoCard){
   style.textContent=[
     'html[data-nishi-card],html[data-nishi-card] body{margin:0!important;background:transparent!important;overflow-x:hidden!important}',
     'html[data-nishi-card] #root{position:fixed!important;left:0!important;top:0!important;width:100vw!important;transform:translateX(-200vw)!important;pointer-events:none!important}',
-    '#nishi-cainiao-card[hidden]{display:none!important}',
+    '#nishi-cainiao-card[hidden],#nishi-cainiao-card [hidden]{display:none!important}',
     '#nishi-cainiao-card{box-sizing:border-box;padding:18px 16px 14px;color:#1A1B23;font:14px/1.45 system-ui,-apple-system,sans-serif;text-align:center}',
     '#nishi-cainiao-card header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}',
     '#nishi-cainiao-card h2{margin:0;font-size:16px;font-weight:700;letter-spacing:0.2px}',
