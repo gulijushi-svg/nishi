@@ -15,6 +15,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.data.TermCalculator
+import com.fengkao.timetable.data.electricity.ElectricityRoom
+import com.fengkao.timetable.data.electricity.ElectricitySnapshot
 import com.fengkao.timetable.data.local.DEFAULT_BASE_URL
 import com.fengkao.timetable.data.model.*
 import com.fengkao.timetable.data.wash.WashDevice
@@ -78,6 +80,10 @@ class DemoActivity : ComponentActivity() {
                 container.settings.setCourseMeta("程序设计基础实验", CourseMeta(CourseType.EXP, 2.0))
                 container.settings.setCourseMeta("大学体育（三）", CourseMeta(CourseType.PUB, 1.0))
                 container.settings.setTuitionFee(5000)
+                // 离线演示包查不到电费接口：放一份虚构缓存，电费页显示的是「缓存」状态下的房间卡片。
+                container.settings.setElectricityAccount("20249999")
+                container.electricityStore.save(ElectricitySnapshot(
+                    listOf(ElectricityRoom("东校区 3号公寓 512", usedKwh = 186.4, remainingKwh = 42.6, isPoweredOn = true)), now))
                 container.settings.setBusyBlocks(listOf(
                     BusyBlock(1, "班级例会", 9, 1280, 1350),
                     BusyBlock(3, "程序设计竞赛集训", 10, 1140, 1290),
