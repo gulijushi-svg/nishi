@@ -41,6 +41,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -51,6 +53,7 @@ import com.fengkao.timetable.ui.electricity.ElectricityViewModel
 import com.fengkao.timetable.ui.glass.GlassElevation
 import com.fengkao.timetable.ui.glass.liquidGlassSurface
 import com.fengkao.timetable.ui.theme.Accents
+import com.fengkao.timetable.ui.theme.AppType
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
@@ -101,18 +104,17 @@ fun ServiceScreen(
                 }
                 Text(
                     "校园服务",
-                    modifier = Modifier.padding(start = if (onBack == null) 16.dp else 2.dp, top = 4.dp, bottom = 4.dp),
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = if (onBack == null) 16.dp else 2.dp, top = 4.dp, bottom = 4.dp)
+                        .semantics { heading() },
+                    style = AppType.title1,
                     color = InkDark,
-                    letterSpacing = 0.3.sp,
                 )
             }
             ServiceSwitcher(
                 selected = ServiceSelection.index,
                 onSelect = { ServiceSelection.index = it },
                 backdrop = backdrop,
-                modifier = Modifier.padding(horizontal = 20.dp).padding(top = 16.dp, bottom = 10.dp),
+                modifier = Modifier.padding(horizontal = 20.dp).padding(top = 10.dp, bottom = 10.dp),
             )
             Box(Modifier.weight(1f)) {
                 // 服务子页也直接切换，避免同时组合两个页面；切换栏自身仍有弹簧位移动画。
