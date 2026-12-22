@@ -23,7 +23,8 @@ final class PickupParityUITests: XCTestCase {
 
         // Demo packages load offline across Wait / Transit / Picked tabs.
         XCTAssertTrue(app.buttons["pickup.express.tab.wait"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.staticTexts["12-4-2085"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["JT5200123456789"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["12-4-2085"].exists || app.staticTexts["12-4-2085"].exists)
 
         app.buttons["pickup.express.tab.transit"].tap()
         XCTAssertTrue(app.staticTexts["SF1412345678901"].waitForExistence(timeout: 6))

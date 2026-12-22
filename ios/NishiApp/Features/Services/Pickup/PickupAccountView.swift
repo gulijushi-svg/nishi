@@ -38,6 +38,14 @@ struct PickupAccountView: View {
     }
 
     var body: some View {
+        applyWebAndPickerSheets(
+            to: applyPrimarySheets(to: baseScrollView)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("pickup.accounts.screen")
+    }
+
+    private var baseScrollView: some View {
         ScrollView {
             if let vm {
                 accountContent(vm)
@@ -57,120 +65,126 @@ struct PickupAccountView: View {
             vm = nil
             ensureViewModel()
         }
-        .sheet(isPresented: $showIdentityChoice) {
-            IdentityChoiceSheet(model: env.pickupIdentity, isDemoMode: env.isDemoMode)
-        }
-        .sheet(isPresented: $showStationWeb) {
-            let recheck: (@MainActor () -> Void)? = onShowCainiao != nil ? { @MainActor in
-                showStationWeb = false
-                onShowCainiao?()
-                dismiss()
-            } : nil
-            PickupStationWebSheet(
-                onClose: { showStationWeb = false },
-                onRecheckNative: recheck
-            )
-        }
-        .sheet(isPresented: Binding(
-            get: { vm?.state.sfGeetestOpen == true },
-            set: { open in if !open { vm?.sfDismissCaptcha() } }
-        )) {
-            PickupCaptchaSheet(
-                onResult: { json in
-                    vm?.sfOnCaptchaResult(json)
-                },
-                onCancel: {
-                    vm?.sfDismissCaptcha()
-                }
-            )
-        }
-        .sheet(isPresented: Binding(
-            get: { vm?.state.pddQrOpen == true },
-            set: { open in if !open { vm?.dismissPddQr() } }
-        )) {
-            if let vm {
-                PddQrLoginSheet(
-                    qrContent: vm.state.pddQrContent,
-                    hint: vm.state.pddQrHint,
-                    smsVerifySent: vm.state.pddSmsVerifySent,
-                    quiz: vm.state.pddQuiz,
-                    quizMessage: vm.state.pddQuizMsg,
-                    busy: vm.state.busy,
-                    onVerifySms: { vm.pddVerifySms($0) },
-                    onAnswerQuiz: { vm.pddAnswerQuiz($0) },
-                    onDismiss: { vm.dismissPddQr() }
+    }
+
+    private func applyPrimarySheets<Content: View>(to content: Content) -> some View {
+        content
+            .sheet(isPresented: $showIdentityChoice) {
+                IdentityChoiceSheet(model: env.pickupIdentity, isDemoMode: env.isDemoMode)
+            }
+            .sheet(isPresented: $showStationWeb) {
+                let recheck: (@MainActor () -> Void)? = onShowCainiao != nil ? { @MainActor in
+                    showStationWeb = false
+                    onShowCainiao?()
+                    dismiss()
+                } : nil
+                PickupStationWebSheet(
+                    onClose: { showStationWeb = false },
+                    onRecheckNative: recheck
                 )
             }
-        }
-        .sheet(isPresented: Binding(
-            get: { vm?.state.tbRiskUrl != nil },
-            set: { open in if !open { vm?.tbDismissRiskCheck() } }
-        )) {
-            if let vm, let url = vm.state.tbRiskUrl {
-                PickupWebLoginSheet(
-                    platform: .taobao,
-                    loginUrl: url,
-                    isFullLogin: vm.state.tbRiskIsFullLogin,
-                    presetCookies: vm.state.tbWebviewCookies,
-                    busy: vm.state.busy,
-                    stationLease: vm.state.tbRiskIsFullLogin
-                        ? StationLease.fresh(previous: StationLease.current(env.pickupGraph.session.credential(for: .taobao)))
-                        : nil,
-                    detectPddLogin: { vm.pddDetectLogin(cookies: $0) },
-                    onTaobaoPassed: { header, lease in
-                        vm.tbRiskCheckPassed(webviewCookieHeader: header, candidate: lease)
+            .sheet(isPresented: Binding(
+                get: { vm?.state.sfGeetestOpen == true },
+                set: { open in if !open { vm?.sfDismissCaptcha() } }
+            )) {
+                PickupCaptchaSheet(
+                    onResult: { json in
+                        vm?.sfOnCaptchaResult(json)
                     },
-                    onPddCredential: { _ in },
-                    onSwitchToFullTaobao: { vm.openTaobaoWebLogin() },
-                    onPddManualFinish: {},
-                    onDismiss: { vm.tbDismissRiskCheck() }
+                    onCancel: {
+                        vm?.sfDismissCaptcha()
+                    }
                 )
             }
-        }
-        .sheet(isPresented: Binding(
-            get: { vm?.state.pddVerifyUrl != nil },
-            set: { open in if !open { vm?.pddDismissVerifyUrl() } }
-        )) {
-            if let vm, let url = vm.state.pddVerifyUrl {
-                PickupWebLoginSheet(
-                    platform: .pdd,
-                    loginUrl: url,
-                    isFullLogin: vm.state.pddWebIsFullLogin,
-                    busy: vm.state.busy,
-                    detectPddLogin: { vm.pddDetectLogin(cookies: $0) },
-                    onTaobaoPassed: { _, _ in },
-                    onPddCredential: { cred in vm.onPddWebViewCredential(cred) },
-                    onSwitchToFullTaobao: {},
-                    onPddManualFinish: { vm.pddManualFinishVerify() },
-                    onDismiss: { vm.pddDismissVerifyUrl() }
-                )
+            .sheet(isPresented: Binding(
+                get: { vm?.state.pddQrOpen == true },
+                set: { open in if !open { vm?.dismissPddQr() } }
+            )) {
+                if let vm {
+                    PddQrLoginSheet(
+                        qrContent: vm.state.pddQrContent,
+                        hint: vm.state.pddQrHint,
+                        smsVerifySent: vm.state.pddSmsVerifySent,
+                        quiz: vm.state.pddQuiz,
+                        quizMessage: vm.state.pddQuizMsg,
+                        busy: vm.state.busy,
+                        onVerifySms: { vm.pddVerifySms($0) },
+                        onAnswerQuiz: { vm.pddAnswerQuiz($0) },
+                        onDismiss: { vm.dismissPddQr() }
+                    )
+                }
             }
-        }
-        .sheet(isPresented: Binding(
-            get: { !(vm?.state.tbAccounts.isEmpty ?? true) },
-            set: { open in if !open { vm?.tbDismissAccountSelect() } }
-        )) {
-            if let vm {
-                TaobaoAccountPickerSheet(
-                    accounts: vm.state.tbAccounts,
-                    busy: vm.state.busy,
-                    onSelect: { vm.tbSelectAccount(uniqId: $0) },
-                    onDismiss: { vm.tbDismissAccountSelect() }
-                )
+    }
+
+    private func applyWebAndPickerSheets<Content: View>(to content: Content) -> some View {
+        content
+            .sheet(isPresented: Binding(
+                get: { vm?.state.tbRiskUrl != nil },
+                set: { open in if !open { vm?.tbDismissRiskCheck() } }
+            )) {
+                if let vm, let url = vm.state.tbRiskUrl {
+                    PickupWebLoginSheet(
+                        platform: .taobao,
+                        loginUrl: url,
+                        isFullLogin: vm.state.tbRiskIsFullLogin,
+                        presetCookies: vm.state.tbWebviewCookies,
+                        busy: vm.state.busy,
+                        stationLease: vm.state.tbRiskIsFullLogin
+                            ? StationLease.fresh(previous: StationLease.current(env.pickupGraph.session.credential(for: .taobao)))
+                            : nil,
+                        detectPddLogin: { vm.pddDetectLogin(cookies: $0) },
+                        onTaobaoPassed: { header, lease in
+                            vm.tbRiskCheckPassed(webviewCookieHeader: header, candidate: lease)
+                        },
+                        onPddCredential: { _ in },
+                        onSwitchToFullTaobao: { vm.openTaobaoWebLogin() },
+                        onPddManualFinish: {},
+                        onDismiss: { vm.tbDismissRiskCheck() }
+                    )
+                }
             }
-        }
-        .alert("退出淘宝账号？", isPresented: $showConfirmTaobaoLogout) {
-            Button("确认退出", role: .destructive) {
-                vm?.logout(platform: .taobao)
-                taobaoPhone = ""
-                taobaoSmsCode = ""
+            .sheet(isPresented: Binding(
+                get: { vm?.state.pddVerifyUrl != nil },
+                set: { open in if !open { vm?.pddDismissVerifyUrl() } }
+            )) {
+                if let vm, let url = vm.state.pddVerifyUrl {
+                    PickupWebLoginSheet(
+                        platform: .pdd,
+                        loginUrl: url,
+                        isFullLogin: vm.state.pddWebIsFullLogin,
+                        busy: vm.state.busy,
+                        detectPddLogin: { vm.pddDetectLogin(cookies: $0) },
+                        onTaobaoPassed: { _, _ in },
+                        onPddCredential: { cred in vm.onPddWebViewCredential(cred) },
+                        onSwitchToFullTaobao: {},
+                        onPddManualFinish: { vm.pddManualFinishVerify() },
+                        onDismiss: { vm.pddDismissVerifyUrl() }
+                    )
+                }
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("淘宝和菜鸟共用这份登录。退出后需要重新登录，不会解除菜鸟官方绑定。")
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("pickup.accounts.screen")
+            .sheet(isPresented: Binding(
+                get: { !(vm?.state.tbAccounts.isEmpty ?? true) },
+                set: { open in if !open { vm?.tbDismissAccountSelect() } }
+            )) {
+                if let vm {
+                    TaobaoAccountPickerSheet(
+                        accounts: vm.state.tbAccounts,
+                        busy: vm.state.busy,
+                        onSelect: { vm.tbSelectAccount(uniqId: $0) },
+                        onDismiss: { vm.tbDismissAccountSelect() }
+                    )
+                }
+            }
+            .alert("退出淘宝账号？", isPresented: $showConfirmTaobaoLogout) {
+                Button("确认退出", role: .destructive) {
+                    vm?.logout(platform: .taobao)
+                    taobaoPhone = ""
+                    taobaoSmsCode = ""
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("淘宝和菜鸟共用这份登录。退出后需要重新登录，不会解除菜鸟官方绑定。")
+            }
     }
 
     private func ensureViewModel() {

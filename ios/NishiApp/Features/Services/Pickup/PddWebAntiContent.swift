@@ -85,7 +85,8 @@ final class PddWebAntiContent: PddAntiContentProviding, @unchecked Sendable {
         request.timeoutInterval = 5
         do {
             let (data, _) = try await session.data(for: request)
-            if let obj = try? PickupJSON.parseObject(data),
+            if let text = String(data: data, encoding: .utf8),
+               let obj = try? PickupJSON.parseObject(text),
                let serverTime = obj.optStr("server_time"),
                !serverTime.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return serverTime

@@ -112,6 +112,16 @@ struct PickupIdentityView: View {
     }
 
     var body: some View {
+        applyEnvironmentObservers(
+            to: applySelectionObservers(
+                to: applyPresentations(to: identityContent)
+            )
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("pickup.identity")
+    }
+
+    private var identityContent: some View {
         GeometryReader { proxy in
             let viewportWidth = proxy.size.width > 0 ? proxy.size.width : 390
             let viewportHeight = proxy.size.height > 0 ? proxy.size.height : 640
@@ -155,128 +165,141 @@ struct PickupIdentityView: View {
             }
         }
         .background(NishiTheme.canvasBackground)
-        .sheet(isPresented: $showChoice) {
-            IdentityChoiceSheet(model: model, isDemoMode: env.isDemoMode)
-        }
-        .sheet(isPresented: $showStationWeb) {
-            let canRecheck = !usesDemoIdentity
-                && liveVM?.loginStates[.taobao]?.loggedIn == true
-                && liveVM?.loginStates[.taobao]?.needRelogin != true
-            PickupStationWebSheet(
-                onClose: { showStationWeb = false },
-                onRecheckNative: canRecheck ? {
-                    showStationWeb = false
-                    liveVM?.returnFromStationWeb()
-                } : nil
-            )
-        }
-        .fullScreenCover(isPresented: $showFullscreenCode) {
-            fullscreenOverlay
-        }
-        .alert(item: $sessionToClear) { account in
-            Alert(
-                title: Text("切换\(account.platforms)账号？"),
-                message: Text("将清除泥石内\(account.platforms)的网页登录并重新打开取件页。其他平台和官方 App 的登录不受影响。"),
-                primaryButton: .destructive(Text("清除并重新登录")) {
-                    bright = false
-                    Task { await account.clearLogin() }
-                },
-                secondaryButton: .cancel(Text("取消"))
-            )
-        }
-        .onAppear {
-            syncAllState()
-        }
-        .onDisappear {
-            bright = false
-            showFullscreenCode = false
-            brightness.restore()
-            pool.releaseAll()
-            codeController.deactivate()
-            liveVM?.deactivate()
-            PickupBarcodeCache.shared.clear()
-        }
-        .onChange(of: model.selected) { _, next in
-            selectionToken &+= 1
-            appNotice = nil
-            openingApp = false
-            bright = false
-            preferredBarcode = nil
-            showFullscreenCode = false
-            if usesDemoIdentity {
-                codeController.select(next)
-            } else {
-                liveVM?.select(next)
+    }
+
+    private func applyPresentations<Content: View>(to content: Content) -> some View {
+        content
+            .sheet(isPresented: $showChoice) {
+                IdentityChoiceSheet(model: model, isDemoMode: env.isDemoMode)
             }
-            syncPool()
-        }
-        .onChange(of: model.choice.enabled) { _, enabled in
-            for entry in IdentityEntry.allCases where !enabled.contains(entry) {
-                codeController.evict(entry)
+            .sheet(isPresented: $showStationWeb) {
+                stationWebSheetContent
             }
-            liveVM?.syncEnabledEntries()
-            syncPool()
-        }
-        .onChange(of: usesDemoIdentity) { _, _ in
-            selectionToken &+= 1
-            appNotice = nil
-            bright = false
-            preferredBarcode = nil
-            showFullscreenCode = false
-            syncAllState()
-        }
-        .onChange(of: env.sessionEpoch) { _, _ in
-            liveVM?.deactivate()
-            liveVM = nil
-            syncAllState()
-        }
-        .onChange(of: requestOpenCainiaoToken) { _, _ in
-            if !usesDemoIdentity {
-                liveVM?.openCainiao()
+            .fullScreenCover(isPresented: $showFullscreenCode) {
+                fullscreenOverlay
             }
-        }
-        .onChange(of: liveState?.inlineCainiaoOwner) { _, _ in
-            syncPool()
-        }
-        .onChange(of: liveState?.offerStationWeb) { _, offer in
-            if offer == true, liveVM?.consumeStationWeb() == true, !showInlineCainiao {
-                showStationWeb = true
+            .alert(item: $sessionToClear) { account in
+                Alert(
+                    title: Text("切换\(account.platforms)账号？"),
+                    message: Text("将清除泥石内\(account.platforms)的网页登录并重新打开取件页。其他平台和官方 App 的登录不受影响。"),
+                    primaryButton: .destructive(Text("清除并重新登录")) {
+                        bright = false
+                        Task { await account.clearLogin() }
+                    },
+                    secondaryButton: .cancel(Text("取消"))
+                )
             }
-        }
-        .onChange(of: liveState?.refreshNoticeId) { _, noticeId in
-            if let noticeId, noticeId > 0, liveState?.code != nil, let msg = liveState?.error, !msg.isEmpty {
-                appNotice = msg
+    }
+
+    private var stationWebSheetContent: some View {
+        let canRecheck = !usesDemoIdentity
+            && liveVM?.loginStates[.taobao]?.loggedIn == true
+            && liveVM?.loginStates[.taobao]?.needRelogin != true
+        let recheck: (@MainActor () -> Void)? = canRecheck ? { @MainActor in
+            showStationWeb = false
+            liveVM?.returnFromStationWeb()
+        } : nil
+        return PickupStationWebSheet(
+            onClose: { showStationWeb = false },
+            onRecheckNative: recheck
+        )
+    }
+
+    private func applySelectionObservers<Content: View>(to content: Content) -> some View {
+        content
+            .onAppear {
+                syncAllState()
             }
-        }
-        .onChange(of: sessionSyncKey) { _, _ in
-            if activeInlineSession?.isClearing == true {
-                bright = false
-            }
-            syncPool()
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active {
+            .onDisappear {
                 bright = false
                 showFullscreenCode = false
                 brightness.restore()
-                if !usesDemoIdentity {
-                    liveVM?.deactivate()
+                pool.releaseAll()
+                codeController.deactivate()
+                liveVM?.deactivate()
+                PickupBarcodeCache.shared.clear()
+            }
+            .onChange(of: model.selected) { _, next in
+                selectionToken &+= 1
+                appNotice = nil
+                openingApp = false
+                bright = false
+                preferredBarcode = nil
+                showFullscreenCode = false
+                if usesDemoIdentity {
+                    codeController.select(next)
+                } else {
+                    liveVM?.select(next)
                 }
-            } else {
+                syncPool()
+            }
+            .onChange(of: model.choice.enabled) { _, enabled in
+                for entry in IdentityEntry.allCases where !enabled.contains(entry) {
+                    codeController.evict(entry)
+                }
+                liveVM?.syncEnabledEntries()
+                syncPool()
+            }
+            .onChange(of: usesDemoIdentity) { _, _ in
+                selectionToken &+= 1
+                appNotice = nil
+                bright = false
+                preferredBarcode = nil
+                showFullscreenCode = false
+                syncAllState()
+            }
+            .onChange(of: env.sessionEpoch) { _, _ in
+                liveVM?.deactivate()
+                liveVM = nil
+                syncAllState()
+            }
+    }
+
+    private func applyEnvironmentObservers<Content: View>(to content: Content) -> some View {
+        content
+            .onChange(of: requestOpenCainiaoToken) { _, _ in
                 if !usesDemoIdentity {
-                    liveVM?.activate(useInlineCainiao: true)
+                    liveVM?.openCainiao()
                 }
             }
-            syncPool()
-        }
-        .onChange(of: colorScheme) { _, _ in
-            syncPool()
-        }
-        .onChange(of: shouldBoostBrightness) { _, boosted in
-            brightness.setBoosted(boosted)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("pickup.identity")
+            .onChange(of: liveState?.inlineCainiaoOwner) { _, _ in
+                syncPool()
+            }
+            .onChange(of: liveState?.offerStationWeb) { _, offer in
+                if offer == true, liveVM?.consumeStationWeb() == true, !showInlineCainiao {
+                    showStationWeb = true
+                }
+            }
+            .onChange(of: liveState?.refreshNoticeId) { _, noticeId in
+                if let noticeId, noticeId > 0, liveState?.code != nil, let msg = liveState?.error, !msg.isEmpty {
+                    appNotice = msg
+                }
+            }
+            .onChange(of: sessionSyncKey) { _, _ in
+                if activeInlineSession?.isClearing == true {
+                    bright = false
+                }
+                syncPool()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active {
+                    bright = false
+                    showFullscreenCode = false
+                    brightness.restore()
+                    if !usesDemoIdentity {
+                        liveVM?.deactivate()
+                    }
+                } else if !usesDemoIdentity {
+                    liveVM?.activate(useInlineCainiao: true)
+                }
+                syncPool()
+            }
+            .onChange(of: colorScheme) { _, _ in
+                syncPool()
+            }
+            .onChange(of: shouldBoostBrightness) { _, boosted in
+                brightness.setBoosted(boosted)
+            }
     }
 
     @ViewBuilder
@@ -647,10 +670,17 @@ struct PickupIdentityView: View {
                         }
                         .buttonStyle(.borderedProminent)
                     }
-                    Button("在泥石内打开菜鸟网页") {
-                        showStationWeb = true
+                    if entry == .cainiao {
+                        Button("在泥石内打开菜鸟网页") {
+                            showStationWeb = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("在泥石内打开菜鸟网页") {
+                            showStationWeb = true
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(entry == .cainiao ? .borderedProminent : .bordered)
                 }
 
                 if !s.loggedIn, let onOpenAccounts {

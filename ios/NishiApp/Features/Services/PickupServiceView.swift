@@ -27,6 +27,12 @@ struct PickupServiceView: View {
     @State private var requestOpenCainiaoToken = 0
 
     var body: some View {
+        applyExpressAlerts(
+            to: applyExpressSheets(to: hubContent)
+        )
+    }
+
+    private var hubContent: some View {
         VStack(spacing: 0) {
             pagePicker
             if showIdentity {
@@ -78,122 +84,130 @@ struct PickupServiceView: View {
             expressVM = nil
             ensureExpressViewModel()
         }
-        .sheet(isPresented: $showPasteSheet) {
-            if let expressVM {
-                PickupPasteNotificationSheet(
-                    onAddParsed: { pickup in
+    }
+
+    private func applyExpressSheets<Content: View>(to content: Content) -> some View {
+        content
+            .sheet(isPresented: $showPasteSheet) {
+                if let expressVM {
+                    PickupPasteNotificationSheet(
+                        onAddParsed: { pickup in
+                            bannerMessage = expressVM.addLocalPickup(pickup)
+                            NishiHaptics.notify(.success)
+                        },
+                        onAddManual: { code, station, carrier, tracking in
+                            let msg = expressVM.addManualPickup(
+                                code: code,
+                                station: station,
+                                carrier: carrier,
+                                trackingNo: tracking
+                            )
+                            bannerMessage = msg
+                            NishiHaptics.notify(.success)
+                            return msg
+                        }
+                    )
+                }
+            }
+            .sheet(isPresented: $showOptionsSheet) {
+                if let expressVM {
+                    PickupOptionsSheet(
+                        crossLookup: Binding(
+                            get: { expressVM.ui.crossLookup },
+                            set: { expressVM.setCrossLookup($0) }
+                        ),
+                        onOpenQuickLink: { dest in
+                            openExternal(dest)
+                        }
+                    )
+                }
+            }
+            .sheet(item: Binding(
+                get: { expressVM?.ui.detailFor },
+                set: { item in if item == nil { expressVM?.dismissDetail() } }
+            )) { detailItem in
+                if let expressVM {
+                    ExpressDetailSheet(
+                        item: detailItem,
+                        detail: expressVM.ui.detail,
+                        loading: expressVM.ui.detailLoading,
+                        error: expressVM.ui.detailError,
+                        onCopy: { copySensitive($0) },
+                        onRetry: { expressVM.loadDetail(detailItem) }
+                    )
+                }
+            }
+    }
+
+    private func applyExpressAlerts<Content: View>(to content: Content) -> some View {
+        content
+            .alert("加入本机待取件？", isPresented: Binding(
+                get: { confirmPastedPickup != nil },
+                set: { if !$0 { confirmPastedPickup = nil } }
+            )) {
+                Button("确认添加") {
+                    if let pickup = confirmPastedPickup, let expressVM {
                         bannerMessage = expressVM.addLocalPickup(pickup)
+                        waybillInput = ""
                         NishiHaptics.notify(.success)
-                    },
-                    onAddManual: { code, station, carrier, tracking in
-                        let msg = expressVM.addManualPickup(
-                            code: code,
-                            station: station,
-                            carrier: carrier,
-                            trackingNo: tracking
-                        )
-                        bannerMessage = msg
-                        NishiHaptics.notify(.success)
-                        return msg
                     }
-                )
+                    confirmPastedPickup = nil
+                }
+                Button("取消", role: .cancel) { confirmPastedPickup = nil }
+            } message: {
+                if let pickup = confirmPastedPickup {
+                    let parts = [
+                        "取件码：\(pickup.code)",
+                        pickup.station.isEmpty ? nil : "站点：\(pickup.station)",
+                        pickup.carrier.isEmpty ? nil : "快递：\(pickup.carrier)",
+                        pickup.trackingNo.map { "运单号：\($0)" },
+                        "仅在本机保留识别结果，最多 7 天。不会保存原文或联网查询。"
+                    ].compactMap { $0 }
+                    Text(parts.joined(separator: "\n"))
+                }
             }
-        }
-        .sheet(isPresented: $showOptionsSheet) {
-            if let expressVM {
-                PickupOptionsSheet(
-                    crossLookup: Binding(
-                        get: { expressVM.ui.crossLookup },
-                        set: { expressVM.setCrossLookup($0) }
-                    ),
-                    onOpenQuickLink: { dest in
-                        openExternal(dest)
+            .alert("删除包裹", isPresented: Binding(
+                get: { deleteTargetItem != nil },
+                set: { if !$0 { deleteTargetItem = nil } }
+            )) {
+                Button("删除", role: .destructive) {
+                    if let target = deleteTargetItem {
+                        expressVM?.deleteExpressItem(target)
+                        bannerMessage = "已删除"
                     }
-                )
-            }
-        }
-        .sheet(item: Binding(
-            get: { expressVM?.ui.detailFor },
-            set: { item in if item == nil { expressVM?.dismissDetail() } }
-        )) { detailItem in
-            if let expressVM {
-                ExpressDetailSheet(
-                    item: detailItem,
-                    detail: expressVM.ui.detail,
-                    loading: expressVM.ui.detailLoading,
-                    error: expressVM.ui.detailError,
-                    onCopy: { copySensitive($0) },
-                    onRetry: { expressVM.loadDetail(detailItem) }
-                )
-            }
-        }
-        .alert("加入本机待取件？", isPresented: Binding(
-            get: { confirmPastedPickup != nil },
-            set: { if !$0 { confirmPastedPickup = nil } }
-        )) {
-            Button("确认添加") {
-                if let pickup = confirmPastedPickup, let expressVM {
-                    bannerMessage = expressVM.addLocalPickup(pickup)
-                    waybillInput = ""
-                    NishiHaptics.notify(.success)
+                    deleteTargetItem = nil
                 }
-                confirmPastedPickup = nil
-            }
-            Button("取消", role: .cancel) { confirmPastedPickup = nil }
-        } message: {
-            if let pickup = confirmPastedPickup {
-                let parts = [
-                    "取件码：\(pickup.code)",
-                    pickup.station.isEmpty ? nil : "站点：\(pickup.station)",
-                    pickup.carrier.isEmpty ? nil : "快递：\(pickup.carrier)",
-                    pickup.trackingNo.map { "运单号：\($0)" },
-                    "仅在本机保留识别结果，最多 7 天。不会保存原文或联网查询。"
-                ].compactMap { $0 }
-                Text(parts.joined(separator: "\n"))
-            }
-        }
-        .alert("删除包裹", isPresented: Binding(
-            get: { deleteTargetItem != nil },
-            set: { if !$0 { deleteTargetItem = nil } }
-        )) {
-            Button("删除", role: .destructive) {
-                if let target = deleteTargetItem {
-                    expressVM?.deleteExpressItem(target)
-                    bannerMessage = "已删除"
+                Button("取消", role: .cancel) { deleteTargetItem = nil }
+            } message: {
+                if let no = deleteTargetItem?.trackingNo, !no.isEmpty {
+                    Text("确认删除运单 \(no)？重新查询该单号可恢复。")
+                } else {
+                    Text("确认从列表中删除此包裹？")
                 }
-                deleteTargetItem = nil
             }
-            Button("取消", role: .cancel) { deleteTargetItem = nil }
-        } message: {
-            if let no = deleteTargetItem?.trackingNo, !no.isEmpty {
-                Text("确认删除运单 \(no)？重新查询该单号可恢复。")
-            } else {
-                Text("确认从列表中删除此包裹？")
-            }
-        }
-        .alert("删除本机取件码", isPresented: Binding(
-            get: { deleteTargetSms != nil },
-            set: { if !$0 { deleteTargetSms = nil } }
-        )) {
-            Button("删除", role: .destructive) {
-                if let target = deleteTargetSms {
-                    expressVM?.deleteSmsPickup(id: target.id)
-                    bannerMessage = "已删除"
+            .alert("删除本机取件码", isPresented: Binding(
+                get: { deleteTargetSms != nil },
+                set: { if !$0 { deleteTargetSms = nil } }
+            )) {
+                Button("删除", role: .destructive) {
+                    if let target = deleteTargetSms {
+                        expressVM?.deleteSmsPickup(id: target.id)
+                        bannerMessage = "已删除"
+                    }
+                    deleteTargetSms = nil
                 }
-                deleteTargetSms = nil
+                Button("取消", role: .cancel) { deleteTargetSms = nil }
+            } message: {
+                Text("确认删除取件码 \(deleteTargetSms?.code ?? "")？")
             }
-            Button("取消", role: .cancel) { deleteTargetSms = nil }
-        } message: {
-            Text("确认删除取件码 \(deleteTargetSms?.code ?? "")？")
-        }
-        .alert("无法打开快递服务", isPresented: Binding(
-            get: { launchFailure != nil },
-            set: { if !$0 { launchFailure = nil } }
-        )) {
-            Button("知道了", role: .cancel) { launchFailure = nil }
-        } message: {
-            Text(launchFailure ?? "")
-        }
+            .alert("无法打开快递服务", isPresented: Binding(
+                get: { launchFailure != nil },
+                set: { if !$0 { launchFailure = nil } }
+            )) {
+                Button("知道了", role: .cancel) { launchFailure = nil }
+            } message: {
+                Text(launchFailure ?? "")
+            }
     }
 
     private func ensureExpressViewModel() {

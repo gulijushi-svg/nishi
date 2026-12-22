@@ -174,8 +174,8 @@ final class PickupIdentityViewModel {
             IdentityCodeUiState(
                 entry: .cainiao,
                 loggedIn: true,
-                requirement: requirement,
-                error: requirement.instructions(for: .cainiao)
+                error: requirement.instructions(for: .cainiao),
+                requirement: requirement
             )
         }
     }
@@ -468,7 +468,7 @@ final class PickupIdentityViewModel {
             newLogin = false
         }
         let capturedAt = cred?.capturedAt
-        var allowWeb = selectedStation && capturedAt != nil && (webForSelection == capturedAt || newLogin)
+        let allowWeb = selectedStation && capturedAt != nil && (webForSelection == capturedAt || newLogin)
         if selectedStation, let cred {
             seenTaobao = cred
             awaitingLogin = false

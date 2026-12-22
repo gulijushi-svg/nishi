@@ -120,7 +120,7 @@ final class InMemoryPickupCredentialStore: PickupCredentialStoring, @unchecked S
 
     func clear(platform: String) {
         lock.withLock {
-            records.removeValue(forKey: platform)
+            _ = records.removeValue(forKey: platform)
         }
     }
 
