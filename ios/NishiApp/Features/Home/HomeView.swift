@@ -3,6 +3,7 @@ import SwiftUI
 
 private enum HomeRoute: Hashable {
     case notices
+    case pickup
 }
 
 // Only the week picker should clamp dates. Before/after term, today's dashboard
@@ -65,6 +66,8 @@ public struct HomeView: View {
                         }
 
                         pocketEntry
+
+                        pickupEntry
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -80,6 +83,8 @@ public struct HomeView: View {
                 switch route {
                 case .notices:
                     NoticesEntryView()
+                case .pickup:
+                    PickupServiceView()
                 }
             }
             .pocketNavigationDestinations(path: $path)
@@ -142,6 +147,48 @@ public struct HomeView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("PU 口袋")
         .accessibilityValue(Text(pocketSubtitle))
+    }
+
+    private var pickupEntry: some View {
+        let graph = env.pickupGraph
+        let connected = pickupPlatformOrder.filter { graph.session.credential(for: $0) != nil }
+        let subtitle: String = {
+            if env.isDemoMode {
+                return "演示模式 · 包裹动态、取件码与身份码"
+            }
+            if !connected.isEmpty {
+                return "已连 " + connected.map(\.label).joined(separator: "、") + " · 查看包裹与身份码"
+            }
+            return "顺丰、淘宝/菜鸟、拼多多 · 包裹与身份码"
+        }()
+
+        return Button {
+            NishiHaptics.selection()
+            path.append(HomeRoute.pickup)
+        } label: {
+            HStack(spacing: 12) {
+                NishiIconBadge(systemName: "shippingbox.fill", tint: NishiTheme.signalIndigo)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("快递取件")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(NishiTheme.inkPrimary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(NishiTheme.inkSecondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(NishiTheme.inkTertiary)
+            }
+            .padding(14)
+            .nishiCard(cornerRadius: 16)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("快递取件")
+        .accessibilityValue(Text(subtitle))
+        .accessibilityIdentifier("home.pickup")
     }
 
     private var pocketSubtitle: String {

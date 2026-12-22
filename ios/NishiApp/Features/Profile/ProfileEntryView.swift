@@ -705,7 +705,18 @@ private struct CampusAccountsManageView: View {
                         icon: "shippingbox.fill",
                         tint: NishiTheme.signalIndigo,
                         title: "快递取件",
-                        subtitle: "拼多多、菜鸟、淘宝的取件码和快递列表"
+                        subtitle: "顺丰、淘宝/菜鸟、拼多多的包裹与身份码"
+                    )
+                }
+
+                NavigationLink {
+                    PickupAccountView()
+                } label: {
+                    NishiSettingRow(
+                        icon: "person.badge.key.fill",
+                        tint: NishiTheme.accentBlue,
+                        title: "快递账号管理",
+                        subtitle: "登录或切换顺丰、淘宝与拼多多账号"
                     )
                 }
             }

@@ -139,6 +139,12 @@ public final class AppEnvironment {
         demoPickupIdentity ?? devicePickupIdentity
     }
 
+    @ObservationIgnored private lazy var devicePickupGraph = PickupGraph.makeDevice(keychain: keychain)
+    private var demoPickupGraph: PickupGraph?
+    var pickupGraph: PickupGraph {
+        demoPickupGraph ?? devicePickupGraph
+    }
+
     private var xuexitongCookieStore: MemoryCookieStore
     private var academicCookieStore: MemoryCookieStore
 
@@ -233,6 +239,7 @@ public final class AppEnvironment {
         sessionEpoch &+= 1
         isDemoMode = true
         demoPickupIdentity = PickupIdentityModel(store: MemoryIdentityPreferenceStore())
+        demoPickupGraph = PickupGraph.makeDemo()
         hasAcademicSession = true
         xuexitongService = DemoXuexitongService()
         academicService = DemoAcademicService()
@@ -270,6 +277,7 @@ public final class AppEnvironment {
         sessionEpoch &+= 1
         isDemoMode = false
         demoPickupIdentity = nil
+        demoPickupGraph = nil
 
         let xxtStore = MemoryCookieStore(initialSerialized: keychain.loadString(forKey: KeychainKey.xuexitongCookies))
         let acadStore = MemoryCookieStore()

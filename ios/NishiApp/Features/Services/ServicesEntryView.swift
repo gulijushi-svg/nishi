@@ -136,18 +136,39 @@ public struct ServicesEntryView: View {
     }
 
     private var pickupCard: some View {
-        NavigationLink {
+        let graph = env.pickupGraph
+        let connected = pickupPlatformOrder.filter { graph.session.credential(for: $0) != nil }
+        let localWaitCount = graph.localStore.messages().filter { !graph.localStore.pickedIds().contains($0.id) }.count
+        let cachedWaitCount = graph.localStore.loadCachedPackages().filter { $0.status == .waitPickup }.count
+        let pendingCount = env.isDemoMode ? 3 : (cachedWaitCount + localWaitCount)
+
+        let subtitle: String
+        if connected.isEmpty {
+            subtitle = "顺丰、淘宝/菜鸟、拼多多"
+        } else {
+            subtitle = "已连 " + connected.map(\.label).joined(separator: "、")
+        }
+        let primary: String
+        if pendingCount > 0 {
+            primary = "当前有 \(pendingCount) 件待取包裹"
+        } else if !connected.isEmpty {
+            primary = "包裹查询与原生身份码"
+        } else {
+            primary = "取件码和快递列表"
+        }
+
+        return NavigationLink {
             PickupServiceView()
         } label: {
             ServiceHubCard(
                 systemName: "shippingbox.fill",
                 tint: NishiTheme.signalIndigo,
                 title: "快递取件",
-                subtitle: "拼多多、菜鸟、淘宝",
-                primary: "取件码和快递列表",
+                subtitle: subtitle,
+                primary: primary,
                 value: nil,
-                capsule: "去取件",
-                capsuleTint: NishiTheme.signalIndigo
+                capsule: pendingCount > 0 ? "\(pendingCount) 待取" : "去取件",
+                capsuleTint: pendingCount > 0 ? NishiTheme.accentBlue : NishiTheme.signalIndigo
             )
         }
         .buttonStyle(.plain)

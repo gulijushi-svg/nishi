@@ -1,3 +1,4 @@
+import NishiCore
 import SwiftUI
 import UIKit
 
@@ -8,12 +9,18 @@ struct PickupIdentityView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
 
+    var requestOpenCainiaoToken: Int = 0
+    var onOpenAccounts: (@MainActor (PickupPlatform) -> Void)? = nil
+    var onUseNotification: (@MainActor () -> Void)? = nil
+
     @State private var showChoice = false
+    @State private var showStationWeb = false
     @State private var pool = PickupIdentityBrowserPool()
     @State private var codeController = PickupIdentityCodeController.makeDemoController()
+    @State private var liveVM: PickupIdentityViewModel?
     @State private var brightness = PickupScreenBrightness()
     @State private var bright = false
-    @State private var preferredBarcode = true
+    @State private var preferredBarcode: Bool? = nil
     @State private var showFullscreenCode = false
     @State private var openingApp = false
     @State private var appNotice: String?
@@ -22,12 +29,32 @@ struct PickupIdentityView: View {
 
     private var model: PickupIdentityModel { env.pickupIdentity }
 
-    private var session: PickupWebSession? {
-        usesDemoIdentity ? nil : PickupWebSession.session(for: model.selected)
-    }
-
     private var usesDemoIdentity: Bool {
         env.isDemoMode && !PickupIdentityLaunch.liveIdentity
+    }
+
+    private var liveState: IdentityCodeUiState? {
+        liveVM?.state
+    }
+
+    private var showInlineCainiao: Bool {
+        guard !usesDemoIdentity, let liveVM else { return false }
+        let s = liveVM.state
+        guard s.entry == .cainiao,
+              s.loggedIn,
+              s.code == nil,
+              let owner = s.inlineCainiaoOwner,
+              owner == liveVM.stationAccount,
+              liveVM.loginStates[.taobao]?.needRelogin != true,
+              model.choice.normalized().enabled.contains(.cainiao) else {
+            return false
+        }
+        return true
+    }
+
+    private var activeInlineSession: PickupWebSession? {
+        guard showInlineCainiao else { return nil }
+        return PickupWebSession.session(for: .cainiao)
     }
 
     private var sessionSyncKey: String {
@@ -36,32 +63,52 @@ struct PickupIdentityView: View {
         return "\(taobao?.revision ?? 0)-\(taobao?.isClearing ?? false)-\(pdd?.revision ?? 0)-\(pdd?.isClearing ?? false)"
     }
 
-    private var currentDemoFormat: IdentityCodeFormat {
-        codeController.code?.resolvedFormat(preferredBarcode: preferredBarcode) ?? .qr
+    private var activeNativeCode: IdentityCode? {
+        guard !usesDemoIdentity else { return nil }
+        return liveState?.code
     }
 
-    private var canToggleDemoFormat: Bool {
-        usesDemoIdentity && (codeController.code?.supportsBarcode == true)
+    private var activeDisplayFormat: IdentityCodeFormat {
+        if usesDemoIdentity {
+            return codeController.code?.resolvedFormat(preferredBarcode: preferredBarcode ?? true) ?? .qr
+        }
+        guard let code = activeNativeCode else { return .qr }
+        return resolveDisplayCodeType(code, preferredBarcode: preferredBarcode) == .barcode ? .barcode : .qr
+    }
+
+    private var canToggleFormat: Bool {
+        if usesDemoIdentity {
+            return codeController.code?.supportsBarcode == true
+        }
+        guard let code = activeNativeCode else { return false }
+        return canToggleBarcodeFormat(code)
     }
 
     private var currentIsRefreshing: Bool {
         if usesDemoIdentity {
             return codeController.isLoading
         }
-        return pool.browser(for: model.selected)?.showsPlaceholder == true
+        if showInlineCainiao {
+            return pool.browser(for: .cainiao)?.showsPlaceholder == true
+        }
+        return liveState?.loading == true
     }
 
     private var showsActionBar: Bool {
-        usesDemoIdentity || model.selected.officialPage != nil
+        if usesDemoIdentity { return true }
+        if activeNativeCode != nil { return true }
+        if showInlineCainiao { return true }
+        return false
     }
 
     private var shouldBoostBrightness: Bool {
-        guard scenePhase == .active, !showChoice, sessionToClear == nil else { return false }
+        guard scenePhase == .active, !showChoice, !showStationWeb, sessionToClear == nil else { return false }
         guard bright || showFullscreenCode else { return false }
         if usesDemoIdentity {
             return codeController.code != nil
         }
-        return model.selected.officialPage != nil && session?.isClearing != true
+        if activeNativeCode != nil { return true }
+        return showInlineCainiao && activeInlineSession?.isClearing != true
     }
 
     var body: some View {
@@ -98,33 +145,8 @@ struct PickupIdentityView: View {
                         platformTiles(entries: visibleEntries, columns: columns)
                     }
                     identityCard(height: cardHeight, availableWidth: availableWidth)
-                    if showsActionBar {
-                        PickupIdentityActionBar(
-                            compact: compactActions,
-                            secondaryLabel: secondaryActionLabel,
-                            secondaryIdentifier: canToggleDemoFormat
-                                ? "pickup.identity.toggleFormat"
-                                : "pickup.identity.brightness",
-                            onSecondary: handleSecondaryAction,
-                            refreshLabel: model.selected == .cainiao ? "刷新出库码" : "刷新身份码",
-                            refreshing: currentIsRefreshing,
-                            refreshDisabled: session?.isClearing == true || currentIsRefreshing,
-                            onRefresh: refreshCurrent,
-                            trailingLabel: trailingActionLabel,
-                            trailingIdentifier: usesDemoIdentity
-                                ? "pickup.identity.fullscreen"
-                                : "pickup.identity.openApp",
-                            trailingDisabled: usesDemoIdentity ? (codeController.code == nil) : openingApp,
-                            onTrailing: handleTrailingAction
-                        )
-                    }
-                    if let appNotice {
-                        NishiBanner(text: appNotice, tint: NishiTheme.inkSecondary)
-                    }
-                    Text("身份码由官方页面实时出示。泥石不保存码值。")
-                        .font(.caption)
-                        .foregroundStyle(NishiTheme.inkTertiary)
-                        .frame(maxWidth: .infinity, alignment: .center)
+                    actionSection(compact: compactActions)
+                    footerSection
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -136,15 +158,20 @@ struct PickupIdentityView: View {
         .sheet(isPresented: $showChoice) {
             IdentityChoiceSheet(model: model, isDemoMode: env.isDemoMode)
         }
+        .sheet(isPresented: $showStationWeb) {
+            let canRecheck = !usesDemoIdentity
+                && liveVM?.loginStates[.taobao]?.loggedIn == true
+                && liveVM?.loginStates[.taobao]?.needRelogin != true
+            PickupStationWebSheet(
+                onClose: { showStationWeb = false },
+                onRecheckNative: canRecheck ? {
+                    showStationWeb = false
+                    liveVM?.returnFromStationWeb()
+                } : nil
+            )
+        }
         .fullScreenCover(isPresented: $showFullscreenCode) {
-            if let code = codeController.code {
-                PickupFullscreenCodeView(
-                    title: model.selected.title,
-                    code: code,
-                    format: currentDemoFormat,
-                    onDismiss: { showFullscreenCode = false }
-                )
-            }
+            fullscreenOverlay
         }
         .alert(item: $sessionToClear) { account in
             Alert(
@@ -166,6 +193,7 @@ struct PickupIdentityView: View {
             brightness.restore()
             pool.releaseAll()
             codeController.deactivate()
+            liveVM?.deactivate()
             PickupBarcodeCache.shared.clear()
         }
         .onChange(of: model.selected) { _, next in
@@ -173,27 +201,55 @@ struct PickupIdentityView: View {
             appNotice = nil
             openingApp = false
             bright = false
+            preferredBarcode = nil
             showFullscreenCode = false
-            syncPool()
             if usesDemoIdentity {
                 codeController.select(next)
+            } else {
+                liveVM?.select(next)
             }
+            syncPool()
         }
         .onChange(of: model.choice.enabled) { _, enabled in
-            syncPool()
             for entry in IdentityEntry.allCases where !enabled.contains(entry) {
                 codeController.evict(entry)
             }
+            liveVM?.syncEnabledEntries()
+            syncPool()
         }
         .onChange(of: usesDemoIdentity) { _, _ in
             selectionToken &+= 1
             appNotice = nil
             bright = false
+            preferredBarcode = nil
             showFullscreenCode = false
             syncAllState()
         }
+        .onChange(of: env.sessionEpoch) { _, _ in
+            liveVM?.deactivate()
+            liveVM = nil
+            syncAllState()
+        }
+        .onChange(of: requestOpenCainiaoToken) { _, _ in
+            if !usesDemoIdentity {
+                liveVM?.openCainiao()
+            }
+        }
+        .onChange(of: liveState?.inlineCainiaoOwner) { _, _ in
+            syncPool()
+        }
+        .onChange(of: liveState?.offerStationWeb) { _, offer in
+            if offer == true, liveVM?.consumeStationWeb() == true, !showInlineCainiao {
+                showStationWeb = true
+            }
+        }
+        .onChange(of: liveState?.refreshNoticeId) { _, noticeId in
+            if let noticeId, noticeId > 0, liveState?.code != nil, let msg = liveState?.error, !msg.isEmpty {
+                appNotice = msg
+            }
+        }
         .onChange(of: sessionSyncKey) { _, _ in
-            if session?.isClearing == true {
+            if activeInlineSession?.isClearing == true {
                 bright = false
             }
             syncPool()
@@ -203,6 +259,13 @@ struct PickupIdentityView: View {
                 bright = false
                 showFullscreenCode = false
                 brightness.restore()
+                if !usesDemoIdentity {
+                    liveVM?.deactivate()
+                }
+            } else {
+                if !usesDemoIdentity {
+                    liveVM?.activate(useInlineCainiao: true)
+                }
             }
             syncPool()
         }
@@ -216,19 +279,101 @@ struct PickupIdentityView: View {
         .accessibilityIdentifier("pickup.identity")
     }
 
+    @ViewBuilder
+    private var fullscreenOverlay: some View {
+        if usesDemoIdentity, let code = codeController.code {
+            PickupFullscreenCodeView(
+                title: model.selected.title,
+                content: code.content,
+                format: activeDisplayFormat,
+                isDemo: true,
+                onDismiss: { showFullscreenCode = false }
+            )
+        } else if let code = activeNativeCode {
+            PickupFullscreenCodeView(
+                title: model.selected.title,
+                content: code.content,
+                format: activeDisplayFormat,
+                isDemo: false,
+                onDismiss: { showFullscreenCode = false }
+            )
+        }
+    }
+
     private var secondaryActionLabel: String {
-        if canToggleDemoFormat {
-            return currentDemoFormat == .barcode ? "显示二维码" : "显示条形码"
+        if canToggleFormat {
+            return activeDisplayFormat == .barcode ? "显示二维码" : "显示条形码"
         }
         return bright ? "恢复亮度" : "调亮屏幕"
     }
 
-    private var trailingActionLabel: String? {
-        if usesDemoIdentity {
-            return "放大"
+    @ViewBuilder
+    private func actionSection(compact: Bool) -> some View {
+        if showsActionBar {
+            PickupIdentityActionBar(
+                compact: compact,
+                secondaryLabel: secondaryActionLabel,
+                secondaryIdentifier: canToggleFormat
+                    ? "pickup.identity.toggleFormat"
+                    : "pickup.identity.brightness",
+                onSecondary: handleSecondaryAction,
+                refreshLabel: model.selected == .cainiao ? "刷新出库码" : "刷新身份码",
+                refreshing: currentIsRefreshing,
+                refreshDisabled: activeInlineSession?.isClearing == true || currentIsRefreshing,
+                onRefresh: refreshCurrent,
+                trailingLabel: showInlineCainiao ? nil : "放大",
+                trailingIdentifier: "pickup.identity.fullscreen",
+                trailingDisabled: usesDemoIdentity ? (codeController.code == nil) : (activeNativeCode == nil),
+                onTrailing: handleTrailingAction,
+                showsInlineMenu: showInlineCainiao,
+                canClearInlineSession: activeInlineSession != nil,
+                onRecheckNative: { liveVM?.returnFromStationWeb() },
+                onOpenFullWeb: { showStationWeb = true },
+                onClearInlineSession: {
+                    if let session = activeInlineSession {
+                        sessionToClear = session
+                    }
+                },
+                onOpenCainiaoApp: { openOfficialApp(destinationID: "cainiao-code") },
+                onUseNotification: onUseNotification
+            )
+        } else if !usesDemoIdentity, let s = liveState, s.loggedIn, !s.loading {
+            Button {
+                liveVM?.refresh()
+            } label: {
+                Label(s.needsActivation ? "重新查询" : "重新获取", systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("pickup.identity.refresh")
         }
-        guard model.selected.officialAppDestinationID != nil else { return nil }
-        return "打开\(model.selected.label)"
+    }
+
+    @ViewBuilder
+    private var footerSection: some View {
+        if let appNotice {
+            NishiBanner(text: appNotice, tint: NishiTheme.inkSecondary)
+        }
+        if !usesDemoIdentity, let s = liveState, !s.needsActivation, s.code != nil, let err = s.error, !err.isEmpty {
+            Text(err)
+                .font(.caption)
+                .foregroundStyle(NishiTheme.signalRed)
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
+        if usesDemoIdentity || activeNativeCode != nil || showInlineCainiao {
+            Label("仅供本人取件，请勿转发", systemImage: "checkmark.shield")
+                .font(.caption)
+                .foregroundStyle(NishiTheme.inkTertiary)
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
+        if !usesDemoIdentity && model.selected == .cainiao && !showInlineCainiao && activeNativeCode != nil {
+            Button("在泥石内打开菜鸟网页") {
+                showStationWeb = true
+            }
+            .font(.caption.weight(.medium))
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
     }
 
     @ViewBuilder
@@ -238,15 +383,14 @@ struct PickupIdentityView: View {
             .foregroundStyle(NishiTheme.inkSecondary)
             .lineLimit(1)
         let controls = HStack(spacing: 12) {
-            if let session {
-                Button("切换账号") { sessionToClear = session }
-                    .font(.subheadline.weight(.semibold))
-                    .disabled(session.isClearing)
-                    .accessibilityIdentifier("pickup.identity.switchAccount")
-            }
             Button("显示平台") { showChoice = true }
                 .font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("pickup.identity.display")
+            if let onOpenAccounts {
+                Button("管理账号") { onOpenAccounts(model.selected.platform) }
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("pickup.identity.manageAccounts")
+            }
         }
 
         if dynamicTypeSize.isAccessibilitySize {
@@ -281,7 +425,7 @@ struct PickupIdentityView: View {
                             .lineLimit(1)
                         Text(tileStatus(entry, selected: selected))
                             .font(.caption2)
-                            .foregroundStyle(selected ? NishiTheme.accentBlue : NishiTheme.inkSecondary)
+                            .foregroundStyle(tileStatusColor(entry, selected: selected))
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -307,13 +451,15 @@ struct PickupIdentityView: View {
 
     private func identityCard(height: CGFloat, availableWidth: CGFloat) -> some View {
         let entry = model.selected
-        let cardSurface = colorScheme == .dark ? Color(red: 39 / 255, green: 41 / 255, blue: 49 / 255) : Color.white
+        let cardSurface = colorScheme == .dark
+            ? Color(red: 39 / 255, green: 41 / 255, blue: 49 / 255)
+            : Color.white
         return ZStack {
-            // Keep visited live WebViews alive inside the same container while hidden so switching back is instant.
+            // Retain visited inline Cainiao WebView cleanly for up to 60s across switches.
             if !usesDemoIdentity {
                 ForEach(pool.orderedSlots) { slot in
                     if let slotSession = PickupWebSession.session(for: slot.entry) {
-                        let isVisible = model.selected == slot.entry && !slotSession.isClearing
+                        let isVisible = showInlineCainiao && slot.entry == .cainiao && !slotSession.isClearing
                         retainedWebCard(slot: slot, session: slotSession, isVisible: isVisible)
                             .opacity(isVisible ? 1 : 0)
                             .allowsHitTesting(isVisible)
@@ -326,15 +472,25 @@ struct PickupIdentityView: View {
             if usesDemoIdentity {
                 demoCard(entry, availableWidth: availableWidth, cardSurface: cardSurface)
                     .zIndex(2)
-            } else if entry == .sf {
-                unavailableCard(
-                    title: entry.title,
-                    message: "顺丰身份码目前只能在顺丰速运 App 或微信小程序里出示。泥石 iOS 还没有顺丰登录，也无法嵌入官方身份码页。"
-                )
-                .zIndex(2)
-            } else if session?.isClearing == true {
+            } else if showInlineCainiao && activeInlineSession?.isClearing == true {
                 loadingContent("正在清除网页登录")
                     .zIndex(2)
+            } else if !showInlineCainiao {
+                if let code = activeNativeCode {
+                    nativeCodeCard(
+                        entry: entry,
+                        content: code.content,
+                        countdownLabel: formatIdentityCountdown(liveState?.seconds),
+                        format: activeDisplayFormat,
+                        isDemo: false,
+                        availableWidth: availableWidth,
+                        cardSurface: cardSurface
+                    )
+                    .zIndex(2)
+                } else {
+                    livePlaceholderCard(entry: entry)
+                        .zIndex(2)
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -348,75 +504,17 @@ struct PickupIdentityView: View {
     @ViewBuilder
     private func demoCard(_ entry: IdentityEntry, availableWidth: CGFloat, cardSurface: Color) -> some View {
         if let code = codeController.code {
-            let format = code.resolvedFormat(preferredBarcode: preferredBarcode)
-            let codeWidth = max(availableWidth - 40, 180)
-            let cardInk = colorScheme == .dark
-                ? Color(red: 242 / 255, green: 245 / 255, blue: 250 / 255)
-                : Color(red: 26 / 255, green: 27 / 255, blue: 35 / 255)
-            let pillInk = colorScheme == .dark
-                ? Color(red: 184 / 255, green: 210 / 255, blue: 251 / 255)
-                : Color(red: 0 / 255, green: 95 / 255, blue: 184 / 255)
-            let pillFill = colorScheme == .dark
-                ? Color(red: 57 / 255, green: 63 / 255, blue: 77 / 255)
-                : Color(red: 234 / 255, green: 243 / 255, blue: 255 / 255)
-            let hintInk = colorScheme == .dark
-                ? Color(red: 166 / 255, green: 176 / 255, blue: 194 / 255)
-                : Color(red: 100 / 255, green: 107 / 255, blue: 120 / 255)
-
-            VStack(spacing: 10) {
-                HStack(alignment: .center, spacing: 8) {
-                    Text(entry.title)
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(cardInk)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    if codeController.remainingSeconds > 0 {
-                        Text("\(codeController.remainingSeconds)s")
-                            .font(.caption.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(pillInk)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(pillFill, in: Capsule())
-                    }
-                }
-
-                Spacer(minLength: 4)
-
-                Button {
-                    showFullscreenCode = true
-                } label: {
-                    PickupBarcodeView(
-                        content: code.content,
-                        format: format,
-                        targetWidth: codeWidth,
-                        barHeight: 104,
-                        qrSide: 148
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(format == .barcode ? "\(entry.title)条形码" : "\(entry.title)二维码")
-                .accessibilityHint("点按放大显示")
-
-                Spacer(minLength: 4)
-
-                Text(code.content)
-                    .font(.subheadline.monospaced().weight(.semibold))
-                    .foregroundStyle(cardInk)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-
-                Text(format == .barcode ? "点按条码放大 · 离线演示样例，不能用于取件。" : "点按二维码放大 · 离线演示样例，不能用于取件。")
-                    .font(.caption)
-                    .foregroundStyle(hintInk)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(cardSurface)
-            .accessibilityElement(children: .contain)
+            let format = code.resolvedFormat(preferredBarcode: preferredBarcode ?? true)
+            let countdown = codeController.remainingSeconds > 0 ? "\(codeController.remainingSeconds)s" : ""
+            nativeCodeCard(
+                entry: entry,
+                content: code.content,
+                countdownLabel: countdown,
+                format: format,
+                isDemo: true,
+                availableWidth: availableWidth,
+                cardSurface: cardSurface
+            )
             .accessibilityIdentifier("pickup.identity.demo")
         } else {
             loadingContent(entry.loadingMessage)
@@ -424,6 +522,148 @@ struct PickupIdentityView: View {
                 .padding(.vertical, 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("pickup.identity.loading")
+        }
+    }
+
+    private func nativeCodeCard(
+        entry: IdentityEntry,
+        content: String,
+        countdownLabel: String,
+        format: IdentityCodeFormat,
+        isDemo: Bool,
+        availableWidth: CGFloat,
+        cardSurface: Color
+    ) -> some View {
+        let codeWidth = max(availableWidth - 40, 180)
+        let cardInk = colorScheme == .dark
+            ? Color(red: 242 / 255, green: 245 / 255, blue: 250 / 255)
+            : Color(red: 26 / 255, green: 27 / 255, blue: 35 / 255)
+        let pillInk = colorScheme == .dark
+            ? Color(red: 184 / 255, green: 210 / 255, blue: 251 / 255)
+            : Color(red: 0 / 255, green: 95 / 255, blue: 184 / 255)
+        let pillFill = colorScheme == .dark
+            ? Color(red: 57 / 255, green: 63 / 255, blue: 77 / 255)
+            : Color(red: 234 / 255, green: 243 / 255, blue: 255 / 255)
+        let hintInk = colorScheme == .dark
+            ? Color(red: 166 / 255, green: 176 / 255, blue: 194 / 255)
+            : Color(red: 100 / 255, green: 107 / 255, blue: 120 / 255)
+
+        return VStack(spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(entry.title)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(cardInk)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if !countdownLabel.isEmpty {
+                    Text(countdownLabel)
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(pillInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(pillFill, in: Capsule())
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                showFullscreenCode = true
+            } label: {
+                PickupBarcodeView(
+                    content: content,
+                    format: format,
+                    targetWidth: codeWidth,
+                    barHeight: 104,
+                    qrSide: 148
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(format == .barcode ? "\(entry.title)条形码" : "\(entry.title)二维码")
+            .accessibilityHint("点按放大显示")
+
+            Spacer(minLength: 4)
+
+            Text(content)
+                .font(.subheadline.monospaced().weight(.semibold))
+                .foregroundStyle(cardInk)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+
+            if isDemo {
+                Text(format == .barcode ? "点按条码放大 · 离线演示样例，不能用于取件。" : "点按二维码放大 · 离线演示样例，不能用于取件。")
+                    .font(.caption)
+                    .foregroundStyle(hintInk)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            } else {
+                Text(format == .barcode ? "点按条码放大" : "点按二维码放大")
+                    .font(.caption)
+                    .foregroundStyle(hintInk)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(cardSurface)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private func livePlaceholderCard(entry: IdentityEntry) -> some View {
+        let s = liveState ?? IdentityCodeUiState(entry: entry)
+        if s.loading {
+            loadingContent(entry.loadingMessage)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("pickup.identity.loading")
+        } else {
+            let failed = s.error != nil && !s.needsActivation
+            VStack(spacing: 12) {
+                Image(systemName: failed ? "exclamationmark.triangle" : (s.needsActivation ? "checkmark.shield" : "qrcode"))
+                    .font(.system(size: 32, weight: .regular))
+                    .foregroundStyle(NishiTheme.accentBlue)
+                    .frame(width: 56, height: 56)
+                    .background(NishiTheme.accentBlue.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                Text(s.title)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(NishiTheme.inkPrimary)
+                    .multilineTextAlignment(.center)
+
+                Text(s.error ?? (entry == .cainiao
+                    ? "登录淘宝可直接查码。也可以在泥石内打开菜鸟官方网页，按提示登录、绑定或出示出库码。"
+                    : "登录后可在这里出示身份码，到站时点按放大。"))
+                    .font(.subheadline)
+                    .foregroundStyle(NishiTheme.inkSecondary)
+                    .multilineTextAlignment(.center)
+
+                if entry.platform == .taobao && (s.loggedIn || entry == .cainiao) {
+                    if entry == .taobao {
+                        Button("查看菜鸟出库码") {
+                            liveVM?.openCainiao()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    Button("在泥石内打开菜鸟网页") {
+                        showStationWeb = true
+                    }
+                    .buttonStyle(entry == .cainiao ? .borderedProminent : .bordered)
+                }
+
+                if !s.loggedIn, let onOpenAccounts {
+                    Button("登录\(entry.platform.label)") {
+                        onOpenAccounts(entry.platform)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("pickup.identity.login.\(entry.platform.rawValue.lowercased())")
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -475,26 +715,6 @@ struct PickupIdentityView: View {
         }
     }
 
-    private func unavailableCard(title: String, message: String) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: "qrcode")
-                .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(NishiTheme.accentBlue)
-                .frame(width: 60, height: 60)
-                .background(NishiTheme.accentBlue.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            Text(title)
-                .font(.title3.weight(.bold))
-                .foregroundStyle(NishiTheme.inkPrimary)
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(NishiTheme.inkSecondary)
-                .multilineTextAlignment(.center)
-        }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
     private func loadingContent(_ message: String) -> some View {
         VStack(spacing: 16) {
             ProgressView()
@@ -512,37 +732,67 @@ struct PickupIdentityView: View {
             if selected { return "演示" }
             return codeController.cachedCode(for: entry) != nil ? "已备好" : "可切换"
         }
-        if entry == .cainiao, pool.hasRetainedSlot(for: .cainiao) {
-            return pool.browser(for: .cainiao)?.cardPhase == .ready ? "页内出码" : "网页出码"
+        let login = liveVM?.loginStates[entry.platform]
+        if login?.needRelogin == true { return "需重登" }
+        if entry == .cainiao && liveState?.inlineCainiaoOwner != nil { return "网页出码" }
+        if selected, let stationLabel = liveState?.stationLabel { return stationLabel }
+        if entry == .cainiao && selected && activeNativeCode != nil { return "可出示" }
+        if entry == .cainiao && login?.loggedIn == true { return "查出库码" }
+        if entry == .cainiao { return "可用网页" }
+        if login?.loggedIn == true { return "已登录" }
+        return "未登录"
+    }
+
+    private func tileStatusColor(_ entry: IdentityEntry, selected: Bool) -> Color {
+        if usesDemoIdentity {
+            return selected ? NishiTheme.accentBlue : NishiTheme.inkSecondary
         }
-        return entry.subtitleWhenIdle
+        let login = liveVM?.loginStates[entry.platform]
+        if login?.needRelogin == true { return NishiTheme.signalRed }
+        if selected || login?.loggedIn == true { return NishiTheme.accentBlue }
+        return NishiTheme.inkSecondary
     }
 
     private func syncAllState() {
-        syncPool()
         if usesDemoIdentity {
+            liveVM?.deactivate()
             codeController.activate(entry: model.selected, accountEpoch: UInt64(bitPattern: Int64(env.sessionEpoch)))
         } else {
             codeController.deactivate()
+            if liveVM == nil {
+                let graph = (env.isDemoMode && PickupIdentityLaunch.liveIdentity)
+                    ? PickupGraph.makeEphemeralLive()
+                    : env.pickupGraph
+                liveVM = PickupIdentityViewModel(graph: graph, choiceModel: model)
+            }
+            liveVM?.activate(useInlineCainiao: true)
         }
+        syncPool()
         brightness.setBoosted(shouldBoostBrightness)
     }
 
     private func syncPool() {
+        let shouldKeepCainiaoSlot = !usesDemoIdentity
+            && liveState?.inlineCainiaoOwner != nil
+            && model.choice.normalized().enabled.contains(.cainiao)
+        if !shouldKeepCainiaoSlot {
+            pool.releaseAll()
+            return
+        }
         pool.sync(
-            selected: model.selected,
-            enabled: model.choice.normalized().enabled,
-            usesDemo: usesDemoIdentity,
-            hostActive: scenePhase == .active,
+            selected: showInlineCainiao ? .cainiao : model.selected,
+            enabled: Set([IdentityEntry.cainiao]),
+            usesDemo: false,
+            hostActive: scenePhase == .active && showInlineCainiao,
             dark: colorScheme == .dark,
-            sessionFor: { PickupWebSession.session(for: $0) }
+            sessionFor: { entry in entry == .cainiao ? PickupWebSession.session(for: .cainiao) : nil }
         )
     }
 
     private func handleSecondaryAction() {
         NishiHaptics.selection()
-        if canToggleDemoFormat {
-            preferredBarcode.toggle()
+        if canToggleFormat {
+            preferredBarcode = activeDisplayFormat != .barcode
         } else {
             bright.toggle()
         }
@@ -551,11 +801,9 @@ struct PickupIdentityView: View {
     private func handleTrailingAction() {
         NishiHaptics.selection()
         if usesDemoIdentity {
-            if codeController.code != nil {
-                showFullscreenCode = true
-            }
-        } else {
-            openOfficialApp()
+            if codeController.code != nil { showFullscreenCode = true }
+        } else if activeNativeCode != nil {
+            showFullscreenCode = true
         }
     }
 
@@ -565,19 +813,21 @@ struct PickupIdentityView: View {
             codeController.refresh()
             return
         }
-        let target = model.selected
-        if let browser = pool.browser(for: target) {
-            browser.reload()
+        if showInlineCainiao {
+            if let browser = pool.browser(for: .cainiao) {
+                browser.reload()
+            } else {
+                pool.retry(.cainiao, session: PickupWebSession.session(for: .cainiao), dark: colorScheme == .dark)
+            }
         } else {
-            pool.retry(target, session: PickupWebSession.session(for: target), dark: colorScheme == .dark)
+            liveVM?.refresh()
         }
     }
 
-    private func openOfficialApp() {
+    private func openOfficialApp(destinationID: String) {
         let targetEntry = model.selected
         let token = selectionToken
-        guard let id = targetEntry.officialAppDestinationID,
-              let destination = PickupDestination.latest.first(where: { $0.id == id }) else { return }
+        guard let destination = PickupDestination.latest.first(where: { $0.id == destinationID }) else { return }
         openingApp = true
         Task { @MainActor in
             defer {
@@ -590,7 +840,6 @@ struct PickupIdentityView: View {
                 canOpen: { UIApplication.shared.canOpenURL($0) },
                 open: { await UIApplication.shared.open($0, options: [:]) }
             )
-            // Never let a stale app-launch notice overwrite a newly selected platform.
             guard self.selectionToken == token, self.model.selected == targetEntry else { return }
             self.appNotice = result.notice
         }
@@ -631,6 +880,13 @@ private struct PickupIdentityActionBar: View {
     let trailingIdentifier: String
     let trailingDisabled: Bool
     let onTrailing: @MainActor () -> Void
+    let showsInlineMenu: Bool
+    let canClearInlineSession: Bool
+    let onRecheckNative: @MainActor () -> Void
+    let onOpenFullWeb: @MainActor () -> Void
+    let onClearInlineSession: @MainActor () -> Void
+    let onOpenCainiaoApp: @MainActor () -> Void
+    let onUseNotification: (@MainActor () -> Void)?
 
     var body: some View {
         let layout = dynamicTypeSize.isAccessibilitySize
@@ -668,7 +924,23 @@ private struct PickupIdentityActionBar: View {
             .disabled(refreshDisabled)
             .accessibilityIdentifier("pickup.identity.refresh")
 
-            if let trailingLabel {
+            if showsInlineMenu {
+                Menu("更多") {
+                    Button("重新原生查码", action: onRecheckNative)
+                    Button("在完整网页中查看", action: onOpenFullWeb)
+                    if canClearInlineSession {
+                        Button("清除网页登录并重试", role: .destructive, action: onClearInlineSession)
+                    }
+                    Button("打开菜鸟 App", action: onOpenCainiaoApp)
+                    if let onUseNotification {
+                        Button("粘贴取件通知", action: onUseNotification)
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+                .padding(.horizontal, 6)
+                .accessibilityIdentifier("pickup.identity.more")
+            } else if let trailingLabel {
                 Button(action: onTrailing) {
                     Text(trailingLabel)
                         .font(.subheadline.weight(.semibold))
@@ -685,37 +957,66 @@ private struct PickupIdentityActionBar: View {
     }
 }
 
+/// Fullscreen code view with automatic 90° rotation for portrait barcodes matching Android `IdCodeScreen.kt`.
 private struct PickupFullscreenCodeView: View {
     let title: String
-    let code: PickupIdentityCode
+    let content: String
     let format: IdentityCodeFormat
+    let isDemo: Bool
     let onDismiss: @MainActor () -> Void
 
     var body: some View {
         GeometryReader { proxy in
-            let availableWidth = max(proxy.size.width - 40, 220)
-            let qrSide = min(availableWidth, max(proxy.size.height * 0.45, 220))
+            let codeType: CodeType = format == .barcode ? .barcode : .qr
+            let layout = computeFullscreenCodeLayout(
+                width: proxy.size.width,
+                height: proxy.size.height,
+                type: codeType,
+                demo: isDemo
+            )
             ZStack(alignment: .topTrailing) {
                 Color.white.ignoresSafeArea()
-                VStack(spacing: 18) {
+                VStack(spacing: 16) {
                     Text(title)
                         .font(.title3.weight(.bold))
                         .foregroundStyle(Color(red: 26 / 255, green: 27 / 255, blue: 35 / 255))
-                    PickupBarcodeView(
-                        content: code.content,
-                        format: format,
-                        targetWidth: availableWidth,
-                        barHeight: 148,
-                        qrSide: qrSide
-                    )
-                    Text(code.content)
-                        .font(.title3.monospaced().weight(.bold))
-                        .foregroundStyle(Color(red: 26 / 255, green: 27 / 255, blue: 35 / 255))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                    Text("轻点屏幕关闭 · 离线演示样例，不能用于取件")
+                        .padding(.top, 16)
+
+                    Spacer(minLength: 8)
+
+                    VStack(spacing: 12) {
+                        if format == .barcode {
+                            PickupBarcodeView(
+                                content: content,
+                                format: .barcode,
+                                targetWidth: layout.barcodeLength,
+                                barHeight: layout.barcodeHeight,
+                                qrSide: 160
+                            )
+                            .frame(width: layout.barcodeLength)
+                        } else {
+                            PickupBarcodeView(
+                                content: content,
+                                format: .qr,
+                                targetWidth: layout.qrSize,
+                                barHeight: 120,
+                                qrSide: layout.qrSize
+                            )
+                        }
+                        Text(content)
+                            .font(.title3.monospaced().weight(.bold))
+                            .foregroundStyle(Color(red: 26 / 255, green: 27 / 255, blue: 35 / 255))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                    }
+                    .rotationEffect(.degrees(layout.rotationDegrees))
+
+                    Spacer(minLength: 8)
+
+                    Text(isDemo ? "轻点屏幕关闭 · 离线演示样例，不能用于取件" : "点按任意处退出")
                         .font(.caption)
                         .foregroundStyle(Color(red: 100 / 255, green: 107 / 255, blue: 120 / 255))
+                        .padding(.bottom, 16)
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -736,7 +1037,7 @@ private struct PickupFullscreenCodeView: View {
     }
 }
 
-private struct IdentityChoiceSheet: View {
+struct IdentityChoiceSheet: View {
     @Bindable var model: PickupIdentityModel
     let isDemoMode: Bool
     @Environment(\.dismiss) private var dismiss

@@ -1,15 +1,32 @@
 import CoreGraphics
 import Foundation
+import NishiCore
 import Observation
 
 /// 账号入口与驿站出码入口。菜鸟单独出码，不重复保存淘宝账号。
-enum IdentityEntry: String, CaseIterable, Identifiable, Codable, Hashable {
+enum IdentityEntry: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
     case sf
     case taobao
     case cainiao
     case pdd
 
     var id: String { rawValue }
+
+    var platform: PickupPlatform {
+        switch self {
+        case .sf: return .sf
+        case .taobao, .cainiao: return .taobao
+        case .pdd: return .pdd
+        }
+    }
+
+    static func primary(_ platform: PickupPlatform) -> IdentityEntry {
+        switch platform {
+        case .sf: return .sf
+        case .taobao: return .taobao
+        case .pdd: return .pdd
+        }
+    }
 
     var label: String {
         switch self {
