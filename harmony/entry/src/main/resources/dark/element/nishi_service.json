@@ -1,0 +1,100 @@
+{
+  "color": [
+    {
+      "name": "nishi_service_page",
+      "value": "#000000"
+    },
+    {
+      "name": "nishi_service_card",
+      "value": "#1C1C1E"
+    },
+    {
+      "name": "nishi_service_ink",
+      "value": "#F5F5FA"
+    },
+    {
+      "name": "nishi_service_mid",
+      "value": "#AEAEB6"
+    },
+    {
+      "name": "nishi_service_gray",
+      "value": "#8E8E93"
+    },
+    {
+      "name": "nishi_service_line",
+      "value": "#30FFFFFF"
+    },
+    {
+      "name": "nishi_service_chip",
+      "value": "#2C2C2E"
+    },
+    {
+      "name": "nishi_service_brand",
+      "value": "#0867CC"
+    },
+    {
+      "name": "nishi_service_accent",
+      "value": "#6CB3FF"
+    },
+    {
+      "name": "nishi_service_on_action",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "nishi_service_campus",
+      "value": "#1C1C1E"
+    },
+    {
+      "name": "nishi_service_campus_edge",
+      "value": "#30FFFFFF"
+    },
+    {
+      "name": "nishi_service_water_from",
+      "value": "#2C2C2E"
+    },
+    {
+      "name": "nishi_service_water_to",
+      "value": "#1C1C1E"
+    },
+    {
+      "name": "nishi_service_water_ink",
+      "value": "#F5F5FA"
+    },
+    {
+      "name": "nishi_service_water_mid",
+      "value": "#AEAEB6"
+    },
+    {
+      "name": "nishi_service_water_rule",
+      "value": "#26FFFFFF"
+    },
+    {
+      "name": "nishi_service_water_chip",
+      "value": "#1AFFFFFF"
+    },
+    {
+      "name": "nishi_service_water_soft",
+      "value": "#1F3550"
+    },
+    {
+      "name": "nishi_service_wash_action",
+      "value": "#0867CC"
+    },
+    {
+      "name": "nishi_service_wash_ink",
+      "value": "#6CB3FF"
+    },
+    {
+      "name": "nishi_service_wash_soft",
+      "value": "#1F3550"
+    },
+    {
+      "name": "nishi_service_warning",
+      "value": "#FFBB59"
+    },
+    {
+      "name": "nishi_service_danger",
+      "value": "#FF7A77"
+    }
+  ]
+}

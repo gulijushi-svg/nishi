@@ -6,7 +6,7 @@
 
 <p align="center"><strong>校园大小事，泥石搞定。</strong></p>
 
-泥石是一款面向郑州师范学院学生的校园生活聚合应用，可以查看课程表、查询学业成绩与绩点、汇总学习通通知与待办、给课程记笔记，也可以启动校园饮水设备、扫码使用校园自助洗衣机并查询宿舍电费。
+泥石是一款面向郑州师范学院学生的校园生活聚合应用，可以查看课程表、查询学业成绩与绩点、汇总学习通通知与待办、给课程记笔记，也可以启动校园饮水设备、扫码使用校园自助洗衣机并查询宿舍电费。仓库同时包含 Android、iOS 与 HarmonyOS 源码。
 
 > **非官方声明**：泥石是学生个人开发的第三方客户端，与郑州师范学院、正方教务、超星学习通、慧生活 798、洗衣/电费服务提供方及 PU 口袋均无隶属或合作关系。各服务的数据以官方系统为准；选课等写操作会直接提交到教务系统，请自行确认。账号密码仅加密保存在本机，不会上传到任何第三方服务器。
 
@@ -73,7 +73,7 @@
 
 ## 使用
 
-运行环境为 Android 8.0（API 26）及以上。当前 Release 构建仅包含 `arm64-v8a`，适用于 64 位 ARM 设备。
+Android 运行环境为 8.0（API 26）及以上。当前 Release 构建仅包含 `arm64-v8a`，适用于 64 位 ARM 设备。iOS 与 HarmonyOS 工程分别位于 `ios/` 与 `harmony/`，构建说明见 [BUILD.md](BUILD.md) 与 [harmony/BUILD.md](harmony/BUILD.md)。
 
 ### 初次设置与课表同步
 
@@ -275,7 +275,10 @@ app/src/main/
 └── res/            Android 资源与组件布局
 app/src/demo/       离线演示入口与示例数据
 app/src/test/       单元测试
+ios/                SwiftUI iOS 工程
+harmony/            ArkTS / ArkUI 鸿蒙工程
 docs/screenshots/   界面截图
+docs/harmony/       鸿蒙对照与验收记录
 gradle/             Wrapper 与依赖版本配置
 scripts/            构建辅助脚本
 ```

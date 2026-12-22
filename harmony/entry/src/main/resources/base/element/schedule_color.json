@@ -1,0 +1,120 @@
+{
+  "color": [
+    {
+      "name": "nishi_sched_top",
+      "value": "#EAF1FD"
+    },
+    {
+      "name": "nishi_sched_canvas",
+      "value": "#F5F7FB"
+    },
+    {
+      "name": "nishi_sched_card",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "nishi_sched_edge",
+      "value": "#DCE5F1"
+    },
+    {
+      "name": "nishi_sched_ink",
+      "value": "#1D1D1F"
+    },
+    {
+      "name": "nishi_sched_mid",
+      "value": "#505B6F"
+    },
+    {
+      "name": "nishi_sched_gray",
+      "value": "#606B7D"
+    },
+    {
+      "name": "nishi_sched_brand",
+      "value": "#174B8E"
+    },
+    {
+      "name": "nishi_sched_brand_ink",
+      "value": "#174B8E"
+    },
+    {
+      "name": "nishi_sched_brand_soft",
+      "value": "#E8EDF4"
+    },
+    {
+      "name": "nishi_sched_on_soft",
+      "value": "#174B8E"
+    },
+    {
+      "name": "nishi_sched_line",
+      "value": "#E0E0E0"
+    },
+    {
+      "name": "nishi_sched_sheet",
+      "value": "#F7FFFFFF"
+    },
+    {
+      "name": "nishi_sched_pane",
+      "value": "#F7F7F9"
+    },
+    {
+      "name": "nishi_sched_section",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "nishi_sched_control",
+      "value": "#F3F5F8"
+    },
+    {
+      "name": "nishi_sched_glass_edge",
+      "value": "#E2E8F0"
+    },
+    {
+      "name": "nishi_sched_chip",
+      "value": "#EFF0F3"
+    },
+    {
+      "name": "nishi_sched_chip_on",
+      "value": "#D8E2FF"
+    },
+    {
+      "name": "nishi_sched_chip_text",
+      "value": "#3C3C43"
+    },
+    {
+      "name": "nishi_sched_chip_text_on",
+      "value": "#0B2666"
+    },
+    {
+      "name": "nishi_sched_danger",
+      "value": "#D64541"
+    },
+    {
+      "name": "nishi_sched_week_focus",
+      "value": "#14174B8E"
+    },
+    {
+      "name": "nishi_sched_field",
+      "value": "#F3F5F8"
+    },
+    {
+      "name": "nishi_sched_mark",
+      "value": "#9AE6B4"
+    },
+    {
+      "name": "nishi_sched_ghost",
+      "value": "#14174B8E"
+    },
+    {
+      "name": "nishi_sched_warning_bg",
+      "value": "#FFF5F5"
+    },
+    {
+      "name": "nishi_sched_warning_line",
+      "value": "#FED7D7"
+    },
+    {
+      "name": "nishi_sched_warning_text",
+      "value": "#C53030"
+    }
+  ]
+}

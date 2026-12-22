@@ -27,6 +27,14 @@ __pycache__/
 
 .verify-build/
 
+# Local IDE metadata and agent QA working files (not deliverables)
+.idea/
+.qa/
+
+# Real-account iOS screenshots with dorm and electricity readings stay local.
+docs/harmony/evidence/user-requirements/2026-12-15-ios-home-real.jpeg
+docs/harmony/evidence/user-requirements/2026-12-15-nav-title-overlap.jpeg
+
 /design/
 /INTEGRATION_NOTES.md
 /docs/RELEASE_NOTES-*.md

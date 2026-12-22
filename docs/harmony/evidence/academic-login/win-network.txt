@@ -1,0 +1,28 @@
+﻿== 2026-12-15T18:58:01.7668151+08:00 ==
+Resolve-DnsName:
+
+Name             Type TTL  Section IPAddress            
+----             ---- ---  ------- ---------            
+jwgl.zznu.edu.cn AAAA 348  Answer  2001:da8:5047:1255::6
+jwgl.zznu.edu.cn A    1271 Answer  218.28.195.166       
+
+
+
+== env proxies ==
+== curl IPv4 ==
+http_code=200 size=20027 remote_ip=218.28.195.166 time=1.930883 ssl_verify=0
+== curl IPv6 ==
+curl.exe : curl: (28) Failed to connect to jwgl.zznu.edu.cn:443 after 21057 ms: Could not connect to server
+所在位置 行:1 字符: 1021
++ ... oding utf8; & curl.exe -6 -sS -o NUL --max-time 30 -w "http_code=%{ht ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (curl: (28) Fail...nnect to server:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+http_code=000 size=0 remote_ip= time=21.058093 ssl_verify=0
+== netsh winhttp ==
+
+Current WinHTTP proxy settings:
+
+    Direct access (no proxy server).
+

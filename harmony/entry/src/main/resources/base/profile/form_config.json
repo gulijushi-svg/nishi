@@ -1,0 +1,44 @@
+{
+  "forms": [
+    {
+      "name": "NishiTimetable",
+      "displayName": "$string:nishi_form_compact",
+      "description": "$string:nishi_form_compact_desc",
+      "src": "./ets/widget/TimetableCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "colorMode": "auto",
+      "isDefault": true,
+      "isDynamic": true,
+      "updateEnabled": true,
+      "updateDuration": 1,
+      "defaultDimension": "2*2",
+      "supportDimensions": [
+        "2*2"
+      ]
+    },
+    {
+      "name": "NishiTimetableOverview",
+      "displayName": "$string:nishi_form_wide",
+      "description": "$string:nishi_form_wide_desc",
+      "src": "./ets/widget/TimetableCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "colorMode": "auto",
+      "isDefault": false,
+      "isDynamic": true,
+      "updateEnabled": true,
+      "updateDuration": 1,
+      "defaultDimension": "2*4",
+      "supportDimensions": [
+        "2*4"
+      ]
+    }
+  ]
+}

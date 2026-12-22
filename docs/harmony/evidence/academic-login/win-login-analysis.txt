@@ -1,0 +1,71 @@
+﻿file .qa\biz\win-login-raw.html chars 18928
+--- forms ---
+6785 <form class="form-horizontal" role="form" action="/jwglxt/xtgl/login_slogin.html" method="post">
+--- inputs ---
+5144 <input type="hidden" name="dlmmsfknt" id="dlmmsfknt" value= 0>
+5207 <input type="hidden" name="ydappsfbldlzt" id="ydappsfbldlzt" value= 0>
+5278 <input type="hidden" name="yzcskz" id="yzcskz" value= 3>
+5335 <input type="hidden" name="mmsfjm" id="mmsfjm" value= 0>
+5392 <input type="hidden" name="mmsrddcshkzfs" id="mmsrddcshkzfs" value= 0>
+5463 <input type="hidden" name="dlsfbxyzm" id="dlsfbxyzm" value= 0>
+5526 <input type="hidden" name="dlsbsdsj" id="dlsbsdsj" value= 3>
+5587 <input type="hidden" name="sfxswechatlogin" id="sfxswechatlogin" value= 0>
+5662 <input type="hidden" name="scene_id" id="scene_id" value= >
+5722 <input type="hidden" name="authJwglxtLoginURL" id="authJwglxtLoginURL" value= >
+5802 <input type="hidden" name="rzzxxs" id="rzzxxs" value= >
+5858 <input type="hidden" name="rzys" id="rzys" value= >
+5910 <input type="hidden" name="sfzywqh" id="sfzywqh" value= 0>
+5969 <input type="hidden" name="xxdm" id="xxdm" value= 12949>
+6026 <input type="hidden" name="userPolicyOn" id="userPolicyOn" value= 0>
+6095 <input type="hidden" name="dxsyrz" id="dxsyrz" value= 0>
+6887 <input type="hidden" id="csrftoken" name="csrftoken" value="<redacted>
+6966 <input type="hidden" id="language" name="language" value="zh_CN"/>
+7038 <input type="hidden" name="ydType" id="ydType" value= >
+7280 <input type="text" style="display: none;" autocomplete="off"/>
+7351 <input type="password" style="display: none;" autocomplete="off"/>
+7774 <input type="text" class="form-control" name="yhm" id="yhm" value="" placeholder="用户名" onblur="" autocomplete="off">
+8130 <input type="password" name="mm" id="hidMm" style="display:none" autocomplete="off">
+8225 <input type="text" class="form-control" name="mm" id="mm" value="" placeholder="密码" autocomplete="off"  onfocus="this.type='password'">
+8371 <input type="password" style="display:none;" autocomplete="off">
+--- script srcs ---
+/zftal-ui-v5-1.0.2/assets/js/other_jquery/jquery.min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/js/zftal/jquery.utils.contact-min.js?ver=29880177
+/jwglxt/js/browse/browse-judge.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/plugins/bootstrap/js/bootstrap.min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/plugins/chosen/jquery.choosen.concat-min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/plugins/chosen/lang/zh_CN-min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/js/utils/jquery.utils.pinyin.min.js?ver=29880177
+/jwglxt/js/jquery.zftal.contact-min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/js/zftal/lang/jquery.zftal_zh_CN-min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/js/html5shiv.min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/js/respond.min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/js/zftal/jquery.utils.contact-min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/js/zftal/jquery.plugins.contact-min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/js/zftal/jquery.events.contact-min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/js/zftal/jquery.extends.contact-min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/plugins/bootbox/bootbox.concat-min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/plugins/bootbox/lang/zh_CN.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/plugins/bootbox/bootbox.concat-min.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/plugins/bootbox/lang/zh_CN.js?ver=29880177
+/jwglxt/js/globalweb/comp/xtgl/device.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/plugins/crypto/rsa/jsbn.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/plugins/crypto/rsa/prng4.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/plugins/crypto/rsa/rng.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/plugins/crypto/rsa/rsa.js?ver=29880177
+/zftal-ui-v5-1.0.2/assets/plugins/crypto/rsa/base64.js?ver=29880177
+/jwglxt/js/globalweb/login/login.js?ver=29880177
+--- keyword mentions ---
+[验证码] 8484 "password\" style=\"display:none;\" autocomplete=\"off\"> </div> </div> <!-- 0-弹出验证码--> <div class=\"form-group\" id = \"myDiv\"> <!--<a href"
+[验证码] 16709 "nt).ready(function() { //$('#localChange').trigger(\"chosen\"); /// detectOS(); //用户名密码 输错n次 需输入验证码 }); //ip jQuery(function($){ function changeLanguage(lang) { $.ajaxSetup({async : false}); "
+[yzm] 5496 "ut type=\"hidden\" name=\"mmsrddcshkzfs\" id=\"mmsrddcshkzfs\" value= 0> <input type=\"hidden\" name=\"dlsfbxyzm\" id=\"dlsfbxyzm\" value= 0> <input type=\"hidden\" name=\"dlsbsdsj\" id=\"dlsbsdsj\" value= 3> <input type=\"hidden\" name=\"sf"
+[yzm] 5511 "\" name=\"mmsrddcshkzfs\" id=\"mmsrddcshkzfs\" value= 0> <input type=\"hidden\" name=\"dlsfbxyzm\" id=\"dlsfbxyzm\" value= 0> <input type=\"hidden\" name=\"dlsbsdsj\" id=\"dlsbsdsj\" value= 3> <input type=\"hidden\" name=\"sfxswechatlogin\" "
+[dlsfbxyzm] 5490 "> <input type=\"hidden\" name=\"mmsrddcshkzfs\" id=\"mmsrddcshkzfs\" value= 0> <input type=\"hidden\" name=\"dlsfbxyzm\" id=\"dlsfbxyzm\" value= 0> <input type=\"hidden\" name=\"dlsbsdsj\" id=\"dlsbsdsj\" value= 3> <input type=\"hidden\" na"
+[dlsfbxyzm] 5505 "hidden\" name=\"mmsrddcshkzfs\" id=\"mmsrddcshkzfs\" value= 0> <input type=\"hidden\" name=\"dlsfbxyzm\" id=\"dlsfbxyzm\" value= 0> <input type=\"hidden\" name=\"dlsbsdsj\" id=\"dlsbsdsj\" value= 3> <input type=\"hidden\" name=\"sfxswechatl"
+[yzcskz] 5305 "> <input type=\"hidden\" name=\"ydappsfbldlzt\" id=\"ydappsfbldlzt\" value= 0> <input type=\"hidden\" name=\"yzcskz\" id=\"yzcskz\" value= 3> <input type=\"hidden\" name=\"mmsfjm\" id=\"mmsfjm\" value= 0> <input type=\"hidden\" name=\"mmsrdd"
+[yzcskz] 5317 "e=\"hidden\" name=\"ydappsfbldlzt\" id=\"ydappsfbldlzt\" value= 0> <input type=\"hidden\" name=\"yzcskz\" id=\"yzcskz\" value= 3> <input type=\"hidden\" name=\"mmsfjm\" id=\"mmsfjm\" value= 0> <input type=\"hidden\" name=\"mmsrddcshkzfs\" id="
+[login_slogin] 6848 "div class=\"col-sm-4 sl_log_rt\"> <form class=\"form-horizontal\" role=\"form\" action=\"/jwglxt/xtgl/login_slogin.html\" method=\"post\"> <input type=\"hidden\" id=\"csrftoken\" name=\"csrftoken\" value=\"<redacted>\"/> <i"
+[mmsfjm] 5362 "dlzt\" value= 0> <input type=\"hidden\" name=\"yzcskz\" id=\"yzcskz\" value= 3> <input type=\"hidden\" name=\"mmsfjm\" id=\"mmsfjm\" value= 0> <input type=\"hidden\" name=\"mmsrddcshkzfs\" id=\"mmsrddcshkzfs\" value= 0> <input type=\"hidden"
+[mmsfjm] 5374 " 0> <input type=\"hidden\" name=\"yzcskz\" id=\"yzcskz\" value= 3> <input type=\"hidden\" name=\"mmsfjm\" id=\"mmsfjm\" value= 0> <input type=\"hidden\" name=\"mmsrddcshkzfs\" id=\"mmsrddcshkzfs\" value= 0> <input type=\"hidden\" name=\"dlsf"
+[hidMm] 8167 "images/log_ic02.png\" width=\"16\" height=\"16\" /></div> <input type=\"password\" name=\"mm\" id=\"hidMm\" style=\"display:none\" autocomplete=\"off\"> <input type=\"text\" class=\"form-control\" name=\"mm\" id=\"mm\" valu"
+--- comments containing 验证码/captcha ---
+8475 "<!-- 0-弹出验证码-->"

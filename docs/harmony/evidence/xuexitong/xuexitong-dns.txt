@@ -1,0 +1,74 @@
+﻿== 2026-12-15T20:05:23.7115089+08:00 ==
+== passport2.chaoxing.com ==
+
+Name                      Type IPAddress    
+----                      ---- ---------    
+passport2.chaoxing.com   CNAME              
+mooc1-api.aichaoxing.com     A 45.113.20.22 
+mooc1-api.aichaoxing.com     A 45.113.20.32 
+mooc1-api.aichaoxing.com     A 45.113.20.20 
+mooc1-api.aichaoxing.com     A 45.113.20.24 
+mooc1-api.aichaoxing.com     A 45.113.20.42 
+mooc1-api.aichaoxing.com     A 45.113.20.36 
+mooc1-api.aichaoxing.com     A 45.113.20.34 
+mooc1-api.aichaoxing.com     A 45.113.20.38 
+mooc1-api.aichaoxing.com     A 45.113.20.26 
+mooc1-api.aichaoxing.com     A 45.113.20.246
+mooc1-api.aichaoxing.com     A 45.113.20.14 
+mooc1-api.aichaoxing.com     A 45.113.20.244
+mooc1-api.aichaoxing.com     A 45.113.20.28 
+mooc1-api.aichaoxing.com     A 45.113.20.248
+mooc1-api.aichaoxing.com     A 45.113.20.236
+mooc1-api.aichaoxing.com     A 45.113.20.40 
+mooc1-api.aichaoxing.com     A 45.113.20.30 
+mooc1-api.aichaoxing.com     A 45.113.20.12 
+mooc1-api.aichaoxing.com     A 45.113.20.238
+mooc1-api.aichaoxing.com     A 45.113.20.250
+aichaoxing.com             SOA              
+
+
+
+== notice.chaoxing.com ==
+
+Name                      Type IPAddress   
+----                      ---- ---------   
+notice.chaoxing.com      CNAME             
+homegroup.aichaoxing.com     A 45.113.20.92
+homegroup.aichaoxing.com     A 45.113.20.93
+homegroup.aichaoxing.com     A 45.113.20.98
+homegroup.aichaoxing.com     A 45.113.20.81
+homegroup.aichaoxing.com     A 45.113.20.95
+homegroup.aichaoxing.com     A 45.113.20.91
+homegroup.aichaoxing.com     A 45.113.20.80
+homegroup.aichaoxing.com     A 45.113.20.99
+homegroup.aichaoxing.com     A 45.113.20.97
+homegroup.aichaoxing.com     A 45.113.20.79
+homegroup.aichaoxing.com     A 45.113.20.96
+homegroup.aichaoxing.com     A 45.113.20.82
+homegroup.aichaoxing.com     A 45.113.20.94
+aichaoxing.com             SOA             
+
+
+
+== kb.chaoxing.com ==
+
+Name                      Type IPAddress   
+----                      ---- ---------   
+kb.chaoxing.com          CNAME             
+homegroup.aichaoxing.com     A 45.113.20.81
+homegroup.aichaoxing.com     A 45.113.20.97
+homegroup.aichaoxing.com     A 45.113.20.82
+homegroup.aichaoxing.com     A 45.113.20.96
+homegroup.aichaoxing.com     A 45.113.20.92
+homegroup.aichaoxing.com     A 45.113.20.98
+homegroup.aichaoxing.com     A 45.113.20.94
+homegroup.aichaoxing.com     A 45.113.20.93
+homegroup.aichaoxing.com     A 45.113.20.80
+homegroup.aichaoxing.com     A 45.113.20.95
+homegroup.aichaoxing.com     A 45.113.20.99
+homegroup.aichaoxing.com     A 45.113.20.91
+homegroup.aichaoxing.com     A 45.113.20.79
+aichaoxing.com             SOA             
+
+
+

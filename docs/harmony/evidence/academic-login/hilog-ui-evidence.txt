@@ -1,0 +1,18 @@
+﻿12-15 19:01:28.883  1455  1479 I C02f20/Asset: Asset on_active.
+12-15 19:01:28.882  1455 32347 I C02f20/Asset: Finish handle common event. [cancelUnload]
+12-15 19:01:28.883  1455  1479 I C01120/BMS: begin to GetAssetGroupsInfo of 20020065
+12-15 19:01:28.884  1455  1479 I C02f20/Asset: start to load asset_ext plugin.
+12-15 19:01:28.885  1455  1479 E C02f20/Asset: dlopen libasset_ext_ffi.z.so failed, err: Error loading shared library libasset_ext_ffi.z.so: No such file or directory
+12-15 19:01:28.885  1455  1479 E C02f20/Asset: dlopen failed Error loading shared library libasset_ext_ffi.z.so: No such file or directory
+12-15 19:01:28.885  1455  1479 I C02f20/Asset: start to load asset_ext plugin.
+12-15 19:01:28.885  1455  1479 E C02f20/Asset: dlopen libasset_ext_ffi.z.so failed, err: Error loading shared library libasset_ext_ffi.z.so: No such file or directory
+12-15 19:01:28.885  1455  1479 E C02f20/Asset: dlopen failed Error loading shared library libasset_ext_ffi.z.so: No such file or directory
+12-15 19:01:28.885  1455  1479 E C02f20/Asset: load_plugin failed, fail to ReportHAEvent
+12-15 19:01:28.885  1455  1479 E C02f20/Asset: [ERROR]Calling fun:[asset_service::AssetService::query], user_id:[100], caller:[com.fengkao.timetable.harmony__0], start_time:[Instant { tv_sec: 4519, tv_nsec: 261519900 }], code:[ErrCode :: NotFound], msg:[[FATAL]The data to be queried does not exist.], ext_info:[Tag :: Alias:3819;Tag :: ReturnType:ReturnType :: All;]
+12-15 19:01:28.898 30924 30924 I A03d00/JSAPP: [RCP]  session list: ["0"] after create: undefined
+12-15 19:01:29.087 30924 32172 E C015c5/NETSTACK_RCP:  ConstrainedNetwork rcp, RegisterNetworkOnChangeCallBack failed
+12-15 19:01:29.443 30924 32351 I C015c5/NETSTACK_RCP:  id=0, httpVer:2, method:GET, size:20027, statusCode: 200. httpPhase:111111, dnsDur:11.18, tcpDur:37.24, tlsDur:57.72, sndDur:3.12, rcvDur:249.02, totDur:372.08, redDur:0.00, sptIP6:0, proxyType:none, uptProxyMs:0, proxyCode:0, lastOsIn:19:1:29.442, lastOsOut:19:1:29.180, srcAddr:10.0.*.**, srcPort:57834, dstAddr:218.28.***.***, dstPort:443, sock:63, dnsFromNetsys:0, securityLayerType:ssl-tls, 
+12-15 19:01:29.450 30924 30924 I A03d00/JSAPP: [RCP]  session list: [] after close: 0
+12-15 19:01:29.474 30924 30924 I A03d00/JSAPP: [RCP]  session list: ["1"] after create: undefined
+12-15 19:01:30.055 30924 32366 I C015c5/NETSTACK_RCP:  id=2, httpVer:2, method:POST, size:163, statusCode: 200. httpPhase:111111, dnsDur:0.41, tcpDur:36.38, tlsDur:34.25, sndDur:0.88, rcvDur:494.79, totDur:578.10, redDur:0.00, sptIP6:0, proxyType:none, uptProxyMs:0, proxyCode:0, lastOsIn:19:1:30.55, lastOsOut:19:1:29.514, srcAddr:10.0.*.**, srcPort:57848, dstAddr:218.28.***.***, dstPort:443, sock:57, dnsFromNetsys:1, securityLayerType:ssl-tls, 
+12-15 19:01:30.057 30924 30924 I A03d00/JSAPP: [RCP]  session list: [] after close: 1

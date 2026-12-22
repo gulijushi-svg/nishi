@@ -1,0 +1,72 @@
+{
+  "color": [
+    {
+      "name": "nishi_bg",
+      "value": "#F4F6FA"
+    },
+    {
+      "name": "nishi_surface",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "nishi_surface_alt",
+      "value": "#EDF2F8"
+    },
+    {
+      "name": "nishi_line",
+      "value": "#DDE4EF"
+    },
+    {
+      "name": "nishi_text",
+      "value": "#152238"
+    },
+    {
+      "name": "nishi_muted",
+      "value": "#526279"
+    },
+    {
+      "name": "nishi_accent",
+      "value": "#105FB7"
+    },
+    {
+      "name": "nishi_accent_soft",
+      "value": "#E5EFFF"
+    },
+    {
+      "name": "nishi_success",
+      "value": "#08704F"
+    },
+    {
+      "name": "nishi_warning",
+      "value": "#915304"
+    },
+    {
+      "name": "nishi_danger",
+      "value": "#BC273B"
+    },
+    {
+      "name": "nishi_action",
+      "value": "#0B5EBB"
+    },
+    {
+      "name": "nishi_on_action",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "nishi_focus",
+      "value": "#DCEBFF"
+    },
+    {
+      "name": "nishi_focus_text",
+      "value": "#0E2A51"
+    },
+    {
+      "name": "nishi_focus_muted",
+      "value": "#34567E"
+    },
+    {
+      "name": "nishi_focus_line",
+      "value": "#BBD2EF"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # 构建泥石
 
-面向需要自行构建的开发者。使用说明与功能截图见 [README.md](README.md)。
+面向需要自行构建的开发者。使用说明与功能截图见 [README.md](README.md)。鸿蒙工程见 [harmony/BUILD.md](harmony/BUILD.md)。
 
 ## 环境
 
@@ -63,6 +63,16 @@ adb shell am start -n com.fengkao.timetable.demo/com.fengkao.timetable.demo.Demo
 ## Widget 适配
 
 2×2、4×2 是启动器网格规格，实际外形取决于桌面行列与屏幕比例。当前实现按屏幕方向选择宿主宽高；Android 12 及以上对异常偏高的格子限制卡片高度，标准桌面上的正常缩放继续保留。Android 8–11 使用宿主原始尺寸。
+
+## HarmonyOS
+
+用 DevEco Studio 打开 `harmony/`，不要打开仓库根目录。主机侧检查：
+
+```powershell
+node harmony/scripts/check.mjs
+```
+
+未签名 HAP 不能直接安装到普通真机。签名材料、证书和本机 SDK 路径不得提交。
 
 ## 验证边界
 

@@ -1,0 +1,7 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "nishi",
+  "version": "1.3.2-test",
+  "description": "泥石 · 第三方校园课表与生活助手（非学校官方）",
+  "dependencies": {}
+}

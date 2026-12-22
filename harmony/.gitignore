@@ -1,0 +1,29 @@
+# DevEco Studio / local SDKs
+.idea/
+.deveco/
+.hvigor/
+**/oh_modules/
+**/node_modules/
+**/build/
+**/.preview/
+**/.cxx/
+**/.cache/
+**/coverage/
+**/.test/
+**/__pycache__/
+local.properties
+oh-package-lock.json5.bak
+.DS_Store
+# Local signing material and packages are never part of source.
+signing/
+*.p12
+*.pem
+*.cer
+*.p7b
+*.csr
+*.key
+*.jks
+*.keystore
+*.hap
+*.hsp
+*.app

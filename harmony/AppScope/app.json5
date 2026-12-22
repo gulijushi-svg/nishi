@@ -1,0 +1,11 @@
+{
+  "app": {
+    "bundleName": "nishi.harmon.zznu",
+    "vendor": "Nishi",
+    "versionCode": 60,
+    "versionName": "1.3.2",
+    "icon": "$media:app_icon",
+    "label": "$string:app_name",
+    "configuration": "$profile:configuration"
+  }
+}

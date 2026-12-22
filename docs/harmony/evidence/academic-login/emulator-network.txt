@@ -1,0 +1,120 @@
+﻿== 2026-12-15T18:58:31.5465571+08:00 ==
+== date ==
+Tue Dec 15 18:58:32 CST 2026
+== ifconfig ==
+lo        Link encap:Local Loopback  
+          inet addr:127.0.0.1  Mask:255.0.0.0 
+          UP LOOPBACK RUNNING  MTU:65536  Metric:1
+          RX packets:0 errors:0 dropped:0 overruns:0 frame:0 
+          TX packets:0 errors:0 dropped:0 overruns:0 carrier:0 
+          collisions:0 txqueuelen:1000 
+          RX bytes:0 TX bytes:0 
+
+eth0      Link encap:Ethernet  HWaddr 52:54:00:12:34:56
+          inet addr:10.0.2.15  Bcast:10.0.2.255  Mask:255.255.255.0 
+          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1
+          RX packets:7022 errors:0 dropped:0 overruns:0 frame:0 
+          TX packets:3819 errors:0 dropped:0 overruns:0 carrier:0 
+          collisions:0 txqueuelen:1000 
+          RX bytes:6365070 TX bytes:933808 
+
+wifi_eth  Link encap:Ethernet  HWaddr 52:54:00:12:34:57
+          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1
+          RX packets:157 errors:0 dropped:0 overruns:0 frame:0 
+          TX packets:177 errors:0 dropped:0 overruns:0 carrier:0 
+          collisions:0 txqueuelen:1000 
+          RX bytes:31607 TX bytes:15068 
+
+wlan0     Link encap:Ethernet  HWaddr 52:54:00:12:34:57
+          inet addr:192.168.76.9  Bcast:192.168.76.255  Mask:255.255.255.0 
+          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1
+          RX packets:0 errors:0 dropped:0 overruns:0 frame:0 
+          TX packets:0 errors:0 dropped:0 overruns:0 carrier:0 
+          collisions:0 txqueuelen:1000 
+          RX bytes:0 TX bytes:0 
+
+== route ==
+Kernel IP routing table
+Destination	Gateway 	Genmask 	Flags   MSS Window  irtt Iface
+0.0.0.0         10.0.2.2        0.0.0.0         UG        0 0          0 eth0
+10.0.2.0        0.0.0.0         255.255.255.0   U         0 0          0 eth0
+192.168.76.0    0.0.0.0         255.255.255.0   U         0 0          0 wlan0
+== resolv ==
+# Copyright (c) 2021-2024 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# This file link to /etc/resolv.conf
+
+nameserver 114.114.114.114
+nameserver 8.8.8.8
+== hosts ==
+/bin/sh: cat: /etc/hosts: No such file or directory
+== ipv6 if_inet6 ==
+/bin/sh: cat: /proc/net/if_inet6: Permission denied
+== ping resolve ==
+Ping jwgl.zznu.edu.cn (218.28.195.166): 56(84) bytes.
+
+--- 218.28.195.166 ping statistics ---
+1 packets transmitted, 0 received, 100% packet loss
+== openssl connect (no local CA store) ==
+HTTP/1.1 200 OK
+
+Server: rums/b
+
+Date: Tue, 15 Dec 2026 10:48:18 GMT
+
+Content-Type: text/html;charset=UTF-8
+
+Transfer-Encoding: chunked
+
+Connection: close
+
+X-Powered-By: Servlet/3.0 JSP/2.2 (ZFSOFT-SERVER Java/Oracle Corporation/1.8.0_201-b09)
+
+Set-Cookie: JSESSIONID=<redacted>; Path=/jwglxt; HttpOnly
+
+P3P: CP=CAO PSA OUR
+
+X-Frame-Options: SAMEORIGIN
+
+X-XSS-Protection: 1; mode=block
+
+X-Content-Type-Options: nosniff
+
+Content-Language: zh-CN
+
+Set-Cookie: route=<redacted>; Path=/
+
+Pragma: no-cache
+
+Access-Control-Allow-Credentials: true
+
+Access-Control-Allow-Origin: *
+
+Access-Control-Allow-Methods: *
+
+Access-Control-Allow-Headers: *
+
+
+
+2d68
+
+
+
+<!doctype html>
+<!-- <html lang="zh-CN" class="tb-allpage-filter">  -->
+== openssl cert subject ==
+subject=C = CN, ST = \E6\B2\B3\E5\8D\97\E7\9C\81, O = \E9\83\91\E5\B7\9E\E5\B8\88\E8\8C\83\E5\AD\A6\E9\99\A2, CN = *.zznu.edu.cn
+issuer=C = GB, O = Sectigo Limited, CN = Sectigo Public Server Authentication CA OV R36
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+Verify return code: 19 (self-signed certificate in certificate chain)
