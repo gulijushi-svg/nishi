@@ -262,46 +262,54 @@ internal fun StationWebDialog(account: Long?, onClose: () -> Unit, onCheck: (() 
 }
 
 @Composable
-internal fun InlineCainiaoCard(
-    account: Long,
-    visible: Boolean,
-    bright: Boolean,
-    onToggleBrightness: () -> Unit,
-    modifier: Modifier = Modifier,
-    onRefreshNative: () -> Unit,
-    onOpenFullWeb: () -> Unit,
-    onUseNotification: (() -> Unit)? = null,
-) {
+internal fun rememberInlineCainiaoCard(account: Long): InlineCainiaoCard {
     val context = LocalContext.current
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    var reset by remember { mutableStateOf(0) }
-    val slot = remember(account, reset) { StationWebSession.current(account) }
-    var moreExpanded by remember(visible) { mutableStateOf(false) }
-    val browser = remember(slot, reset) {
-        try {
-            if (slot == null) null else StationBrowser(WebView(context), slot, guest = false, darkTheme = dark).also {
-                it.webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
-            }
-        } catch (_: RuntimeException) { null }
+    var reset by remember(account) { mutableIntStateOf(0) }
+    return remember(context, account, reset) {
+        InlineCainiaoCard(context, account, dark) { reset++ }
     }
-    if (browser != null) {
-        LaunchedEffect(browser, dark) { browser.updateTheme(dark) }
-        DisposableEffect(browser) {
-            try { browser.start() } catch (_: RuntimeException) { browser.fail("网页组件暂不可用，请更新系统 WebView") }
-            onDispose { browser.close() }
+}
+
+/** 页面内的网页与操作共用同一个控制器。只由 Compose 持有，离开页面立即销毁。 */
+internal class InlineCainiaoCard(
+    private val context: Context,
+    account: Long,
+    dark: Boolean,
+    private val onReset: () -> Unit,
+) {
+    private val slot = StationWebSession.current(account)
+    private val browser = try {
+        if (slot == null) null else StationBrowser(WebView(context), slot, guest = false, darkTheme = dark).also {
+            it.webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
-        if (visible) {
+    } catch (_: RuntimeException) { null }
+
+    val refreshing: Boolean get() = browser?.loadStage() != null
+
+    fun refresh() {
+        if (browser != null) browser.open(StationWeb.CAINIAO) else onReset()
+    }
+
+    @Composable
+    fun Content(visible: Boolean, modifier: Modifier = Modifier) {
+        val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        if (browser != null) {
+            LaunchedEffect(browser, dark) { browser.updateTheme(dark) }
             DisposableEffect(browser) {
-                browser.onHostResume()
-                onDispose { browser.onHostPause() }
+                try { browser.start() } catch (_: RuntimeException) { browser.fail("网页组件暂不可用，请更新系统 WebView") }
+                onDispose { browser.close() }
             }
-            ObserveStationLoading(browser)
+            if (visible) {
+                DisposableEffect(browser) {
+                    browser.onHostResume()
+                    onDispose { browser.onHostPause() }
+                }
+                ObserveStationLoading(browser)
+            }
         }
-    }
-    val showPlaceholder = visible && browser?.loadStage() != null
-    // Keep the same measured WebView in this screen only. An unplaced card occupies
-    // no space and cannot intercept taps, focus or accessibility on another tab.
-    Column {
+        val showPlaceholder = visible && refreshing
+        // An unplaced card occupies no space and cannot intercept taps or focus.
         Card(
             Modifier.layout { measurable, constraints ->
                 val card = measurable.measure(constraints)
@@ -357,49 +365,47 @@ internal fun InlineCainiaoCard(
                         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                     ) {
                         Text(problem, style = MaterialTheme.typography.bodyMedium)
-                        Button(onClick = { reset++ }) { Text("重新加载") }
+                        Button(onClick = onReset) { Text("重新加载") }
                     }
                 }
             }
         }
-        if (!visible) return@Column
-        IdentityActions(
-            secondaryLabel = if (bright) "恢复亮度" else "调亮屏幕",
-            onSecondary = onToggleBrightness,
-            refreshLabel = "刷新出库码",
-            refreshing = showPlaceholder,
-            onRefresh = { if (browser != null) browser.open(StationWeb.CAINIAO) else reset++ },
-        ) {
-            Box {
-                TextButton(onClick = { moreExpanded = true }) { Text("更多") }
-                DropdownMenu(moreExpanded, onDismissRequest = { moreExpanded = false }) {
-                    DropdownMenuItem(
-                        text = { Text("重新原生查码") },
-                        onClick = { moreExpanded = false; onRefreshNative() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("在完整网页中查看") },
-                        onClick = { moreExpanded = false; onOpenFullWeb() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("清除网页登录并重试") },
-                        onClick = {
-                            moreExpanded = false
-                            if (slot != null) runCatching { StationWebSession.release(context, slot) }
-                            reset++
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("打开菜鸟 App") },
-                        onClick = { moreExpanded = false; StationPage.CAINIAO.open(context) },
-                    )
-                    if (onUseNotification != null) {
-                        DropdownMenuItem(
-                            text = { Text("粘贴取件通知") },
-                            onClick = { moreExpanded = false; onUseNotification() },
-                        )
-                    }
-                }
+    }
+
+    @Composable
+    fun Menu(
+        expanded: Boolean,
+        onDismiss: () -> Unit,
+        onRefreshNative: () -> Unit,
+        onOpenFullWeb: () -> Unit,
+        onUseNotification: (() -> Unit)?,
+    ) {
+        DropdownMenu(expanded, onDismissRequest = onDismiss) {
+            DropdownMenuItem(
+                text = { Text("重新原生查码") },
+                onClick = { onDismiss(); onRefreshNative() },
+            )
+            DropdownMenuItem(
+                text = { Text("在完整网页中查看") },
+                onClick = { onDismiss(); onOpenFullWeb() },
+            )
+            DropdownMenuItem(
+                text = { Text("清除网页登录并重试") },
+                onClick = {
+                    onDismiss()
+                    if (slot != null) runCatching { StationWebSession.release(context, slot) }
+                    onReset()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("打开菜鸟 App") },
+                onClick = { onDismiss(); StationPage.CAINIAO.open(context) },
+            )
+            if (onUseNotification != null) {
+                DropdownMenuItem(
+                    text = { Text("粘贴取件通知") },
+                    onClick = { onDismiss(); onUseNotification() },
+                )
             }
         }
     }
