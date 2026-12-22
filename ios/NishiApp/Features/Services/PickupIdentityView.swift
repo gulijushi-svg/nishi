@@ -622,15 +622,15 @@ private struct PickupIdentityActionBar: View {
     let compact: Bool
     let secondaryLabel: String
     let secondaryIdentifier: String
-    let onSecondary: () -> Void
+    let onSecondary: @MainActor () -> Void
     let refreshLabel: String
     let refreshing: Bool
     let refreshDisabled: Bool
-    let onRefresh: () -> Void
+    let onRefresh: @MainActor () -> Void
     let trailingLabel: String?
     let trailingIdentifier: String
     let trailingDisabled: Bool
-    let onTrailing: () -> Void
+    let onTrailing: @MainActor () -> Void
 
     var body: some View {
         let layout = dynamicTypeSize.isAccessibilitySize
@@ -689,7 +689,7 @@ private struct PickupFullscreenCodeView: View {
     let title: String
     let code: PickupIdentityCode
     let format: IdentityCodeFormat
-    let onDismiss: () -> Void
+    let onDismiss: @MainActor () -> Void
 
     var body: some View {
         GeometryReader { proxy in

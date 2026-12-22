@@ -6,10 +6,10 @@ import WebKit
 @MainActor
 @Observable
 final class PickupIdentityBrowser {
-    static let defaultTimeout: Duration = .seconds(35)
-    static let defaultIdleLimit: Duration = .seconds(60)
-    static let loadingProbeInterval: Duration = .milliseconds(100)
-    static let steadyProbeInterval: Duration = .seconds(1)
+    nonisolated static let defaultTimeout: Duration = .seconds(35)
+    nonisolated static let defaultIdleLimit: Duration = .seconds(60)
+    nonisolated static let loadingProbeInterval: Duration = .milliseconds(100)
+    nonisolated static let steadyProbeInterval: Duration = .seconds(1)
 
     private enum Stage: String {
         case page = "页面加载超时，请稍后重试"
@@ -28,7 +28,7 @@ final class PickupIdentityBrowser {
     let entry: IdentityEntry
     private let timeout: Duration
     private let idleLimit: Duration
-    @ObservationIgnored private let now: () -> ContinuousClock.Instant
+    @ObservationIgnored private let now: @MainActor () -> ContinuousClock.Instant
     @ObservationIgnored private var loadToken: UInt64 = 0
     @ObservationIgnored private var hasLoaded = false
     @ObservationIgnored private var pausedAt: ContinuousClock.Instant?
@@ -41,12 +41,12 @@ final class PickupIdentityBrowser {
         entry: IdentityEntry,
         timeout: Duration = PickupIdentityBrowser.defaultTimeout,
         idleLimit: Duration = PickupIdentityBrowser.defaultIdleLimit,
-        now: @escaping () -> ContinuousClock.Instant = { .now }
+        now: (@MainActor () -> ContinuousClock.Instant)? = nil
     ) {
         self.entry = entry
         self.timeout = timeout
         self.idleLimit = idleLimit
-        self.now = now
+        self.now = now ?? { .now }
     }
 
     var showsPlaceholder: Bool { stage != nil }
@@ -270,17 +270,17 @@ final class PickupIdentityBrowserPool {
     private(set) var slots: [IdentityEntry: Slot] = [:]
 
     @ObservationIgnored private let idleLimit: Duration
-    @ObservationIgnored private let browserFactory: (IdentityEntry) -> PickupIdentityBrowser
+    @ObservationIgnored private let browserFactory: @MainActor (IdentityEntry) -> PickupIdentityBrowser
     @ObservationIgnored private var idleTasks: [IdentityEntry: Task<Void, Never>] = [:]
     @ObservationIgnored private var resetTokens: [IdentityEntry: Int] = [:]
     @ObservationIgnored private var activeEntry: IdentityEntry?
 
     init(
         idleLimit: Duration = PickupIdentityBrowser.defaultIdleLimit,
-        browserFactory: @escaping (IdentityEntry) -> PickupIdentityBrowser = { PickupIdentityBrowser(entry: $0) }
+        browserFactory: (@MainActor (IdentityEntry) -> PickupIdentityBrowser)? = nil
     ) {
         self.idleLimit = idleLimit
-        self.browserFactory = browserFactory
+        self.browserFactory = browserFactory ?? { PickupIdentityBrowser(entry: $0) }
     }
 
     var orderedSlots: [Slot] {
@@ -301,7 +301,7 @@ final class PickupIdentityBrowserPool {
         usesDemo: Bool,
         hostActive: Bool,
         dark: Bool,
-        sessionFor: (IdentityEntry) -> PickupWebSession?
+        sessionFor: @MainActor (IdentityEntry) -> PickupWebSession?
     ) {
         if usesDemo {
             releaseAll()
@@ -407,15 +407,15 @@ final class PickupScreenBrightness {
     private(set) var isBoosted = false
 
     @ObservationIgnored private var savedBrightness: CGFloat?
-    @ObservationIgnored private let readBrightness: () -> CGFloat?
-    @ObservationIgnored private let writeBrightness: (CGFloat) -> Void
+    @ObservationIgnored private let readBrightness: @MainActor () -> CGFloat?
+    @ObservationIgnored private let writeBrightness: @MainActor (CGFloat) -> Void
 
     init(
-        read: @escaping () -> CGFloat? = PickupScreenBrightness.readActiveScreenBrightness,
-        write: @escaping (CGFloat) -> Void = PickupScreenBrightness.writeActiveScreenBrightness
+        read: (@MainActor () -> CGFloat?)? = nil,
+        write: (@MainActor (CGFloat) -> Void)? = nil
     ) {
-        self.readBrightness = read
-        self.writeBrightness = write
+        self.readBrightness = read ?? { PickupScreenBrightness.readActiveScreenBrightness() }
+        self.writeBrightness = write ?? { PickupScreenBrightness.writeActiveScreenBrightness($0) }
     }
 
     func setBoosted(_ enabled: Bool) {

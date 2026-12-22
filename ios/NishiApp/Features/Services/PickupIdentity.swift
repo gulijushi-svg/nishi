@@ -259,6 +259,7 @@ struct PickupIdentityCode: Equatable, Sendable {
 @MainActor
 @Observable
 final class PickupIdentityCodeController {
+    typealias Clock = @MainActor () -> Int64
     typealias Fetcher = @MainActor (IdentityEntry) async throws -> PickupIdentityCode
     typealias Sleeper = @MainActor (Int64) async throws -> Void
 
@@ -273,21 +274,21 @@ final class PickupIdentityCodeController {
     @ObservationIgnored private var selectionToken: UInt64 = 0
     @ObservationIgnored private var isActive = false
     @ObservationIgnored private var activeTask: Task<Void, Never>?
-    @ObservationIgnored private let nowMs: () -> Int64
+    @ObservationIgnored private let nowMs: Clock
     @ObservationIgnored private let sleepMs: Sleeper
     @ObservationIgnored private let fetcher: Fetcher
 
     init(
         initialEntry: IdentityEntry = .sf,
-        nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
-        sleepMs: @escaping Sleeper = { ms in
-            try await Task.sleep(for: .milliseconds(ms))
-        },
+        nowMs: Clock? = nil,
+        sleepMs: Sleeper? = nil,
         fetcher: @escaping Fetcher
     ) {
         self.entry = initialEntry
-        self.nowMs = nowMs
-        self.sleepMs = sleepMs
+        self.nowMs = nowMs ?? { Int64(Date().timeIntervalSince1970 * 1000) }
+        self.sleepMs = sleepMs ?? { ms in
+            try await Task.sleep(for: .milliseconds(ms))
+        }
         self.fetcher = fetcher
     }
 

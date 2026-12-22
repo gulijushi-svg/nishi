@@ -11,19 +11,18 @@ final class PickupIdentitySwitchOptimizationTests: XCTestCase {
     }
 
     func testSwitchingBackToCachedPlatformIsSynchronousWithZeroRefetch() async throws {
-        var now: Int64 = 10_000
-        var fetchCounts: [IdentityEntry: Int] = [:]
+        let state = SwitchTestState(now: 10_000)
         let controller = PickupIdentityCodeController(
             initialEntry: .sf,
-            nowMs: { now },
+            nowMs: { state.now },
             sleepMs: { _ in try await Task.sleep(for: .seconds(60)) },
             fetcher: { entry in
-                fetchCounts[entry, default: 0] += 1
+                state.fetchCounts[entry, default: 0] += 1
                 return PickupIdentityCode(
                     entry: entry,
                     content: "CODE-\(entry.rawValue.uppercased())",
                     defaultFormat: .barcode,
-                    expiresAtMs: now + 180_000
+                    expiresAtMs: state.now + 180_000
                 )
             }
         )
@@ -46,52 +45,50 @@ final class PickupIdentitySwitchOptimizationTests: XCTestCase {
             XCTAssertFalse(controller.isLoading)
         }
 
-        XCTAssertEqual(fetchCounts[.sf], 1)
-        XCTAssertEqual(fetchCounts[.pdd], 1)
+        XCTAssertEqual(state.fetchCounts[.sf], 1)
+        XCTAssertEqual(state.fetchCounts[.pdd], 1)
         controller.deactivate()
     }
 
     func testStaleAsyncFetchResponseCannotOverwriteNewlySelectedPlatform() async throws {
-        let now: Int64 = 10_000
-        var slowSFContinuation: CheckedContinuation<PickupIdentityCode, Error>?
-        defer {
-            slowSFContinuation?.resume(throwing: CancellationError())
-            slowSFContinuation = nil
-        }
+        let state = SwitchTestState(now: 10_000)
+        defer { state.cancelPending() }
         let controller = PickupIdentityCodeController(
             initialEntry: .sf,
-            nowMs: { now },
+            nowMs: { state.now },
             sleepMs: { _ in try await Task.sleep(for: .seconds(60)) },
             fetcher: { entry in
                 if entry == .sf {
                     return try await withCheckedThrowingContinuation { continuation in
-                        slowSFContinuation = continuation
+                        MainActor.assumeIsolated {
+                            state.pendingCode = continuation
+                        }
                     }
                 }
                 return PickupIdentityCode(
                     entry: entry,
                     content: "FAST-PDD",
                     defaultFormat: .barcode,
-                    expiresAtMs: now + 120_000
+                    expiresAtMs: state.now + 120_000
                 )
             }
         )
 
         controller.activate(entry: .sf, accountEpoch: 1)
-        try await waitUntil { slowSFContinuation != nil }
+        try await waitUntil { state.pendingCode != nil }
         XCTAssertTrue(controller.isLoading)
 
         controller.select(.pdd)
         try await waitUntil { controller.code?.content == "FAST-PDD" }
 
         // Complete the stale SF fetch after switching to PDD.
-        let pending = slowSFContinuation
-        slowSFContinuation = nil
+        let pending = state.pendingCode
+        state.pendingCode = nil
         pending?.resume(returning: PickupIdentityCode(
             entry: .sf,
             content: "STALE-SF",
             defaultFormat: .barcode,
-            expiresAtMs: now + 120_000
+            expiresAtMs: state.now + 120_000
         ))
         try await Task.sleep(for: .milliseconds(30))
 
@@ -103,20 +100,16 @@ final class PickupIdentitySwitchOptimizationTests: XCTestCase {
     }
 
     func testPreviousPlatformCountdownTickAtSwitchInstantCannotOverwriteCurrentPlatform() async throws {
-        var now: Int64 = 10_000
-        var sleepContinuations: [CheckedContinuation<Void, Error>] = []
-        defer {
-            for continuation in sleepContinuations {
-                continuation.resume(throwing: CancellationError())
-            }
-            sleepContinuations.removeAll()
-        }
+        let state = SwitchTestState(now: 10_000)
+        defer { state.cancelPending() }
         let controller = PickupIdentityCodeController(
             initialEntry: .sf,
-            nowMs: { now },
+            nowMs: { state.now },
             sleepMs: { _ in
                 try await withCheckedThrowingContinuation { continuation in
-                    sleepContinuations.append(continuation)
+                    MainActor.assumeIsolated {
+                        state.sleepContinuations.append(continuation)
+                    }
                 }
             },
             fetcher: { entry in
@@ -124,21 +117,21 @@ final class PickupIdentitySwitchOptimizationTests: XCTestCase {
                     entry: entry,
                     content: "CODE-\(entry.rawValue.uppercased())",
                     defaultFormat: .barcode,
-                    expiresAtMs: now + (entry == .sf ? 2_000 : 120_000)
+                    expiresAtMs: state.now + (entry == .sf ? 2_000 : 120_000)
                 )
             }
         )
 
         controller.activate(entry: .sf, accountEpoch: 1)
-        try await waitUntil { controller.code?.content == "CODE-SF" && sleepContinuations.count == 1 }
+        try await waitUntil { controller.code?.content == "CODE-SF" && state.sleepContinuations.count == 1 }
 
         // Advance time so the old SF code is expired right at the moment we switch to PDD.
-        now += 2_500
+        state.now += 2_500
         controller.select(.pdd)
         try await waitUntil { controller.code?.content == "CODE-PDD" }
 
         // Resume the stale SF countdown tick; it must not clear or mutate PDD.
-        sleepContinuations.removeFirst().resume()
+        state.sleepContinuations.removeFirst().resume()
         try await Task.sleep(for: .milliseconds(30))
 
         XCTAssertEqual(controller.entry, .pdd)
@@ -149,23 +142,20 @@ final class PickupIdentitySwitchOptimizationTests: XCTestCase {
     }
 
     func testStaleManualRefreshFailureCannotOverwriteNewlySelectedPlatform() async throws {
-        let now: Int64 = 10_000
-        var refreshContinuation: CheckedContinuation<PickupIdentityCode, Error>?
-        defer {
-            refreshContinuation?.resume(throwing: CancellationError())
-            refreshContinuation = nil
-        }
-        var pddCalls = 0
+        let state = SwitchTestState(now: 10_000)
+        defer { state.cancelPending() }
         let controller = PickupIdentityCodeController(
             initialEntry: .pdd,
-            nowMs: { now },
+            nowMs: { state.now },
             sleepMs: { _ in try await Task.sleep(for: .seconds(60)) },
             fetcher: { entry in
                 if entry == .pdd {
-                    pddCalls += 1
-                    if pddCalls == 2 {
+                    state.pddCalls += 1
+                    if state.pddCalls == 2 {
                         return try await withCheckedThrowingContinuation { continuation in
-                            refreshContinuation = continuation
+                            MainActor.assumeIsolated {
+                                state.pendingCode = continuation
+                            }
                         }
                     }
                 }
@@ -173,7 +163,7 @@ final class PickupIdentitySwitchOptimizationTests: XCTestCase {
                     entry: entry,
                     content: "CODE-\(entry.rawValue.uppercased())",
                     defaultFormat: .barcode,
-                    expiresAtMs: now + 180_000
+                    expiresAtMs: state.now + 180_000
                 )
             }
         )
@@ -182,14 +172,14 @@ final class PickupIdentitySwitchOptimizationTests: XCTestCase {
         try await waitUntil { controller.code?.content == "CODE-PDD" }
 
         controller.refresh()
-        try await waitUntil { refreshContinuation != nil }
+        try await waitUntil { state.pendingCode != nil }
         XCTAssertTrue(controller.isLoading)
 
         controller.select(.sf)
         try await waitUntil { controller.code?.content == "CODE-SF" }
 
-        let pending = refreshContinuation
-        refreshContinuation = nil
+        let pending = state.pendingCode
+        state.pendingCode = nil
         pending?.resume(throwing: StubError.offline)
         try await Task.sleep(for: .milliseconds(30))
 
@@ -256,16 +246,7 @@ final class PickupIdentitySwitchOptimizationTests: XCTestCase {
     }
 
     func testPersistDefaultSkipsRedundantStoreWrites() {
-        final class CountingStore: IdentityPreferenceStoring {
-            var value = IdentityChoice()
-            var saveCount = 0
-            func load() -> IdentityChoice { value }
-            func save(_ choice: IdentityChoice) {
-                saveCount += 1
-                value = choice.normalized()
-            }
-        }
-        let store = CountingStore()
+        let store = CountingIdentityStore()
         let model = PickupIdentityModel(store: store)
         model.select(.cainiao)
         XCTAssertEqual(store.saveCount, 1)
@@ -353,11 +334,47 @@ final class PickupIdentitySwitchOptimizationTests: XCTestCase {
         return pixels
     }
 
-    private func waitUntil(condition: () -> Bool) async throws {
+    private func waitUntil(condition: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while !condition() && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertTrue(condition())
+    }
+}
+
+private final class CountingIdentityStore: IdentityPreferenceStoring {
+    var value = IdentityChoice()
+    var saveCount = 0
+
+    func load() -> IdentityChoice { value }
+
+    func save(_ choice: IdentityChoice) {
+        saveCount += 1
+        value = choice.normalized()
+    }
+}
+
+@MainActor
+private final class SwitchTestState {
+    var now: Int64
+    var fetchCounts: [IdentityEntry: Int] = [:]
+    var pddCalls = 0
+    var pendingCode: CheckedContinuation<PickupIdentityCode, Error>?
+    var sleepContinuations: [CheckedContinuation<Void, Error>] = []
+
+    init(now: Int64) {
+        self.now = now
+    }
+
+    func cancelPending() {
+        let code = pendingCode
+        pendingCode = nil
+        code?.resume(throwing: CancellationError())
+        let sleeps = sleepContinuations
+        sleepContinuations.removeAll()
+        for continuation in sleeps {
+            continuation.resume(throwing: CancellationError())
+        }
     }
 }

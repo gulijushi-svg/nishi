@@ -101,12 +101,12 @@ final class PickupIdentityBrowserTests: XCTestCase {
     }
 
     func testBrowserPauseAndResumeWithinIdleLimitRetainsPageAndDefersThemeSync() {
-        var fakeNow = ContinuousClock.now
+        let clock = BrowserClockBox(ContinuousClock.now)
         let browser = PickupIdentityBrowser(
             entry: .cainiao,
             timeout: .seconds(35),
             idleLimit: .seconds(60),
-            now: { fakeNow }
+            now: { clock.now }
         )
         browser.handleStarted()
         browser.handleFinished(IdentityEntry.cainiao.officialPage, dark: false)
@@ -119,7 +119,7 @@ final class PickupIdentityBrowserTests: XCTestCase {
         browser.updateTheme(dark: true)
         XCTAssertTrue(browser.needsThemeSync)
 
-        fakeNow = fakeNow.advanced(by: .seconds(30))
+        clock.now = clock.now.advanced(by: .seconds(30))
         browser.onResume(dark: true)
         XCTAssertFalse(browser.isPaused)
         XCTAssertFalse(browser.needsThemeSync)
@@ -129,12 +129,12 @@ final class PickupIdentityBrowserTests: XCTestCase {
     }
 
     func testBrowserResumeAfterIdleLimitReloadsAfresh() {
-        var fakeNow = ContinuousClock.now
+        let clock = BrowserClockBox(ContinuousClock.now)
         let browser = PickupIdentityBrowser(
             entry: .cainiao,
             timeout: .seconds(35),
             idleLimit: .seconds(60),
-            now: { fakeNow }
+            now: { clock.now }
         )
         browser.handleStarted()
         browser.handleFinished(IdentityEntry.cainiao.officialPage, dark: false)
@@ -142,7 +142,7 @@ final class PickupIdentityBrowserTests: XCTestCase {
         XCTAssertFalse(browser.showsPlaceholder)
 
         browser.onPause()
-        fakeNow = fakeNow.advanced(by: .seconds(60))
+        clock.now = clock.now.advanced(by: .seconds(60))
         browser.onResume(dark: false)
         XCTAssertEqual(browser.startCount, 1)
         XCTAssertTrue(browser.showsPlaceholder)
@@ -164,7 +164,7 @@ final class PickupIdentityBrowserTests: XCTestCase {
     func testPoolRetainsHiddenWebViewAcrossSwitchesAndReleasesAfterIdleLimit() async throws {
         let taobao = PickupWebSession(platforms: "淘宝和菜鸟", dataStore: .nonPersistent())
         let pdd = PickupWebSession(platforms: "拼多多", dataStore: .nonPersistent())
-        let sessionFor: (IdentityEntry) -> PickupWebSession? = { entry in
+        let sessionFor: @MainActor (IdentityEntry) -> PickupWebSession? = { entry in
             switch entry {
             case .cainiao, .taobao: return taobao
             case .pdd: return pdd
@@ -203,7 +203,7 @@ final class PickupIdentityBrowserTests: XCTestCase {
     func testPoolReleasesHiddenSlotsImmediatelyOnDisableClearLoginDemoModeAndRetry() async throws {
         let taobao = PickupWebSession(platforms: "淘宝和菜鸟", dataStore: .nonPersistent())
         let pdd = PickupWebSession(platforms: "拼多多", dataStore: .nonPersistent())
-        let sessionFor: (IdentityEntry) -> PickupWebSession? = { entry in
+        let sessionFor: @MainActor (IdentityEntry) -> PickupWebSession? = { entry in
             switch entry {
             case .cainiao, .taobao: return taobao
             case .pdd: return pdd
@@ -244,38 +244,37 @@ final class PickupIdentityBrowserTests: XCTestCase {
     }
 
     func testScreenBrightnessBoostsAndRestoresIdempotently() {
-        var current: CGFloat = 0.42
-        var writes: [CGFloat] = []
+        let state = BrightnessStateBox(current: 0.42)
         let controller = PickupScreenBrightness(
-            read: { current },
+            read: { state.current },
             write: { value in
-                current = value
-                writes.append(value)
+                state.current = value
+                state.writes.append(value)
             }
         )
 
         controller.setBoosted(true)
         XCTAssertTrue(controller.isBoosted)
-        XCTAssertEqual(current, 1.0, accuracy: 0.001)
-        XCTAssertEqual(writes.count, 1)
+        XCTAssertEqual(state.current, 1.0, accuracy: 0.001)
+        XCTAssertEqual(state.writes.count, 1)
 
         // Repeated boost calls must not overwrite the saved original brightness.
         controller.setBoosted(true)
-        XCTAssertEqual(writes.count, 1)
+        XCTAssertEqual(state.writes.count, 1)
 
         controller.restore()
         XCTAssertFalse(controller.isBoosted)
-        XCTAssertEqual(current, 0.42, accuracy: 0.001)
-        XCTAssertEqual(writes.count, 2)
+        XCTAssertEqual(state.current, 0.42, accuracy: 0.001)
+        XCTAssertEqual(state.writes.count, 2)
 
         // Subsequent manual brightness changes are untouched by redundant restores.
-        current = 0.65
+        state.current = 0.65
         controller.restore()
-        XCTAssertEqual(current, 0.65, accuracy: 0.001)
-        XCTAssertEqual(writes.count, 2)
+        XCTAssertEqual(state.current, 0.65, accuracy: 0.001)
+        XCTAssertEqual(state.writes.count, 2)
     }
 
-    private func waitUntil(condition: () -> Bool) async throws {
+    private func waitUntil(condition: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while !condition() && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
@@ -289,5 +288,22 @@ final class PickupIdentityBrowserTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertNotNil(browser.error)
+    }
+}
+
+@MainActor
+private final class BrowserClockBox {
+    var now: ContinuousClock.Instant
+    init(_ now: ContinuousClock.Instant) {
+        self.now = now
+    }
+}
+
+@MainActor
+private final class BrightnessStateBox {
+    var current: CGFloat
+    var writes: [CGFloat] = []
+    init(current: CGFloat) {
+        self.current = current
     }
 }
