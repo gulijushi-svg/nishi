@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
@@ -200,15 +201,21 @@ private class StationBrowser(
     }
 
     fun onHostPause() {
+        if (closed || pausedAtMs != 0L) return
         pausedAtMs = SystemClock.elapsedRealtime()
+        view.clearFocus()
         view.onPause()
     }
 
     fun onHostResume() {
+        if (closed || pausedAtMs == 0L) return
+        val away = SystemClock.elapsedRealtime() - pausedAtMs
+        pausedAtMs = 0L
         view.onResume()
-        if (pausedAtMs > 0L && SystemClock.elapsedRealtime() - pausedAtMs >= 60_000L && prepared && !closed) {
-            pausedAtMs = 0L
+        if (away >= STATION_IDLE_LIMIT_MS && prepared) {
             open(entry)
+        } else {
+            probeCardPhase()
         }
     }
 
@@ -235,7 +242,7 @@ private fun ObserveStationLoading(browser: StationBrowser) {
     if (!browser.loading && browser.error == null && StationWeb.isCainiaoIdentityPage(browser.webView.url.orEmpty())) {
         LaunchedEffect(browser) {
             while (true) {
-                kotlinx.coroutines.delay(180)
+                kotlinx.coroutines.delay(if (browser.cardPhase == CainiaoCardPhase.LOADING) 100L else 1_000L)
                 browser.probeCardPhase()
             }
         }
@@ -256,7 +263,10 @@ internal fun StationWebDialog(account: Long?, onClose: () -> Unit, onCheck: (() 
 
 @Composable
 internal fun InlineCainiaoCard(
-    account: Long?,
+    account: Long,
+    visible: Boolean,
+    bright: Boolean,
+    onToggleBrightness: () -> Unit,
     modifier: Modifier = Modifier,
     onRefreshNative: () -> Unit,
     onOpenFullWeb: () -> Unit,
@@ -264,36 +274,15 @@ internal fun InlineCainiaoCard(
 ) {
     val context = LocalContext.current
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val current = remember(account) { StationWebSession.current(account) }
-    val slot = remember(current) { current ?: StationWebSession.freshGuest() }
-    val guest = current == null
     var reset by remember { mutableStateOf(0) }
-    var bright by remember { mutableStateOf(false) }
-    var moreExpanded by remember { mutableStateOf(false) }
+    val slot = remember(account, reset) { StationWebSession.current(account) }
+    var moreExpanded by remember(visible) { mutableStateOf(false) }
     val browser = remember(slot, reset) {
         try {
-            StationBrowser(WebView(context), slot, guest, darkTheme = dark).also {
+            if (slot == null) null else StationBrowser(WebView(context), slot, guest = false, darkTheme = dark).also {
                 it.webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
             }
         } catch (_: RuntimeException) { null }
-    }
-    if (bright) {
-        val activity = remember(context) { context.findActivity() }
-        DisposableEffect(activity) {
-            val previous = activity?.window?.attributes?.screenBrightness
-            activity?.window?.let { window ->
-                val attrs = window.attributes
-                attrs.screenBrightness = 1f
-                window.attributes = attrs
-            }
-            onDispose {
-                if (activity != null && previous != null) {
-                    val attrs = activity.window.attributes
-                    attrs.screenBrightness = previous
-                    activity.window.attributes = attrs
-                }
-            }
-        }
     }
     if (browser != null) {
         LaunchedEffect(browser, dark) { browser.updateTheme(dark) }
@@ -301,23 +290,41 @@ internal fun InlineCainiaoCard(
             try { browser.start() } catch (_: RuntimeException) { browser.fail("网页组件暂不可用，请更新系统 WebView") }
             onDispose { browser.close() }
         }
-        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { browser.onHostPause() }
-        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { browser.onHostResume() }
-        ObserveStationLoading(browser)
+        if (visible) {
+            DisposableEffect(browser) {
+                browser.onHostResume()
+                onDispose { browser.onHostPause() }
+            }
+            ObserveStationLoading(browser)
+        }
     }
-    val showPlaceholder = browser?.loadStage() != null
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val showPlaceholder = visible && browser?.loadStage() != null
+    // Keep the same measured WebView in this screen only. An unplaced card occupies
+    // no space and cannot intercept taps, focus or accessibility on another tab.
+    Column {
         Card(
-            Modifier.fillMaxWidth().weight(1f),
+            Modifier.layout { measurable, constraints ->
+                val card = measurable.measure(constraints)
+                layout(card.width, if (visible) card.height else 0) {
+                    if (visible) card.place(0, 0)
+                }
+            }.then(modifier),
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         ) {
             Box(Modifier.fillMaxSize()) {
                 if (browser != null) {
                     key(browser) {
                         AndroidView(
                             factory = { browser.webView },
-                            update = { view -> view.alpha = if (showPlaceholder || browser.error != null) 0f else 1f },
+                            update = { view ->
+                                val shown = visible && !showPlaceholder && browser.error == null
+                                view.visibility = if (visible) android.view.View.VISIBLE else android.view.View.INVISIBLE
+                                view.importantForAccessibility = if (shown) android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                                    else android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                                view.alpha = if (shown) 1f else 0f
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -338,8 +345,11 @@ internal fun InlineCainiaoCard(
                         )
                     }
                 }
-                val problem = if (browser == null) "请启用或更新 Android System WebView"
-                    else browser.error
+                val problem = when {
+                    slot == null -> "取件账号已变化，请重新选择菜鸟"
+                    browser == null -> "请启用或更新 Android System WebView"
+                    else -> browser.error
+                }
                 if (problem != null) {
                     Column(
                         Modifier.fillMaxSize().padding(24.dp),
@@ -352,23 +362,14 @@ internal fun InlineCainiaoCard(
                 }
             }
         }
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        if (!visible) return@Column
+        IdentityActions(
+            secondaryLabel = if (bright) "恢复亮度" else "调亮屏幕",
+            onSecondary = onToggleBrightness,
+            refreshLabel = "刷新出库码",
+            refreshing = showPlaceholder,
+            onRefresh = { if (browser != null) browser.open(StationWeb.CAINIAO) else reset++ },
         ) {
-            OutlinedButton(
-                onClick = { bright = !bright },
-                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                shape = RoundedCornerShape(14.dp),
-            ) { Text(if (bright) "恢复亮度" else "高亮亮码", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            OutlinedButton(
-                onClick = {
-                    if (browser != null) browser.open(StationWeb.CAINIAO) else reset++
-                },
-                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                shape = RoundedCornerShape(14.dp),
-            ) { Text("刷新", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Box {
                 TextButton(onClick = { moreExpanded = true }) { Text("更多") }
                 DropdownMenu(moreExpanded, onDismissRequest = { moreExpanded = false }) {
@@ -384,7 +385,7 @@ internal fun InlineCainiaoCard(
                         text = { Text("清除网页登录并重试") },
                         onClick = {
                             moreExpanded = false
-                            runCatching { StationWebSession.release(context, slot) }
+                            if (slot != null) runCatching { StationWebSession.release(context, slot) }
                             reset++
                         },
                     )

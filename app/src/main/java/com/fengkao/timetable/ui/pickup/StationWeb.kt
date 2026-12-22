@@ -3,6 +3,9 @@ package com.fengkao.timetable.ui.pickup
 import kotlinx.coroutines.delay
 import java.net.URI
 
+/** Short platform switches share a page. After a minute away it must load afresh. */
+internal const val STATION_IDLE_LIMIT_MS = 60_000L
+
 internal enum class StationLoadStage(val timeoutMessage: String) {
     PAGE("页面加载超时，请稍后重试"),
     CARD("获取菜鸟驿站身份码超时，请稍后重试");

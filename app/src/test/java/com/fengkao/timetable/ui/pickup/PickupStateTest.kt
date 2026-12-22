@@ -14,10 +14,6 @@ import com.fengkao.timetable.data.pickup.storage.ExpressLocalStore
 import com.fengkao.timetable.data.pickup.storage.PickupCredentialStore
 import com.fengkao.timetable.data.pickup.storage.SavedCredential
 import com.google.zxing.BarcodeFormat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.RGBLuminanceSource
-import com.google.zxing.common.HybridBinarizer
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
@@ -516,12 +512,7 @@ class PickupStateTest {
     @Test fun generatedCodesRoundTripAtTheirNativeSymbology() {
         for ((type, format) in listOf(CodeType.QR to BarcodeFormat.QR_CODE, CodeType.BARCODE to BarcodeFormat.CODE_128)) {
             val payload = "DEMO-123456789"
-            val matrix = identityMatrix(payload, type)
-            val pixels = IntArray(matrix.width * matrix.height) {
-                if (matrix[it % matrix.width, it / matrix.width]) 0xFF000000.toInt() else -1
-            }
-            val bitmap = BinaryBitmap(HybridBinarizer(RGBLuminanceSource(matrix.width, matrix.height, pixels)))
-            val result = MultiFormatReader().decode(bitmap)
+            val result = decodeIdentityMatrix(identityMatrix(payload, type))
             assertEquals(format, result.barcodeFormat)
             assertEquals(payload, result.text)
         }

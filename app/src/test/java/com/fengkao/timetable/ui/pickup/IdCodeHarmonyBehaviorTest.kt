@@ -10,6 +10,7 @@ import com.fengkao.timetable.data.pickup.model.IdentityCode
 import com.fengkao.timetable.data.pickup.model.PickupCode
 import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
+import com.fengkao.timetable.data.pickup.model.StationRequirement
 import com.fengkao.timetable.data.pickup.platform.api.CapturedRequest
 import com.fengkao.timetable.data.pickup.platform.api.PlatformAdapter
 import com.fengkao.timetable.data.pickup.platform.taobao.CainiaoOutboundProvider
@@ -17,8 +18,11 @@ import com.fengkao.timetable.data.pickup.storage.PickupCredentialStore
 import com.fengkao.timetable.data.pickup.storage.SavedCredential
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
+import com.google.zxing.EncodeHintType
 import com.google.zxing.MultiFormatReader
+import com.google.zxing.MultiFormatWriter
 import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.BitMatrix
 import com.google.zxing.common.HybridBinarizer
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
@@ -35,6 +39,16 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+
+/** Mirror nearest-neighbour vertical stretching and decode the pixels, not the original text. */
+internal fun decodeIdentityMatrix(matrix: BitMatrix): com.google.zxing.Result {
+    val height = if (matrix.height == 1) 180 else matrix.height
+    val pixels = IntArray(matrix.width * height) {
+        if (matrix[it % matrix.width, (it / matrix.width) % matrix.height]) 0xFF000000.toInt() else -1
+    }
+    val source = RGBLuminanceSource(matrix.width, height, pixels)
+    return MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(source)))
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class IdCodeHarmonyBehaviorTest {
@@ -56,15 +70,25 @@ class IdCodeHarmonyBehaviorTest {
                 CodeType.BARCODE to BarcodeFormat.CODE_128,
                 CodeType.QR to BarcodeFormat.QR_CODE,
             )) {
-                val matrix = identityMatrix(payload, type)
-                val pixels = IntArray(matrix.width * matrix.height) {
-                    if (matrix[it % matrix.width, it / matrix.width]) 0xFF000000.toInt() else -1
-                }
-                val decoded = MultiFormatReader().decode(
-                    BinaryBitmap(HybridBinarizer(RGBLuminanceSource(matrix.width, matrix.height, pixels))),
-                )
+                val decoded = decodeIdentityMatrix(identityMatrix(payload, type))
                 assertEquals(expectedFormat, decoded.barcodeFormat)
                 assertEquals(payload, decoded.text)
+            }
+        }
+    }
+
+    @Test fun singleScanlineScalesVerticallyWithoutChangingBarcodeOrQuietZone() {
+        for (payload in listOf("DEMO-PDD-NOT-VALID-00000000001", "dd00000000000000000000000000", "SF-123456")) {
+            for (width in listOf(480, 600, 741, 960, 1080, 1365)) {
+                val line = identityMatrix(payload, CodeType.BARCODE, width)
+                assertEquals(width, line.width)
+                assertEquals(1, line.height)
+                assertEquals(payload, decodeIdentityMatrix(line).text)
+                val original = MultiFormatWriter().encode(
+                    payload, BarcodeFormat.CODE_128, width, 300, mapOf(EncodeHintType.MARGIN to 20),
+                )
+                val row = line.getRow(0, null)
+                for (y in 0 until original.height) assertEquals(original.getRow(y, null), row)
             }
         }
     }
@@ -133,6 +157,7 @@ class IdCodeHarmonyBehaviorTest {
             val cardHeight = computeIdentityCardHeightDp(viewport, pickerRows = 1, fontScale = 1f)
             assertTrue(cardHeight in 244f..296f)
         }
+        assertTrue(computeIdentityCardHeightDp(380f, pickerRows = 2, fontScale = 1.4f) >= 280f)
     }
 
     @Test fun switchingPlatformsRetainsUnexpiredCodesAndKeepsTaobaoAndCainiaoSeparate() = runTest {
@@ -194,6 +219,195 @@ class IdCodeHarmonyBehaviorTest {
         assertEquals("PDD-CODE-1", vm.state.value.code?.content)
         assertEquals(1, pddAdapter.identityRequests)
 
+        visible.cancelAndJoin()
+    }
+
+    @Test fun switchingBackToInlineCainiaoIsSynchronousAndNeverRefetchesOrOpensADialog() = runTest {
+        val session = SessionRepository(MemoryCredStore(), backgroundScope)
+        session.upsert(Credential(tb, "offline", capturedAt = 101))
+        session.upsert(Credential(pdd, "offline", capturedAt = 102))
+        val station = FakeAdapter(tb).apply {
+            outbound = { throw PlatformError.NeedActivate(tb, "private", StationRequirement.CHECK_WEB) }
+        }
+        val other = FakeAdapter(pdd).apply {
+            identity = { IdentityCode(pdd, CodeType.BARCODE, "TEST-PDD", currentTime + 600_000L) }
+        }
+        val vm = IdCodeViewModel(registry(station, other), session) { currentTime }
+        vm.openCainiao()
+        val visible = backgroundScope.launch { vm.showWhileVisible(useInlineCainiao = true) }
+        runCurrent()
+        repeat(100) {
+            vm.select(IdentityEntry.PDD)
+            runCurrent()
+            assertEquals("TEST-PDD", vm.state.value.code?.content)
+            assertEquals(101L, vm.state.value.inlineCainiaoOwner)
+            advanceTimeBy(100)
+            vm.select(IdentityEntry.CAINIAO)
+            // Assert the value immediately, before the collector runs: no intermediate spinner.
+            assertEquals(StationRequirement.CHECK_WEB, vm.state.value.requirement)
+            assertFalse(vm.state.value.loading)
+            assertNull(vm.state.value.code)
+            runCurrent()
+            assertFalse(vm.consumeStationWeb())
+            assertEquals(IdentityEntry.CAINIAO, vm.state.value.entry)
+            assertNull(vm.state.value.code)
+            assertFalse(vm.state.value.loading)
+            assertEquals(101L, vm.state.value.inlineCainiaoOwner)
+        }
+        assertEquals(1, station.outboundRequests)
+        assertEquals(1, other.identityRequests)
+        vm.releaseHiddenStation(101)
+        assertEquals(101L, vm.state.value.inlineCainiaoOwner)
+        vm.select(IdentityEntry.PDD)
+        vm.releaseHiddenStation(99)
+        assertEquals(101L, vm.state.value.inlineCainiaoOwner)
+        vm.releaseHiddenStation(101)
+        assertNull(vm.state.value.inlineCainiaoOwner)
+        vm.select(IdentityEntry.CAINIAO)
+        assertTrue(vm.state.value.loading)
+        runCurrent()
+        assertEquals(2, station.outboundRequests)
+        visible.cancelAndJoin()
+        assertNull(vm.state.value.inlineCainiaoOwner)
+    }
+
+    @Test fun previousPlatformTickAtTheInstantOfSelectionCannotOverwriteInlineCainiao() = runTest {
+        val session = SessionRepository(MemoryCredStore(), backgroundScope)
+        session.upsert(Credential(tb, "offline", capturedAt = 101))
+        session.upsert(Credential(pdd, "offline", capturedAt = 102))
+        val station = FakeAdapter(tb).apply {
+            outbound = { throw PlatformError.NeedActivate(tb, "private", StationRequirement.CHECK_WEB) }
+        }
+        val other = FakeAdapter(pdd).apply {
+            identity = { IdentityCode(pdd, CodeType.BARCODE, "TEST", currentTime + 2_000L) }
+        }
+        val vm = IdCodeViewModel(registry(station, other), session) { currentTime }
+        vm.openCainiao()
+        backgroundScope.launch { vm.showWhileVisible(useInlineCainiao = true) }
+        runCurrent()
+        repeat(2) {
+            vm.select(IdentityEntry.PDD)
+            runCurrent()
+            assertEquals("TEST", vm.state.value.code?.content)
+            // The old timer is queued ahead of collectLatest's cancellation at this exact time.
+            advanceTimeBy(1_000)
+            vm.select(IdentityEntry.CAINIAO)
+            runCurrent()
+            assertEquals(IdentityEntry.CAINIAO, vm.state.value.entry)
+            assertNull(vm.state.value.code)
+            assertFalse(vm.state.value.loading)
+            assertEquals(101L, vm.state.value.inlineCainiaoOwner)
+        }
+        assertEquals(1, station.outboundRequests)
+        assertEquals(1, other.identityRequests)
+    }
+
+    @Test fun hiddenStationIsDiscardedOnReloginAccountChangeLogoutAndHidingTheEntry() = runTest {
+        val session = SessionRepository(MemoryCredStore(), backgroundScope)
+        session.upsert(Credential(tb, "one", capturedAt = 101))
+        val station = FakeAdapter(tb).apply {
+            outbound = { throw PlatformError.NeedActivate(tb, "private", StationRequirement.VERIFICATION) }
+        }
+        val vm = IdCodeViewModel(registry(station), session) { currentTime }
+        vm.openCainiao()
+        val visible = backgroundScope.launch { vm.showWhileVisible(useInlineCainiao = true) }
+        runCurrent()
+        assertEquals(101L, vm.state.value.inlineCainiaoOwner)
+        vm.select(IdentityEntry.PDD)
+        runCurrent()
+        session.upsert(Credential(tb, "two", capturedAt = 102))
+        runCurrent()
+        assertNull(vm.state.value.inlineCainiaoOwner)
+        vm.openCainiao()
+        assertNull(vm.state.value.inlineCainiaoOwner)
+        runCurrent()
+        assertEquals(102L, vm.state.value.inlineCainiaoOwner)
+        vm.select(IdentityEntry.PDD)
+        vm.setEntryEnabled(IdentityEntry.CAINIAO, false)
+        assertNull(vm.state.value.inlineCainiaoOwner)
+        vm.openCainiao()
+        runCurrent()
+        assertEquals(102L, vm.state.value.inlineCainiaoOwner)
+        vm.select(IdentityEntry.PDD)
+        runCurrent()
+        session.markChecked(session.credentials.value.getValue(tb), false)
+        runCurrent()
+        assertNull(vm.state.value.inlineCainiaoOwner)
+        vm.select(IdentityEntry.CAINIAO)
+        runCurrent()
+        assertFalse(vm.state.value.loggedIn)
+        session.upsert(Credential(tb, "three", capturedAt = 103))
+        runCurrent()
+        assertEquals(103L, vm.state.value.inlineCainiaoOwner)
+        session.clear(tb)
+        runCurrent()
+        assertNull(vm.state.value.inlineCainiaoOwner)
+        assertFalse(vm.state.value.loggedIn)
+        visible.cancelAndJoin()
+    }
+
+    @Test fun staleManualRefreshGuardCannotBringBackThePreviousPlatformsBarcode() = runTest {
+        val session = SessionRepository(MemoryCredStore(), backgroundScope)
+        session.upsert(Credential(tb, "offline", capturedAt = 100))
+        session.upsert(Credential(pdd, "offline", capturedAt = 101))
+        val station = FakeAdapter(tb).apply {
+            outbound = { throw PlatformError.NeedActivate(tb, "private", StationRequirement.PROFILE) }
+        }
+        val other = FakeAdapter(pdd).apply {
+            identity = { IdentityCode(pdd, CodeType.BARCODE, "TEST", currentTime + 5_000L) }
+        }
+        val vm = IdCodeViewModel(registry(station, other), session) { currentTime }
+        vm.openCainiao()
+        backgroundScope.launch { vm.showWhileVisible(useInlineCainiao = true) }
+        runCurrent()
+        vm.select(IdentityEntry.PDD)
+        runCurrent()
+        other.identity = { delay(2_000); throw IOException("offline") }
+        vm.refresh()
+        runCurrent()
+        assertTrue(vm.state.value.loading)
+        advanceTimeBy(1_000)
+        vm.select(IdentityEntry.CAINIAO)
+        runCurrent()
+        advanceTimeBy(2_000)
+        assertEquals(IdentityEntry.CAINIAO, vm.state.value.entry)
+        assertEquals(100L, vm.state.value.inlineCainiaoOwner)
+        assertFalse(vm.state.value.loading)
+        assertNull(vm.state.value.code)
+        assertEquals(1, station.outboundRequests)
+    }
+
+    @Test fun recheckCanReplaceInlineBrowserWithANativeCodeAndCancellationDoesNotResurrectIt() = runTest {
+        val session = SessionRepository(MemoryCredStore(), backgroundScope)
+        session.upsert(Credential(tb, "offline", capturedAt = 100))
+        val station = FakeAdapter(tb).apply {
+            outbound = { throw PlatformError.NeedActivate(tb, "private", StationRequirement.MOBILE) }
+        }
+        val vm = IdCodeViewModel(registry(station), session) { currentTime }
+        vm.openCainiao()
+        val visible = backgroundScope.launch { vm.showWhileVisible(useInlineCainiao = true) }
+        runCurrent()
+        assertEquals(100L, vm.state.value.inlineCainiaoOwner)
+        station.outbound = { delay(200); IdentityCode(tb, CodeType.BARCODE, "NEW", currentTime + 1000L) }
+        vm.refresh()
+        runCurrent()
+        assertTrue(vm.state.value.loading)
+        assertEquals(100L, vm.state.value.inlineCainiaoOwner)
+        vm.select(IdentityEntry.PDD)
+        runCurrent()
+        advanceTimeBy(250)
+        vm.select(IdentityEntry.CAINIAO)
+        runCurrent()
+        assertEquals(100L, vm.state.value.inlineCainiaoOwner)
+        assertNull(vm.state.value.code)
+        vm.returnFromStationWeb()
+        runCurrent()
+        assertNull(vm.state.value.inlineCainiaoOwner)
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals("NEW", vm.state.value.code?.content)
+        assertNull(vm.state.value.inlineCainiaoOwner)
+        assertEquals(3, station.outboundRequests)
         visible.cancelAndJoin()
     }
 

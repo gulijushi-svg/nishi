@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import com.fengkao.timetable.BuildConfig
@@ -148,31 +151,29 @@ fun IdCodeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val active = com.fengkao.timetable.ui.navigation.LocalPageActive.current
     val supportsProfiles = remember { StationWebSession.supportsProfiles() }
-    val inlineCainiaoEligible = supportsProfiles &&
-        !isDemo &&
-        state.entry == IdentityEntry.CAINIAO &&
-        state.code == null &&
-        state.loggedIn &&
-        state.requirement != null
-    var keepInlineCainiao by remember { mutableStateOf(false) }
-    LaunchedEffect(state.entry, state.code, state.loggedIn, inlineCainiaoEligible) {
-        if (inlineCainiaoEligible) keepInlineCainiao = true
-        if (state.entry != IdentityEntry.CAINIAO || state.code != null || !state.loggedIn) {
-            keepInlineCainiao = false
+    val useInlineCainiao = supportsProfiles && !isDemo
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val cardInk = if (dark) Color(0xFFF2F5FA) else Color(0xFF1A1B23)
+    val inlineOwner = state.inlineCainiaoOwner?.takeIf {
+        active && useInlineCainiao && it == vm.stationAccount &&
+            accounts[Platform.TAOBAO]?.needRelogin != true && IdentityEntry.CAINIAO in state.enabledEntries
+    }
+    val displayedOwner = inlineOwner.takeIf { state.entry == IdentityEntry.CAINIAO }
+    var bright by remember(active, state.entry, state.code != null, displayedOwner) {
+        mutableStateOf(false)
+    }
+    val showInlineCainiao = displayedOwner != null && state.loggedIn && state.code == null
+    LaunchedEffect(inlineOwner, showInlineCainiao) {
+        if (inlineOwner != null && !showInlineCainiao) {
+            kotlinx.coroutines.delay(STATION_IDLE_LIMIT_MS)
+            vm.releaseHiddenStation(inlineOwner)
         }
     }
-    val showInlineCainiao = inlineCainiaoEligible || (
-        keepInlineCainiao &&
-            supportsProfiles &&
-            !isDemo &&
-            state.entry == IdentityEntry.CAINIAO &&
-            state.code == null &&
-            state.loggedIn
-        )
     LaunchedEffect(active) {
         if (!active) fullscreen = false
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        bright = false
         fullscreen = false
     }
     LaunchedEffect(active, state.refreshNoticeId) {
@@ -190,8 +191,10 @@ fun IdCodeScreen(
             onDispose { window?.clearFlags(secure) }
         }
     }
-    LaunchedEffect(lifecycleOwner, vm, active) {
-        if (active) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.showWhileVisible() }
+    LaunchedEffect(lifecycleOwner, vm, active, useInlineCainiao) {
+        if (active) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            vm.showWhileVisible(useInlineCainiao)
+        }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val visibleEntries = state.enabledEntries.ifEmpty { IdentityEntry.entries.toList() }
@@ -216,16 +219,18 @@ fun IdCodeScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .then(if (showInlineCainiao) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = if (embedded) 16.dp else 20.dp)
                 .padding(bottom = if (embedded) bottomBarClearance() else 24.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "选择取件平台",
+                    if (pickerWidth < (226 * fontScale).dp) "取件平台" else "选择取件平台",
                     modifier = Modifier.weight(1f),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 TextButton(onClick = { showChoice = true }) { Text("显示平台", fontWeight = FontWeight.SemiBold) }
                 if (onOpenAccounts != null) {
@@ -255,7 +260,7 @@ fun IdCodeScreen(
                                     Text(
                                         when {
                                             account?.needRelogin == true -> "需重登"
-                                            selected && entry == IdentityEntry.CAINIAO && showInlineCainiao -> "页内出码"
+                                            entry == IdentityEntry.CAINIAO && inlineOwner != null -> "网页出码"
                                             selected && state.stationLabel != null -> state.stationLabel.orEmpty()
                                             entry == IdentityEntry.CAINIAO && selected && state.code != null -> "可出示"
                                             entry == IdentityEntry.CAINIAO && account?.loggedIn == true -> "查出库码"
@@ -281,20 +286,25 @@ fun IdCodeScreen(
             }
             val code = state.code
             val loggedIn = state.loggedIn
-            if (showInlineCainiao) {
+            if (inlineOwner != null && !showWeb) key(inlineOwner) {
                 InlineCainiaoCard(
-                    account = vm.stationAccount.takeIf { accounts[Platform.TAOBAO]?.needRelogin != true },
-                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    account = inlineOwner,
+                    visible = showInlineCainiao,
+                    bright = bright,
+                    onToggleBrightness = { bright = !bright },
+                    modifier = Modifier.fillMaxWidth().height(cardHeightDp.dp),
                     onRefreshNative = vm::refresh,
                     onOpenFullWeb = { showWeb = true },
                     onUseNotification = onUseNotification,
                 )
-            } else if (code == null) {
+            }
+            if (!showInlineCainiao && code == null) {
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 32.dp),
+                        Modifier.fillMaxWidth().heightIn(min = cardHeightDp.dp).padding(horizontal = 22.dp, vertical = 32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         val failed = state.error != null && !state.needsActivation
                         if (state.loading) CircularProgressIndicator(Modifier.size(36.dp), strokeWidth = 3.dp)
@@ -361,14 +371,14 @@ fun IdCodeScreen(
                         }
                     }
                 }
-            } else {
+            } else if (code != null) {
                 Card(
                     Modifier
                         .fillMaxWidth()
                         .height(cardHeightDp.dp)
                         .clickable(enabled = active) { fullscreen = true },
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    colors = CardDefaults.cardColors(containerColor = if (dark) Color(0xFF272931) else Color.White),
                     elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 ) {
                     Column(
@@ -385,7 +395,7 @@ fun IdCodeScreen(
                                 state.entry.title,
                                 modifier = Modifier.weight(1f),
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF1A1B23),
+                                color = cardInk,
                                 fontSize = 17.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -398,9 +408,9 @@ fun IdCodeScreen(
                                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF005FB8),
+                                    color = if (dark) Color(0xFFB8D2FB) else Color(0xFF005FB8),
                                     modifier = Modifier
-                                        .background(Color(0xFFEAF3FF), RoundedCornerShape(13.dp))
+                                        .background(if (dark) Color(0xFF393F4D) else Color(0xFFEAF3FF), RoundedCornerShape(13.dp))
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                 )
                             }
@@ -417,7 +427,9 @@ fun IdCodeScreen(
                                 BarcodeImage(
                                     content = code.content,
                                     type = CodeType.BARCODE,
-                                    modifier = Modifier.fillMaxWidth().height(barHeight),
+                                    modifier = Modifier.fillMaxWidth().height(barHeight)
+                                        .clip(RoundedCornerShape(12.dp)).background(Color.White)
+                                        .padding(vertical = if (dark) 8.dp else 0.dp),
                                     contentDescription = "${state.entry.title}条形码",
                                     contentScale = ContentScale.FillBounds,
                                 )
@@ -444,9 +456,9 @@ fun IdCodeScreen(
                             fontSize = 17.sp,
                             lineHeight = 22.sp,
                             letterSpacing = 0.4.sp,
-                            color = Color(0xFF1A1B23),
+                            color = cardInk,
                             textAlign = TextAlign.Center,
-                            maxLines = if (code.content.length > 32) 2 else 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.height(6.dp))
@@ -457,64 +469,44 @@ fun IdCodeScreen(
                                 Text(
                                     if (type == CodeType.BARCODE) "点按条码放大" else "点按二维码放大",
                                     fontSize = 12.sp,
-                                    color = Color(0xFF646B78),
+                                    color = if (dark) Color(0xFFA6B0C2) else Color(0xFF646B78),
                                 )
-                            }
-                        }
-                    }
-                }
-            }
-            if (!showInlineCainiao && loggedIn && (!state.loading || code != null)) {
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (canToggleFormat) {
-                        OutlinedButton(
-                            onClick = { preferredBarcode = type != CodeType.BARCODE },
-                            enabled = active,
-                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                            shape = RoundedCornerShape(14.dp),
-                        ) { Text(if (type == CodeType.BARCODE) "显示二维码" else "显示条形码") }
-                    }
-                    if (state.selected == Platform.TAOBAO && code == null) {
-                        TextButton(onClick = vm::refresh, modifier = Modifier.weight(1f).heightIn(min = 46.dp)) {
-                            Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (state.needsActivation) "重新查询" else "重新获取")
-                        }
-                    } else {
-                        Button(
-                            onClick = vm::refresh,
-                            enabled = active && !state.loading,
-                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                            shape = RoundedCornerShape(14.dp),
-                        ) {
-                            if (state.loading) {
-                                CircularProgressIndicator(
-                                    Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("刷新中…")
-                            } else {
-                                Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(when {
-                                    code == null -> "重新获取"
-                                    state.entry == IdentityEntry.CAINIAO -> "刷新出库码"
-                                    else -> "刷新身份码"
-                                })
                             }
                         }
                     }
                 }
             }
             if (code != null) {
-                val refreshWarning = state.error
+                IdentityActions(
+                    secondaryLabel = when {
+                        canToggleFormat -> if (type == CodeType.BARCODE) "显示二维码" else "显示条形码"
+                        bright -> "恢复亮度"
+                        else -> "调亮屏幕"
+                    },
+                    onSecondary = {
+                        if (canToggleFormat) preferredBarcode = type != CodeType.BARCODE else bright = !bright
+                    },
+                    refreshLabel = if (state.entry == IdentityEntry.CAINIAO) "刷新出库码" else "刷新身份码",
+                    refreshing = state.loading,
+                    onRefresh = vm::refresh,
+                    enabled = active,
+                ) {
+                    TextButton(onClick = { fullscreen = true }, enabled = active) { Text("放大") }
+                }
+            } else if (!showInlineCainiao && loggedIn && !state.loading) {
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = vm::refresh, enabled = active,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (state.needsActivation) "重新查询" else "重新获取")
+                }
+            }
+            if (code != null || showInlineCainiao) {
+                val refreshWarning = state.error?.takeUnless { state.needsActivation }
                 if (!refreshWarning.isNullOrBlank()) {
                     Spacer(Modifier.height(10.dp))
                     Text(
@@ -531,7 +523,7 @@ fun IdCodeScreen(
                     Spacer(Modifier.width(5.dp))
                     Text("仅供本人取件，请勿转发", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
-                if (state.entry == IdentityEntry.CAINIAO) {
+                if (state.entry == IdentityEntry.CAINIAO && !showInlineCainiao) {
                     TextButton(onClick = { showWeb = true }, Modifier.align(Alignment.CenterHorizontally)) {
                         Text("在泥石内打开菜鸟网页")
                     }
@@ -563,8 +555,7 @@ fun IdCodeScreen(
         )
     }
     val fullscreenCode = state.code
-    if (active && fullscreen && fullscreenCode != null) {
-        val shown = fullscreenCode
+    if (active && !showWeb && (bright || fullscreen) && (fullscreenCode != null || showInlineCainiao)) {
         val activity = LocalContext.current.findActivity()
         DisposableEffect(activity) {
             val previous = activity?.window?.attributes?.screenBrightness
@@ -581,6 +572,9 @@ fun IdCodeScreen(
                 }
             }
         }
+    }
+    if (active && fullscreen && fullscreenCode != null) {
+        val shown = fullscreenCode
         Dialog(
             onDismissRequest = { fullscreen = false },
             properties = DialogProperties(
@@ -695,7 +689,7 @@ fun IdCodeScreen(
                                 letterSpacing = if (type == CodeType.BARCODE) 1.25.sp else 0.4.sp,
                                 color = Color(0xFF1A1B23),
                                 textAlign = TextAlign.Center,
-                                maxLines = if (shown.content.length > 32) 2 else 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -706,6 +700,56 @@ fun IdCodeScreen(
                     Text("点按任意处退出", color = Color(0xFF646B78), fontSize = 13.sp)
                 }
             }
+        }
+    }
+}
+
+/** Keep the refresh and trailing actions in the same place when switching platforms. */
+@Composable
+internal fun IdentityActions(
+    secondaryLabel: String,
+    onSecondary: () -> Unit,
+    refreshLabel: String,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    enabled: Boolean = true,
+    trailing: @Composable () -> Unit,
+) {
+    Spacer(Modifier.height(16.dp))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < (317 * LocalDensity.current.fontScale).dp
+        val shape = RoundedCornerShape(14.dp)
+        val padding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = onSecondary,
+                enabled = enabled,
+                modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                shape = shape,
+                contentPadding = padding,
+            ) {
+                Text(secondaryLabel, textAlign = TextAlign.Center)
+            }
+            Button(
+                onClick = onRefresh,
+                enabled = enabled && !refreshing,
+                modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                shape = shape,
+                contentPadding = padding,
+            ) {
+                if (refreshing) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(if (compact) "刷新" else refreshLabel, maxLines = 1)
+            }
+            trailing()
         }
     }
 }

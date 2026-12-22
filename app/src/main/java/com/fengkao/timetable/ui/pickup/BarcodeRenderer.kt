@@ -2,12 +2,13 @@ package com.fengkao.timetable.ui.pickup
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -103,17 +104,18 @@ internal fun computeIdentityCardHeightDp(
     val picker = if (pickerRows > 0) pickerRows * (28f + 32f * scale) + (pickerRows - 1) * 8f + 16f else 8f
     val actions = 16f + 46f + 16f + 20f + 24f
     val available = viewportHeightDp - heading - picker - actions
-    return available.coerceIn(244f, 296f)
+    // 大字号为两行码值、标题和提示预留空间，避免把中间的条码挤成细线。
+    return available.coerceIn(244f, 296f).coerceAtLeast(244f + (scale - 1f) * 96f)
 }
 
-/** 不跨页面或账号缓存可直接使用的身份码。 */
-internal fun identityMatrix(content: String, type: CodeType): BitMatrix {
+/** Code 128 的每一行完全相同。只画一行，交给 Image 以最近邻铺满高度，静区和条宽不变。 */
+internal fun identityMatrix(content: String, type: CodeType, widthPx: Int = 1000): BitMatrix {
     require(canRenderIdentityCode(content, type))
     val qr = type == CodeType.QR
     return MultiFormatWriter().encode(
         content,
         if (qr) BarcodeFormat.QR_CODE else BarcodeFormat.CODE_128,
-        1000, if (qr) 1000 else 300,
+        if (qr) 1000 else widthPx, if (qr) 1000 else 1,
         mapOf(EncodeHintType.MARGIN to if (qr) 4 else 20),
     )
 }
@@ -133,23 +135,27 @@ fun BarcodeImage(
     contentDescription: String,
     contentScale: ContentScale = if (type == CodeType.BARCODE) ContentScale.FillBounds else ContentScale.Fit,
 ) {
-    key(content, type) {
-        val result by produceState<Result<Bitmap>?>(null) {
-            value = withContext(Dispatchers.Default) { runCatching { identityMatrix(content, type).toBitmap() } }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val widthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else 1000
+        val result = if (type == CodeType.BARCODE) {
+            // 以屏幕实际像素宽度编码，避免 1000px 的码缩放后黑白条粗细不均。
+            remember(content, widthPx) { runCatching { identityMatrix(content, type, widthPx).toBitmap() } }
+        } else key(content, type) {
+            produceState<Result<Bitmap>?>(null) {
+                value = withContext(Dispatchers.Default) { runCatching { identityMatrix(content, type).toBitmap() } }
+            }.value
         }
         val image = result?.getOrNull()
         if (image != null) {
             Image(
                 bitmap = image.asImageBitmap(),
                 contentDescription = contentDescription,
-                modifier = modifier,
+                modifier = Modifier.fillMaxSize(),
                 contentScale = contentScale,
                 filterQuality = FilterQuality.None,
             )
-        } else {
-            Box(modifier, contentAlignment = Alignment.Center) {
-                if (result?.isFailure == true) Text("无法显示身份码，请刷新", color = Color.DarkGray)
-            }
+        } else if (result?.isFailure == true) {
+            Text("无法显示身份码，请刷新", color = Color.DarkGray)
         }
     }
 }

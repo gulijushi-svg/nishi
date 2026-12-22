@@ -51,6 +51,8 @@ data class IdCodeUiState(
     val enabledEntries: List<IdentityEntry> = IdentityEntry.entries.toList(),
     val defaultEntry: IdentityEntry? = null,
     val refreshNoticeId: Long = 0L,
+    // Only the login that owns the in-page browser. Never hold a WebView or web barcode here.
+    val inlineCainiaoOwner: Long? = null,
 ) {
     val selected: Platform get() = entry.platform
     val needsActivation: Boolean get() = requirement != null
@@ -122,12 +124,22 @@ class IdCodeViewModel(
     private var webForSelection: Long? = null
     private var lastSeenAccounts = session.credentials.value.mapValues { it.value.capturedAt }
     private val cachedCodes = mutableMapOf<IdentityEntry, CachedIdentityCode>()
+    private data class InlineStation(val owner: Long, val requirement: StationRequirement) {
+        fun asState() = IdCodeUiState(
+            entry = IdentityEntry.CAINIAO,
+            loggedIn = true,
+            requirement = requirement,
+            error = requirement.instructions(IdentityEntry.CAINIAO),
+        )
+    }
+    private var inlineStation: InlineStation? = null
     private var refreshRequestedRevision: Long? = null
     private var refreshNoticeSeq: Long = 0L
     private val _state = MutableStateFlow(decorate(IdCodeUiState(request.value.entry)))
     val state = _state.asStateFlow()
 
     override fun onCleared() {
+        inlineStation = null
         cachedCodes.clear()
         super.onCleared()
     }
@@ -142,6 +154,7 @@ class IdCodeViewModel(
     }
 
     fun returnFromStationWeb() {
+        inlineStation = null
         webForSelection = null
         awaitingLogin = false
         seenTaobao = session.credentials.value[Platform.TAOBAO]
@@ -185,7 +198,6 @@ class IdCodeViewModel(
 
     fun setDefaultEntry(entry: IdentityEntry) {
         if (entry !in identityChoices.current().enabled) return
-        persistDefault(entry)
         select(entry)
     }
 
@@ -193,6 +205,7 @@ class IdCodeViewModel(
         val current = identityChoices.current()
         if (!enabled && current.enabled.size <= 1) return
         if (!enabled) cachedCodes.remove(entry)
+        if (!enabled && entry == IdentityEntry.CAINIAO) inlineStation = null
         val nextEnabled = if (enabled) current.enabled + entry else current.enabled - entry
         var nextDefault = current.defaultEntry
         if (nextDefault != null && nextDefault !in nextEnabled) {
@@ -209,6 +222,7 @@ class IdCodeViewModel(
 
     private fun persistDefault(entry: IdentityEntry) {
         val current = identityChoices.current()
+        if (current.defaultEntry == entry && entry in current.enabled) return
         val enabled = if (entry in current.enabled) current.enabled else current.enabled + entry
         identityChoices.save(IdentityChoice(enabled, entry))
         _state.value = decorate(_state.value)
@@ -221,7 +235,10 @@ class IdCodeViewModel(
         }
         pruneCache(session.credentials.value, session.loginStates.value)
         val cached = validCachedCode(entry)
-        val nextState = if (cached != null) {
+        val station = inlineStation?.takeIf { entry == IdentityEntry.CAINIAO }
+        val nextState = if (station != null) {
+            station.asState()
+        } else if (cached != null) {
             IdCodeUiState(
                 entry = entry,
                 code = cached.code,
@@ -249,7 +266,7 @@ class IdCodeViewModel(
     }
 
     /** 由界面的 RESUMED 生命周期托管。切平台保留未过期码，换号、退出或登录失效立即清码，离开页面停止后台请求。 */
-    suspend fun showWhileVisible() {
+    suspend fun showWhileVisible(useInlineCainiao: Boolean = false) {
         applyStoredChoice()
         pruneCache(session.credentials.value, session.loginStates.value)
         // 从账号管理返回时优先显示新登录的平台，已有选择仍可用时保留用户选择。
@@ -282,6 +299,7 @@ class IdCodeViewModel(
                 pruneCache(creds, states)
                 Triple(req, creds[req.platform]?.capturedAt, states[req.platform]?.needRelogin == true)
             }.distinctUntilChanged().collectLatest { (req, capturedAt, expired) ->
+                if (req != request.value) return@collectLatest
                 var manualRefresh = refreshRequestedRevision == req.revision
                 if (manualRefresh) refreshRequestedRevision = null
                 val platform = req.platform
@@ -302,7 +320,17 @@ class IdCodeViewModel(
                     _state.value = decorate(IdCodeUiState(req.entry, error = if (expired) "登录已失效，请重新登录" else null))
                     return@collectLatest
                 }
-                while (true) {
+                // A timer can resume after select() but before collectLatest cancels its job.
+                // Gate both countdowns and network completions on the current selection and login.
+                fun stillSelected() = request.value == req && session.isCurrent(cred) &&
+                    loginStates.value[platform]?.needRelogin != true
+
+                val station = inlineStation
+                if (selectedStation && !manualRefresh && station != null && station.owner == capturedAt) {
+                    _state.value = decorate(station.asState())
+                    return@collectLatest
+                }
+                while (stillSelected()) {
                     val current = session.credentials.value[platform]?.takeIf { it.capturedAt == capturedAt } ?: break
                     val cached = validCachedCode(req.entry, capturedAt)
                     val activeCode: CachedIdentityCode
@@ -333,7 +361,7 @@ class IdCodeViewModel(
                             // Keep ticking the existing code during manual refresh; drop immediately if it expires mid-request.
                             val expiryGuard = if (preserved != null) {
                                 launch {
-                                    while (true) {
+                                    while (stillSelected()) {
                                         val left = preserved.deadline - now()
                                         if (left <= 0L) {
                                             evictIfSame(req.entry, preserved)
@@ -374,7 +402,7 @@ class IdCodeViewModel(
                             }
                         }
                         currentCoroutineContext().ensureActive()
-                        if (!session.isCurrent(current) || request.value != req) break
+                        if (!stillSelected()) break
 
                         val failure = fetchedResult.exceptionOrNull()
                         if (failure != null) {
@@ -393,12 +421,16 @@ class IdCodeViewModel(
                             }
                             if (failure is PlatformError.NeedActivate) {
                                 cachedCodes.remove(req.entry)
+                                if (selectedStation && useInlineCainiao) {
+                                    inlineStation = InlineStation(capturedAt, failure.requirement)
+                                }
                                 _state.value = decorate(
                                     IdCodeUiState(
                                         entry = req.entry,
                                         loggedIn = true,
                                         loading = false,
                                         offerStationWeb = allowWeb &&
+                                            !useInlineCainiao &&
                                             failure.requirement in setOf(StationRequirement.CHECK_WEB, StationRequirement.VERIFICATION),
                                         requirement = failure.requirement.takeIf { platform == Platform.TAOBAO },
                                         error = if (platform == Platform.TAOBAO) failure.requirement.instructions(req.entry)
@@ -460,13 +492,14 @@ class IdCodeViewModel(
                                     if (current.extra["staticSeg"] == null) rememberSegment(current, code)
                                 } else session.markChecked(current, true)
                                 val deadline = code.expireAt ?: (now() + 180_000L)
+                                if (selectedStation) inlineStation = null
                                 activeCode = CachedIdentityCode(capturedAt, code, deadline)
                                 cachedCodes[req.entry] = activeCode
                             }
                         }
                     }
 
-                    while (true) {
+                    while (stillSelected()) {
                         val remaining = activeCode.deadline - now()
                         if (remaining <= 0L) {
                             evictIfSame(req.entry, activeCode)
@@ -491,8 +524,16 @@ class IdCodeViewModel(
                 }
             }
         } finally {
+            inlineStation = null
             pruneCache(session.credentials.value, session.loginStates.value)
             _state.value = decorate(IdCodeUiState(request.value.entry))
+        }
+    }
+
+    internal fun releaseHiddenStation(owner: Long) {
+        if (request.value.entry != IdentityEntry.CAINIAO && inlineStation?.owner == owner) {
+            inlineStation = null
+            _state.value = decorate(_state.value)
         }
     }
 
@@ -500,6 +541,15 @@ class IdCodeViewModel(
         credentials: Map<Platform, Credential>,
         loginStates: Map<Platform, PlatformLoginState>,
     ) {
+        val station = inlineStation
+        if (station != null && (credentials[Platform.TAOBAO]?.capturedAt != station.owner ||
+                loginStates[Platform.TAOBAO]?.needRelogin == true ||
+                IdentityEntry.CAINIAO !in identityChoices.current().enabled)
+        ) {
+            inlineStation = null
+            // An account can also be revoked while another platform is selected.
+            _state.value = decorate(_state.value)
+        }
         val currentNow = now()
         val iterator = cachedCodes.entries.iterator()
         while (iterator.hasNext()) {
@@ -527,6 +577,7 @@ class IdCodeViewModel(
     }
 
     private fun evictPlatform(platform: Platform) {
+        if (platform == Platform.TAOBAO) inlineStation = null
         val iterator = cachedCodes.entries.iterator()
         while (iterator.hasNext()) {
             if (iterator.next().key.platform == platform) iterator.remove()
@@ -555,7 +606,11 @@ class IdCodeViewModel(
 
     private fun decorate(state: IdCodeUiState): IdCodeUiState {
         val choice = identityChoices.current()
-        return state.copy(enabledEntries = choice.orderedEnabled(), defaultEntry = choice.defaultEntry)
+        return state.copy(
+            enabledEntries = choice.orderedEnabled(),
+            defaultEntry = choice.defaultEntry,
+            inlineCainiaoOwner = inlineStation?.owner,
+        )
     }
 
     private fun rememberSegment(cred: Credential, code: IdentityCode) {
