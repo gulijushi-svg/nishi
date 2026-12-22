@@ -59,6 +59,26 @@ final class PickupIdentityUITests: XCTestCase {
     }
 
     @MainActor
+    func testDemoSwitchingRetainsCodeAndTogglesBarcodeFormat() {
+        let app = openIdentity(arguments: [])
+        let toggle = app.buttons["pickup.identity.toggleFormat"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        XCTAssertEqual(toggle.label, "显示二维码")
+
+        toggle.tap()
+        XCTAssertTrue(app.buttons["显示条形码"].waitForExistence(timeout: 4))
+
+        let pdd = app.buttons["pickup.identity.platform.pdd"]
+        XCTAssertTrue(pdd.waitForExistence(timeout: 6))
+        pdd.tap()
+        XCTAssertTrue(app.staticTexts["DEMO-PDD-NOT-VALID"].waitForExistence(timeout: 6))
+
+        let sf = app.buttons["pickup.identity.platform.sf"]
+        sf.tap()
+        XCTAssertTrue(app.staticTexts["DEMO-SF-NOT-VALID"].waitForExistence(timeout: 2))
+    }
+
+    @MainActor
     private func capture(_ app: XCUIApplication, name: String) {
         let screenshot = app.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)

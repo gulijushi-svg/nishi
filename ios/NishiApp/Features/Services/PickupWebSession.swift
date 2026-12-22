@@ -37,6 +37,10 @@ final class PickupWebSession: Identifiable {
         browsers.add(browser)
     }
 
+    func unregister(_ browser: PickupIdentityBrowser) {
+        browsers.remove(browser)
+    }
+
     func clearLogin() async {
         guard !isClearing else { return }
         isClearing = true

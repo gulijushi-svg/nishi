@@ -30,22 +30,22 @@ if(!window.__nishiCainiaoCard){
     'html[data-nishi-card],html[data-nishi-card] body{margin:0!important;background:transparent!important;overflow-x:hidden!important}',
     'html[data-nishi-card] #root{position:fixed!important;left:0!important;top:0!important;width:100vw!important;transform:translateX(-200vw)!important;pointer-events:none!important}',
     '#nishi-cainiao-card[hidden],#nishi-cainiao-card [hidden]{display:none!important}',
-    '#nishi-cainiao-card{box-sizing:border-box;padding:18px 16px 14px;color:#1A1B23;font:14px/1.45 system-ui,-apple-system,sans-serif;text-align:center}',
-    '#nishi-cainiao-card header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}',
-    '#nishi-cainiao-card h2{margin:0;font-size:16px;font-weight:700;letter-spacing:0.2px}',
-    '#nishi-cainiao-card .nishi-refresh{border:0;background:rgba(23,75,142,0.10);color:#174B8E;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer}',
-    '#nishi-cainiao-card .nishi-phone{font-size:15px;font-weight:600;margin-bottom:10px;opacity:0.9}',
-    '#nishi-cainiao-card .nishi-code-box{box-sizing:border-box;background:#FFFFFF;border-radius:14px;padding:14px 10px;box-shadow:0 1px 4px rgba(0,0,0,0.06)}',
-    '#nishi-cainiao-card [data-nishi-barcode]{display:block;width:100%;height:96px;object-fit:contain;margin:0 auto;cursor:pointer;transition:height 140ms ease}',
-    '#nishi-cainiao-card [data-nishi-barcode][data-enlarged="true"]{height:144px}',
-    '#nishi-cainiao-card .nishi-expiry{margin-top:10px;display:inline-block;padding:3px 10px;border-radius:999px;background:#EDF3FC;color:#174B8E;font-size:12px;font-weight:500}',
-    '#nishi-cainiao-card .nishi-hint{margin-top:10px;font-size:12px;color:#5D6470}',
+    '#nishi-cainiao-card{position:fixed;inset:0;overflow:auto;box-sizing:border-box;padding:18px 16px;background:#FFF;color:#1A1B23;font:14px/1.4 system-ui,-apple-system,sans-serif;text-align:center}',
+    '#nishi-cainiao-card .nishi-ready{min-height:100%;display:flex;flex-direction:column;gap:6px}',
+    '#nishi-cainiao-card header{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;min-height:26px}',
+    '#nishi-cainiao-card h2{margin:0;font-size:17px;font-weight:600}',
+    '#nishi-cainiao-card .nishi-phone{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}',
+    '#nishi-cainiao-card .nishi-code-box{box-sizing:border-box;margin:auto 0;background:#FFFFFF;border-radius:12px;padding:8px}',
+    '#nishi-cainiao-card [data-nishi-barcode]{display:block;width:100%;height:104px;image-rendering:pixelated;margin:0 auto;cursor:pointer;transition:height 140ms ease}',
+    '#nishi-cainiao-card [data-nishi-barcode][data-enlarged="true"]{height:148px}',
+    '#nishi-cainiao-card .nishi-expiry{padding:4px 10px;border-radius:999px;background:#EAF3FF;color:#005FB8;font-size:12px;font-weight:600}',
+    '#nishi-cainiao-card .nishi-hint{font-size:12px;color:#646B78}',
     '#nishi-cainiao-card .nishi-loading{padding:28px 12px 20px;display:flex;flex-direction:column;align-items:center;gap:16px}',
     '#nishi-cainiao-card .nishi-spinner{width:36px;height:36px;border:3px solid rgba(23,75,142,0.18);border-top-color:#174B8E;border-radius:50%;animation:nishi-spin 0.8s linear infinite}',
     '#nishi-cainiao-card .nishi-loading-text{font-size:19px;font-weight:700;line-height:1.35}',
     '@keyframes nishi-spin{to{transform:rotate(360deg)}}',
-    'html[data-nishi-theme="dark"] #nishi-cainiao-card{color:#F2F5FA}',
-    'html[data-nishi-theme="dark"] #nishi-cainiao-card .nishi-refresh{background:rgba(168,199,250,0.16);color:#A8C7FA}',
+    '@media (max-width:320px){#nishi-cainiao-card{padding:12px}#nishi-cainiao-card h2{font-size:16px}#nishi-cainiao-card .nishi-expiry{padding:4px 7px}#nishi-cainiao-card [data-nishi-barcode]{height:88px}}',
+    'html[data-nishi-theme="dark"] #nishi-cainiao-card{background:#272931;color:#F2F5FA}',
     'html[data-nishi-theme="dark"] #nishi-cainiao-card .nishi-expiry{background:rgba(168,199,250,0.14);color:#B8D2FB}',
     'html[data-nishi-theme="dark"] #nishi-cainiao-card .nishi-hint{color:#A6B0C2}',
     'html[data-nishi-theme="dark"] #nishi-cainiao-card .nishi-spinner{border-color:rgba(168,199,250,0.22);border-top-color:#A8C7FA}'
@@ -90,7 +90,11 @@ if(!window.__nishiCainiaoCard){
       card.hidden=true;
       if(barcode){
         barcode.removeAttribute('src');
-        barcode.removeAttribute('data-enlarged');
+        if(barcode.hasAttribute('data-enlarged')){
+          barcode.removeAttribute('data-enlarged');
+          var hintEl=card.querySelector('.nishi-hint');
+          if(hintEl)hintEl.textContent='点按条码放大';
+        }
       }
     }
     document.documentElement.removeAttribute('data-nishi-card');
@@ -114,23 +118,23 @@ if(!window.__nishiCainiaoCard){
     card.innerHTML='<div class="nishi-loading"><div class="nishi-spinner" aria-hidden="true"></div>'+
       '<div class="nishi-loading-text">正在获取菜鸟驿站身份码</div></div>'+
       '<div class="nishi-ready" hidden>'+
-      '<header><h2>菜鸟出库码</h2><button type="button" class="nishi-refresh">刷新</button></header>'+
+      '<header><h2>菜鸟出库码</h2><div class="nishi-expiry" hidden></div></header>'+
+      '<div class="nishi-code-box"><img data-nishi-barcode alt="菜鸟出库码" role="button" tabindex="0"></div>'+
       '<div class="nishi-phone" hidden></div>'+
-      '<div class="nishi-code-box"><img data-nishi-barcode alt="菜鸟出库码"></div>'+
-      '<div class="nishi-expiry" hidden></div>'+
-      '<div class="nishi-hint">点按条码可放大 · 仅供本人取件</div></div>';
+      '<div class="nishi-hint">点按条码放大</div></div>';
     loadingPane=card.querySelector('.nishi-loading');
     readyPane=card.querySelector('.nishi-ready');
     barcode=card.querySelector('[data-nishi-barcode]');
     phone=card.querySelector('.nishi-phone');
     expiry=card.querySelector('.nishi-expiry');
-    card.querySelector('.nishi-refresh').addEventListener('click',function(){
-      this.disabled=true;
-      location.reload();
-    });
     barcode.addEventListener('click',function(){
       var enlarged=this.getAttribute('data-enlarged')==='true';
       this.setAttribute('data-enlarged',enlarged?'false':'true');
+      var hintEl=card.querySelector('.nishi-hint');
+      if(hintEl)hintEl.textContent=enlarged?'点按条码放大':'点按条码还原';
+    });
+    barcode.addEventListener('keydown',function(e){
+      if(e.key==='Enter'||e.key===' '){e.preventDefault();this.click();}
     });
     document.body.appendChild(card);
   }
@@ -186,7 +190,11 @@ if(!window.__nishiCainiaoCard){
   function queue(){
     if(scheduled)return;
     scheduled=true;
-    setTimeout(sync,120);
+    if(typeof requestAnimationFrame==='function'){
+      requestAnimationFrame(sync);
+    }else{
+      setTimeout(sync,16);
+    }
   }
   window.__nishiCainiaoCard=function(dark){
     darkMode=!!dark;
@@ -196,6 +204,10 @@ if(!window.__nishiCainiaoCard){
       observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['src','class','style']});
     }
     if(!timer){
+      document.addEventListener('load',function(e){
+        if(e.target===barcode||(e.target&&e.target.id==='auth-code-id'))queue();
+      },true);
+      document.addEventListener('visibilitychange',function(){if(!document.hidden)sync();});
       timer=setInterval(function(){if(!document.hidden)sync();},1000);
     }
   };

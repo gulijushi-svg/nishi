@@ -48,6 +48,42 @@ final class CainiaoCardScriptTests: XCTestCase, WKNavigationDelegate {
             """)
     }
 
+    func testBarcodeEnlargementUnifiedHeaderAndDarkTheme() async throws {
+        let webView = try await loadFixture(content: """
+            <div class="home-name-1">138****1234</div>
+            <img id="auth-code-id" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=">
+            <div class="info-bottom-root-1">3分钟后自动刷新</div>
+            """)
+        try await waitForPhase(.ready, in: webView)
+        try await assertPage(webView, """
+            document.querySelector('.nishi-refresh') === null &&
+            document.querySelector('#nishi-cainiao-card header .nishi-expiry').textContent === '3分钟后自动刷新' &&
+            document.querySelector('.nishi-phone').textContent === '138****1234' &&
+            document.querySelector('.nishi-hint').textContent === '点按条码放大'
+            """)
+
+        _ = try await webView.evaluateJavaScript("document.querySelector('[data-nishi-barcode]').click(); true;")
+        try await assertPage(webView, """
+            document.querySelector('[data-nishi-barcode]').getAttribute('data-enlarged') === 'true' &&
+            document.querySelector('.nishi-hint').textContent === '点按条码还原'
+            """)
+
+        _ = try await webView.evaluateJavaScript("window.__nishiCainiaoCard(true); true;")
+        try await assertPage(webView, """
+            document.documentElement.getAttribute('data-nishi-theme') === 'dark'
+            """)
+
+        _ = try await webView.evaluateJavaScript("""
+            document.getElementById('root').insertAdjacentHTML('beforeend', '<input type="tel">');
+            true;
+            """)
+        try await waitForPhase(.official, in: webView)
+        try await assertPage(webView, """
+            !document.querySelector('[data-nishi-barcode]').hasAttribute('data-enlarged') &&
+            document.querySelector('.nishi-hint').textContent === '点按条码放大'
+            """)
+    }
+
     private func loadFixture(content: String = "") async throws -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
