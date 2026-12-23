@@ -40,9 +40,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fengkao.timetable.data.local.WallpaperConfig
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.PeriodTime
 import com.fengkao.timetable.ui.theme.BrandGreen
+import com.fengkao.timetable.ui.theme.BrandGreenSoft
 import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.CoursePalette
 import com.fengkao.timetable.ui.theme.IsDark
@@ -50,6 +52,7 @@ import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.paletteFor
+import java.io.File
 import java.time.LocalDate
 
 private val DAY_CHARS = listOf("一", "二", "三", "四", "五", "六", "日")
@@ -66,11 +69,11 @@ private val LeftColumnWidth = 58.dp
 private val HeaderHeight = 46.dp
 internal val ScheduleHeaderHeight = HeaderHeight
 
-/** 今日强调（示例图的暖红） */
+/** 暖红日期字在浅色和深色遮罩上均需保持小字对比度。 */
 private val TodayAccent: Color
-    get() = if (IsDark) Color(0xFFF08A8A) else Color(0xFFD95F5F)
+    get() = if (IsDark) Color(0xFFFF9898) else Color(0xFFB23545)
 
-/** 白色网格底 + 浅灰网格线 */
+/** 默认网格使用当前主题的卡片色。 */
 private val GridBg: Color get() = com.fengkao.timetable.ui.theme.CampusCard
 private val GridLine: Color
     get() = if (IsDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF1F1F3)
@@ -79,8 +82,8 @@ private val GridLine: Color
  * 二维网格（对照参考图）：
  * - 交叉角：月份（数字 + 英文缩写），强调色
  * - 横轴：单字星期 + 日期 + 圆点；周六/周日使用强调色；今日为“今” + 暖红点
- * - 纵轴：无底色，大节次号 + 紧凑起止时间
- * - 白色网格底 + 浅灰网格线；课程为马卡龙色块，教师/教室沉底浅色遮罩内居中
+ * - 纵轴：大节次号 + 紧凑起止时间；有背景图时单独保护文字对比度
+ * - 课程为马卡龙色块，教师/教室沉底浅色遮罩内居中
  */
 @Composable
 fun ScheduleGrid(
@@ -93,6 +96,8 @@ fun ScheduleGrid(
     draft: GridDraft? = null,
     onCourseClick: (CourseBlock) -> Unit,
     modifier: Modifier = Modifier,
+    wallpaperFile: File? = null,
+    wallpaperConfig: WallpaperConfig = WallpaperConfig(),
 ) {
     // 只由设置决定：勾选“显示周六 / 周日”就恒显示 7 列（即使当周末没课），
     // 避免列数随周次忽宽忽窄、也避免开关看起来“失灵”。
@@ -102,16 +107,18 @@ fun ScheduleGrid(
         shownDays.associateWith { day -> weekCourses.filter { it.dayOfWeek == day } }
     }
     val narrow = shownDays.last > 5
-    val headerBg = GridBg
-    val weekendColor = if (IsDark) Color(0xFFA8CFFF) else BrandGreen
+    // 排课视图有自己的不透明圆角卡片，需在卡片内铺满同一张背景。
+    val wallpaper = activeWallpaper(wallpaperFile, wallpaperConfig) ?: LocalScheduleWallpaper.current
+    val axis = wallpaper?.config?.axisBackground()
+    val weekendColor = BrandInk
 
-    Column(modifier) {
+    ScheduleGridLayer(modifier, wallpaper) {
         // ---- 横轴：交叉角月份（强调色）+ 单字星期 + 日期 + 圆点 ----
         Row(
             Modifier
                 .fillMaxWidth()
                 .height(HeaderHeight)
-                .background(headerBg)
+                .background(axis ?: GridBg)
         ) {
             Box(
                 Modifier
@@ -133,7 +140,7 @@ fun ScheduleGrid(
                         fontSize = 8.sp,
                         lineHeight = 10.sp,
                         letterSpacing = 1.sp,
-                        color = BrandInk.copy(alpha = 0.65f),
+                        color = BrandInk,
                     )
                 }
             }
@@ -168,7 +175,7 @@ fun ScheduleGrid(
                             lineHeight = 10.sp,
                             color = when {
                                 isToday -> TodayAccent
-                                isWeekend -> weekendColor.copy(alpha = 0.75f)
+                                isWeekend -> weekendColor
                                 else -> InkGray
                             },
                         )
@@ -189,7 +196,7 @@ fun ScheduleGrid(
             }
         }
 
-        // ---- 主体：时间轴（无底色）+ 白色网格 ----
+        // ---- 主体：时间轴 + 网格 ----
         Box(
             Modifier
                 .fillMaxWidth()
@@ -200,6 +207,7 @@ fun ScheduleGrid(
                     Modifier
                         .width(LeftColumnWidth)
                         .fillMaxHeight()
+                        .background(axis ?: Color.Transparent)
                 ) {
                     for (p in 1..maxPeriod) {
                         val pt = periodTimes.getOrNull(p - 1)
@@ -238,19 +246,20 @@ fun ScheduleGrid(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .background(GridBg)
+                        .background(if (wallpaper == null) GridBg else Color.Transparent)
                 ) {
                     Canvas(Modifier.fillMaxSize()) {
                         val rowHeight = RowHeight.toPx()
                         val dayWidth = size.width / shownDays.count()
-                        val stroke = 1.dp.toPx()
+                        val stroke = if (wallpaper == null) 1.dp.toPx() else 0.6.dp.toPx()
+                        val line = if (wallpaper == null) GridLine else InkDark.copy(alpha = 0.17f)
                         for (period in 0 until maxPeriod) {
                             val y = period * rowHeight
-                            drawLine(GridLine, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
+                            drawLine(line, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
                         }
                         for (column in 0 until shownDays.count()) {
                             val x = column * dayWidth
-                            drawLine(GridLine, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke)
+                            drawLine(line, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke)
                         }
                     }
                     Row(Modifier.fillMaxSize()) {
@@ -264,6 +273,7 @@ fun ScheduleGrid(
                                             ((course.endPeriod - course.startPeriod + 1) * RowHeight.value).dp - 6.dp
                                         CourseCard(
                                             course = course,
+                                            wallpaperConfig = wallpaper?.config,
                                             narrow = narrow,
                                             paletteMap = paletteMap,
                                             modifier = Modifier
@@ -283,6 +293,7 @@ fun ScheduleGrid(
                                             ((slot.end - slot.start + 1) * RowHeight.value).dp - 6.dp
                                         GhostCard(
                                             title = draft.label.ifBlank { "新建课程" },
+                                            wallpaperConfig = wallpaper?.config,
                                             place = draft.place,
                                             day = slot.day,
                                             start = slot.start,
@@ -375,6 +386,7 @@ fun ScheduleGrid(
 @Composable
 private fun GhostCard(
     title: String,
+    wallpaperConfig: WallpaperConfig?,
     place: String,
     day: Int,
     start: Int,
@@ -384,14 +396,20 @@ private fun GhostCard(
     narrow: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val base = if (conflict) Color(0xFFFFE4E6) else BrandGreen
-    val ink = if (conflict) Color(0xFFBE123C) else BrandGreen
+    val base = when {
+        conflict -> Color(0xFFFFE4E6)
+        wallpaperConfig != null -> BrandGreenSoft
+        else -> BrandGreen.copy(alpha = 0.14f)
+    }
+    val ink = if (conflict) Color(0xFF991432) else BrandInk
+    val label = if (wallpaperConfig != null) {
+        Modifier.background(base.copy(alpha = 0.94f), RoundedCornerShape(3.dp))
+    } else Modifier
     Column(
         modifier
             .fillMaxWidth()
-            .alpha(if (active) 0.96f else 0.80f)
-            .clip(RoundedCornerShape(5.dp))
-            .background(base.copy(alpha = if (conflict) 0.92f else 0.14f))
+            .alpha(if (wallpaperConfig != null) 1f else if (active) 0.96f else 0.80f)
+            .courseSurface(base, RoundedCornerShape(5.dp), wallpaperConfig)
             .border(
                 width = if (active) 1.5.dp else 1.dp,
                 color = ink.copy(alpha = if (active) 0.95f else 0.45f),
@@ -402,6 +420,7 @@ private fun GhostCard(
     ) {
         Text(
             if (conflict) "⚠ 撞课" else title,
+            modifier = label,
             fontSize = if (narrow) 9.sp else 10.5.sp,
             lineHeight = if (narrow) 11.sp else 12.5.sp,
             fontWeight = FontWeight.Bold,
@@ -412,10 +431,11 @@ private fun GhostCard(
         )
         Text(
             "周${DAY_CHARS[(day - 1).coerceIn(0, 6)]} $start-${end}节",
+            modifier = label,
             fontSize = 8.sp,
             lineHeight = 10.sp,
             fontWeight = FontWeight.SemiBold,
-            color = ink.copy(alpha = 0.85f),
+            color = ink,
             maxLines = 1,
         )
         Spacer(Modifier.weight(1f))
@@ -424,13 +444,13 @@ private fun GhostCard(
                 place,
                 fontSize = 8.sp,
                 lineHeight = 10.sp,
-                color = ink.copy(alpha = 0.8f),
+                color = ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(3.dp))
-                    .background(Color.White.copy(alpha = 0.55f))
+                    .background(if (conflict) Color.White.copy(alpha = 0.55f) else BrandGreenSoft)
                     .padding(horizontal = 2.dp, vertical = 1.dp),
                 textAlign = TextAlign.Center,
             )
@@ -442,6 +462,7 @@ private fun GhostCard(
 @Composable
 private fun CourseCard(
     course: CourseBlock,
+    wallpaperConfig: WallpaperConfig?,
     narrow: Boolean,
     paletteMap: Map<String, CoursePalette>,
     modifier: Modifier = Modifier,
@@ -452,8 +473,7 @@ private fun CourseCard(
         modifier
             .shadow(elevation = 1.dp, shape = RoundedCornerShape(5.dp), clip = false)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(5.dp))
-            .background(pal.container)
+            .courseSurface(pal.container, RoundedCornerShape(5.dp), wallpaperConfig)
             .clickable(onClick = onClick)
     ) {
         // 课程名（一级，顶部居中）
@@ -462,12 +482,13 @@ private fun CourseCard(
             fontSize = if (narrow) 10.sp else 12.sp,
             lineHeight = if (narrow) 12.sp else 14.sp,
             fontWeight = FontWeight.Bold,
-            color = pal.title,
+            color = pal.title.courseInk(wallpaperConfig),
             maxLines = if (narrow) 3 else 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
+                .courseLabel(wallpaperConfig)
                 .padding(horizontal = 4.dp, vertical = 4.dp),
         )
         Spacer(Modifier.weight(1f).heightIn(min = 2.dp))
@@ -485,7 +506,7 @@ private fun CourseCard(
                         course.teacher,
                         fontSize = 9.sp,
                         lineHeight = 10.sp,
-                        color = pal.body,
+                        color = pal.body.courseInk(wallpaperConfig),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
@@ -496,7 +517,8 @@ private fun CourseCard(
                         course.place,
                         fontSize = if (narrow) 8.sp else 9.sp,
                         lineHeight = if (narrow) 9.sp else 11.sp,
-                        color = pal.body.copy(alpha = 0.85f),
+                        color = if (wallpaperConfig == null) pal.body.copy(alpha = 0.85f)
+                            else pal.body.courseInk(wallpaperConfig),
                         maxLines = if (narrow) 3 else 2,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,

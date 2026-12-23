@@ -1,7 +1,7 @@
 package com.fengkao.timetable.ui.profile
 
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -11,17 +11,31 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.fengkao.timetable.ui.theme.*
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal val DangerBg: Color get() = if (IsDark) Color(0x33C0392B) else Color(0xFFFFF1F0)
 internal val DangerFg: Color get() = if (IsDark) Color(0xFFFF9B95) else Color(0xFFD64541)
@@ -123,8 +137,64 @@ internal fun SettingsHint(text: String, error: Boolean = false) {
 }
 
 @Composable
-internal fun StudentAvatar(name: String, large: Boolean = false) {
-    Box(Modifier.size(if (large) 76.dp else 52.dp).clip(CircleShape).background(BrandGreen), contentAlignment = Alignment.Center) {
-        Text(name.trim().take(1).ifBlank { "学" }, color = Color.White, fontSize = if (large) 30.sp else 22.sp, fontWeight = FontWeight.Bold)
+internal fun rememberPhotoFile(revision: Long, lookup: () -> File?): File? {
+    if (revision <= 0L) return null
+    // 存储层会检查文件是否存在和长度。只在版本变化时检查，避免组合时在主线程访问磁盘。
+    return produceState<File?>(null, revision, lookup) {
+        value = withContext(Dispatchers.IO) { lookup() }
+    }.value
+}
+
+@Composable
+internal fun StudentAvatar(
+    name: String,
+    large: Boolean = false,
+    avatarFile: File? = null,
+    avatarRevision: Long = 0L,
+    showEditBadge: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    val edit = if (onClick != null) {
+        Modifier.clickable(role = Role.Button, onClickLabel = "更换头像", onClick = onClick)
+            .semantics { contentDescription = "更换头像" }
+    } else Modifier
+    Box(Modifier.size(if (large) 76.dp else 52.dp).then(edit)) {
+        Box(
+            Modifier.matchParentSize().clip(CircleShape).background(BrandGreen),
+            contentAlignment = Alignment.Center,
+        ) {
+            // 姓氏一直留在底层，初次加载、切换或文件损坏时都不会露出空白。
+            val initial = remember(name) {
+                val trimmed = name.trim().ifBlank { "学" }
+                trimmed.substring(0, trimmed.offsetByCodePoints(0, 1))
+            }
+            Text(
+                initial,
+                modifier = Modifier.clearAndSetSemantics { },
+                color = Color.White, fontSize = if (large) 30.sp else 22.sp, fontWeight = FontWeight.Bold,
+            )
+            if (avatarFile != null && avatarRevision > 0L) {
+                val context = LocalContext.current
+                val request = remember(context, avatarFile, avatarRevision) {
+                    ImageRequest.Builder(context).data(avatarFile)
+                        .memoryCacheKey("avatar_$avatarRevision")
+                        .diskCacheKey("avatar_$avatarRevision")
+                        .crossfade(true).build()
+                }
+                AsyncImage(
+                    model = request, contentDescription = null,
+                    modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop,
+                )
+            }
+        }
+        if (showEditBadge) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).size(if (large) 26.dp else 21.dp)
+                    .background(CardWhite, CircleShape).border(1.dp, Hairline, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.Edit, null, Modifier.size(if (large) 15.dp else 12.dp), tint = BrandInk)
+            }
+        }
     }
 }

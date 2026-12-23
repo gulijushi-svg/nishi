@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,13 +42,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import com.fengkao.timetable.ui.theme.campusBackground
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -67,6 +68,7 @@ import com.fengkao.timetable.data.model.CustomCourse
 import com.fengkao.timetable.data.model.PeriodTime
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.collectMainPageState
+import com.fengkao.timetable.ui.profile.rememberPhotoFile
 import com.fengkao.timetable.ui.theme.BrandGreen
 import com.fengkao.timetable.ui.theme.BrandInk
 import com.fengkao.timetable.ui.theme.BrandGreenSoft
@@ -75,7 +77,7 @@ import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.SheetColor
-import com.fengkao.timetable.ui.theme.appBackground
+import com.fengkao.timetable.ui.theme.campusBackground
 import com.fengkao.timetable.ui.theme.paletteFor
 import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
 import java.time.LocalDate
@@ -159,9 +161,11 @@ fun AgendaScreen(
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().background(campusBackground()).statusBarsPadding(),
-    ) {
+    val wallpaper = if (mode == AgendaMode.WEEK && settings.wallpaperEnabled) {
+        val file = rememberPhotoFile(settings.wallpaperRevision, viewModel::wallpaperFile)
+        activeWallpaper(file, settings.wallpaperConfig())
+    } else null
+    AgendaSurface(wallpaper, header = {
         AgendaTopBar(
             mode = mode,
             anchor = monthAnchor,
@@ -221,6 +225,7 @@ fun AgendaScreen(
             onNotice = { noticeTick++ },
             onPickWeek = { weekSheetTick++ },
         )
+    }) {
         Box(Modifier.weight(1f)) {
             when (mode) {
                 AgendaMode.LIST -> AgendaList(
@@ -352,6 +357,26 @@ fun AgendaScreen(
         )
     }
 
+}
+
+@Composable
+private fun AgendaSurface(
+    wallpaper: ScheduleWallpaper?,
+    header: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxSize().background(campusBackground())) {
+        if (wallpaper != null) {
+            ScheduleWallpaperLayer(wallpaper.file, wallpaper.config, Modifier.matchParentSize())
+        }
+        Column(Modifier.fillMaxSize()) {
+            val axis = wallpaper?.config?.axisBackground() ?: Color.Transparent
+            Column(Modifier.fillMaxWidth().background(axis).statusBarsPadding()) { header() }
+            CompositionLocalProvider(LocalScheduleWallpaper provides wallpaper) {
+                content()
+            }
+        }
+    }
 }
 
 @Composable
