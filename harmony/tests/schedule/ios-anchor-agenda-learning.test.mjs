@@ -1,22 +1,12 @@
 // Synthetic iOS parity regressions for non-Monday term anchors, 14-day agenda, and LearningTimetable period parsing.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import { root, useHostKits } from '../integration/host-kits.mjs'
 
-const schedRoot = new URL('../../entry/src/main/ets/features/schedule/', import.meta.url)
-const studyRoot = new URL('../../entry/src/main/ets/features/study/', import.meta.url)
-const hooks = registerHooks({
-  resolve(specifier, context, next) {
-    if (context.parentURL?.startsWith(schedRoot.href) && /^\.\/(?:Schedule|IOSSchedule|CourseEditor)[A-Za-z]+$/.test(specifier)) {
-      return next(specifier + '.ts', context)
-    }
-    if (context.parentURL?.startsWith(studyRoot.href) && /^\.\/[A-Za-z]+$/.test(specifier)) {
-      return next(specifier + '.ts', context)
-    }
-    return next(specifier, context)
-  }
-})
+const schedRoot = new URL('features/schedule/', root)
+const studyRoot = new URL('features/study/', root)
+const hooks = useHostKits({})
 const m = await import(new URL('ScheduleModel.ts', schedRoot))
 const p = await import(new URL('ScheduleParity.ts', schedRoot))
 const v = await import(new URL('IOSScheduleVisual.ts', schedRoot))

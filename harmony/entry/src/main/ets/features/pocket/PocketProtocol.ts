@@ -1,4 +1,54 @@
 /** iOS PocketClient.swift / PocketProtocol.swift. I/O is injected for native and offline use. */
+import { NishiRollout } from '../../core/NishiRollout'
+import {
+  OauthPair as NishiOauthPair,
+  PocketActivity as NishiPocketActivity,
+  PocketActivityDetail as NishiPocketActivityDetail,
+  PocketActivityPage as NishiPocketActivityPage,
+  PocketErrorKindCases as NishiPocketErrorKindCases,
+  PocketQr as NishiPocketQr,
+  PocketSchool as NishiPocketSchool,
+  SchoolCodePair as NishiSchoolCodePair,
+  academicStudentId as nishiPocketAcademicStudentId,
+  activitiesOnDay as nishiPocketActivitiesOnDay,
+  checkPocketBody as nishiCheckPocketBody,
+  countdownText as nishiPocketCountdownText,
+  digUsername as nishiPocketDigUsername,
+  extractActivityId as nishiPocketExtractActivityId,
+  extractOauth as nishiPocketExtractOauth,
+  isPhone as nishiPocketIsPhone,
+  isTrustedWebUrl as nishiPocketIsTrustedWebUrl,
+  markedDaysInMonth as nishiPocketMarkedDaysInMonth,
+  matchZhengzhouNormal as nishiPocketMatchZhengzhouNormal,
+  mergeSchoolCodes as nishiPocketMergeSchoolCodes,
+  parseActivities as nishiPocketParseActivities,
+  parseActivityDetail as nishiPocketParseActivityDetail,
+  parseLegacySchoolCodes as nishiPocketParseLegacySchoolCodes,
+  parsePocketQr as nishiPocketParseQr,
+  parseSchoolList as nishiPocketParseSchoolList,
+  plainPocketText as nishiPocketPlainText
+} from '../../generated/NishiPocket'
+import type { PocketOkCheck as NishiPocketOkCheck } from '../../generated/NishiPocket'
+import {
+  PocketCreditAttachment as NishiCreditAttachment,
+  PocketCreditAuditStep as NishiCreditAuditStep,
+  PocketCreditCategory as NishiCreditCategory,
+  PocketCreditDetailField as NishiCreditDetailField,
+  PocketCreditFormEntry as NishiCreditFormEntry,
+  PocketCreditModuleTab as NishiCreditModuleTab,
+  PocketCreditOverview as NishiCreditOverview,
+  PocketCreditRecord as NishiCreditRecord,
+  PocketCreditRecordDetail as NishiCreditRecordDetail,
+  PocketCreditRecordPage as NishiCreditRecordPage,
+  PocketCreditStatusTabCases as NishiCreditStatusTabCases,
+  creditLabel as nishiCreditLabel,
+  creditTabs as nishiCreditTabs,
+  filterCreditCategories as nishiFilterCreditCategories,
+  parseCreditCategories as nishiParseCreditCategories,
+  parseCreditOverview as nishiParseCreditOverview,
+  parseCreditRecordDetail as nishiParseCreditRecordDetail,
+  parseCreditRecords as nishiParseCreditRecords
+} from '../../generated/NishiCredit'
 
 export const POCKET_SCHOOL_NAME: string = '郑州师范学院'
 export const POCKET_USER_AGENT: string = 'client:Android version:7.1.39 Product:Pixel 6 OsVersion:12'
@@ -194,15 +244,27 @@ export class MemoryPocketSessionStore implements PocketSessionStore {
 }
 
 export function pocketIsPhone(account: string): boolean {
-  return account.length === 11 && account.startsWith('1') && /^[0-9]+$/.test(account)
+  return NishiRollout.execute<boolean>(
+    'pocket',
+    (): boolean => account.length === 11 && account.startsWith('1') && /^[0-9]+$/.test(account),
+    (): boolean => nishiPocketIsPhone(account),
+    (a: boolean, b: boolean): boolean => a === b
+  )
 }
 
 /** iOS PocketIdentity.academicStudentId: a phone-like schedule id defers to the teaching account. */
 export function pocketAcademicStudentId(scheduleStudentId: string | undefined, teachingAccount: string | undefined): string {
-  const fromSchedule: string = (scheduleStudentId ?? '').trim()
-  const teaching: string = (teachingAccount ?? '').trim()
-  if (fromSchedule !== '' && !pocketIsPhone(fromSchedule)) return fromSchedule
-  return teaching
+  return NishiRollout.execute<string>(
+    'pocket',
+    (): string => {
+      const fromSchedule: string = (scheduleStudentId ?? '').trim()
+      const teaching: string = (teachingAccount ?? '').trim()
+      if (fromSchedule !== '' && !pocketIsPhone(fromSchedule)) return fromSchedule
+      return teaching
+    },
+    (): string => nishiPocketAcademicStudentId(scheduleStudentId, teachingAccount),
+    (a: string, b: string): boolean => a === b
+  )
 }
 
 export function pocketText(value: unknown): string {
@@ -258,77 +320,278 @@ function pocketIsAuthFailure(json: Record<string, unknown>, message: string): bo
   return code === '401' || message.includes('登录已过期') || (code === '00001' && message.includes('认证'))
 }
 
-/** Mirror of PocketProtocol.pocketEnsureOk: code "0" is success; bad gateway -> transient. */
-export function pocketEnsureOk(body: string): Record<string, unknown> {
-  let parsed: unknown
-  try { parsed = JSON.parse(body) as unknown } catch { throw pocketTransient('PU 口袋返回了无法识别的数据') }
-  const json: Record<string, unknown> | undefined = pocketDict(parsed)
-  if (!json) throw pocketTransient('PU 口袋返回了无法识别的数据')
-  const code: string = pocketText(json['code'])
-  if (code === '0') return json
-  const message: string = pocketErrorText(json)
-  if (pocketIsAuthFailure(json, message)) throw pocketAuth(message)
-  throw pocketMessage(message)
+class PocketEnsureOutcome {
+  readonly ok: boolean
+  readonly errorKind: PocketFailureKind
+  readonly errorMessage: string
+  readonly json: Record<string, unknown> | undefined
+
+  constructor(
+    ok: boolean,
+    errorKind: PocketFailureKind = 'message',
+    errorMessage: string = '',
+    json: Record<string, unknown> | undefined = undefined
+  ) {
+    this.ok = ok
+    this.errorKind = errorKind
+    this.errorMessage = errorMessage
+    this.json = json
+  }
 }
 
-export function pocketParseSchoolList(body: string): PocketSchool[] {
-  const data: Record<string, unknown> | undefined = pocketDict(pocketEnsureOk(body)['data'])
-  const list: Record<string, unknown>[] = pocketList(data === undefined ? undefined : data['list'])
+function pocketEnsureOutcomesEqual(a: PocketEnsureOutcome, b: PocketEnsureOutcome): boolean {
+  if (a.ok !== b.ok) return false
+  if (a.ok) return true
+  return a.errorKind === b.errorKind && a.errorMessage === b.errorMessage
+}
+
+function pocketSchoolListFromNishi(rows: ReadonlyArray<NishiPocketSchool>): PocketSchool[] {
   const out: PocketSchool[] = []
-  for (let i: number = 0; i < list.length; i++) {
-    const name: string = pocketText(list[i]['name']).trim()
-    const id: string = pocketText(list[i]['id']).trim()
-    if (name === '' || id === '') continue
+  for (let i: number = 0; i < rows.length; i++) {
     const school: PocketSchool = new PocketSchool()
-    school.id = id; school.name = name
+    school.id = rows[i].id
+    school.name = rows[i].name
+    school.code = rows[i].code
     out.push(school)
   }
   return out
 }
 
-export function pocketParseLegacySchoolCodes(body: string): Record<string, string> {
-  const trimmed: string = body.trim()
-  if (trimmed === '') return {}
-  let raw: unknown
-  try { raw = JSON.parse(trimmed) as unknown } catch { return {} }
-  let array: unknown[] | undefined
-  if (Array.isArray(raw)) array = raw
-  else {
-    const obj: Record<string, unknown> | undefined = pocketDict(raw)
-    if (obj) {
-      if (Array.isArray(obj['content'])) array = obj['content'] as unknown[]
-      else {
-        const data: Record<string, unknown> | undefined = pocketDict(obj['data'])
-        if (data && Array.isArray(data['list'])) array = data['list'] as unknown[]
-      }
+function pocketSchoolListToNishi(rows: PocketSchool[]): NishiPocketSchool[] {
+  const out: NishiPocketSchool[] = []
+  for (let i: number = 0; i < rows.length; i++) {
+    out.push(new NishiPocketSchool(rows[i].id, rows[i].name, rows[i].code))
+  }
+  return out
+}
+
+function pocketSchoolsEqual(a: PocketSchool[], b: PocketSchool[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i: number = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id || a[i].name !== b[i].name || a[i].code !== b[i].code) return false
+  }
+  return true
+}
+
+function pocketStringRecordEqual(a: Record<string, string>, b: Record<string, string>): boolean {
+  const ka: string[] = Object.keys(a)
+  const kb: string[] = Object.keys(b)
+  if (ka.length !== kb.length) return false
+  for (let i: number = 0; i < ka.length; i++) {
+    const key: string = ka[i]
+    if (a[key] !== b[key]) return false
+  }
+  return true
+}
+
+function pocketActivityFromNishi(src: NishiPocketActivity): PocketActivity {
+  const a: PocketActivity = new PocketActivity()
+  a.id = src.id
+  a.name = src.name
+  a.address = src.address
+  a.startTime = src.startTime
+  a.endTime = src.endTime
+  a.statusName = src.statusName
+  a.credit = src.credit
+  a.puAmount = src.puAmount
+  a.joinUserCount = src.joinUserCount
+  a.allowUserCount = src.allowUserCount
+  return a
+}
+
+function pocketActivityToNishi(src: PocketActivity): NishiPocketActivity {
+  return new NishiPocketActivity(
+    src.id,
+    src.name,
+    src.address,
+    src.startTime,
+    src.endTime,
+    src.statusName,
+    src.credit,
+    src.puAmount,
+    src.joinUserCount,
+    src.allowUserCount
+  )
+}
+
+function pocketActivitiesEqual(a: PocketActivity[], b: PocketActivity[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i: number = 0; i < a.length; i++) {
+    const x: PocketActivity = a[i]
+    const y: PocketActivity = b[i]
+    if (
+      x.id !== y.id ||
+      x.name !== y.name ||
+      x.address !== y.address ||
+      x.startTime !== y.startTime ||
+      x.endTime !== y.endTime ||
+      x.statusName !== y.statusName ||
+      x.credit !== y.credit ||
+      x.puAmount !== y.puAmount ||
+      x.joinUserCount !== y.joinUserCount ||
+      x.allowUserCount !== y.allowUserCount
+    ) {
+      return false
     }
   }
-  if (!array) return {}
-  const codes: Record<string, string> = {}
-  for (let i: number = 0; i < array.length; i++) {
-    const item: Record<string, unknown> | undefined = pocketDict(array[i])
-    if (!item) continue
-    const name: string = pocketText(item['name']).trim()
-    const code: string = pocketText(item['school']).trim()
-    if (name !== '' && code !== '') codes[name] = code
+  return true
+}
+
+function pocketActivityPageEqual(a: PocketPage<PocketActivity>, b: PocketPage<PocketActivity>): boolean {
+  return a.count === b.count && a.page === b.page && a.total === b.total && pocketActivitiesEqual(a.items, b.items)
+}
+
+/** Mirror of PocketProtocol.pocketEnsureOk: code "0" is success; bad gateway -> transient. */
+export function pocketEnsureOk(body: string): Record<string, unknown> {
+  const outcome: PocketEnsureOutcome = NishiRollout.execute<PocketEnsureOutcome>(
+    'pocket',
+    (): PocketEnsureOutcome => {
+      let parsed: unknown
+      try { parsed = JSON.parse(body) as unknown } catch {
+        return new PocketEnsureOutcome(false, 'transient', 'PU 口袋返回了无法识别的数据')
+      }
+      const json: Record<string, unknown> | undefined = pocketDict(parsed)
+      if (!json) return new PocketEnsureOutcome(false, 'transient', 'PU 口袋返回了无法识别的数据')
+      const code: string = pocketText(json['code'])
+      if (code === '0') return new PocketEnsureOutcome(true, 'message', '', json)
+      const message: string = pocketErrorText(json)
+      if (pocketIsAuthFailure(json, message)) return new PocketEnsureOutcome(false, 'auth', message)
+      return new PocketEnsureOutcome(false, 'message', message)
+    },
+    (): PocketEnsureOutcome => {
+      const checked: NishiPocketOkCheck = nishiCheckPocketBody(body)
+      if (checked.kind === 'failed') {
+        const errKind: PocketFailureKind = checked.error.kind === NishiPocketErrorKindCases.Auth
+          ? 'auth'
+          : (checked.error.kind === NishiPocketErrorKindCases.Transient ? 'transient' : 'message')
+        return new PocketEnsureOutcome(false, errKind, checked.error.message)
+      }
+      let parsed: unknown
+      try { parsed = JSON.parse(body) as unknown } catch {
+        return new PocketEnsureOutcome(false, 'transient', 'PU 口袋返回了无法识别的数据')
+      }
+      const json: Record<string, unknown> | undefined = pocketDict(parsed)
+      if (!json) return new PocketEnsureOutcome(false, 'transient', 'PU 口袋返回了无法识别的数据')
+      return new PocketEnsureOutcome(true, 'message', '', json)
+    },
+    pocketEnsureOutcomesEqual
+  )
+  if (!outcome.ok || outcome.json === undefined) {
+    throw new PocketError(outcome.errorKind, outcome.errorMessage)
   }
-  return codes
+  return outcome.json
+}
+
+export function pocketParseSchoolList(body: string): PocketSchool[] {
+  const json: Record<string, unknown> = pocketEnsureOk(body)
+  return NishiRollout.execute<PocketSchool[]>(
+    'pocket',
+    (): PocketSchool[] => {
+      const data: Record<string, unknown> | undefined = pocketDict(json['data'])
+      const list: Record<string, unknown>[] = pocketList(data === undefined ? undefined : data['list'])
+      const out: PocketSchool[] = []
+      for (let i: number = 0; i < list.length; i++) {
+        const name: string = pocketText(list[i]['name']).trim()
+        const id: string = pocketText(list[i]['id']).trim()
+        if (name === '' || id === '') continue
+        const school: PocketSchool = new PocketSchool()
+        school.id = id; school.name = name
+        out.push(school)
+      }
+      return out
+    },
+    (): PocketSchool[] => pocketSchoolListFromNishi(nishiPocketParseSchoolList(body)),
+    pocketSchoolsEqual
+  )
+}
+
+export function pocketParseLegacySchoolCodes(body: string): Record<string, string> {
+  return NishiRollout.execute<Record<string, string>>(
+    'pocket',
+    (): Record<string, string> => {
+      const trimmed: string = body.trim()
+      if (trimmed === '') return {}
+      let raw: unknown
+      try { raw = JSON.parse(trimmed) as unknown } catch { return {} }
+      let array: unknown[] | undefined
+      if (Array.isArray(raw)) array = raw
+      else {
+        const obj: Record<string, unknown> | undefined = pocketDict(raw)
+        if (obj) {
+          if (Array.isArray(obj['content'])) array = obj['content'] as unknown[]
+          else {
+            const data: Record<string, unknown> | undefined = pocketDict(obj['data'])
+            if (data && Array.isArray(data['list'])) array = data['list'] as unknown[]
+          }
+        }
+      }
+      if (!array) return {}
+      const codes: Record<string, string> = {}
+      for (let i: number = 0; i < array.length; i++) {
+        const item: Record<string, unknown> | undefined = pocketDict(array[i])
+        if (!item) continue
+        const name: string = pocketText(item['name']).trim()
+        const code: string = pocketText(item['school']).trim()
+        if (name !== '' && code !== '') codes[name] = code
+      }
+      return codes
+    },
+    (): Record<string, string> => {
+      const pairs: ReadonlyArray<NishiSchoolCodePair> = nishiPocketParseLegacySchoolCodes(body)
+      const codes: Record<string, string> = {}
+      for (let i: number = 0; i < pairs.length; i++) {
+        codes[pairs[i].name] = pairs[i].code
+      }
+      return codes
+    },
+    pocketStringRecordEqual
+  )
 }
 
 export function pocketMergeSchoolCodes(schools: PocketSchool[], codes: Record<string, string>): PocketSchool[] {
-  return schools.map((school: PocketSchool): PocketSchool => {
-    const copy: PocketSchool = new PocketSchool()
-    copy.id = school.id; copy.name = school.name
-    copy.code = codes[school.name] ?? ''
-    return copy
-  })
+  return NishiRollout.execute<PocketSchool[]>(
+    'pocket',
+    (): PocketSchool[] => schools.map((school: PocketSchool): PocketSchool => {
+      const copy: PocketSchool = new PocketSchool()
+      copy.id = school.id; copy.name = school.name
+      copy.code = codes[school.name] ?? ''
+      return copy
+    }),
+    (): PocketSchool[] => {
+      const codeKeys: string[] = Object.keys(codes)
+      const pairs: NishiSchoolCodePair[] = []
+      for (let i: number = 0; i < codeKeys.length; i++) {
+        pairs.push(new NishiSchoolCodePair(codeKeys[i], codes[codeKeys[i]]))
+      }
+      return pocketSchoolListFromNishi(nishiPocketMergeSchoolCodes(pocketSchoolListToNishi(schools), pairs))
+    },
+    pocketSchoolsEqual
+  )
 }
 
 export function pocketMatchSchool(schools: PocketSchool[]): PocketSchool | undefined {
-  for (let i: number = 0; i < schools.length; i++) {
-    if (schools[i].name.trim() === POCKET_SCHOOL_NAME) return schools[i]
-  }
-  return undefined
+  return NishiRollout.execute<PocketSchool | undefined>(
+    'pocket',
+    (): PocketSchool | undefined => {
+      for (let i: number = 0; i < schools.length; i++) {
+        if (schools[i].name.trim() === POCKET_SCHOOL_NAME) return schools[i]
+      }
+      return undefined
+    },
+    (): PocketSchool | undefined => {
+      const matched: NishiPocketSchool | undefined = nishiPocketMatchZhengzhouNormal(pocketSchoolListToNishi(schools))
+      if (matched === undefined) return undefined
+      const out: PocketSchool = new PocketSchool()
+      out.id = matched.id
+      out.name = matched.name
+      out.code = matched.code
+      return out
+    },
+    (a: PocketSchool | undefined, b: PocketSchool | undefined): boolean => {
+      if (a === undefined || b === undefined) return a === b
+      return a.id === b.id && a.name === b.name && a.code === b.code
+    }
+  )
 }
 
 /** Exact field sets of iOS pocketLoginBody / Android loginBody. */
@@ -380,29 +643,49 @@ export function pocketApplyLogin(session: PocketSession, body: string): PocketSm
 
 /** Extract oauth_token / oauth_token_secret from the legacy login response (regex, like iOS/Android). */
 export function pocketExtractOauth(body: string): [string, string] | undefined {
-  const tokenMatch: RegExpExecArray | null = /"oauth_token"\s*:\s*"([^"]+)"/.exec(body)
-  if (tokenMatch === null || tokenMatch[1] === '') return undefined
-  const secretMatch: RegExpExecArray | null = /"oauth_token_secret"\s*:\s*"([^"]+)"/.exec(body)
-  return [tokenMatch[1], secretMatch === null ? '' : secretMatch[1]]
+  return NishiRollout.execute<[string, string] | undefined>(
+    'pocket',
+    (): [string, string] | undefined => {
+      const tokenMatch: RegExpExecArray | null = /"oauth_token"\s*:\s*"([^"]+)"/.exec(body)
+      if (tokenMatch === null || tokenMatch[1] === '') return undefined
+      const secretMatch: RegExpExecArray | null = /"oauth_token_secret"\s*:\s*"([^"]+)"/.exec(body)
+      return [tokenMatch[1], secretMatch === null ? '' : secretMatch[1]]
+    },
+    (): [string, string] | undefined => {
+      const pair: NishiOauthPair | undefined = nishiPocketExtractOauth(body)
+      return pair === undefined ? undefined : [pair.token, pair.secret]
+    },
+    (a: [string, string] | undefined, b: [string, string] | undefined): boolean => {
+      if (a === undefined || b === undefined) return a === b
+      return a[0] === b[0] && a[1] === b[1]
+    }
+  )
 }
 
 /** userName resolved for phone logins (iOS pocketDigUsername: data can be an object or a list). */
 export function pocketDigUsername(body: string): string {
-  let parsed: unknown
-  try { parsed = JSON.parse(body) as unknown } catch { return '' }
-  const root: Record<string, unknown> | undefined = pocketDict(parsed)
-  if (!root) return ''
-  const data: unknown = root['data']
-  let map: Record<string, unknown> | undefined
-  if (Array.isArray(data)) map = pocketDict((data as unknown[])[0])
-  else map = pocketDict(data)
-  if (!map) return ''
-  const keys: string[] = ['username', 'userName', 'user_name']
-  for (let i: number = 0; i < keys.length; i++) {
-    const value: string = pocketText(map[keys[i]]).trim()
-    if (value !== '') return value
-  }
-  return ''
+  return NishiRollout.execute<string>(
+    'pocket',
+    (): string => {
+      let parsed: unknown
+      try { parsed = JSON.parse(body) as unknown } catch { return '' }
+      const root: Record<string, unknown> | undefined = pocketDict(parsed)
+      if (!root) return ''
+      const data: unknown = root['data']
+      let map: Record<string, unknown> | undefined
+      if (Array.isArray(data)) map = pocketDict((data as unknown[])[0])
+      else map = pocketDict(data)
+      if (!map) return ''
+      const keys: string[] = ['username', 'userName', 'user_name']
+      for (let i: number = 0; i < keys.length; i++) {
+        const value: string = pocketText(map[keys[i]]).trim()
+        if (value !== '') return value
+      }
+      return ''
+    },
+    (): string => nishiPocketDigUsername(body),
+    (a: string, b: string): boolean => a === b
+  )
 }
 
 function pocketPageMeta(data: Record<string, unknown>): [number, number, number] {
@@ -430,16 +713,33 @@ function pocketActivityFromItem(item: Record<string, unknown>): PocketActivity |
 /** iOS pocketParseActivities / Android parseActivities: pageInfo + list; items without id skipped. */
 export function pocketParseActivities(body: string): PocketPage<PocketActivity> {
   const json: Record<string, unknown> = pocketEnsureOk(body)
-  const data: Record<string, unknown> = pocketDict(json['data']) ?? {}
-  const page: PocketPage<PocketActivity> = new PocketPage<PocketActivity>()
-  const raw: Record<string, unknown>[] = pocketList(data['list'])
-  for (let i: number = 0; i < raw.length; i++) {
-    const item: PocketActivity | undefined = pocketActivityFromItem(raw[i])
-    if (item) page.items.push(item)
-  }
-  const meta: [number, number, number] = pocketPageMeta(data)
-  page.count = meta[0]; page.page = meta[1]; page.total = meta[2]
-  return page
+  return NishiRollout.execute<PocketPage<PocketActivity>>(
+    'pocket',
+    (): PocketPage<PocketActivity> => {
+      const data: Record<string, unknown> = pocketDict(json['data']) ?? {}
+      const page: PocketPage<PocketActivity> = new PocketPage<PocketActivity>()
+      const raw: Record<string, unknown>[] = pocketList(data['list'])
+      for (let i: number = 0; i < raw.length; i++) {
+        const item: PocketActivity | undefined = pocketActivityFromItem(raw[i])
+        if (item) page.items.push(item)
+      }
+      const meta: [number, number, number] = pocketPageMeta(data)
+      page.count = meta[0]; page.page = meta[1]; page.total = meta[2]
+      return page
+    },
+    (): PocketPage<PocketActivity> => {
+      const gen: NishiPocketActivityPage = nishiPocketParseActivities(body, 0)
+      const page: PocketPage<PocketActivity> = new PocketPage<PocketActivity>()
+      for (let i: number = 0; i < gen.items.length; i++) {
+        page.items.push(pocketActivityFromNishi(gen.items[i]))
+      }
+      page.count = gen.count
+      page.page = gen.page
+      page.total = gen.total
+      return page
+    },
+    pocketActivityPageEqual
+  )
 }
 
 export function pocketButtonList(value: unknown): Record<string, unknown>[] {
@@ -461,8 +761,13 @@ export function pocketButtonList(value: unknown): Record<string, unknown>[] {
 }
 
 export function pocketPlainText(raw: string): string {
-  return raw.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim()
+  return NishiRollout.execute<string>(
+    'pocket',
+    (): string => raw.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim(),
+    (): string => nishiPocketPlainText(raw),
+    (a: string, b: string): boolean => a === b
+  )
 }
 
 export function pocketNonZero(value: string): boolean {
@@ -487,16 +792,26 @@ export function pocketTimeRange(start: string, end: string): string {
 }
 
 export function pocketCountdownText(endAtMillis: number, nowMillis: number): string {
-  if (!Number.isFinite(endAtMillis) || endAtMillis <= 0) return ''
-  const diff: number = endAtMillis - nowMillis
-  if (diff <= 0) return '活动已结束'
-  const total: number = Math.floor(diff / 1000)
-  const days: number = Math.floor(total / 86400)
-  const hours: number = Math.floor((total % 86400) / 3600)
-  const minutes: number = Math.floor((total % 3600) / 60)
-  const seconds: number = total % 60
-  const two = (v: number): string => (v < 10 ? '0' : '') + v.toString()
-  return days.toString() + '天 ' + two(hours) + ':' + two(minutes) + ':' + two(seconds)
+  return NishiRollout.execute<string>(
+    'pocket',
+    (): string => {
+      if (!Number.isFinite(endAtMillis) || endAtMillis <= 0) return ''
+      const diff: number = endAtMillis - nowMillis
+      if (diff <= 0) return '活动已结束'
+      const total: number = Math.floor(diff / 1000)
+      const days: number = Math.floor(total / 86400)
+      const hours: number = Math.floor((total % 86400) / 3600)
+      const minutes: number = Math.floor((total % 3600) / 60)
+      const seconds: number = total % 60
+      const two = (v: number): string => (v < 10 ? '0' : '') + v.toString()
+      return days.toString() + '天 ' + two(hours) + ':' + two(minutes) + ':' + two(seconds)
+    },
+    (): string => {
+      if (!Number.isFinite(endAtMillis) || endAtMillis <= 0) return ''
+      return nishiPocketCountdownText(endAtMillis, nowMillis)
+    },
+    (a: string, b: string): boolean => a === b
+  )
 }
 
 export type PocketStatusTone = 'green' | 'accent' | 'orange' | 'tertiary' | 'indigo'
@@ -563,8 +878,78 @@ function pocketNamedList(value: unknown, allowPureYear: boolean = false): string
 function pocketTime(raw: string): number {
   return Date.parse(raw.trim().replace(' ', 'T') + '+08:00')
 }
-export function pocketParseActivityDetail(body: string, nowMillis: number = Date.now()): PocketActivityDetail {
-  const json: Record<string, unknown> = pocketEnsureOk(body)
+function pocketActivityDetailFromNishi(src: NishiPocketActivityDetail): PocketActivityDetail {
+  const d: PocketActivityDetail = new PocketActivityDetail()
+  d.id = src.id
+  d.name = src.name
+  d.address = src.address
+  d.startTime = src.startTime
+  d.endTime = src.endTime
+  d.statusName = src.statusName
+  d.credit = src.credit
+  d.content = src.content
+  d.actionLabel = src.actionLabel
+  d.actionEvent = src.actionEvent
+  d.actionEnabled = src.actionEnabled
+  d.collected = src.collected
+  d.ruleName = src.ruleName
+  d.puAmount = src.puAmount
+  d.signInAddress = src.signInAddress
+  d.signOutAddress = src.signOutAddress
+  d.needAudit = src.needAudit
+  d.categoryName = src.categoryName
+  d.levelName = src.levelName
+  d.creatorName = src.creatorName
+  d.joinStartTime = src.joinStartTime
+  d.joinEndTime = src.joinEndTime
+  d.duration = src.duration
+  d.allowUserCount = src.allowUserCount
+  d.joinUserCount = src.joinUserCount
+  d.signInUserCount = src.signInUserCount
+  d.signOutUserCount = src.signOutUserCount
+  d.endAtMillis = src.endAtMillis
+  d.logoUrl = src.logoUrl
+  d.pictures = src.pictures.slice()
+  d.signStartTime = src.signStartTime
+  d.signOutStartTime = src.signOutStartTime
+  d.signTypeName = src.signTypeName
+  d.signOutRule = src.signOutRule
+  d.newsTitle = src.newsTitle
+  d.newsContent = src.newsContent
+  d.averageStar = src.averageStar
+  d.joinScope = src.joinScope
+  d.contact = src.contact
+  return d
+}
+
+function pocketActivityDetailsEqual(a: PocketActivityDetail, b: PocketActivityDetail): boolean {
+  if (
+    a.id !== b.id || a.name !== b.name || a.address !== b.address ||
+    a.startTime !== b.startTime || a.endTime !== b.endTime || a.statusName !== b.statusName ||
+    a.credit !== b.credit || a.content !== b.content || a.actionLabel !== b.actionLabel ||
+    a.actionEvent !== b.actionEvent || a.actionEnabled !== b.actionEnabled ||
+    a.collected !== b.collected || a.ruleName !== b.ruleName || a.puAmount !== b.puAmount ||
+    a.signInAddress !== b.signInAddress || a.signOutAddress !== b.signOutAddress ||
+    a.needAudit !== b.needAudit || a.categoryName !== b.categoryName || a.levelName !== b.levelName ||
+    a.creatorName !== b.creatorName || a.joinStartTime !== b.joinStartTime || a.joinEndTime !== b.joinEndTime ||
+    a.duration !== b.duration || a.allowUserCount !== b.allowUserCount || a.joinUserCount !== b.joinUserCount ||
+    a.signInUserCount !== b.signInUserCount || a.signOutUserCount !== b.signOutUserCount ||
+    a.endAtMillis !== b.endAtMillis || a.logoUrl !== b.logoUrl ||
+    a.signStartTime !== b.signStartTime || a.signOutStartTime !== b.signOutStartTime ||
+    a.signTypeName !== b.signTypeName || a.signOutRule !== b.signOutRule ||
+    a.newsTitle !== b.newsTitle || a.newsContent !== b.newsContent ||
+    a.averageStar !== b.averageStar || a.joinScope !== b.joinScope || a.contact !== b.contact ||
+    a.pictures.length !== b.pictures.length
+  ) {
+    return false
+  }
+  for (let i: number = 0; i < a.pictures.length; i++) {
+    if (a.pictures[i] !== b.pictures[i]) return false
+  }
+  return true
+}
+
+function pocketParseActivityDetailNative(json: Record<string, unknown>, nowMillis: number): PocketActivityDetail {
   const data: Record<string, unknown> = pocketDict(json['data']) ?? {}
   const base: Record<string, unknown> = pocketDict(data['baseInfo']) ?? data
   const userStatus: Record<string, unknown> = pocketDict(data['userStatus']) ?? {}
@@ -653,6 +1038,19 @@ export function pocketParseActivityDetail(body: string, nowMillis: number = Date
     d.actionLabel = fallback.trim() !== '' ? fallback : '报名未开始'; d.actionEvent = ''; d.actionEnabled = false
   }
   return d
+}
+
+export function pocketParseActivityDetail(body: string, nowMillis: number = Date.now()): PocketActivityDetail {
+  const json: Record<string, unknown> = pocketEnsureOk(body)
+  return NishiRollout.execute<PocketActivityDetail>(
+    'pocket',
+    (): PocketActivityDetail => pocketParseActivityDetailNative(json, nowMillis),
+    (): PocketActivityDetail => {
+      const gen: NishiPocketActivityDetail | undefined = nishiPocketParseActivityDetail(body, nowMillis)
+      return gen !== undefined ? pocketActivityDetailFromNishi(gen) : pocketParseActivityDetailNative(json, nowMillis)
+    },
+    pocketActivityDetailsEqual
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -877,44 +1275,80 @@ export function reconcilePocketScanSelection(
   return out
 }
 
+function pocketScanFromNishi(qr: NishiPocketQr): PocketScan {
+  const code: PocketScan = new PocketScan()
+  code.kind = qr.kind
+  code.raw = qr.raw
+  code.uid = qr.uid
+  code.name = qr.name
+  code.timestamp = qr.timestamp ?? 0
+  code.activityId = qr.activityId ?? 0
+  code.url = qr.url
+  return code
+}
+
+function pocketScansEqual(a: PocketScan, b: PocketScan): boolean {
+  return a.kind === b.kind &&
+    a.raw === b.raw &&
+    a.uid === b.uid &&
+    a.name === b.name &&
+    a.timestamp === b.timestamp &&
+    a.activityId === b.activityId &&
+    a.url === b.url
+}
+
 export function pocketIsTrustedWebUrl(raw: string): boolean {
-  const text: string = raw.trim()
-  if (!text || /[\x00-\x20\\]/.test(text)) return false
-  const match = /^https:\/\/([^\/:?#@]+)(?:[\/?#]|$)/i.exec(text)
-  if (!match) return false
-  const host: string = match[1].toLowerCase().replace(/\.+$/, '')
-  return host === 'pocketuni.net' || host.endsWith('.pocketuni.net')
+  return NishiRollout.execute<boolean>(
+    'pocket',
+    (): boolean => {
+      const text: string = raw.trim()
+      if (!text || /[\x00-\x20\\]/.test(text)) return false
+      const match: RegExpExecArray | null = /^https:\/\/([^\/:?#@]+)(?:[\/?#]|$)/i.exec(text)
+      if (!match) return false
+      const host: string = match[1].toLowerCase().replace(/\.+$/, '')
+      return host === 'pocketuni.net' || host.endsWith('.pocketuni.net')
+    },
+    (): boolean => nishiPocketIsTrustedWebUrl(raw),
+    (a: boolean, b: boolean): boolean => a === b
+  )
 }
 
 export function pocketScan(raw: string): PocketScan {
-  const code = new PocketScan()
-  const trimmed: string = raw.trim()
-  if (!trimmed) return code
-  code.raw = trimmed
-  const userMatch = /^xyhui:\/\/user\/(\d+)(?:\/(\d{10})(?:\/(.*))?)?$/.exec(trimmed)
-  if (userMatch) {
-    code.kind = 'user'
-    code.uid = userMatch[1]
-    code.timestamp = userMatch[2] ? Number(userMatch[2]) : 0
-    try { code.name = decodeURIComponent(userMatch[3] ?? '') } catch { code.name = userMatch[3] ?? '' }
-    return code
-  }
-  const eventMatch = /^xyhui:\/\/(activity|event)\/(\d+)(?:\/(\d+))?(?:[/?#]|$)/i.exec(trimmed)
-  if (eventMatch) {
-    code.kind = eventMatch[1].toLowerCase()
-    code.activityId = linkId(eventMatch[2])
-    code.timestamp = eventMatch[3] ? Number(eventMatch[3]) : 0
-    return code
-  }
-  if (/^https?:\/\//i.test(trimmed)) {
-    code.kind = 'url'
-    code.url = trimmed
-    code.activityId = pocketSharedActivity(trimmed)
-    return code
-  }
-  code.kind = 'text'
-  code.activityId = pocketSharedActivity(trimmed)
-  return code
+  return NishiRollout.execute<PocketScan>(
+    'pocket',
+    (): PocketScan => {
+      const code: PocketScan = new PocketScan()
+      const trimmed: string = raw.trim()
+      if (!trimmed) return code
+      code.raw = trimmed
+      const userMatch: RegExpExecArray | null = /^xyhui:\/\/user\/(\d+)(?:\/(\d{10})(?:\/(.*))?)?$/.exec(trimmed)
+      if (userMatch) {
+        code.kind = 'user'
+        code.uid = userMatch[1]
+        code.timestamp = userMatch[2] ? Number(userMatch[2]) : 0
+        try { code.name = decodeURIComponent(userMatch[3] ?? '') } catch { code.name = userMatch[3] ?? '' }
+        return code
+      }
+      const eventMatch: RegExpExecArray | null = /^xyhui:\/\/(activity|event)\/(\d+)(?:\/(\d+))?(?:[/?#]|$)/i.exec(trimmed)
+      if (eventMatch) {
+        code.kind = eventMatch[1].toLowerCase()
+        code.activityId = linkId(eventMatch[2])
+        code.timestamp = eventMatch[3] ? Number(eventMatch[3]) : 0
+        return code
+      }
+      if (/^https?:\/\//i.test(trimmed)) {
+        code.kind = 'url'
+        code.url = trimmed
+        code.activityId = pocketSharedActivity(trimmed)
+        return code
+      }
+      code.kind = 'text'
+      code.activityId = pocketSharedActivity(trimmed)
+      return code
+    },
+    (): PocketScan => pocketScanFromNishi(nishiPocketParseQr(raw)),
+    pocketScansEqual
+  )
 }
 
 function pocketBase64DecodeUtf8(raw: string): string {
@@ -964,43 +1398,53 @@ function linkId(raw: string): number {
   return /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : 0
 }
 
-/** Only extract an ID. User input is never opened as a URL or used as a network origin. */
-export function pocketSharedActivity(raw: string, depth: number = 0): number {
+function pocketSharedActivityNative(raw: string, depth: number): number {
   if (depth > 2) return 0
-  const urls = raw.slice(0, 4096).match(/(?:https?|puapp|nishi|xyhui):\/\/[^\s<>"，。！；？]+/gi) ?? []
-  for (let url of urls) {
-    url = url.replace(/[.,;!?)]+$/, '')
-    const direct = /^(?:nishi:\/\/pocket\/|xyhui:\/\/)(?:activity|event)\/(\d+)(?:[/?#]|$)/i.exec(url)
+  const urls: string[] = raw.slice(0, 4096).match(/(?:https?|puapp|nishi|xyhui):\/\/[^\s<>"，。！；？]+/gi) ?? []
+  for (let i: number = 0; i < urls.length; i++) {
+    const url: string = urls[i].replace(/[.,;!?)]+$/, '')
+    const direct: RegExpExecArray | null = /^(?:nishi:\/\/pocket\/|xyhui:\/\/)(?:activity|event)\/(\d+)(?:[/?#]|$)/i.exec(url)
     if (direct && linkId(direct[1])) return linkId(direct[1])
-    const page = /^(?:https?:\/\/h5\.pocketuni\.net(?:\/[^#]*)?#?\/share\/activityDetail\/?|nishi:\/\/pocket(?:\/[^?]*)?|puapp:\/\/pocketuni\.net(?:\/share)?\/?)\?([^#]*)$/i.exec(url)
+    const page: RegExpExecArray | null = /^(?:https?:\/\/h5\.pocketuni\.net(?:\/[^#]*)?#?\/share\/activityDetail\/?|nishi:\/\/pocket(?:\/[^?]*)?|puapp:\/\/pocketuni\.net(?:\/share)?\/?)\?([^#]*)$/i.exec(url)
     if (!page) continue
     if (/^puapp:/i.test(url)) {
-      const ext = queryParam(page[1], 'ExtPar')
+      const ext: string = queryParam(page[1], 'ExtPar')
       if (ext) {
         try {
-          const info = pocketDict(JSON.parse(ext))
+          const info: Record<string, unknown> | undefined = pocketDict(JSON.parse(ext))
           if (info && (!info['redirect_type'] || info['redirect_type'] === 'event')) {
-            const relation = linkId(pocketText(info['relation_id'])) || pocketSharedActivity(pocketText(info['redirect_url']), depth + 1)
+            const relation: number = linkId(pocketText(info['relation_id'])) || pocketSharedActivityNative(pocketText(info['redirect_url']), depth + 1)
             if (relation) return relation
           }
         } catch { /* Try param / direct ID. */ }
       }
-      const param = queryParam(page[1], 'param')
+      const param: string = queryParam(page[1], 'param')
       if (param) {
         const decoded: string = pocketBase64DecodeUtf8(param)
         if (decoded) {
           try {
-            const info = pocketDict(JSON.parse(decoded))
-            const nested: number = info ? pocketSharedActivity(pocketText(info['url']), depth + 1) : 0
+            const info: Record<string, unknown> | undefined = pocketDict(JSON.parse(decoded))
+            const nested: number = info ? pocketSharedActivityNative(pocketText(info['url']), depth + 1) : 0
             if (nested) return nested
           } catch { /* Try direct ID. */ }
         }
       }
     }
-    const id = linkId(queryParam(page[1], 'activityId'))
+    const id: number = linkId(queryParam(page[1], 'activityId'))
     if (id) return id
   }
   return 0
+}
+
+/** Only extract an ID. User input is never opened as a URL or used as a network origin. */
+export function pocketSharedActivity(raw: string, depth: number = 0): number {
+  if (depth > 0) return pocketSharedActivityNative(raw, depth)
+  return NishiRollout.execute<number>(
+    'pocket',
+    (): number => pocketSharedActivityNative(raw, 0),
+    (): number => nishiPocketExtractActivityId(raw) ?? 0,
+    (a: number, b: number): boolean => a === b
+  )
 }
 
 export class PocketCalendarDate {
@@ -1046,23 +1490,69 @@ function pocketDatePrefix(year: number, month: number, day: number): string {
   return year.toString() + '-' + mm + '-' + dd
 }
 
-export function pocketMarkedDays(items: PocketActivity[], year: number, month: number): Set<number> {
-  const prefix: string = pocketDatePrefix(year, month, 0)
-  const days = new Set<number>()
+function pocketNumberSetEqual(a: Set<number>, b: Set<number>): boolean {
+  if (a.size !== b.size) return false
+  const items: number[] = Array.from(a)
   for (let i: number = 0; i < items.length; i++) {
-    const start: string = items[i].startTime
-    if (start.startsWith(prefix) && start.length >= 10) {
-      const day: number = Number(start.slice(8, 10))
-      if (Number.isInteger(day) && day >= 1 && day <= 31) days.add(day)
-    }
+    if (!b.has(items[i])) return false
   }
-  return days
+  return true
+}
+
+export function pocketMarkedDays(items: PocketActivity[], year: number, month: number): Set<number> {
+  return NishiRollout.execute<Set<number>>(
+    'pocket',
+    (): Set<number> => {
+      const prefix: string = pocketDatePrefix(year, month, 0)
+      const days: Set<number> = new Set<number>()
+      for (let i: number = 0; i < items.length; i++) {
+        const start: string = items[i].startTime
+        if (start.startsWith(prefix) && start.length >= 10) {
+          const day: number = Number(start.slice(8, 10))
+          if (Number.isInteger(day) && day >= 1 && day <= 31) days.add(day)
+        }
+      }
+      return days
+    },
+    (): Set<number> => {
+      const converted: NishiPocketActivity[] = []
+      for (let i: number = 0; i < items.length; i++) {
+        converted.push(pocketActivityToNishi(items[i]))
+      }
+      const genDays: ReadonlyArray<number> = nishiPocketMarkedDaysInMonth(converted, year, month)
+      const out: Set<number> = new Set<number>()
+      for (let i: number = 0; i < genDays.length; i++) {
+        out.add(genDays[i])
+      }
+      return out
+    },
+    pocketNumberSetEqual
+  )
 }
 
 export function pocketActivitiesOnDay(items: PocketActivity[], year: number, month: number, day: number): PocketActivity[] {
-  if (day <= 0) return items.slice()
-  const key: string = pocketDatePrefix(year, month, day)
-  return items.filter((item: PocketActivity) => item.startTime.startsWith(key))
+  return NishiRollout.execute<PocketActivity[]>(
+    'pocket',
+    (): PocketActivity[] => {
+      if (day <= 0) return items.slice()
+      const key: string = pocketDatePrefix(year, month, day)
+      return items.filter((item: PocketActivity): boolean => item.startTime.startsWith(key))
+    },
+    (): PocketActivity[] => {
+      if (day <= 0) return items.slice()
+      const converted: NishiPocketActivity[] = []
+      for (let i: number = 0; i < items.length; i++) {
+        converted.push(pocketActivityToNishi(items[i]))
+      }
+      const matched: ReadonlyArray<NishiPocketActivity> = nishiPocketActivitiesOnDay(converted, year, month, day)
+      const out: PocketActivity[] = []
+      for (let i: number = 0; i < matched.length; i++) {
+        out.push(pocketActivityFromNishi(matched[i]))
+      }
+      return out
+    },
+    pocketActivitiesEqual
+  )
 }
 
 export class PocketCreditModuleTab {
@@ -1082,20 +1572,86 @@ export class PocketCreditOverview {
   username: string = ''
 }
 
-export function pocketCreditTabs(overview: PocketCreditOverview): PocketCreditModuleTab[] {
-  const tabs: PocketCreditModuleTab[] = [new PocketCreditModuleTab(0, '二课类')]
-  if (overview.hasLabor) {
-    const short: string = overview.laborNameShort.trim() || '劳动'
-    tabs.push(new PocketCreditModuleTab(1, short + '类'))
+function creditOverviewToNishi(overview: PocketCreditOverview): NishiCreditOverview {
+  return new NishiCreditOverview(
+    overview.creditName,
+    overview.laborCreditName,
+    overview.laborName,
+    overview.laborNameShort,
+    overview.hasLabor,
+    overview.hasYoungMarx,
+    overview.realname,
+    overview.username
+  )
+}
+
+function creditOverviewFromNishi(src: NishiCreditOverview): PocketCreditOverview {
+  const out: PocketCreditOverview = new PocketCreditOverview()
+  out.creditName = src.creditName
+  out.laborCreditName = src.laborCreditName
+  out.laborName = src.laborName
+  out.laborNameShort = src.laborNameShort
+  out.hasLabor = src.hasLabor
+  out.hasYoungMarx = src.hasYoungMarx
+  out.realname = src.realname
+  out.username = src.username
+  return out
+}
+
+function creditOverviewsEqual(a: PocketCreditOverview, b: PocketCreditOverview): boolean {
+  return a.creditName === b.creditName &&
+    a.laborCreditName === b.laborCreditName &&
+    a.laborName === b.laborName &&
+    a.laborNameShort === b.laborNameShort &&
+    a.hasLabor === b.hasLabor &&
+    a.hasYoungMarx === b.hasYoungMarx &&
+    a.realname === b.realname &&
+    a.username === b.username
+}
+
+function creditTabsEqual(a: PocketCreditModuleTab[], b: PocketCreditModuleTab[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i: number = 0; i < a.length; i++) {
+    if (a[i].code !== b[i].code || a[i].title !== b[i].title) return false
   }
-  if (overview.hasYoungMarx) tabs.push(new PocketCreditModuleTab(3, '青马类'))
-  return tabs
+  return true
+}
+
+export function pocketCreditTabs(overview: PocketCreditOverview): PocketCreditModuleTab[] {
+  return NishiRollout.execute<PocketCreditModuleTab[]>(
+    'credit',
+    (): PocketCreditModuleTab[] => {
+      const tabs: PocketCreditModuleTab[] = [new PocketCreditModuleTab(0, '二课类')]
+      if (overview.hasLabor) {
+        const short: string = overview.laborNameShort.trim() || '劳动'
+        tabs.push(new PocketCreditModuleTab(1, short + '类'))
+      }
+      if (overview.hasYoungMarx) tabs.push(new PocketCreditModuleTab(3, '青马类'))
+      return tabs
+    },
+    (): PocketCreditModuleTab[] => {
+      const gen: ReadonlyArray<NishiCreditModuleTab> = nishiCreditTabs(creditOverviewToNishi(overview))
+      const out: PocketCreditModuleTab[] = []
+      for (let i: number = 0; i < gen.length; i++) {
+        out.push(new PocketCreditModuleTab(gen[i].code, gen[i].title))
+      }
+      return out
+    },
+    creditTabsEqual
+  )
 }
 
 export function pocketCreditLabel(overview: PocketCreditOverview, puType: number): string {
-  if (puType === 1) return overview.laborCreditName.trim() || '劳动学分'
-  if (puType === 2) return '双创实践学分'
-  return overview.creditName.trim() || '素拓学分'
+  return NishiRollout.execute<string>(
+    'credit',
+    (): string => {
+      if (puType === 1) return overview.laborCreditName.trim() || '劳动学分'
+      if (puType === 2) return '双创实践学分'
+      return overview.creditName.trim() || '素拓学分'
+    },
+    (): string => nishiCreditLabel(creditOverviewToNishi(overview), puType),
+    (a: string, b: string): boolean => a === b
+  )
 }
 
 export class PocketCreditFormEntry {
@@ -1169,47 +1725,245 @@ export class PocketCreditRecordDetail {
   auditSteps: PocketCreditAuditStep[] = []
 }
 
+function creditCategoryFromNishi(src: NishiCreditCategory): PocketCreditCategory {
+  const cat: PocketCreditCategory = new PocketCreditCategory()
+  cat.id = src.id
+  cat.name = src.name
+  for (let i: number = 0; i < src.forms.length; i++) {
+    const f: PocketCreditFormEntry = new PocketCreditFormEntry()
+    f.id = src.forms[i].id
+    f.name = src.forms[i].name
+    f.subtitle = src.forms[i].subtitle
+    cat.forms.push(f)
+  }
+  for (let i: number = 0; i < src.children.length; i++) {
+    cat.children.push(creditCategoryFromNishi(src.children[i]))
+  }
+  return cat
+}
+
+function creditCategoryToNishi(src: PocketCreditCategory): NishiCreditCategory {
+  const forms: NishiCreditFormEntry[] = []
+  for (let i: number = 0; i < src.forms.length; i++) {
+    forms.push(new NishiCreditFormEntry(src.forms[i].id, src.forms[i].name, src.forms[i].subtitle))
+  }
+  const children: NishiCreditCategory[] = []
+  for (let i: number = 0; i < src.children.length; i++) {
+    children.push(creditCategoryToNishi(src.children[i]))
+  }
+  return new NishiCreditCategory(src.id, src.name, children, forms)
+}
+
+function creditCategoryEqual(a: PocketCreditCategory, b: PocketCreditCategory): boolean {
+  if (a.id !== b.id || a.name !== b.name || a.forms.length !== b.forms.length || a.children.length !== b.children.length) {
+    return false
+  }
+  for (let i: number = 0; i < a.forms.length; i++) {
+    if (
+      a.forms[i].id !== b.forms[i].id ||
+      a.forms[i].name !== b.forms[i].name ||
+      a.forms[i].subtitle !== b.forms[i].subtitle
+    ) {
+      return false
+    }
+  }
+  for (let i: number = 0; i < a.children.length; i++) {
+    if (!creditCategoryEqual(a.children[i], b.children[i])) return false
+  }
+  return true
+}
+
+function creditCategoriesEqual(a: PocketCreditCategory[], b: PocketCreditCategory[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i: number = 0; i < a.length; i++) {
+    if (!creditCategoryEqual(a[i], b[i])) return false
+  }
+  return true
+}
+
+function creditRecordFromNishi(src: NishiCreditRecord): PocketCreditRecord {
+  const rec: PocketCreditRecord = new PocketCreditRecord()
+  rec.id = src.id
+  rec.formId = src.formId
+  rec.name = src.name
+  rec.categoryName = src.categoryName
+  rec.subCategoryName = src.subCategoryName
+  rec.formName = src.formName
+  rec.belongPath = src.belongPath
+  rec.puType = src.puType
+  rec.createdAt = src.createdAt
+  rec.auditor = src.auditor
+  rec.auditor2 = src.auditor2
+  rec.rejectReason = src.rejectReason
+  rec.credit = src.credit
+  rec.isVolunteerMinutes = src.isVolunteerMinutes
+  rec.volunteerMinutes = src.volunteerMinutes
+  rec.semesterName = src.semesterName
+  rec.limitNote = src.limitNote
+  return rec
+}
+
+function creditRecordPageEqual(a: PocketPage<PocketCreditRecord>, b: PocketPage<PocketCreditRecord>): boolean {
+  if (a.count !== b.count || a.page !== b.page || a.total !== b.total || a.items.length !== b.items.length) {
+    return false
+  }
+  for (let i: number = 0; i < a.items.length; i++) {
+    const x: PocketCreditRecord = a.items[i]
+    const y: PocketCreditRecord = b.items[i]
+    if (
+      x.id !== y.id || x.formId !== y.formId || x.name !== y.name ||
+      x.categoryName !== y.categoryName || x.subCategoryName !== y.subCategoryName ||
+      x.formName !== y.formName || x.belongPath !== y.belongPath || x.puType !== y.puType ||
+      x.createdAt !== y.createdAt || x.auditor !== y.auditor || x.auditor2 !== y.auditor2 ||
+      x.rejectReason !== y.rejectReason || x.credit !== y.credit ||
+      x.isVolunteerMinutes !== y.isVolunteerMinutes || x.volunteerMinutes !== y.volunteerMinutes ||
+      x.semesterName !== y.semesterName || x.limitNote !== y.limitNote
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function creditRecordDetailFromNishi(src: NishiCreditRecordDetail): PocketCreditRecordDetail {
+  const d: PocketCreditRecordDetail = new PocketCreditRecordDetail()
+  d.id = src.id
+  d.formId = src.formId
+  if (src.status === NishiCreditStatusTabCases.Approved) {
+    d.statusCode = 2
+    d.statusLabel = '已通过'
+  } else if (src.status === NishiCreditStatusTabCases.Rejected) {
+    d.statusCode = 3
+    d.statusLabel = '已驳回'
+  } else {
+    d.statusCode = 1
+    d.statusLabel = '待审核'
+  }
+  d.name = src.name.trim() !== '' ? src.name : '未命名申请'
+  d.belongPath = src.belongPath
+  d.createdAt = src.createdAt
+  d.isVolunteerMinutes = src.isVolunteerMinutes
+  d.semesterLabel = src.isVolunteerMinutes ? '志愿服务时长' : src.semesterLabel
+  d.semesterValue = src.semesterValue
+  d.ymName = src.ymName
+  for (let i: number = 0; i < src.fields.length; i++) {
+    const sf: NishiCreditDetailField = src.fields[i]
+    const f: PocketCreditDetailField = new PocketCreditDetailField()
+    f.id = sf.id
+    f.title = sf.title
+    f.valueText = sf.valueText
+    for (let j: number = 0; j < sf.attachments.length; j++) {
+      const sa: NishiCreditAttachment = sf.attachments[j]
+      const a: PocketCreditAttachment = new PocketCreditAttachment()
+      a.id = sa.id
+      a.name = sa.name
+      a.url = sa.url
+      f.attachments.push(a)
+    }
+    d.fields.push(f)
+  }
+  for (let i: number = 0; i < src.auditSteps.length; i++) {
+    const ss: NishiCreditAuditStep = src.auditSteps[i]
+    const step: PocketCreditAuditStep = new PocketCreditAuditStep()
+    step.id = ss.id
+    step.auditorName = ss.auditorName
+    step.statusName = ss.statusName
+    step.stepName = ss.stepName
+    step.time = ss.time
+    step.reason = ss.reason
+    d.auditSteps.push(step)
+  }
+  return d
+}
+
+function creditRecordDetailsEqual(a: PocketCreditRecordDetail, b: PocketCreditRecordDetail): boolean {
+  if (
+    a.id !== b.id || a.formId !== b.formId || a.statusCode !== b.statusCode ||
+    a.statusLabel !== b.statusLabel || a.name !== b.name || a.belongPath !== b.belongPath ||
+    a.createdAt !== b.createdAt || a.semesterLabel !== b.semesterLabel ||
+    a.semesterValue !== b.semesterValue || a.isVolunteerMinutes !== b.isVolunteerMinutes ||
+    a.ymName !== b.ymName || a.fields.length !== b.fields.length ||
+    a.auditSteps.length !== b.auditSteps.length
+  ) {
+    return false
+  }
+  for (let i: number = 0; i < a.fields.length; i++) {
+    const fa: PocketCreditDetailField = a.fields[i]
+    const fb: PocketCreditDetailField = b.fields[i]
+    if (fa.title !== fb.title || fa.valueText !== fb.valueText || fa.attachments.length !== fb.attachments.length) {
+      return false
+    }
+    for (let j: number = 0; j < fa.attachments.length; j++) {
+      if (
+        fa.attachments[j].id !== fb.attachments[j].id ||
+        fa.attachments[j].name !== fb.attachments[j].name ||
+        fa.attachments[j].url !== fb.attachments[j].url
+      ) {
+        return false
+      }
+    }
+  }
+  for (let i: number = 0; i < a.auditSteps.length; i++) {
+    const sa: PocketCreditAuditStep = a.auditSteps[i]
+    const sb: PocketCreditAuditStep = b.auditSteps[i]
+    if (
+      sa.auditorName !== sb.auditorName || sa.statusName !== sb.statusName ||
+      sa.stepName !== sb.stepName || sa.time !== sb.time || sa.reason !== sb.reason
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 export function pocketParseCreditOverview(infoBody: string, moduleBody: string = ''): PocketCreditOverview {
-  const out = new PocketCreditOverview()
-  if (infoBody) {
-    try {
-      const json: Record<string, unknown> = pocketEnsureOk(infoBody)
-      const data: Record<string, unknown> | undefined = pocketDict(json['data'])
-      if (data) {
-        if (pocketText(data['creditName']).trim()) out.creditName = pocketText(data['creditName']).trim()
-        if (pocketText(data['laborCreditName']).trim()) out.laborCreditName = pocketText(data['laborCreditName']).trim()
-        if (pocketText(data['laborName']).trim()) out.laborName = pocketText(data['laborName']).trim()
-        if (pocketText(data['laborNameShort']).trim()) out.laborNameShort = pocketText(data['laborNameShort']).trim()
-        out.realname = pocketText(data['realname']).trim()
-        out.username = pocketText(data['username']).trim()
+  return NishiRollout.execute<PocketCreditOverview>(
+    'credit',
+    (): PocketCreditOverview => {
+      const out: PocketCreditOverview = new PocketCreditOverview()
+      if (infoBody) {
+        try {
+          const json: Record<string, unknown> = pocketEnsureOk(infoBody)
+          const data: Record<string, unknown> | undefined = pocketDict(json['data'])
+          if (data) {
+            if (pocketText(data['creditName']).trim()) out.creditName = pocketText(data['creditName']).trim()
+            if (pocketText(data['laborCreditName']).trim()) out.laborCreditName = pocketText(data['laborCreditName']).trim()
+            if (pocketText(data['laborName']).trim()) out.laborName = pocketText(data['laborName']).trim()
+            if (pocketText(data['laborNameShort']).trim()) out.laborNameShort = pocketText(data['laborNameShort']).trim()
+            out.realname = pocketText(data['realname']).trim()
+            out.username = pocketText(data['username']).trim()
+          }
+        } catch { /* fallback defaults */ }
       }
-    } catch { /* fallback defaults */ }
-  }
-  if (moduleBody) {
-    try {
-      const json: Record<string, unknown> = pocketEnsureOk(moduleBody)
-      const data: Record<string, unknown> | undefined = pocketDict(json['data'])
-      const list: Record<string, unknown>[] = pocketList(data?.['list'])
-      for (let i: number = 0; i < list.length; i++) {
-        const short: string = pocketText(list[i]['short']).trim()
-        const enabled: boolean = pocketLong(list[i]['status']) === 1
-        if (short === 'labor') out.hasLabor = enabled
-        if (short === 'young_marx') out.hasYoungMarx = enabled
+      if (moduleBody) {
+        try {
+          const json: Record<string, unknown> = pocketEnsureOk(moduleBody)
+          const data: Record<string, unknown> | undefined = pocketDict(json['data'])
+          const list: Record<string, unknown>[] = pocketList(data?.['list'])
+          for (let i: number = 0; i < list.length; i++) {
+            const short: string = pocketText(list[i]['short']).trim()
+            const enabled: boolean = pocketLong(list[i]['status']) === 1
+            if (short === 'labor') out.hasLabor = enabled
+            if (short === 'young_marx') out.hasYoungMarx = enabled
+          }
+        } catch { /* module list optional */ }
       }
-    } catch { /* module list optional */ }
-  }
-  return out
+      return out
+    },
+    (): PocketCreditOverview => creditOverviewFromNishi(nishiParseCreditOverview(infoBody, moduleBody)),
+    creditOverviewsEqual
+  )
 }
 
 function parseCreditCategoryNode(node: Record<string, unknown>): PocketCreditCategory | undefined {
-  const cat = new PocketCreditCategory()
+  const cat: PocketCreditCategory = new PocketCreditCategory()
   cat.id = pocketLong(node['id'])
   cat.name = pocketPlainText(pocketText(node['name'])) || '未命名分类'
   const rawForms: Record<string, unknown>[] = pocketList(node['formList'])
   for (let i: number = 0; i < rawForms.length; i++) {
     const formId: number = pocketLong(rawForms[i]['id'])
     if (formId === 0) continue
-    const form = new PocketCreditFormEntry()
+    const form: PocketCreditFormEntry = new PocketCreditFormEntry()
     form.id = formId
     form.name = pocketPlainText(pocketText(rawForms[i]['name'])) || '申请表'
     form.subtitle = pocketPlainText(pocketText(rawForms[i]['title']))
@@ -1224,19 +1978,34 @@ function parseCreditCategoryNode(node: Record<string, unknown>): PocketCreditCat
 }
 
 export function pocketParseCreditCategories(body: string): PocketCreditCategory[] {
-  const data: Record<string, unknown> = pocketDict(pocketEnsureOk(body)['data']) ?? {}
-  const list: Record<string, unknown>[] = pocketList(data['list'])
-  const out: PocketCreditCategory[] = []
-  for (let i: number = 0; i < list.length; i++) {
-    const parsed: PocketCreditCategory | undefined = parseCreditCategoryNode(list[i])
-    if (parsed !== undefined) out.push(parsed)
-  }
-  return out
+  const json: Record<string, unknown> = pocketEnsureOk(body)
+  return NishiRollout.execute<PocketCreditCategory[]>(
+    'credit',
+    (): PocketCreditCategory[] => {
+      const data: Record<string, unknown> = pocketDict(json['data']) ?? {}
+      const list: Record<string, unknown>[] = pocketList(data['list'])
+      const out: PocketCreditCategory[] = []
+      for (let i: number = 0; i < list.length; i++) {
+        const parsed: PocketCreditCategory | undefined = parseCreditCategoryNode(list[i])
+        if (parsed !== undefined) out.push(parsed)
+      }
+      return out
+    },
+    (): PocketCreditCategory[] => {
+      const gen: ReadonlyArray<NishiCreditCategory> = nishiParseCreditCategories(body)
+      const out: PocketCreditCategory[] = []
+      for (let i: number = 0; i < gen.length; i++) {
+        out.push(creditCategoryFromNishi(gen[i]))
+      }
+      return out
+    },
+    creditCategoriesEqual
+  )
 }
 
 function filterSingleCreditCategory(cat: PocketCreditCategory, lower: string): PocketCreditCategory | undefined {
   if (cat.name.toLowerCase().includes(lower)) return cat
-  const matchedForms: PocketCreditFormEntry[] = cat.forms.filter((f: PocketCreditFormEntry) =>
+  const matchedForms: PocketCreditFormEntry[] = cat.forms.filter((f: PocketCreditFormEntry): boolean =>
     f.name.toLowerCase().includes(lower) || f.subtitle.toLowerCase().includes(lower))
   const matchedChildren: PocketCreditCategory[] = []
   for (let i: number = 0; i < cat.children.length; i++) {
@@ -1244,7 +2013,7 @@ function filterSingleCreditCategory(cat: PocketCreditCategory, lower: string): P
     if (next !== undefined) matchedChildren.push(next)
   }
   if (matchedForms.length === 0 && matchedChildren.length === 0) return undefined
-  const filtered = new PocketCreditCategory()
+  const filtered: PocketCreditCategory = new PocketCreditCategory()
   filtered.id = cat.id
   filtered.name = cat.name
   filtered.forms = matchedForms
@@ -1253,47 +2022,83 @@ function filterSingleCreditCategory(cat: PocketCreditCategory, lower: string): P
 }
 
 export function filterPocketCreditCategories(categories: PocketCreditCategory[], keyword: string): PocketCreditCategory[] {
-  const lower: string = keyword.trim().toLowerCase()
-  if (!lower) return categories
-  const out: PocketCreditCategory[] = []
-  for (let i: number = 0; i < categories.length; i++) {
-    const matched: PocketCreditCategory | undefined = filterSingleCreditCategory(categories[i], lower)
-    if (matched !== undefined) out.push(matched)
-  }
-  return out
+  return NishiRollout.execute<PocketCreditCategory[]>(
+    'credit',
+    (): PocketCreditCategory[] => {
+      const lower: string = keyword.trim().toLowerCase()
+      if (!lower) return categories
+      const out: PocketCreditCategory[] = []
+      for (let i: number = 0; i < categories.length; i++) {
+        const matched: PocketCreditCategory | undefined = filterSingleCreditCategory(categories[i], lower)
+        if (matched !== undefined) out.push(matched)
+      }
+      return out
+    },
+    (): PocketCreditCategory[] => {
+      const converted: NishiCreditCategory[] = []
+      for (let i: number = 0; i < categories.length; i++) {
+        converted.push(creditCategoryToNishi(categories[i]))
+      }
+      const gen: ReadonlyArray<NishiCreditCategory> = nishiFilterCreditCategories(converted, keyword)
+      const out: PocketCreditCategory[] = []
+      for (let i: number = 0; i < gen.length; i++) {
+        out.push(creditCategoryFromNishi(gen[i]))
+      }
+      return out
+    },
+    creditCategoriesEqual
+  )
 }
 
 export function pocketParseCreditRecords(body: string): PocketPage<PocketCreditRecord> {
-  const data: Record<string, unknown> = pocketDict(pocketEnsureOk(body)['data']) ?? {}
-  const out = new PocketPage<PocketCreditRecord>()
-  const list: Record<string, unknown>[] = pocketList(data['list'])
-  for (let i: number = 0; i < list.length; i++) {
-    const raw: Record<string, unknown> = list[i]
-    const id: number = pocketLong(raw['id'])
-    if (id === 0) continue
-    const rec = new PocketCreditRecord()
-    rec.id = id
-    rec.formId = pocketLong(raw['formId'])
-    rec.name = pocketText(raw['name']).trim()
-    rec.categoryName = pocketPlainText(pocketText(raw['categoryName']))
-    rec.subCategoryName = pocketPlainText(pocketText(raw['subCategoryName']))
-    rec.formName = pocketPlainText(pocketText(raw['formName']))
-    rec.belongPath = [rec.categoryName, rec.subCategoryName, rec.formName].filter((s: string) => s.length > 0).join('-')
-    rec.puType = pocketLong(raw['puType'])
-    rec.createdAt = pocketText(raw['createdAt'])
-    rec.auditor = pocketText(raw['auditor'])
-    rec.auditor2 = pocketText(raw['auditor2'])
-    rec.rejectReason = pocketText(raw['deleteReason'])
-    rec.credit = pocketText(raw['credit'])
-    rec.isVolunteerMinutes = pocketLong(raw['isZyfw']) === 1
-    rec.volunteerMinutes = pocketText(raw['zyfw'])
-    rec.semesterName = pocketText(raw['semName'])
-    rec.limitNote = pocketText(raw['limitStr'])
-    out.items.push(rec)
-  }
-  const meta = pocketPageMeta(data)
-  out.count = meta[0]; out.page = meta[1]; out.total = meta[2]
-  return out
+  const json: Record<string, unknown> = pocketEnsureOk(body)
+  return NishiRollout.execute<PocketPage<PocketCreditRecord>>(
+    'credit',
+    (): PocketPage<PocketCreditRecord> => {
+      const data: Record<string, unknown> = pocketDict(json['data']) ?? {}
+      const out: PocketPage<PocketCreditRecord> = new PocketPage<PocketCreditRecord>()
+      const list: Record<string, unknown>[] = pocketList(data['list'])
+      for (let i: number = 0; i < list.length; i++) {
+        const raw: Record<string, unknown> = list[i]
+        const id: number = pocketLong(raw['id'])
+        if (id === 0) continue
+        const rec: PocketCreditRecord = new PocketCreditRecord()
+        rec.id = id
+        rec.formId = pocketLong(raw['formId'])
+        rec.name = pocketText(raw['name']).trim()
+        rec.categoryName = pocketPlainText(pocketText(raw['categoryName']))
+        rec.subCategoryName = pocketPlainText(pocketText(raw['subCategoryName']))
+        rec.formName = pocketPlainText(pocketText(raw['formName']))
+        rec.belongPath = [rec.categoryName, rec.subCategoryName, rec.formName].filter((s: string): boolean => s.length > 0).join('-')
+        rec.puType = pocketLong(raw['puType'])
+        rec.createdAt = pocketText(raw['createdAt'])
+        rec.auditor = pocketText(raw['auditor'])
+        rec.auditor2 = pocketText(raw['auditor2'])
+        rec.rejectReason = pocketText(raw['deleteReason'])
+        rec.credit = pocketText(raw['credit'])
+        rec.isVolunteerMinutes = pocketLong(raw['isZyfw']) === 1
+        rec.volunteerMinutes = pocketText(raw['zyfw'])
+        rec.semesterName = pocketText(raw['semName'])
+        rec.limitNote = pocketText(raw['limitStr'])
+        out.items.push(rec)
+      }
+      const meta: [number, number, number] = pocketPageMeta(data)
+      out.count = meta[0]; out.page = meta[1]; out.total = meta[2]
+      return out
+    },
+    (): PocketPage<PocketCreditRecord> => {
+      const gen: NishiCreditRecordPage = nishiParseCreditRecords(body, 0)
+      const out: PocketPage<PocketCreditRecord> = new PocketPage<PocketCreditRecord>()
+      for (let i: number = 0; i < gen.items.length; i++) {
+        out.items.push(creditRecordFromNishi(gen.items[i]))
+      }
+      out.count = gen.count
+      out.page = gen.page
+      out.total = gen.total
+      return out
+    },
+    creditRecordPageEqual
+  )
 }
 
 export function mergePocketCreditRecords(old: PocketCreditRecord[], incoming: PocketCreditRecord[]): PocketCreditRecord[] {
@@ -1326,9 +2131,9 @@ function parseCreditAttachments(value: unknown): PocketCreditAttachment[] {
   return out
 }
 
-export function pocketParseCreditRecordDetail(body: string, fallbackFormId: number = 0): PocketCreditRecordDetail {
-  const data: Record<string, unknown> = pocketDict(pocketEnsureOk(body)['data']) ?? {}
-  const d = new PocketCreditRecordDetail()
+function pocketParseCreditRecordDetailNative(json: Record<string, unknown>, fallbackFormId: number): PocketCreditRecordDetail {
+  const data: Record<string, unknown> = pocketDict(json['data']) ?? {}
+  const d: PocketCreditRecordDetail = new PocketCreditRecordDetail()
   d.id = pocketLong(data['id'])
   d.formId = pocketLong(data['formId']) || fallbackFormId
   const rawStatus: number = pocketLong(data['status'])
@@ -1340,7 +2145,7 @@ export function pocketParseCreditRecordDetail(body: string, fallbackFormId: numb
     pocketPlainText(pocketText(data['categoryName'])),
     pocketPlainText(pocketText(data['subCategoryName'])),
     pocketPlainText(pocketText(data['formName']))
-  ].filter((s: string) => s.length > 0).join('-')
+  ].filter((s: string): boolean => s.length > 0).join('-')
   d.createdAt = pocketText(data['createdAt'])
   d.isVolunteerMinutes = pocketLong(data['isZyfw']) === 1
   const semName: string = pocketText(data['semName'])
@@ -1356,7 +2161,7 @@ export function pocketParseCreditRecordDetail(body: string, fallbackFormId: numb
     const rawValue: string = pocketText(opt['value']).trim()
     const credit: string = pocketText(opt['credit']).trim()
     const rawRange: unknown = opt['timeRange']
-    const range: number[] = Array.isArray(rawRange) ? (rawRange as unknown[]).map((v: unknown) => pocketLong(v)) : []
+    const range: number[] = Array.isArray(rawRange) ? (rawRange as unknown[]).map((v: unknown): number => pocketLong(v)) : []
     let valueText: string = rawValue
     if (fieldType === 5 && !rawValue && range.length >= 2) {
       valueText = creditFormatEpoch(range[0], true) + ' ~ ' + creditFormatEpoch(range[1], true)
@@ -1365,7 +2170,7 @@ export function pocketParseCreditRecordDetail(body: string, fallbackFormId: numb
     } else if (fieldType === 3 && pocketNonZero(credit)) {
       valueText = rawValue ? rawValue + '（' + credit + '）' : '(' + credit + ')'
     }
-    const f = new PocketCreditDetailField()
+    const f: PocketCreditDetailField = new PocketCreditDetailField()
     f.id = i.toString() + ':' + pocketLong(opt['id']).toString() + ':' + fieldName
     f.title = fieldName
     f.valueText = valueText
@@ -1376,7 +2181,7 @@ export function pocketParseCreditRecordDetail(body: string, fallbackFormId: numb
     pocketList(data['auditList']) : pocketList(data['auditInfo'])
   for (let i: number = 0; i < rawAudits.length; i++) {
     const a: Record<string, unknown> = rawAudits[i]
-    const step = new PocketCreditAuditStep()
+    const step: PocketCreditAuditStep = new PocketCreditAuditStep()
     step.id = i.toString() + ':' + pocketText(a['auditorName']) + ':' + pocketText(a['time'])
     step.auditorName = pocketText(a['auditorName']) || pocketText(a['auditor']) || pocketText(a['realname'])
     step.statusName = pocketText(a['statusName']) || pocketText(a['status'])
@@ -1386,6 +2191,19 @@ export function pocketParseCreditRecordDetail(body: string, fallbackFormId: numb
     if (step.auditorName || step.statusName || step.stepName || step.reason) d.auditSteps.push(step)
   }
   return d
+}
+
+export function pocketParseCreditRecordDetail(body: string, fallbackFormId: number = 0): PocketCreditRecordDetail {
+  const json: Record<string, unknown> = pocketEnsureOk(body)
+  return NishiRollout.execute<PocketCreditRecordDetail>(
+    'credit',
+    (): PocketCreditRecordDetail => pocketParseCreditRecordDetailNative(json, fallbackFormId),
+    (): PocketCreditRecordDetail => {
+      const gen: NishiCreditRecordDetail | undefined = nishiParseCreditRecordDetail(body, fallbackFormId)
+      return gen !== undefined ? creditRecordDetailFromNishi(gen) : pocketParseCreditRecordDetailNative(json, fallbackFormId)
+    },
+    creditRecordDetailsEqual
+  )
 }
 
 function validId(id: number): number {

@@ -1,5 +1,12 @@
 package com.fengkao.timetable.data.pickup.model
 
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
+import com.fengkao.timetable.generated.pickup.extractWaybill as genExtractWaybill
+import com.fengkao.timetable.generated.pickup.extractWaybillFromMessage as genExtractWaybillFromMessage
+import com.fengkao.timetable.generated.pickup.isCompleteWaybill as genIsCompleteWaybill
+import com.fengkao.timetable.generated.pickup.isSfWaybill as genIsSfWaybill
+
 /** 只取完整单号，不能把手机号、整段短信或被截断的长串发给查询接口。 */
 object WaybillNumbers {
     private val prefixed = Regex(
@@ -13,22 +20,42 @@ object WaybillNumbers {
 
     private fun valid(value: String) = value.count(Char::isDigit) >= 6 && !phone.matches(value)
 
-    /** 已拆出的单号必须完整，不能从带星号的脱敏单号中截出局部查询。 */
-    fun isComplete(value: String): Boolean = manual.matches(value.uppercase()) && valid(value)
+    private fun isCompleteNative(value: String): Boolean = manual.matches(value.uppercase()) && valid(value)
 
-    fun extract(raw: String): String {
-        val upper = raw.trim().uppercase()
-        return extractFromMessage(upper)
-            ?: upper.takeIf(::isComplete)
-            ?: generic.findAll(upper).map { it.value }.firstOrNull(::valid)
-            ?: ""
-    }
-
-    fun extractFromMessage(text: String): String? {
+    private fun extractFromMessageNative(text: String): String? {
         val upper = text.uppercase()
         return labelled.findAll(upper).map { it.groupValues[1] }.firstOrNull(::valid)
             ?: prefixed.findAll(upper).map { it.value }.firstOrNull(::valid)
     }
 
-    fun isSf(no: String): Boolean = sf.matches(no)
+    /** 已拆出的单号必须完整，不能从带星号的脱敏单号中截出局部查询。 */
+    fun isComplete(value: String): Boolean = NishiRollout.execute(
+        domain = NishiDomain.PICKUP,
+        native = { isCompleteNative(value) },
+        generated = { genIsCompleteWaybill(value) },
+    )
+
+    fun extract(raw: String): String = NishiRollout.execute(
+        domain = NishiDomain.PICKUP,
+        native = {
+            val upper = raw.trim().uppercase()
+            extractFromMessageNative(upper)
+                ?: upper.takeIf(::isCompleteNative)
+                ?: generic.findAll(upper).map { it.value }.firstOrNull(::valid)
+                ?: ""
+        },
+        generated = { genExtractWaybill(raw) },
+    )
+
+    fun extractFromMessage(text: String): String? = NishiRollout.execute(
+        domain = NishiDomain.PICKUP,
+        native = { extractFromMessageNative(text) },
+        generated = { genExtractWaybillFromMessage(text) },
+    )
+
+    fun isSf(no: String): Boolean = NishiRollout.execute(
+        domain = NishiDomain.PICKUP,
+        native = { sf.matches(no) },
+        generated = { genIsSfWaybill(no) },
+    )
 }

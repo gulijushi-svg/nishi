@@ -26,17 +26,33 @@ public enum WaybillNumbers {
 
     /// 已拆出的单号必须完整，不能从带星号的脱敏单号中截出局部查询。
     public static func isComplete(_ value: String) -> Bool {
+        NishiRollout.execute(
+            .pickup,
+            native: { isCompleteNative(value) },
+            generated: { NishiPickup.isCompleteWaybill(value) }
+        )
+    }
+
+    internal static func isCompleteNative(_ value: String) -> Bool {
         let upper = value.uppercased()
         let ns = upper as NSString
         return manualRegex.firstMatch(in: upper, range: NSRange(location: 0, length: ns.length)) != nil && valid(upper)
     }
 
     public static func extract(_ raw: String) -> String {
+        NishiRollout.execute(
+            .pickup,
+            native: { extractNative(raw) },
+            generated: { NishiPickup.extractWaybill(raw) }
+        )
+    }
+
+    private static func extractNative(_ raw: String) -> String {
         let upper = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        if let fromMessage = extractFromMessage(upper) {
+        if let fromMessage = extractFromMessageNative(upper) {
             return fromMessage
         }
-        if isComplete(upper) {
+        if isCompleteNative(upper) {
             return upper
         }
         let ns = upper as NSString
@@ -49,6 +65,14 @@ public enum WaybillNumbers {
     }
 
     public static func extractFromMessage(_ text: String) -> String? {
+        NishiRollout.execute(
+            .pickup,
+            native: { extractFromMessageNative(text) },
+            generated: { NishiPickup.extractWaybillFromMessage(text) }
+        )
+    }
+
+    internal static func extractFromMessageNative(_ text: String) -> String? {
         let upper = text.uppercased()
         let ns = upper as NSString
         let range = NSRange(location: 0, length: ns.length)
@@ -67,6 +91,14 @@ public enum WaybillNumbers {
     }
 
     public static func isSf(_ no: String) -> Bool {
+        NishiRollout.execute(
+            .pickup,
+            native: { isSfNative(no) },
+            generated: { NishiPickup.isSfWaybill(no) }
+        )
+    }
+
+    private static func isSfNative(_ no: String) -> Bool {
         let ns = no as NSString
         return sfRegex.firstMatch(in: no, range: NSRange(location: 0, length: ns.length)) != nil
     }

@@ -6,8 +6,13 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.content.SharedPreferences
 import com.fengkao.timetable.data.local.Crypto
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
 import com.fengkao.timetable.data.pickup.model.PickupCodes
 import com.fengkao.timetable.data.pickup.model.WaybillNumbers
+import com.fengkao.timetable.generated.pickup.SmsPickup as GenSmsPickup
+import com.fengkao.timetable.generated.pickup.extractPickupMessage as genExtractPickupMessage
+import com.fengkao.timetable.generated.pickup.extractPickupNotification as genExtractPickupNotification
 import kotlinx.coroutines.CancellationException
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -154,10 +159,17 @@ object SmsCodeExtractor {
      * 解析菜鸟等快递 App 通知栏推送（仅接收快递类包名）。
      * 与短信共用同一套正则识别，对菜鸟 App 来源默认补全站点名「菜鸟驿站」。
      */
-    fun extractFromNotification(packageName: String, title: String, text: String, whenMs: Long): SmsPickup? {
+    fun extractFromNotification(packageName: String, title: String, text: String, whenMs: Long): SmsPickup? =
+        NishiRollout.execute(
+            domain = NishiDomain.PICKUP,
+            native = { extractFromNotificationNative(packageName, title, text, whenMs) },
+            generated = { genExtractPickupNotification(packageName, title, text, whenMs)?.toNative() },
+        )
+
+    private fun extractFromNotificationNative(packageName: String, title: String, text: String, whenMs: Long): SmsPickup? {
         val combined = listOf(title, text).filter { it.isNotBlank() }.joinToString(" ")
         if (combined.isBlank()) return null
-        val parsed = extract(combined, whenMs) ?: return null
+        val parsed = extractNative(combined, whenMs) ?: return null
         val defaultStation = when (packageName) {
             "com.cainiao.wireless", "com.taobao.taobao" -> "菜鸟驿站"
             "com.xunmeng.pinduoduo" -> "多多驿站"
@@ -236,7 +248,13 @@ object SmsCodeExtractor {
 
     private fun makeId(code: String, station: String, date: Long) = "$code|$station|${date / 86_400_000}"
 
-    fun extract(body: String, date: Long): SmsPickup? {
+    fun extract(body: String, date: Long): SmsPickup? = NishiRollout.execute(
+        domain = NishiDomain.PICKUP,
+        native = { extractNative(body, date) },
+        generated = { genExtractPickupMessage(body, date)?.toNative() },
+    )
+
+    private fun extractNative(body: String, date: Long): SmsPickup? {
         if (body.length > 500 || verification.containsMatchIn(body)) return null
         val text = body.replace('\n', ' ').replace('－', '-').replace('—', '-').replace('–', '-')
         val carrier = carriers.entries.firstOrNull { text.contains(it.key) }?.value.orEmpty()
@@ -251,6 +269,9 @@ object SmsCodeExtractor {
         if (code.equals(number, ignoreCase = true)) return null
         return SmsPickup(makeId(code, station, date), code, carrier, station, number, date)
     }
+
+    private fun GenSmsPickup.toNative(): SmsPickup =
+        SmsPickup(id, code, carrier, station, trackingNo, receivedAt)
 
     private fun loadStoredRaw(prefs: SharedPreferences): Pair<String?, Boolean> {
         val stored = prefs.getString(KEY_ITEMS, null) ?: return null to false

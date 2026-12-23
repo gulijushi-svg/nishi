@@ -1,4 +1,11 @@
 // Android PickupCodes, WaybillNumbers and SmsCodeExtractor equivalents for explicit paste only.
+import { NishiRollout } from '../../core/NishiRollout'
+import {
+  SmsPickup as NishiSmsPickup,
+  extractPickupMessage as nishiExtractPickupMessage,
+  extractWaybill as nishiExtractWaybill
+} from '../../generated/NishiPickup'
+
 export const PARCEL_TABS: string[] = ['待取件', '运输中', '已签收']
 const DAY_MS: number = 86400000
 const VERIFICATION = /验证码|校验码|验证如下|动态码|登录码|安全码|动态密码|一次性密码|OTP/i
@@ -41,11 +48,18 @@ function explicitWaybill(text: string): string {
 }
 
 export function extractWaybill(raw: string): string {
-  if (raw.length > 2000 || VERIFICATION.test(raw)) return ''
-  const text = raw.trim().toUpperCase()
-  const no = explicitWaybill(text)
-  if (no !== '') return no
-  return validWaybill(text) ? text : firstWaybill(text, /(?:^|[^A-Z0-9*＊])([A-Z0-9]{10,20})(?![A-Z0-9*＊])/g)
+  return NishiRollout.execute<string>(
+    'pickup',
+    (): string => {
+      if (raw.length > 2000 || VERIFICATION.test(raw)) return ''
+      const text: string = raw.trim().toUpperCase()
+      const no: string = explicitWaybill(text)
+      if (no !== '') return no
+      return validWaybill(text) ? text : firstWaybill(text, /(?:^|[^A-Z0-9*＊])([A-Z0-9]{10,20})(?![A-Z0-9*＊])/g)
+    },
+    (): string => nishiExtractWaybill(raw) ?? '',
+    (a: string, b: string): boolean => a === b
+  )
 }
 
 function extractCode(text: string, parcelContext: boolean): string {
@@ -68,21 +82,50 @@ function usable(code: string): boolean {
     /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(code) && !/[Xx]{2,}/.test(code) && !/^\d{9,}$/.test(code)
 }
 
-export function parsePickupNotification(raw: string, now: number): PickupParcel | undefined {
-  if (raw.length > 500 || VERIFICATION.test(raw)) return undefined
-  const text = raw.replace(/[\r\n]/g, ' ').replace(/[－—–]/g, '-')
-  const item = new PickupParcel()
-  const carrierIndex = CARRIER_MARKS.findIndex((name: string) => text.includes(name))
-  if (carrierIndex >= 0) item.carrier = CARRIER_NAMES[carrierIndex]
-  const named = text.match(/菜鸟驿站|快递驿站|妈妈驿站|丰巢智能柜|多多驿站/)
-  const labelled = text.match(/(?:站点[:：]|取件点[:：]|已到达?|送至|【)([\u4e00-\u9fa5]{2,12}(?:驿站|快递点|代收点|便利店|智能柜))/)
-  item.station = named ? named[0] : (labelled ? labelled[1] : '')
-  item.code = extractCode(text, item.carrier !== '' || item.station !== '' || /快递|包裹/.test(text))
-  if (!usable(item.code)) return undefined
-  item.trackingNo = explicitWaybill(text.toUpperCase())
-  if (item.trackingNo === item.code.toUpperCase()) return undefined
-  item.receivedAt = now
+function pickupParcelFromNishi(sms: NishiSmsPickup | undefined): PickupParcel | undefined {
+  if (sms === undefined) return undefined
+  const item: PickupParcel = new PickupParcel()
+  item.code = sms.code
+  item.carrier = sms.carrier
+  item.station = sms.station
+  item.trackingNo = sms.trackingNo ?? ''
+  item.receivedAt = sms.receivedAt
+  item.status = '待取件'
   return item
+}
+
+function pickupParcelsEqual(a: PickupParcel | undefined, b: PickupParcel | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b
+  return a.code === b.code &&
+    a.carrier === b.carrier &&
+    a.station === b.station &&
+    a.trackingNo === b.trackingNo &&
+    a.receivedAt === b.receivedAt &&
+    a.status === b.status
+}
+
+export function parsePickupNotification(raw: string, now: number): PickupParcel | undefined {
+  return NishiRollout.execute<PickupParcel | undefined>(
+    'pickup',
+    (): PickupParcel | undefined => {
+      if (raw.length > 500 || VERIFICATION.test(raw)) return undefined
+      const text: string = raw.replace(/[\r\n]/g, ' ').replace(/[－—–]/g, '-')
+      const item: PickupParcel = new PickupParcel()
+      const carrierIndex: number = CARRIER_MARKS.findIndex((name: string): boolean => text.includes(name))
+      if (carrierIndex >= 0) item.carrier = CARRIER_NAMES[carrierIndex]
+      const named: RegExpMatchArray | null = text.match(/菜鸟驿站|快递驿站|妈妈驿站|丰巢智能柜|多多驿站/)
+      const labelled: RegExpMatchArray | null = text.match(/(?:站点[:：]|取件点[:：]|已到达?|送至|【)([\u4e00-\u9fa5]{2,12}(?:驿站|快递点|代收点|便利店|智能柜))/)
+      item.station = named ? named[0] : (labelled ? labelled[1] : '')
+      item.code = extractCode(text, item.carrier !== '' || item.station !== '' || /快递|包裹/.test(text))
+      if (!usable(item.code)) return undefined
+      item.trackingNo = explicitWaybill(text.toUpperCase())
+      if (item.trackingNo === item.code.toUpperCase()) return undefined
+      item.receivedAt = now
+      return item
+    },
+    (): PickupParcel | undefined => pickupParcelFromNishi(nishiExtractPickupMessage(raw, now)),
+    pickupParcelsEqual
+  )
 }
 
 function sameParcel(a: PickupParcel, b: PickupParcel): boolean {

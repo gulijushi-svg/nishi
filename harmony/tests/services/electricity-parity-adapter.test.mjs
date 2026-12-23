@@ -1,7 +1,10 @@
 // Adapter shape test: only success parse results map to existing ElectricityParity view model; no invention.
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { electricityParse, electricityToParitySnapshot } from '../../entry/src/main/ets/features/services/ElectricityClient.ts'
+import { root, useHostKits } from '../integration/host-kits.mjs'
+const hooks = useHostKits({})
+const { electricityParse, electricityToParitySnapshot } = await import(new URL('features/services/ElectricityClient.ts', root))
+hooks.deregister()
 
 test('electricityToParitySnapshot maps success room fields and leaves error results undefined', () => {
   const raw = JSON.stringify({ body: JSON.stringify({ roomlist: [{ roomfullname: '东1-101', roomverify: 'v1', detaillist: [{ use: '12.5', odd: '33.25', status: '1' }] }] }) })

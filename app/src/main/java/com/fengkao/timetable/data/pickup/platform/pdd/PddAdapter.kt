@@ -1,6 +1,15 @@
 package com.fengkao.timetable.data.pickup.platform.pdd
 
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
 import com.fengkao.timetable.data.pickup.model.CodeType
+import com.fengkao.timetable.generated.pickup.CodeType as GenCodeType
+import com.fengkao.timetable.generated.pickup.ExpressStatus as GenExpressStatus
+import com.fengkao.timetable.generated.pickup.IdentityCode as GenIdentityCode
+import com.fengkao.timetable.generated.pickup.Platform as GenPlatform
+import com.fengkao.timetable.generated.pickup.parsePddIdentity as genParsePddIdentity
+import com.fengkao.timetable.generated.pickup.parsePddPickup as genParsePddPickup
+import com.fengkao.timetable.generated.pickup.sanitizePddError as genSanitizePddError
 import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.ExpressDetail
 import com.fengkao.timetable.data.pickup.model.ExpressItem
@@ -726,15 +735,23 @@ class PddAdapter constructor(
 }
 
 /** 优先使用剩余毫秒数，兼容毫秒时间戳。拒绝过期或不完整的响应，避免用默认时长复活旧码。 */
-internal fun pddIdentity(result: JsonObject?, requestedAt: Long): IdentityCode {
-    fun invalid(): Nothing = throw PlatformError.ParseFailed(Platform.PDD, "拼多多未返回有效身份码，请重新获取")
-    val fields = result ?: invalid()
-    val code = (fields["identification_code"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim() ?: invalid()
-    if (code.length !in 6..80 || code.any { it !in '!'..'~' || it == '*' }) invalid()
-    val expiry = (fields["expire_mills"] as? JsonPrimitive)?.content?.toLongOrNull() ?: invalid()
-    if (requestedAt !in 0L..(Long.MAX_VALUE - 86_400_000L)) invalid()
+internal fun pddIdentity(result: JsonObject?, requestedAt: Long): IdentityCode =
+    NishiRollout.execute(
+        domain = NishiDomain.PICKUP,
+        native = { pddIdentityNativeOrNull(result, requestedAt) },
+        generated = {
+            result?.let { genParsePddIdentity(it.toString(), requestedAt)?.toNativePddIdentity() }
+        },
+    ) ?: throw PlatformError.ParseFailed(Platform.PDD, "拼多多未返回有效身份码，请重新获取")
+
+private fun pddIdentityNativeOrNull(result: JsonObject?, requestedAt: Long): IdentityCode? {
+    val fields = result ?: return null
+    val code = (fields["identification_code"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim() ?: return null
+    if (code.length !in 6..80 || code.any { it !in '!'..'~' || it == '*' }) return null
+    val expiry = (fields["expire_mills"] as? JsonPrimitive)?.content?.toLongOrNull() ?: return null
+    if (requestedAt !in 0L..(Long.MAX_VALUE - 86_400_000L)) return null
     val remaining = if (expiry >= 1_000_000_000_000L) expiry - requestedAt else expiry
-    if (remaining !in 1_000L..86_400_000L) invalid()
+    if (remaining !in 1_000L..86_400_000L) return null
     return IdentityCode(Platform.PDD, CodeType.BARCODE, code, requestedAt + remaining)
 }
 
@@ -742,7 +759,16 @@ private val STATION_ARRIVE_REGEX = Regex("""到达\[([^\]]+)\]([^，。\s]{2,25}
 private val DESCRIPTION_CODE = Regex("""(?:取件码|取货码|提货码|取件凭据)[:：\s]*([A-Za-z0-9-]{3,16})(?![A-Za-z0-9*＊-])""")
 
 /** 已签收、已过期的物流历史里可能仍含原码。只从取件专用字段或明确文案读取。 */
-internal fun pddPickup(item: JsonObject): Pair<ExpressStatus, String?> {
+internal fun pddPickup(item: JsonObject): Pair<ExpressStatus, String?> = NishiRollout.execute(
+    domain = NishiDomain.PICKUP,
+    native = { pddPickupNative(item) },
+    generated = {
+        val parsed = genParsePddPickup(item.toString())
+        if (parsed != null) parsed.status.toNativePddStatus() to parsed.code else ExpressStatus.UNKNOWN to null
+    },
+)
+
+private fun pddPickupNative(item: JsonObject): Pair<ExpressStatus, String?> {
     fun field(key: String) = (item[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content?.trim()
     val status = field("status_type")?.toLongOrNull()
     val label = field("status_type_desc").orEmpty()
@@ -763,7 +789,13 @@ internal fun pddPickup(item: JsonObject): Pair<ExpressStatus, String?> {
     return state to code
 }
 
-internal fun sanitizePddError(rawMsg: String?, errCode: String): String {
+internal fun sanitizePddError(rawMsg: String?, errCode: String): String = NishiRollout.execute(
+    domain = NishiDomain.PICKUP,
+    native = { sanitizePddErrorNative(rawMsg, errCode) },
+    generated = { genSanitizePddError(rawMsg, errCode) },
+)
+
+private fun sanitizePddErrorNative(rawMsg: String?, errCode: String): String {
     val clean = rawMsg.orEmpty().replace(Regex("\\s+"), " ").trim()
     val unsafe = clean.isEmpty() ||
         clean.length > 40 ||
@@ -776,4 +808,27 @@ internal fun sanitizePddError(rawMsg: String?, errCode: String): String {
         Regex("\\d{7,}").containsMatchIn(clean) ||
         Regex("token|cookie|uid|uin|access", RegexOption.IGNORE_CASE).containsMatchIn(clean)
     return if (unsafe) "拼多多请求失败（错误码 $errCode）" else "$clean ($errCode)"
+}
+
+private fun GenIdentityCode.toNativePddIdentity(): IdentityCode = IdentityCode(
+    platform = when (platform) {
+        GenPlatform.Pdd -> Platform.PDD
+        GenPlatform.Taobao -> Platform.TAOBAO
+        GenPlatform.Sf -> Platform.SF
+    },
+    type = when (type) {
+        GenCodeType.Qr -> CodeType.QR
+        GenCodeType.Barcode -> CodeType.BARCODE
+        GenCodeType.ImageUrl -> CodeType.IMAGE_URL
+    },
+    content = content,
+    expireAt = expireAt,
+)
+
+private fun GenExpressStatus.toNativePddStatus(): ExpressStatus = when (this) {
+    GenExpressStatus.WaitPickup -> ExpressStatus.WAIT_PICKUP
+    GenExpressStatus.InTransit -> ExpressStatus.IN_TRANSIT
+    GenExpressStatus.Picked -> ExpressStatus.PICKED
+    GenExpressStatus.Timeout -> ExpressStatus.TIMEOUT
+    GenExpressStatus.Unknown -> ExpressStatus.UNKNOWN
 }

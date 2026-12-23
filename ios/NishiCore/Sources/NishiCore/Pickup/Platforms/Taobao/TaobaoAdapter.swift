@@ -256,7 +256,49 @@ public final class TaobaoAdapter: PlatformAdapter, CainiaoOutboundProvider, @unc
 
     /// 搜索结果必须有相同的完整单号。多条匹配时，以已出库状态为准。
     public func matchSearch(_ json: [String: PickupJSON], expressId: String) throws -> (ExpressItem, String?)? {
-        guard WaybillNumbers.isComplete(expressId) else { return nil }
+        try NishiRollout.executeThrowing(
+            .pickup,
+            native: { try matchSearchNative(json, expressId: expressId) },
+            generated: { try matchSearchGenerated(json, expressId: expressId) },
+            equivalent: Self.sameSearchMatch
+        )
+    }
+
+    private func matchSearchGenerated(_ json: [String: PickupJSON], expressId: String) throws -> (ExpressItem, String?)? {
+        guard WaybillNumbers.isCompleteNative(expressId) else { return nil }
+        try CainiaoIdentity.checkAccess(json)
+        guard let hit = NishiPickup.matchTaobaoSearch(json.toJSONString(), expressId) else {
+            return nil
+        }
+        let no = expressId.uppercased()
+        let item = ExpressItem(
+            id: no,
+            platform: .taobao,
+            station: hit.station,
+            stationAddress: nil,
+            trackingNo: no,
+            pickupCode: hit.pickupCode,
+            status: PickupCodes.fromGeneratedStatus(hit.status)
+        )
+        return (item, hit.stationType)
+    }
+
+    private static func sameSearchMatch(_ lhs: (ExpressItem, String?)?, _ rhs: (ExpressItem, String?)?) -> Bool {
+        switch (lhs, rhs) {
+        case (.none, .none):
+            return true
+        case (.some(let a), .some(let b)):
+            return a.0.station == b.0.station
+                && a.0.pickupCode == b.0.pickupCode
+                && a.0.status == b.0.status
+                && a.1 == b.1
+        default:
+            return false
+        }
+    }
+
+    private func matchSearchNative(_ json: [String: PickupJSON], expressId: String) throws -> (ExpressItem, String?)? {
+        guard WaybillNumbers.isCompleteNative(expressId) else { return nil }
         try CainiaoIdentity.checkAccess(json)
         let responses = json.optObject("data")?.optObject("data")?.optArray("pkgResultResps") ?? []
         var match: ExpressItem?
@@ -270,7 +312,7 @@ public final class TaobaoAdapter: PlatformAdapter, CainiaoOutboundProvider, @unc
                       waybill.caseInsensitiveCompare(expressId) == .orderedSame else {
                     continue
                 }
-                guard let item = stationItem(pkg: pkg, stationName: name, stationAddress: station.nonBlankStr("stationAddress")) else {
+                guard let item = stationItem(pkg: pkg, stationName: name, stationAddress: station.nonBlankStr("stationAddress"), nativeChecksOnly: true) else {
                     continue
                 }
                 match = match.map { mergeStationItem($0, item) } ?? item
@@ -437,10 +479,11 @@ public final class TaobaoAdapter: PlatformAdapter, CainiaoOutboundProvider, @unc
     private func stationItem(
         pkg: [String: PickupJSON],
         stationName: String,
-        stationAddress: String?
+        stationAddress: String?,
+        nativeChecksOnly: Bool = false
     ) -> ExpressItem? {
         guard let rawNo = pkg.nonBlankStr("waybillNo")?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
-              WaybillNumbers.isComplete(rawNo) else {
+              (nativeChecksOnly ? WaybillNumbers.isCompleteNative(rawNo) : WaybillNumbers.isComplete(rawNo)) else {
             return nil
         }
         let status = pkg.nonBlankStr("status")
@@ -453,7 +496,7 @@ public final class TaobaoAdapter: PlatformAdapter, CainiaoOutboundProvider, @unc
         let usableCode: String?
         if !picked,
            let candidateCode,
-           PickupCodes.usable(candidateCode),
+           (nativeChecksOnly ? PickupCodes.usableNative(candidateCode) : PickupCodes.usable(candidateCode)),
            candidateCode.caseInsensitiveCompare(rawNo) != .orderedSame {
             usableCode = candidateCode
         } else {

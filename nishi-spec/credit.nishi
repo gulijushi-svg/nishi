@@ -1,0 +1,448 @@
+// PU Pocket Credit Recognition (学分认定) read protocol core.
+// Reference rule: iOS PocketCreditProtocol.swift (with Harmony auditList fallback).
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+fn creditOkData(body: String): Json? {
+  let doc = objectJson(body);
+  if doc == null return null;
+  if text(doc, "code") != "0" return null;
+  let data = jsonField(doc, "data");
+  return isObject(data) ? data : null;
+}
+
+fn plainCreditText(raw: String): String {
+  let s1 = replaceRegex(raw, "<[bB][rR]\\s*/?>", "\n");
+  let s2 = replaceRegex(s1, "</[pP]>", "\n");
+  let s3 = replaceRegex(s2, "<[^>]+>", "");
+  let s4 = replace(s3, "&nbsp;", " ");
+  let s5 = replace(s4, "&amp;", "&");
+  let s6 = replace(s5, "&lt;", "<");
+  let s7 = replace(s6, "&gt;", ">");
+  return trim(s7);
+}
+
+fn creditPad2(v: Int): String = v < 10 ? "0" + str(v) : str(v);
+
+fn normalizeEpochSec(raw: Long): Long = absLong(raw) > 10000000000 ? raw / 1000 : raw;
+
+fn creditFormatDate(sec: Long): String {
+  let ms = normalizeEpochSec(sec) * 1000;
+  return str(shanghaiYear(ms)) + "-" + creditPad2(shanghaiMonth(ms)) + "-" + creditPad2(shanghaiDay(ms));
+}
+
+fn creditFormatDateTime(sec: Long): String {
+  let ms = normalizeEpochSec(sec) * 1000;
+  return creditFormatDate(sec) + " " + creditPad2(shanghaiHour(ms)) + ":" + creditPad2(shanghaiMinute(ms));
+}
+
+// ---------------------------------------------------------------------------
+// URL detection, auditor module code & media URL normalization
+// ---------------------------------------------------------------------------
+
+fn isCreditApplyWebUrl(raw: String?): Bool {
+  let trimmed = trim(raw ?? "");
+  if blank(trimmed) return false;
+  let u = parseUrl(trimmed);
+  if u == null return false;
+  let host = replaceRegex(u.host, "\\.+$", "");
+  if u.scheme != "https" || host != "mobile.pocketuni.net" return false;
+  let path = lower(u.path);
+  if path != "/applynew" && !startsWith(path, "/applynew/") return false;
+  let frag = trim(u.fragment);
+  if blank(frag) || frag == "/" return true;
+  let q = indexOf(frag, "?");
+  let route = lower(q >= 0 ? takeStr(frag, q) : frag);
+  return route == "/" ||
+    route == "/form" || startsWith(route, "/form/") ||
+    route == "/myapplication" || startsWith(route, "/myapplication/") ||
+    route == "/search" || startsWith(route, "/search/");
+}
+
+fn creditAuditorModuleCode(puType: Int): Int {
+  if puType == 1 return 14;
+  if puType == 2 return 31;
+  if puType == 3 return 401;
+  return 5;
+}
+
+fn normalizeCreditUrl(raw: String): String {
+  let trimmed = trim(raw);
+  if blank(trimmed) return "";
+  if startsWith(trimmed, "https://") || startsWith(trimmed, "http://") return replace(trimmed, "://img.pocketuni.net//", "://img.pocketuni.net/");
+  let clean = replaceRegex(replaceRegex(trimmed, "^/+", ""), "/+$", "");
+  return "https://img.pocketuni.net/" + clean;
+}
+
+// ---------------------------------------------------------------------------
+// Overview & module tabs
+// ---------------------------------------------------------------------------
+
+model PocketCreditModuleTab { code: Int, title: String }
+
+model PocketCreditOverview {
+  creditName: String = "素拓学分",
+  laborCreditName: String = "劳动学分",
+  laborName: String = "劳动教育",
+  laborNameShort: String = "劳动",
+  hasLabor: Bool = false,
+  hasYoungMarx: Bool = false,
+  realname: String = "",
+  username: String = ""
+}
+
+fn parseCreditOverview(infoBody: String, moduleBody: String = ""): PocketCreditOverview {
+  let info = creditOkData(infoBody);
+  let rawCredit = text(info, "creditName");
+  let rawLaborCredit = text(info, "laborCreditName");
+  let rawLaborName = text(info, "laborName");
+  let rawLaborShort = text(info, "laborNameShort");
+
+  let modData = creditOkData(moduleBody);
+  let modRows = firstArray(modData, ["list"]) ?? [];
+  let laborRow = last(filter(modRows, m => isObject(m) && text(m, "short") == "labor"));
+  let ymRow = last(filter(modRows, m => isObject(m) && text(m, "short") == "young_marx"));
+  let hasLabor = laborRow != null && (longField(laborRow, "status") ?? 0) == 1;
+  let hasYoungMarx = ymRow != null && (longField(ymRow, "status") ?? 0) == 1;
+
+  return PocketCreditOverview(
+    blank(rawCredit) ? "素拓学分" : rawCredit,
+    blank(rawLaborCredit) ? "劳动学分" : rawLaborCredit,
+    blank(rawLaborName) ? "劳动教育" : rawLaborName,
+    blank(rawLaborShort) ? "劳动" : rawLaborShort,
+    hasLabor,
+    hasYoungMarx,
+    text(info, "realname"),
+    text(info, "username")
+  );
+}
+
+fn creditTabs(overview: PocketCreditOverview): List<PocketCreditModuleTab> {
+  let base: List<PocketCreditModuleTab> = [PocketCreditModuleTab(0, "二课类")];
+  let short = trim(overview.laborNameShort);
+  let laborTitle = (blank(short) ? "劳动" : short) + "类";
+  let withLabor = overview.hasLabor ? concat(base, [PocketCreditModuleTab(1, laborTitle)]) : base;
+  return overview.hasYoungMarx ? concat(withLabor, [PocketCreditModuleTab(3, "青马类")]) : withLabor;
+}
+
+fn creditLabel(overview: PocketCreditOverview, puType: Int): String {
+  let lc = trim(overview.laborCreditName);
+  if puType == 1 return blank(lc) ? "劳动学分" : lc;
+  if puType == 2 return "双创实践学分";
+  let cn = trim(overview.creditName);
+  return blank(cn) ? "素拓学分" : cn;
+}
+
+// ---------------------------------------------------------------------------
+// Recursive category tree & keyword filtering
+// ---------------------------------------------------------------------------
+
+model PocketCreditFormEntry {
+  id: Long,
+  name: String,
+  subtitle: String = ""
+}
+
+model PocketCreditCategory {
+  id: Long,
+  name: String,
+  children: List<PocketCreditCategory> = [],
+  forms: List<PocketCreditFormEntry> = []
+}
+
+fn parseFormEntry(item: Json): PocketCreditFormEntry? {
+  if !isObject(item) return null;
+  let formId = longField(item, "id") ?? 0;
+  if formId == 0 return null;
+  let rawName = plainCreditText(text(item, "name"));
+  let subtitle = plainCreditText(text(item, "title"));
+  return PocketCreditFormEntry(formId, blank(rawName) ? "申请表" : rawName, subtitle);
+}
+
+fn parseCategoryNode(node: Json): PocketCreditCategory? {
+  if !isObject(node) return null;
+  let id = longField(node, "id") ?? 0;
+  let rawName = plainCreditText(text(node, "name"));
+  let forms = compactMap(firstArray(node, ["formList"]) ?? [], item => parseFormEntry(item));
+  let children = compactMap(firstArray(node, ["children"]) ?? [], child => parseCategoryNode(child));
+  if size(forms) == 0 && size(children) == 0 return null;
+  return PocketCreditCategory(id, blank(rawName) ? "未命名分类" : rawName, children, forms);
+}
+
+fn parseCreditCategories(body: String): List<PocketCreditCategory> {
+  let data = creditOkData(body);
+  if data == null return [];
+  return compactMap(firstArray(data, ["list"]) ?? [], node => parseCategoryNode(node));
+}
+
+fn filterCategoryNode(cat: PocketCreditCategory, query: String): PocketCreditCategory? {
+  if containsCI(cat.name, query) return cat;
+  let matchedForms = filter(cat.forms, f => containsCI(f.name, query) || containsCI(f.subtitle, query));
+  let matchedChildren = compactMap(cat.children, c => filterCategoryNode(c, query));
+  if size(matchedForms) == 0 && size(matchedChildren) == 0 return null;
+  return PocketCreditCategory(cat.id, cat.name, matchedChildren, matchedForms);
+}
+
+fn filterCreditCategories(categories: List<PocketCreditCategory>, keyword: String): List<PocketCreditCategory> {
+  let query = trim(keyword);
+  if blank(query) return categories;
+  return compactMap(categories, cat => filterCategoryNode(cat, query));
+}
+
+// ---------------------------------------------------------------------------
+// Application records & status tabs
+// ---------------------------------------------------------------------------
+
+enum PocketCreditStatusTab { Pending, Approved, Rejected }
+
+fn statusTabTitle(tab: PocketCreditStatusTab): String {
+  if tab == PocketCreditStatusTab.Approved return "已通过";
+  if tab == PocketCreditStatusTab.Rejected return "已驳回";
+  return "待审核";
+}
+
+fn statusTabAllowsEditAndDelete(tab: PocketCreditStatusTab): Bool =
+  tab == PocketCreditStatusTab.Pending || tab == PocketCreditStatusTab.Rejected;
+
+model PocketCreditRecord {
+  id: Long,
+  formId: Long,
+  name: String,
+  categoryName: String = "",
+  subCategoryName: String = "",
+  formName: String = "",
+  puType: Int = 0,
+  createdAt: String = "",
+  auditor: String = "",
+  auditor2: String = "",
+  rejectReason: String = "",
+  credit: String = "",
+  isVolunteerMinutes: Bool = false,
+  volunteerMinutes: String = "",
+  semesterName: String = "",
+  limitNote: String = "",
+  belongPath: String => join(
+    filter([trim(categoryName), trim(subCategoryName), trim(formName)], s => !blank(s)),
+    "-"
+  )
+}
+
+model PocketCreditRecordPage {
+  items: List<PocketCreditRecord>,
+  count: Int,
+  page: Int,
+  total: Int
+}
+
+fn parseRecordItem(item: Json): PocketCreditRecord? {
+  if !isObject(item) return null;
+  let id = longField(item, "id") ?? 0;
+  if id == 0 return null;
+  return PocketCreditRecord(
+    id,
+    longField(item, "formId") ?? 0,
+    text(item, "name"),
+    plainCreditText(text(item, "categoryName")),
+    plainCreditText(text(item, "subCategoryName")),
+    plainCreditText(text(item, "formName")),
+    toInt(longField(item, "puType") ?? 0),
+    text(item, "createdAt"),
+    text(item, "auditor"),
+    text(item, "auditor2"),
+    text(item, "deleteReason"),
+    text(item, "credit"),
+    (longField(item, "isZyfw") ?? 0) == 1,
+    text(item, "zyfw"),
+    text(item, "semName"),
+    text(item, "limitStr")
+  );
+}
+
+fn parseCreditRecords(body: String, page: Int = 1): PocketCreditRecordPage {
+  let data = creditOkData(body);
+  if data == null return PocketCreditRecordPage([], 0, page, 0);
+  let items = compactMap(firstArray(data, ["list"]) ?? [], item => parseRecordItem(item));
+  let info = jsonField(data, "pageInfo");
+  let count = toInt(longField(info, "count") ?? 0);
+  let rawPage = longField(info, "page");
+  let pageNum = toInt(rawPage ?? toLong(page));
+  let total = toInt(longField(info, "total") ?? 0);
+  return PocketCreditRecordPage(items, count, pageNum, total);
+}
+
+// ---------------------------------------------------------------------------
+// Application record detail, attachments & audit steps
+// ---------------------------------------------------------------------------
+
+fn hasImageExt(s: String): Bool =
+  endsWith(s, ".jpg") || endsWith(s, ".jpeg") || endsWith(s, ".jfif") || endsWith(s, ".png") ||
+  endsWith(s, ".gif") || endsWith(s, ".bmp") || endsWith(s, ".webp") || endsWith(s, ".heic");
+
+fn isImageAttachment(name: String, url: String): Bool {
+  let ln = lower(name);
+  let q = indexOf(url, "?");
+  let lp = lower(q >= 0 ? takeStr(url, q) : url);
+  return hasImageExt(ln) || hasImageExt(lp);
+}
+
+model PocketCreditAttachment {
+  id: Long,
+  name: String,
+  url: String,
+  isImage: Bool => isImageAttachment(name, url)
+}
+
+model PocketCreditAuditStep {
+  id: String,
+  auditorName: String,
+  statusName: String,
+  stepName: String = "",
+  time: String = "",
+  reason: String = ""
+}
+
+model PocketCreditDetailField {
+  id: String,
+  title: String,
+  valueText: String = "",
+  attachments: List<PocketCreditAttachment> = []
+}
+
+model PocketCreditRecordDetail {
+  id: Long,
+  formId: Long,
+  status: PocketCreditStatusTab,
+  name: String,
+  categoryName: String = "",
+  subCategoryName: String = "",
+  formName: String = "",
+  createdAt: String = "",
+  semesterLabel: String = "实践或获奖时间",
+  semesterValue: String = "",
+  isVolunteerMinutes: Bool = false,
+  ymName: String = "",
+  fields: List<PocketCreditDetailField> = [],
+  auditSteps: List<PocketCreditAuditStep> = [],
+  belongPath: String => join(
+    filter([trim(categoryName), trim(subCategoryName), trim(formName)], s => !blank(s)),
+    "-"
+  ),
+  allowsEditAndDelete: Bool => status == PocketCreditStatusTab.Pending || status == PocketCreditStatusTab.Rejected
+}
+
+fn parseAttachmentItem(item: Json): PocketCreditAttachment? {
+  if !isObject(item) return null;
+  let primaryId = longField(item, "id") ?? 0;
+  let id = primaryId != 0 ? primaryId : (longField(item, "attachId") ?? 0);
+  let rawPath = firstText(item, ["path", "url"]);
+  let normUrl = normalizeCreditUrl(rawPath);
+  let explicitName = firstText(item, ["name", "fileName"]);
+  let urlParts = filter(split(normUrl, "/"), p => !blank(p));
+  let urlLast = last(urlParts) ?? "";
+  let resolvedName = !blank(explicitName) ? explicitName : (!blank(urlLast) ? urlLast : "附件");
+  if id == 0 && blank(normUrl) return null;
+  return PocketCreditAttachment(id, resolvedName, normUrl);
+}
+
+fn parseSingleTimeRange(item: Json): List<Long> {
+  let single = longField(item, "timeRange");
+  if single == null return [];
+  return single != 0 ? [single] : [];
+}
+
+fn parseTimeRange(item: Json): List<Long> {
+  let arr = firstArray(item, ["timeRange"]);
+  if arr == null return parseSingleTimeRange(item);
+  return compactMap(arr, elem => strictLong(jsonText(elem)));
+}
+
+fn formatDateTimeRangeValue(rawVal: String, tr: List<Long>): String {
+  if !blank(rawVal) return rawVal;
+  if size(tr) < 2 return "";
+  let t0 = first(tr) ?? 0;
+  let t1 = last(take(tr, 2)) ?? 0;
+  return creditFormatDateTime(t0) + " ~ " + creditFormatDateTime(t1);
+}
+
+fn formatDateValue(rawVal: String, tr: List<Long>): String {
+  if !blank(rawVal) return rawVal;
+  if size(tr) < 1 return "";
+  return creditFormatDate(first(tr) ?? 0);
+}
+
+fn formatDetailFieldValue(fieldType: Int, rawVal: String, credit: String, tr: List<Long>): String {
+  if fieldType == 5 return formatDateTimeRangeValue(rawVal, tr);
+  if fieldType == 6 return formatDateValue(rawVal, tr);
+  if fieldType == 3 && !blank(credit) && credit != "0" && credit != "0.0" return blank(rawVal) ? "(" + credit + ")" : rawVal + "（" + credit + "）";
+  return rawVal;
+}
+
+fn parseDetailField(idx: Int, item: Json): PocketCreditDetailField? {
+  if !isObject(item) return null;
+  let fieldType = toInt(longField(item, "type") ?? 0);
+  let fieldName = text(item, "name");
+  let rawVal = text(item, "value");
+  let credit = text(item, "credit");
+  let tr = parseTimeRange(item);
+  let valueText = formatDetailFieldValue(fieldType, rawVal, credit, tr);
+  let attachments = compactMap(firstArray(item, ["attachInfo"]) ?? [], a => parseAttachmentItem(a));
+  let itemId = longField(item, "id") ?? 0;
+  return PocketCreditDetailField(str(idx) + ":" + str(itemId) + ":" + fieldName, fieldName, valueText, attachments);
+}
+
+fn parseAuditStep(idx: Int, item: Json): PocketCreditAuditStep? {
+  if !isObject(item) return null;
+  let auditorName = firstText(item, ["name", "auditorName", "auditor", "realname"]);
+  if blank(auditorName) return null;
+  let statusName = firstText(item, ["statusName", "status"]);
+  let stepName = firstText(item, ["auditStep", "stepName", "title"]);
+  let time = firstText(item, ["AuditorTime", "auditorTime", "time", "auditTime", "updatedAt"]);
+  let reason = firstText(item, ["reason", "remark", "deleteReason"]);
+  return PocketCreditAuditStep(str(idx) + ":" + auditorName + ":" + time, auditorName, statusName, stepName, time, reason);
+}
+
+fn parseCreditRecordDetail(body: String, fallbackFormId: Long = 0): PocketCreditRecordDetail? {
+  let data = creditOkData(body);
+  if data == null return null;
+  let id = longField(data, "id") ?? 0;
+  let parsedFormId = longField(data, "formId") ?? 0;
+  let formId = parsedFormId != 0 ? parsedFormId : fallbackFormId;
+  let rawStatus = longField(data, "status") ?? 0;
+  let status = rawStatus == 1
+    ? PocketCreditStatusTab.Approved
+    : (rawStatus == -1 ? PocketCreditStatusTab.Rejected : PocketCreditStatusTab.Pending);
+  let isZyfw = (longField(data, "isZyfw") ?? 0) == 1;
+  let semName = text(data, "semName");
+  let zyfw = text(data, "zyfw");
+  let semesterValue = isZyfw ? semName + zyfw + "(分钟)" : semName;
+  let ymId = longField(data, "ymID") ?? 0;
+  let ymName = ymId != 0 ? text(data, "ymName") : "";
+  let defaultSem = text(data, "defaultSem");
+  let semesterLabel = blank(defaultSem) ? "实践或获奖时间" : defaultSem;
+
+  let optRows = filter(firstArray(data, ["formOpt"]) ?? [], item => isObject(item));
+  let fields = compactMap(mapIndexed(optRows, (idx, item) => parseDetailField(idx, item)), f => f);
+
+  let auditInfoRows = firstArray(data, ["auditInfo"]) ?? [];
+  let rawAudits = size(auditInfoRows) > 0 ? auditInfoRows : (firstArray(data, ["auditList"]) ?? []);
+  let auditSteps = compactMap(mapIndexed(rawAudits, (idx, item) => parseAuditStep(idx, item)), s => s);
+
+  return PocketCreditRecordDetail(
+    id,
+    formId,
+    status,
+    text(data, "name"),
+    plainCreditText(text(data, "categoryName")),
+    plainCreditText(text(data, "subCategoryName")),
+    plainCreditText(text(data, "formName")),
+    text(data, "createdAt"),
+    semesterLabel,
+    semesterValue,
+    isZyfw,
+    ymName,
+    fields,
+    auditSteps
+  );
+}

@@ -4,6 +4,14 @@ import Foundation
 
 public enum ElectricityAccount {
     public static func normalize(_ raw: String) -> String {
+        NishiRollout.execute(
+            .electricity,
+            native: { normalizeNative(raw) },
+            generated: { NishiElectricity.normalizeAccount(raw) }
+        )
+    }
+
+    private static func normalizeNative(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.range(of: "^\\d{4,32}$", options: .regularExpression) != nil else { return "" }
         return trimmed

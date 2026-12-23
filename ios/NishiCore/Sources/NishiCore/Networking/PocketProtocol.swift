@@ -12,18 +12,42 @@ public enum PocketIdentity {
     public static let legacyBase = "https://pocketuni.net"
 
     public static func isPhone(_ account: String) -> Bool {
+        NishiRollout.execute(
+            .pocket,
+            native: { isPhoneNative(account) },
+            generated: { NishiPocket.isPhone(account) }
+        )
+    }
+
+    internal static func isPhoneNative(_ account: String) -> Bool {
         account.count == 11 && account.hasPrefix("1") && account.allSatisfy(\.isNumber)
     }
 
     /// 课表学号优先。学习通课表会把手机号写进学号，那种情况改用教务登录账号。
     public static func academicStudentId(scheduleStudentId: String?, teachingAccount: String?) -> String {
+        NishiRollout.execute(
+            .pocket,
+            native: { academicStudentIdNative(scheduleStudentId: scheduleStudentId, teachingAccount: teachingAccount) },
+            generated: { NishiPocket.academicStudentId(scheduleStudentId, teachingAccount) }
+        )
+    }
+
+    private static func academicStudentIdNative(scheduleStudentId: String?, teachingAccount: String?) -> String {
         let fromSchedule = scheduleStudentId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let teaching = teachingAccount?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !fromSchedule.isEmpty && !isPhone(fromSchedule) { return fromSchedule }
+        if !fromSchedule.isEmpty && !isPhoneNative(fromSchedule) { return fromSchedule }
         return teaching
     }
 
     public static func isCampusLife(name: String, code: String = "") -> Bool {
+        NishiRollout.execute(
+            .pocket,
+            native: { isCampusLifeNative(name: name, code: code) },
+            generated: { NishiPocket.isCampusLife(name, code) }
+        )
+    }
+
+    internal static func isCampusLifeNative(name: String, code: String = "") -> Bool {
         name.trimmingCharacters(in: .whitespacesAndNewlines) == "校园生活" || code.trimmingCharacters(in: .whitespacesAndNewlines) == "CampusLife"
     }
 }
@@ -374,15 +398,38 @@ enum PocketJSON {
 }
 
 func pocketMatchSchool(_ schools: [PocketSchool]) -> PocketSchool? {
-    schools.first { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == PocketIdentity.schoolName }
+    NishiRollout.execute(
+        .pocket,
+        native: {
+            schools.first { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == PocketIdentity.schoolName }
+        },
+        generated: {
+            let genSchools = schools.map { NishiPocket.PocketSchool(id: $0.id, name: $0.name, code: $0.code) }
+            return NishiPocket.matchZhengzhouNormal(genSchools).map { PocketSchool(id: $0.id, name: $0.name, code: $0.code) }
+        }
+    )
 }
 
 func pocketMergeSchoolCodes(_ schools: [PocketSchool], codes: [String: String]) -> [PocketSchool] {
+    NishiRollout.execute(
+        .pocket,
+        native: { pocketMergeSchoolCodesNative(schools, codes: codes) },
+        generated: { pocketMergeSchoolCodesGenerated(schools, codes: codes) }
+    )
+}
+
+private func pocketMergeSchoolCodesNative(_ schools: [PocketSchool], codes: [String: String]) -> [PocketSchool] {
     schools.map { school in
         var copy = school
         copy.code = codes[school.name] ?? ""
         return copy
     }
+}
+
+private func pocketMergeSchoolCodesGenerated(_ schools: [PocketSchool], codes: [String: String]) -> [PocketSchool] {
+    let genSchools = schools.map { NishiPocket.PocketSchool(id: $0.id, name: $0.name, code: $0.code) }
+    let pairs = codes.map { NishiPocket.SchoolCodePair(name: $0.key, code: $0.value) }
+    return NishiPocket.mergeSchoolCodes(genSchools, pairs).map { PocketSchool(id: $0.id, name: $0.name, code: $0.code) }
 }
 
 private func pocketIsAuthFailure(_ json: [String: Any], message: String) -> Bool {
@@ -414,6 +461,19 @@ func pocketErrorText(_ json: [String: Any]) -> String {
 }
 
 func pocketParseSchoolList(_ body: String) throws -> [PocketSchool] {
+    try NishiRollout.executeThrowing(
+        .pocket,
+        native: { try pocketParseSchoolListNative(body) },
+        generated: { try pocketParseSchoolListGenerated(body) }
+    )
+}
+
+private func pocketParseSchoolListGenerated(_ body: String) throws -> [PocketSchool] {
+    try pocketCheckGeneratedBody(body)
+    return NishiPocket.parseSchoolList(body).map { PocketSchool(id: $0.id, name: $0.name, code: $0.code) }
+}
+
+private func pocketParseSchoolListNative(_ body: String) throws -> [PocketSchool] {
     let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
     return PocketJSON.list(data["list"]).compactMap { item in
         let name = PocketJSON.text(item["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -424,6 +484,22 @@ func pocketParseSchoolList(_ body: String) throws -> [PocketSchool] {
 }
 
 func pocketParseLegacySchoolCodes(_ body: String) -> [String: String] {
+    NishiRollout.execute(
+        .pocket,
+        native: { pocketParseLegacySchoolCodesNative(body) },
+        generated: { pocketParseLegacySchoolCodesGenerated(body) }
+    )
+}
+
+private func pocketParseLegacySchoolCodesGenerated(_ body: String) -> [String: String] {
+    var codes: [String: String] = [:]
+    for pair in NishiPocket.parseLegacySchoolCodes(body) {
+        codes[pair.name] = pair.code
+    }
+    return codes
+}
+
+private func pocketParseLegacySchoolCodesNative(_ body: String) -> [String: String] {
     let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8),
           let raw = try? JSONSerialization.jsonObject(with: data) else { return [:] }
@@ -485,12 +561,43 @@ func pocketApplyLogin(_ session: inout PocketSession, body: String) throws -> Po
 }
 
 func pocketExtractOauth(_ body: String) -> (String, String)? {
+    NishiRollout.execute(
+        .pocket,
+        native: { pocketExtractOauthNative(body) },
+        generated: {
+            NishiPocket.extractOauth(body).map { ($0.token, $0.secret) }
+        },
+        equivalent: { $0?.0 == $1?.0 && $0?.1 == $1?.1 }
+    )
+}
+
+private func pocketExtractOauthNative(_ body: String) -> (String, String)? {
     let token = body.pocketFirstGroup(#""oauth_token"\s*:\s*"([^"]+)""#) ?? ""
     guard !token.isEmpty else { return nil }
     return (token, body.pocketFirstGroup(#""oauth_token_secret"\s*:\s*"([^"]+)""#) ?? "")
 }
 
 func pocketParseActivities(_ body: String) throws -> PocketPage<PocketActivity> {
+    try NishiRollout.executeThrowing(
+        .pocket,
+        native: { try pocketParseActivitiesNative(body) },
+        generated: { try pocketParseActivitiesGenerated(body) },
+        equivalent: pocketSamePage
+    )
+}
+
+private func pocketParseActivitiesGenerated(_ body: String) throws -> PocketPage<PocketActivity> {
+    try pocketCheckGeneratedBody(body)
+    let page = NishiPocket.parseActivities(body, 0)
+    return PocketPage(
+        items: page.items.map(PocketRolloutBridge.toNativeActivity),
+        count: page.count,
+        page: page.page,
+        total: page.total
+    )
+}
+
+private func pocketParseActivitiesNative(_ body: String) throws -> PocketPage<PocketActivity> {
     let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
     let items = PocketJSON.list(data["list"]).compactMap(pocketActivity)
     let meta = pocketPageMeta(data)
@@ -498,6 +605,22 @@ func pocketParseActivities(_ body: String) throws -> PocketPage<PocketActivity> 
 }
 
 func pocketParseActivityDetail(_ body: String, nowMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) throws -> PocketActivityDetail {
+    try NishiRollout.executeThrowing(
+        .pocket,
+        native: { try pocketParseActivityDetailNative(body, nowMillis: nowMillis) },
+        generated: { try pocketParseActivityDetailGenerated(body, nowMillis: nowMillis) }
+    )
+}
+
+private func pocketParseActivityDetailGenerated(_ body: String, nowMillis: Int64) throws -> PocketActivityDetail {
+    try pocketCheckGeneratedBody(body)
+    guard let detail = NishiPocket.parseActivityDetail(body, nowMillis) else {
+        throw PocketError.transient("PU 口袋返回了无法识别的数据")
+    }
+    return PocketRolloutBridge.toNativeActivityDetail(detail)
+}
+
+private func pocketParseActivityDetailNative(_ body: String, nowMillis: Int64) throws -> PocketActivityDetail {
     let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
     let base = PocketJSON.dict(data["baseInfo"]) ?? data
     let userStatus = PocketJSON.dict(data["userStatus"]) ?? [:]
@@ -727,6 +850,14 @@ func pocketActivityDuration(_ start: String, _ end: String) -> String {
 }
 
 public func pocketCountdownText(endAtMillis: Int64, nowMillis: Int64) -> String {
+    NishiRollout.execute(
+        .pocket,
+        native: { pocketCountdownTextNative(endAtMillis: endAtMillis, nowMillis: nowMillis) },
+        generated: { NishiPocket.countdownText(endAtMillis, nowMillis) }
+    )
+}
+
+private func pocketCountdownTextNative(endAtMillis: Int64, nowMillis: Int64) -> String {
     guard endAtMillis > 0 else { return "" }
     let diff = endAtMillis - nowMillis
     guard diff > 0 else { return "活动已结束" }
@@ -740,6 +871,22 @@ public func pocketCountdownText(endAtMillis: Int64, nowMillis: Int64) -> String 
 }
 
 public func pocketPlaceText(line: String = "", parts: [String]) -> String {
+    NishiRollout.execute(
+        .pocket,
+        native: { pocketPlaceTextNative(line: line, parts: parts) },
+        generated: { pocketPlaceTextGenerated(line: line, parts: parts) }
+    )
+}
+
+private func pocketPlaceTextGenerated(line: String, parts: [String]) -> String {
+    guard parts.count <= 5 else { return pocketPlaceTextNative(line: line, parts: parts) }
+    let p: (Int) -> String = { $0 < parts.count ? parts[$0] : "" }
+    return NishiPocket.pocketPlaceText(
+        NishiPocket.PocketPlace(line: line, admin: p(0), locality: p(1), district: p(2), street: p(3), name: p(4))
+    )
+}
+
+private func pocketPlaceTextNative(line: String = "", parts: [String]) -> String {
     let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
     if !trimmed.isEmpty { return trimmed }
     var seen = Set<String>()
@@ -750,6 +897,26 @@ public func pocketPlaceText(line: String = "", parts: [String]) -> String {
 }
 
 func pocketParseNotices(_ body: String) throws -> PocketPage<PocketNotice> {
+    try NishiRollout.executeThrowing(
+        .pocket,
+        native: { try pocketParseNoticesNative(body) },
+        generated: { try pocketParseNoticesGenerated(body) },
+        equivalent: pocketSamePage
+    )
+}
+
+private func pocketParseNoticesGenerated(_ body: String) throws -> PocketPage<PocketNotice> {
+    try pocketCheckGeneratedBody(body)
+    let page = NishiPocket.parseNotices(body, 0)
+    return PocketPage(
+        items: page.items.map { PocketNotice(id: $0.id, title: $0.title, content: $0.content, time: $0.time, author: $0.author) },
+        count: page.count,
+        page: page.page,
+        total: page.total
+    )
+}
+
+private func pocketParseNoticesNative(_ body: String) throws -> PocketPage<PocketNotice> {
     let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
     let items = PocketJSON.list(data["list"]).enumerated().map { index, item in
         let title = PocketJSON.text(item["title"]).nilIfBlank ?? "公告"
@@ -774,6 +941,26 @@ func pocketParseNotices(_ body: String) throws -> PocketPage<PocketNotice> {
 }
 
 func pocketParseMembers(_ body: String) throws -> PocketPage<PocketMember> {
+    try NishiRollout.executeThrowing(
+        .pocket,
+        native: { try pocketParseMembersNative(body) },
+        generated: { try pocketParseMembersGenerated(body) },
+        equivalent: pocketSamePage
+    )
+}
+
+private func pocketParseMembersGenerated(_ body: String) throws -> PocketPage<PocketMember> {
+    try pocketCheckGeneratedBody(body)
+    let page = NishiPocket.parseMembers(body, 0)
+    return PocketPage(
+        items: page.items.map { PocketMember(id: $0.id, name: $0.name, level: $0.level, signName: $0.signName, meta: $0.meta) },
+        count: page.count,
+        page: page.page,
+        total: page.total
+    )
+}
+
+private func pocketParseMembersNative(_ body: String) throws -> PocketPage<PocketMember> {
     let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
     let items = PocketJSON.list(data["list"]).enumerated().map { index, item in
         let name = PocketJSON.text(item["realname"]).nilIfBlank ?? "同学"
@@ -792,6 +979,28 @@ func pocketParseMembers(_ body: String) throws -> PocketPage<PocketMember> {
 }
 
 func pocketParseSignRecord(_ body: String) throws -> PocketSignRecord {
+    try NishiRollout.executeThrowing(
+        .pocket,
+        native: { try pocketParseSignRecordNative(body) },
+        generated: { try pocketParseSignRecordGenerated(body) }
+    )
+}
+
+private func pocketParseSignRecordGenerated(_ body: String) throws -> PocketSignRecord {
+    try pocketCheckGeneratedBody(body)
+    guard let g = NishiPocket.parseSignRecord(body) else {
+        throw PocketError.transient("PU 口袋返回了无法识别的数据")
+    }
+    return PocketSignRecord(
+        marks: g.marks.map { PocketSignMark(title: $0.title, done: $0.done, time: $0.time, address: $0.address, remark: $0.remark) },
+        midways: g.midways.map { PocketSignMark(title: $0.title, done: $0.done, time: $0.time, address: $0.address, remark: $0.remark) },
+        multi: g.multi,
+        multiDone: g.multiDone,
+        multiTotal: g.multiTotal
+    )
+}
+
+private func pocketParseSignRecordNative(_ body: String) throws -> PocketSignRecord {
     let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
     func mark(_ title: String, _ flag: String, _ time: String, _ address: String, _ remark: String) -> PocketSignMark {
         PocketSignMark(
@@ -824,6 +1033,26 @@ func pocketParseSignRecord(_ body: String) throws -> PocketSignRecord {
 }
 
 func pocketParseTribes(_ body: String) throws -> PocketPage<PocketTribe> {
+    try NishiRollout.executeThrowing(
+        .pocket,
+        native: { try pocketParseTribesNative(body) },
+        generated: { try pocketParseTribesGenerated(body) },
+        equivalent: pocketSamePage
+    )
+}
+
+private func pocketParseTribesGenerated(_ body: String) throws -> PocketPage<PocketTribe> {
+    try pocketCheckGeneratedBody(body)
+    let page = NishiPocket.parseTribes(body, 0)
+    return PocketPage(
+        items: page.items.map { PocketTribe(id: $0.id, name: $0.name, typeName: $0.typeName, college: $0.college, activeNum: $0.activeNum) },
+        count: page.count,
+        page: page.page,
+        total: page.total
+    )
+}
+
+private func pocketParseTribesNative(_ body: String) throws -> PocketPage<PocketTribe> {
     let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
     let items: [PocketTribe] = PocketJSON.list(data["list"]).compactMap { item in
         let id = PocketJSON.long(item["id"])
@@ -841,6 +1070,30 @@ func pocketParseTribes(_ body: String) throws -> PocketPage<PocketTribe> {
 }
 
 func pocketParseTribeDetail(infoBody: String, joinBody: String?) throws -> PocketTribeDetail {
+    try NishiRollout.executeThrowing(
+        .pocket,
+        native: { try pocketParseTribeDetailNative(infoBody: infoBody, joinBody: joinBody) },
+        generated: { try pocketParseTribeDetailGenerated(infoBody: infoBody, joinBody: joinBody) }
+    )
+}
+
+private func pocketParseTribeDetailGenerated(infoBody: String, joinBody: String?) throws -> PocketTribeDetail {
+    try pocketCheckGeneratedBody(infoBody)
+    guard let g = NishiPocket.parseTribeDetail(infoBody, joinBody) else {
+        throw PocketError.transient("PU 口袋返回了无法识别的数据")
+    }
+    return PocketTribeDetail(
+        id: g.id,
+        name: g.name,
+        typeName: g.typeName,
+        college: g.college,
+        intro: g.intro,
+        member: g.member,
+        pending: g.pending
+    )
+}
+
+private func pocketParseTribeDetailNative(infoBody: String, joinBody: String?) throws -> PocketTribeDetail {
     let info = PocketJSON.dict(try pocketEnsureOk(infoBody)["data"]) ?? [:]
     let join = joinBody.flatMap(PocketJSON.object)
     let pending = join != nil && PocketJSON.text(join?["code"]) == "0" && PocketJSON.dict(join?["data"]) != nil
@@ -860,11 +1113,38 @@ func pocketParseTribeDetail(infoBody: String, joinBody: String?) throws -> Pocke
 }
 
 func pocketParseStats(_ body: String) throws -> PocketStats {
+    try NishiRollout.executeThrowing(
+        .pocket,
+        native: { try pocketParseStatsNative(body) },
+        generated: { try pocketParseStatsGenerated(body) }
+    )
+}
+
+private func pocketParseStatsGenerated(_ body: String) throws -> PocketStats {
+    try pocketCheckGeneratedBody(body)
+    let g = NishiPocket.parseStatsOverview(body)
+    return PocketStats(credit: g.credit, cx: g.cx, puAmount: g.puAmount, signIn: g.signIn, signOut: g.signOut, evaluate: g.evaluate)
+}
+
+private func pocketParseStatsNative(_ body: String) throws -> PocketStats {
     let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
     return PocketStats(credit: PocketJSON.text(data["credit"]), cx: PocketJSON.text(data["cx"]), puAmount: PocketJSON.text(data["puAmount"]))
 }
 
 func pocketParseTodoCount(_ body: String) throws -> Int {
+    try NishiRollout.executeThrowing(
+        .pocket,
+        native: { try pocketParseTodoCountNative(body) },
+        generated: { try pocketParseTodoCountGenerated(body) }
+    )
+}
+
+private func pocketParseTodoCountGenerated(_ body: String) throws -> Int {
+    try pocketCheckGeneratedBody(body)
+    return NishiPocket.parseTodoCount(body)
+}
+
+private func pocketParseTodoCountNative(_ body: String) throws -> Int {
     let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
     if let info = PocketJSON.dict(data["pageInfo"]), info["count"] != nil {
         return Int(PocketJSON.long(info["count"]))
@@ -873,6 +1153,28 @@ func pocketParseTodoCount(_ body: String) throws -> Int {
 }
 
 func pocketMergeMessages(system body: String, school schoolBody: String) throws -> PocketFeed {
+    try NishiRollout.executeThrowing(
+        .pocket,
+        native: { try pocketMergeMessagesNative(system: body, school: schoolBody) },
+        generated: { try pocketMergeMessagesGenerated(system: body, school: schoolBody) }
+    )
+}
+
+private func pocketMergeMessagesGenerated(system body: String, school schoolBody: String) throws -> PocketFeed {
+    switch NishiPocket.mergeMessages(body, schoolBody) {
+    case .ok(let feed):
+        return PocketFeed(
+            items: feed.items.map {
+                PocketMessage(id: $0.key, kind: $0.kind, title: $0.title, content: $0.content, time: $0.time, isUnread: !$0.serverRead)
+            },
+            more: feed.more
+        )
+    case .failed(let error):
+        throw PocketRolloutBridge.toNativeError(error)
+    }
+}
+
+private func pocketMergeMessagesNative(system body: String, school schoolBody: String) throws -> PocketFeed {
     let systemRaw = PocketJSON.object(from: body)
     let schoolRaw = PocketJSON.object(from: schoolBody)
     let system = systemRaw.flatMap { PocketJSON.text($0["code"]) == "0" ? $0 : nil }
@@ -932,24 +1234,53 @@ func pocketMergeMessages(system body: String, school schoolBody: String) throws 
 }
 
 func pocketParseEntries(_ body: String) -> [(name: String, code: String)] {
+    NishiRollout.execute(
+        .pocket,
+        native: { pocketParseEntriesNative(body) },
+        generated: { pocketParseEntriesGenerated(body) },
+        equivalent: pocketSameEntries
+    )
+}
+
+private func pocketParseEntriesGenerated(_ body: String) -> [(name: String, code: String)] {
+    NishiPocket.parseEntries(body).map { (name: $0.name, code: $0.code) }
+}
+
+private func pocketSameEntries(_ lhs: [(name: String, code: String)], _ rhs: [(name: String, code: String)]) -> Bool {
+    guard lhs.count == rhs.count else { return false }
+    for (a, b) in zip(lhs, rhs) where a.name != b.name || a.code != b.code {
+        return false
+    }
+    return true
+}
+
+private func pocketParseEntriesNative(_ body: String) -> [(name: String, code: String)] {
     guard let content = PocketJSON.object(from: body)?["content"] else { return [] }
     return PocketJSON.list(content).compactMap { item in
         let name = PocketJSON.text(item["name"])
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let code = PocketJSON.text(item["code"])
-        guard !PocketIdentity.isCampusLife(name: name, code: code) else { return nil }
+        guard !PocketIdentity.isCampusLifeNative(name: name, code: code) else { return nil }
         return (name, code)
     }
 }
 
 public enum PocketLinks {
     private static let embeddedUrlRegex = try? NSRegularExpression(
-        pattern: #"(?:https?://h5\.pocketuni\.net|puapp://pocketuni\.net|nishi://pocket|xyhui://)[^\s"'<>）)】》」』]+"#,
+        pattern: #"(?:https?://h5\.pocketuni\.net|puapp://pocketuni\.net|nishi://pocket|xyhui://)[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+"#,
         options: [.caseInsensitive]
     )
 
     public static let webHosts = ["pocketuni.net", "mobile.pocketuni.net", "class.pocketuni.net", "h5.pocketuni.net"]
     public static func isTrustedWebUrl(_ raw: String?) -> Bool {
+        NishiRollout.execute(
+            .pocket,
+            native: { isTrustedWebUrlNative(raw) },
+            generated: { NishiPocket.isTrustedWebUrl(raw) }
+        )
+    }
+
+    private static func isTrustedWebUrlNative(_ raw: String?) -> Bool {
         let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty, let components = URLComponents(string: text) else { return false }
         let scheme = components.scheme?.lowercased() ?? ""
@@ -962,21 +1293,37 @@ public enum PocketLinks {
 
     /// 从整段聊天/分享文案或纯链接中提取活动编号。
     public static func extractActivityId(_ raw: String?) -> Int64? {
+        NishiRollout.execute(
+            .pocket,
+            native: { extractActivityIdNative(raw) },
+            generated: { NishiPocket.extractActivityId(raw) }
+        )
+    }
+
+    private static func extractActivityIdNative(_ raw: String?) -> Int64? {
         let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty else { return nil }
-        if let direct = activityId(text) { return direct }
+        if let direct = activityIdNative(text) { return direct }
         guard let regex = embeddedUrlRegex else { return nil }
         let nsRange = NSRange(text.startIndex..., in: text)
         let trimChars = CharacterSet(charactersIn: ".,;!?。，；！？")
         for match in regex.matches(in: text, range: nsRange) {
             guard let range = Range(match.range, in: text) else { continue }
             let candidate = String(text[range]).trimmingCharacters(in: trimChars)
-            if let id = activityId(candidate) { return id }
+            if let id = activityIdNative(candidate) { return id }
         }
         return nil
     }
 
     public static func activityId(_ raw: String?) -> Int64? {
+        NishiRollout.execute(
+            .pocket,
+            native: { activityIdNative(raw) },
+            generated: { NishiPocket.activityId(raw) }
+        )
+    }
+
+    internal static func activityIdNative(_ raw: String?) -> Int64? {
         let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty, let components = URLComponents(string: text) else { return nil }
         let scheme = components.scheme?.lowercased() ?? ""
@@ -1064,7 +1411,7 @@ private func pocketActivityIdFromExtPar(_ raw: String) -> Int64? {
         if !type.isEmpty && type != "event" { return nil }
         let id = PocketJSON.long(json["relation_id"])
         if id > 0 { return id }
-        return PocketLinks.activityId(PocketJSON.text(json["redirect_url"]))
+        return PocketLinks.activityIdNative(PocketJSON.text(json["redirect_url"]))
     }
     if let type = text.pocketFirstGroup(#""redirect_type"\s*:\s*"([^"]*)""#), !type.isEmpty, type != "event" {
         return nil
@@ -1082,7 +1429,7 @@ private func pocketActivityIdFromParam(_ raw: String) -> Int64? {
     let padded = compact + String(repeating: "=", count: (4 - compact.count % 4) % 4)
     guard let data = Data(base64Encoded: padded),
           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-    return PocketLinks.activityId(PocketJSON.text(json["url"]))
+    return PocketLinks.activityIdNative(PocketJSON.text(json["url"]))
 }
 
 private func pocketActivity(_ item: [String: Any]) -> PocketActivity? {
@@ -1220,6 +1567,14 @@ public struct PocketQrCode: Sendable, Equatable {
 
 /// 第二课堂里用网页打开的入口。校园生活不在其中。
 public func pocketH5Pages() -> [PocketWebPage] {
+    NishiRollout.execute(
+        .pocket,
+        native: { pocketH5PagesNative() },
+        generated: { pocketH5PagesGenerated() }
+    )
+}
+
+private func pocketH5PagesNative() -> [PocketWebPage] {
     [
         PocketWebPage(name: "学分认定", code: "apply", url: "https://mobile.pocketuni.net/applyNew/#/"),
         PocketWebPage(name: "活动案例", code: "nationwide_activity", url: "https://mobile.pocketuni.net/activity/#/event"),
@@ -1228,8 +1583,20 @@ public func pocketH5Pages() -> [PocketWebPage] {
     ]
 }
 
+private func pocketH5PagesGenerated() -> [PocketWebPage] {
+    NishiPocket.pocketH5Pages().map { PocketWebPage(name: $0.name, code: $0.code, url: $0.url) }
+}
+
 /// 严格校验 `https://class.pocketuni.net` 主机后才附加 token，防止子串伪造域名泄露凭据。
 public func pocketClassWebUrl(_ url: String, token: String, sid: String) -> String {
+    NishiRollout.execute(
+        .pocket,
+        native: { pocketClassWebUrlNative(url, token: token, sid: sid) },
+        generated: { NishiPocket.classWebUrl(url, token, sid) }
+    )
+}
+
+private func pocketClassWebUrlNative(_ url: String, token: String, sid: String) -> String {
     guard !token.isEmpty,
           let components = URLComponents(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
           components.scheme?.lowercased() == "https",
@@ -1246,6 +1613,20 @@ public func pocketClassWebUrl(_ url: String, token: String, sid: String) -> Stri
 }
 
 public func pocketMonthEpochRange(year: Int, month: Int) -> (Int64, Int64) {
+    NishiRollout.execute(
+        .pocket,
+        native: { pocketMonthEpochRangeNative(year: year, month: month) },
+        generated: { pocketMonthEpochRangeGenerated(year: year, month: month) },
+        equivalent: { $0.0 == $1.0 && $0.1 == $1.1 }
+    )
+}
+
+private func pocketMonthEpochRangeGenerated(year: Int, month: Int) -> (Int64, Int64) {
+    let range = NishiPocket.monthEpochRange(year, month)
+    return (range.startSec, range.endSec)
+}
+
+private func pocketMonthEpochRangeNative(year: Int, month: Int) -> (Int64, Int64) {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
     let start = calendar.date(from: DateComponents(year: year, month: month, day: 1)) ?? Date()
@@ -1254,6 +1635,16 @@ public func pocketMonthEpochRange(year: Int, month: Int) -> (Int64, Int64) {
 }
 
 public func pocketMarkedDays(in items: [PocketActivity], year: Int, month: Int) -> Set<Int> {
+    NishiRollout.execute(
+        .pocket,
+        native: { pocketMarkedDaysNative(in: items, year: year, month: month) },
+        generated: {
+            Set(NishiPocket.markedDaysInMonth(items.map(PocketRolloutBridge.toGeneratedActivity), year, month))
+        }
+    )
+}
+
+private func pocketMarkedDaysNative(in items: [PocketActivity], year: Int, month: Int) -> Set<Int> {
     let prefix = String(format: "%04d-%02d-", year, month)
     var days = Set<Int>()
     for item in items where item.startTime.hasPrefix(prefix) && item.startTime.count >= 10 {
@@ -1270,13 +1661,42 @@ public func pocketActivitiesOnDay(_ items: [PocketActivity], day: Date) -> [Pock
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
     let parts = calendar.dateComponents([.year, .month, .day], from: day)
-    let key = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    let year = parts.year ?? 0
+    let month = parts.month ?? 0
+    let dayNum = parts.day ?? 0
+    return NishiRollout.execute(
+        .pocket,
+        native: { pocketActivitiesOnDayNative(items, year: year, month: month, day: dayNum) },
+        generated: { pocketActivitiesOnDayGenerated(items, year: year, month: month, day: dayNum) }
+    )
+}
+
+private func pocketActivitiesOnDayNative(_ items: [PocketActivity], year: Int, month: Int, day: Int) -> [PocketActivity] {
+    let key = String(format: "%04d-%02d-%02d", year, month, day)
     return items.filter { $0.startTime.hasPrefix(key) }
 }
 
+private func pocketActivitiesOnDayGenerated(_ items: [PocketActivity], year: Int, month: Int, day: Int) -> [PocketActivity] {
+    NishiPocket.activitiesOnDay(items.map(PocketRolloutBridge.toGeneratedActivity), year, month, day)
+        .map(PocketRolloutBridge.toNativeActivity)
+}
+
 public func pocketQrFresh(timestamp: Int64?, nowSeconds: Int64, limitSeconds: Int64) -> Bool {
+    NishiRollout.execute(
+        .pocket,
+        native: { pocketQrFreshNative(timestamp: timestamp, nowSeconds: nowSeconds, limitSeconds: limitSeconds) },
+        generated: { pocketQrFreshGenerated(timestamp: timestamp, nowSeconds: nowSeconds, limitSeconds: limitSeconds) }
+    )
+}
+
+private func pocketQrFreshNative(timestamp: Int64?, nowSeconds: Int64, limitSeconds: Int64) -> Bool {
     guard let timestamp else { return true }
     return abs(nowSeconds - timestamp) <= limitSeconds
+}
+
+private func pocketQrFreshGenerated(timestamp: Int64?, nowSeconds: Int64, limitSeconds: Int64) -> Bool {
+    let qr = NishiPocket.PocketQr(kind: "user", raw: "", uid: "", name: "", timestamp: timestamp, activityId: nil, url: "")
+    return NishiPocket.qrFresh(qr, nowSeconds, limitSeconds)
 }
 
 public func pocketDesDecrypt(_ encoded: String) -> String? {
@@ -1314,6 +1734,27 @@ public func pocketParseQr(_ scanned: String) -> PocketQrCode {
         decrypted = nil
     }
     let raw = decrypted ?? text
+    return NishiRollout.execute(
+        .pocket,
+        native: { pocketParseQrRawNative(raw) },
+        generated: { pocketParseQrRawGenerated(raw) }
+    )
+}
+
+private func pocketParseQrRawGenerated(_ raw: String) -> PocketQrCode {
+    let g = NishiPocket.parsePocketQr(raw)
+    return PocketQrCode(
+        kind: g.kind,
+        raw: g.raw,
+        uid: g.uid,
+        name: g.name,
+        timestamp: g.timestamp,
+        activityId: g.activityId,
+        url: g.url
+    )
+}
+
+private func pocketParseQrRawNative(_ raw: String) -> PocketQrCode {
     if raw.hasPrefix("xyhui://user/") {
         let parts = raw.dropFirst("xyhui://user/".count).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         let nameRaw = parts.dropFirst(2).joined(separator: "/")
@@ -1343,4 +1784,101 @@ public func pocketParseQr(_ scanned: String) -> PocketQrCode {
         return PocketQrCode(kind: "url", raw: raw, uid: "", name: "", timestamp: nil, activityId: nil, url: raw)
     }
     return PocketQrCode(kind: "text", raw: raw, uid: "", name: "", timestamp: nil, activityId: nil, url: "")
+}
+
+internal func pocketSamePage<Item: Equatable>(_ lhs: PocketPage<Item>, _ rhs: PocketPage<Item>) -> Bool {
+    lhs.items == rhs.items && lhs.count == rhs.count && lhs.page == rhs.page && lhs.total == rhs.total
+}
+
+internal func pocketCheckGeneratedBody(_ body: String) throws {
+    switch NishiPocket.checkPocketBody(body) {
+    case .ok:
+        return
+    case .failed(let error):
+        throw PocketRolloutBridge.toNativeError(error)
+    }
+}
+
+private enum PocketRolloutBridge {
+    static func toNativeError(_ error: NishiPocket.PocketError) -> PocketError {
+        switch error.kind {
+        case .auth: return .auth(error.message)
+        case .transient: return .transient(error.message)
+        case .message: return .message(error.message)
+        }
+    }
+
+    static func toNativeActivity(_ g: NishiPocket.PocketActivity) -> PocketActivity {
+        PocketActivity(
+            id: g.id,
+            name: g.name,
+            address: g.address,
+            startTime: g.startTime,
+            endTime: g.endTime,
+            statusName: g.statusName,
+            credit: g.credit,
+            puAmount: g.puAmount,
+            joinUserCount: g.joinUserCount,
+            allowUserCount: g.allowUserCount
+        )
+    }
+
+    static func toGeneratedActivity(_ a: PocketActivity) -> NishiPocket.PocketActivity {
+        NishiPocket.PocketActivity(
+            id: a.id,
+            name: a.name,
+            address: a.address,
+            startTime: a.startTime,
+            endTime: a.endTime,
+            statusName: a.statusName,
+            credit: a.credit,
+            puAmount: a.puAmount,
+            joinUserCount: a.joinUserCount,
+            allowUserCount: a.allowUserCount
+        )
+    }
+
+    static func toNativeActivityDetail(_ g: NishiPocket.PocketActivityDetail) -> PocketActivityDetail {
+        PocketActivityDetail(
+            id: g.id,
+            name: g.name,
+            address: g.address,
+            startTime: g.startTime,
+            endTime: g.endTime,
+            statusName: g.statusName,
+            credit: g.credit,
+            content: g.content,
+            actionLabel: g.actionLabel,
+            actionEvent: g.actionEvent,
+            actionEnabled: g.actionEnabled,
+            collected: g.collected,
+            ruleName: g.ruleName,
+            joinStartTime: g.joinStartTime,
+            joinEndTime: g.joinEndTime,
+            duration: g.duration,
+            allowUserCount: g.allowUserCount,
+            joinUserCount: g.joinUserCount,
+            signInUserCount: g.signInUserCount,
+            signOutUserCount: g.signOutUserCount,
+            creatorName: g.creatorName,
+            levelName: g.levelName,
+            categoryName: g.categoryName,
+            needAudit: g.needAudit,
+            signInAddress: g.signInAddress,
+            signOutAddress: g.signOutAddress,
+            endAtMillis: g.endAtMillis,
+            logoUrl: g.logoUrl,
+            pictures: g.pictures,
+            puAmount: g.puAmount,
+            contact: g.contact,
+            signStartTime: g.signStartTime,
+            signOutStartTime: g.signOutStartTime,
+            signTypeName: g.signTypeName,
+            signOutRule: g.signOutRule,
+            newsTitle: g.newsTitle,
+            newsContent: g.newsContent,
+            averageStar: g.averageStar,
+            joinScope: g.joinScope
+        )
+    }
 }

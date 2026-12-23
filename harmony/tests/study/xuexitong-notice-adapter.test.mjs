@@ -4,7 +4,10 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { compileFunction } from 'node:vm'
 import { test } from 'node:test'
-import { XuexitongNotice, xuexitongCategoryLabel } from '../../entry/src/main/ets/features/study/XuexitongClient.ts'
+import { root, useHostKits } from '../integration/host-kits.mjs'
+const hooks = useHostKits({})
+const { XuexitongNotice, xuexitongCategoryLabel } = await import(new URL('features/study/XuexitongClient.ts', root))
+hooks.deregister()
 
 const dir = new URL('../../entry/src/main/ets/features/study/', import.meta.url)
 const academicSource = stripTypeScriptTypes(readFileSync(new URL('AcademicData.ets', dir), 'utf8').replace(/^export /gm, ''))

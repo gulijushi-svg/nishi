@@ -1,0 +1,39 @@
+{
+  "name": "nishi-language",
+  "displayName": "NishiLang",
+  "description": "Lightweight syntax highlighting for NishiLang.",
+  "version": "0.1.0",
+  "publisher": "nishi",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "nishi",
+        "aliases": [
+          "NishiLang",
+          "nishi"
+        ],
+        "extensions": [
+          ".nishi",
+          ".nishi.test"
+        ],
+        "filenamePatterns": [
+          "**/*.nishi",
+          "**/*.nishi.test"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "nishi",
+        "scopeName": "source.nishi",
+        "path": "./nishi.tmLanguage.json"
+      }
+    ]
+  }
+}

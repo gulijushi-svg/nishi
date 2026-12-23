@@ -23,6 +23,7 @@ import com.fengkao.timetable.data.local.Crypto
 import com.fengkao.timetable.data.local.ScheduleCache
 import com.fengkao.timetable.data.local.CourseChangeStore
 import com.fengkao.timetable.data.local.CourseNoteStore
+import com.fengkao.timetable.data.local.MediaPhotoStore
 import com.fengkao.timetable.data.local.SettingsStore
 import com.fengkao.timetable.data.grades.GradeRepository
 import com.fengkao.timetable.data.grades.GradeStore
@@ -49,6 +50,7 @@ class AppContainer(context: Context) {
     val cache = ScheduleCache(appContext)
     val changes = CourseChangeStore(appContext)
     val notes = CourseNoteStore(appContext)
+    val mediaPhotos = MediaPhotoStore(appContext)
     val grades = GradeStore(appContext)
     val electricityStore = ElectricityStore(appContext)
     val httpClient = com.fengkao.timetable.data.net.SharedHttp.base.newBuilder()
@@ -83,6 +85,7 @@ class AppContainer(context: Context) {
             gradeRepository.clearSession()
             xuexitong.logout()
             notes.clear()
+            mediaPhotos.clearAvatar()
             changes.clear()
             cache.clear()
             grades.clear()

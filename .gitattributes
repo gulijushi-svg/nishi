@@ -22,3 +22,9 @@ gradlew text eol=lf
 *.so binary
 *.a binary
 ios/Vendor/** -text
+
+# Keep generated contracts byte-stable on Windows and Unix.
+harmony/entry/src/main/ets/generated/*.ts text eol=lf
+harmony/tests/generated/*.mjs text eol=lf
+nishi-spec/*.nishi* text eol=lf
+tools/nishilang/** text eol=lf

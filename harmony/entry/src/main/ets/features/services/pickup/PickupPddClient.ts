@@ -1,6 +1,22 @@
 // Pinduoduo QR login + Duoduo Station protocol client ported from Android PR #62
 // (PddQrClient.kt, PddAdapter.kt). Pure TS, no @kit.* imports.
 
+import { NishiRollout } from '../../../core/NishiRollout'
+import {
+  CodeTypeCases as NishiCodeTypeCases,
+  ExpressStatusCases as NishiExpressStatusCases,
+  IdentityCode as NishiIdentityCode,
+  PddPickupParsed as NishiPddPickupParsed,
+  PlatformCases as NishiPlatformCases,
+  parsePddIdentity as nishiParsePddIdentity,
+  parsePddPickup as nishiParsePddPickup,
+  sanitizePddError as nishiSanitizePddError
+} from '../../../generated/NishiPickup'
+import type {
+  CodeType as NishiCodeType,
+  ExpressStatus as NishiExpressStatus,
+  Platform as NishiPlatform
+} from '../../../generated/NishiPickup'
 import {
   PddQrInfo, PddQuizOption, PddQuizQuestion, PickupAntiContent, PickupCredential, PickupCrypto,
   PickupExpressDetail, PickupExpressItem, PickupHttpReply, PickupHttpRequest, PickupIdentityCode,
@@ -63,74 +79,139 @@ export class PddPickupParsed {
   code: string = ''
 }
 
+function pddPlatformFromNishi(platform: NishiPlatform): string {
+  if (platform === NishiPlatformCases.Pdd) return 'pdd'
+  if (platform === NishiPlatformCases.Taobao) return 'taobao'
+  return 'sf'
+}
+
+function pddCodeTypeFromNishi(codeType: NishiCodeType): string {
+  if (codeType === NishiCodeTypeCases.Qr) return 'QR'
+  if (codeType === NishiCodeTypeCases.ImageUrl) return 'IMAGE_URL'
+  return 'BARCODE'
+}
+
+function pddStatusFromNishi(status: NishiExpressStatus): string {
+  if (status === NishiExpressStatusCases.WaitPickup) return 'WAIT_PICKUP'
+  if (status === NishiExpressStatusCases.InTransit) return 'IN_TRANSIT'
+  if (status === NishiExpressStatusCases.Picked) return 'PICKED'
+  if (status === NishiExpressStatusCases.Timeout) return 'TIMEOUT'
+  return 'UNKNOWN'
+}
+
+function pddIdentityEqual(a: PickupIdentityCode | undefined, b: PickupIdentityCode | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b
+  return a.platform === b.platform && a.type === b.type && a.content === b.content && a.expireAt === b.expireAt
+}
+
+function pddPickupEqual(a: PddPickupParsed, b: PddPickupParsed): boolean {
+  return a.status === b.status && a.code === b.code
+}
+
 export function pddSanitizeError(rawMsg: string, errCode: string): string {
-  const clean: string = rawMsg.replace(/\s+/g, ' ').trim()
-  const unsafe: boolean = clean === '' || clean.length > 40 ||
-    clean.indexOf('{') >= 0 || clean.indexOf('}') >= 0 || clean.indexOf('"') >= 0 ||
-    /https?:\/\//i.test(clean) || /1\d{2}\*{2,6}\d{2,4}/.test(clean) ||
-    /1\d{10}/.test(clean) || /\d{7,}/.test(clean) ||
-    /token|cookie|uid|uin|access/i.test(clean)
-  return unsafe ? '拼多多请求失败（错误码 ' + errCode + '）' : clean + ' (' + errCode + ')'
+  return NishiRollout.execute<string>(
+    'pickup',
+    (): string => {
+      const clean: string = rawMsg.replace(/\s+/g, ' ').trim()
+      const unsafe: boolean = clean === '' || clean.length > 40 ||
+        clean.indexOf('{') >= 0 || clean.indexOf('}') >= 0 || clean.indexOf('"') >= 0 ||
+        /https?:\/\//i.test(clean) || /1\d{2}\*{2,6}\d{2,4}/.test(clean) ||
+        /1\d{10}/.test(clean) || /\d{7,}/.test(clean) ||
+        /token|cookie|uid|uin|access/i.test(clean)
+      return unsafe ? '拼多多请求失败（错误码 ' + errCode + '）' : clean + ' (' + errCode + ')'
+    },
+    (): string => nishiSanitizePddError(rawMsg, errCode),
+    (a: string, b: string): boolean => a === b
+  )
 }
 
 export function pddParseIdentity(result: Record<string, Object> | undefined, requestedAt: number): PickupIdentityCode {
-  if (result === undefined) {
+  const parsed: PickupIdentityCode | undefined = NishiRollout.execute<PickupIdentityCode | undefined>(
+    'pickup',
+    (): PickupIdentityCode | undefined => {
+      if (result === undefined) return undefined
+      const rawCode: Object | undefined = result['identification_code']
+      const code: string = typeof rawCode === 'string' ? rawCode.trim() : ''
+      if (code.length < 6 || code.length > 80 || /[^!-~]/.test(code) || code.indexOf('*') >= 0) {
+        return undefined
+      }
+      const expiry: number | undefined = jsonNum(result, 'expire_mills')
+      if (expiry === undefined || requestedAt < 0) return undefined
+      const remaining: number = expiry >= 1000000000000 ? expiry - requestedAt : expiry
+      if (remaining < 1000 || remaining > 86400000) return undefined
+      return new PickupIdentityCode('pdd', 'BARCODE', code, requestedAt + Math.floor(remaining))
+    },
+    (): PickupIdentityCode | undefined => {
+      if (result === undefined) return undefined
+      const gen: NishiIdentityCode | undefined = nishiParsePddIdentity(JSON.stringify(result), requestedAt)
+      if (gen === undefined) return undefined
+      return new PickupIdentityCode(
+        pddPlatformFromNishi(gen.platform),
+        pddCodeTypeFromNishi(gen.type),
+        gen.content,
+        gen.expireAt ?? 0
+      )
+    },
+    pddIdentityEqual
+  )
+  if (parsed === undefined) {
     throw new PickupPlatformError('parse_failed', 'pdd', '拼多多未返回有效身份码，请重新获取')
   }
-  const rawCode: Object | undefined = result['identification_code']
-  const code: string = typeof rawCode === 'string' ? rawCode.trim() : ''
-  if (code.length < 6 || code.length > 80 || /[^!-~]/.test(code) || code.indexOf('*') >= 0) {
-    throw new PickupPlatformError('parse_failed', 'pdd', '拼多多未返回有效身份码，请重新获取')
-  }
-  const expiry: number | undefined = jsonNum(result, 'expire_mills')
-  if (expiry === undefined || requestedAt < 0) {
-    throw new PickupPlatformError('parse_failed', 'pdd', '拼多多未返回有效身份码，请重新获取')
-  }
-  const remaining: number = expiry >= 1000000000000 ? expiry - requestedAt : expiry
-  if (remaining < 1000 || remaining > 86400000) {
-    throw new PickupPlatformError('parse_failed', 'pdd', '拼多多未返回有效身份码，请重新获取')
-  }
-  return new PickupIdentityCode('pdd', 'BARCODE', code, requestedAt + Math.floor(remaining))
+  return parsed
 }
 
 export function pddParsePickup(item: Record<string, Object>): PddPickupParsed {
-  const out: PddPickupParsed = new PddPickupParsed()
-  const status: number | undefined = jsonNum(item, 'status_type')
-  const label: string = jsonStr(item, 'status_type_desc')
-  const desc: string = jsonStr(item, 'track_desc')
-  if (status === 500 || status === 50 || label.indexOf('已签收') >= 0 || label.indexOf('已取') >= 0 ||
-    desc.indexOf('已取件') >= 0 || desc.indexOf('已取出') >= 0 || desc.indexOf('本人已签收') >= 0) {
-    out.status = 'PICKED'
-    return out
-  }
-  if (label.indexOf('已过期') >= 0 || label.indexOf('已退回') >= 0 || desc.indexOf('超时退回') >= 0) {
-    out.status = 'TIMEOUT'
-    return out
-  }
-  const trackingNo: string = jsonStr(item, 'tracking_number').toUpperCase()
-  const descMatch = desc.match(DESCRIPTION_CODE_RE)
-  const candidates: string[] = [
-    jsonStr(item, 'pick_code'),
-    jsonStr(item, 'pickup_code'),
-    descMatch !== null && descMatch[1] !== undefined ? descMatch[1] : ''
-  ]
-  for (let i: number = 0; i < candidates.length; i++) {
-    const cleaned: string = candidates[i].replace(/^取件码/, '').replace(/^[:：\s]+/, '').trim()
-    if (usablePickupCode(cleaned) && cleaned.toUpperCase() !== trackingNo) {
-      out.code = cleaned
-      break
-    }
-  }
-  if (out.code !== '' || status === 400 || status === 40 || label.indexOf('待取') >= 0 ||
-    desc.indexOf('待取') >= 0 || desc.indexOf('代收') >= 0 || desc.indexOf('驿站') >= 0 ||
-    STATION_ARRIVE_RE.test(desc)) {
-    out.status = 'WAIT_PICKUP'
-  } else if (status === 200 || status === 20 || status === 300 || status === 30) {
-    out.status = 'IN_TRANSIT'
-  } else {
-    out.status = 'UNKNOWN'
-  }
-  return out
+  return NishiRollout.execute<PddPickupParsed>(
+    'pickup',
+    (): PddPickupParsed => {
+      const out: PddPickupParsed = new PddPickupParsed()
+      const status: number | undefined = jsonNum(item, 'status_type')
+      const label: string = jsonStr(item, 'status_type_desc')
+      const desc: string = jsonStr(item, 'track_desc')
+      if (status === 500 || status === 50 || label.indexOf('已签收') >= 0 || label.indexOf('已取') >= 0 ||
+        desc.indexOf('已取件') >= 0 || desc.indexOf('已取出') >= 0 || desc.indexOf('本人已签收') >= 0) {
+        out.status = 'PICKED'
+        return out
+      }
+      if (label.indexOf('已过期') >= 0 || label.indexOf('已退回') >= 0 || desc.indexOf('超时退回') >= 0) {
+        out.status = 'TIMEOUT'
+        return out
+      }
+      const trackingNo: string = jsonStr(item, 'tracking_number').toUpperCase()
+      const descMatch: RegExpMatchArray | null = desc.match(DESCRIPTION_CODE_RE)
+      const candidates: string[] = [
+        jsonStr(item, 'pick_code'),
+        jsonStr(item, 'pickup_code'),
+        descMatch !== null && descMatch[1] !== undefined ? descMatch[1] : ''
+      ]
+      for (let i: number = 0; i < candidates.length; i++) {
+        const cleaned: string = candidates[i].replace(/^取件码/, '').replace(/^[:：\s]+/, '').trim()
+        if (usablePickupCode(cleaned) && cleaned.toUpperCase() !== trackingNo) {
+          out.code = cleaned
+          break
+        }
+      }
+      if (out.code !== '' || status === 400 || status === 40 || label.indexOf('待取') >= 0 ||
+        desc.indexOf('待取') >= 0 || desc.indexOf('代收') >= 0 || desc.indexOf('驿站') >= 0 ||
+        STATION_ARRIVE_RE.test(desc)) {
+        out.status = 'WAIT_PICKUP'
+      } else if (status === 200 || status === 20 || status === 300 || status === 30) {
+        out.status = 'IN_TRANSIT'
+      } else {
+        out.status = 'UNKNOWN'
+      }
+      return out
+    },
+    (): PddPickupParsed => {
+      const gen: NishiPddPickupParsed | undefined = nishiParsePddPickup(JSON.stringify(item))
+      const out: PddPickupParsed = new PddPickupParsed()
+      if (gen === undefined) return out
+      out.status = pddStatusFromNishi(gen.status)
+      out.code = gen.code ?? ''
+      return out
+    },
+    pddPickupEqual
+  )
 }
 
 function extractStation(desc: string): string {

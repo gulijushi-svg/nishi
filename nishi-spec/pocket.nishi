@@ -1,0 +1,1123 @@
+// PU Pocket (PU 口袋校园) 3-way parity protocol core.
+// Reference rule: Android PocketLinks / PocketProtocol / PocketFeatures / PocketLocation.
+// Crypto (AES-128-CBC X-Sign, DES QR decrypt) stays native in host code.
+
+const schoolName: String = "郑州师范学院";
+const userAgent: String = "client:Android version:7.1.39 Product:Pixel 6 OsVersion:12";
+const device: String = "app";
+const lutBase: String = "https://apis.pocketuni.net/";
+const legacyBase: String = "https://pocketuni.net";
+const trustedHosts: Set<String> = [
+  "pocketuni.net",
+  "mobile.pocketuni.net",
+  "class.pocketuni.net",
+  "h5.pocketuni.net"
+];
+
+// ---------------------------------------------------------------------------
+// Identity, entries & location formatting
+// ---------------------------------------------------------------------------
+
+model PocketSchool { id: String, name: String, code: String = "" }
+model SchoolCodePair { name: String, code: String }
+model PocketEntry { name: String, code: String, url: String = "" }
+model PocketPlace {
+  line: String = "",
+  admin: String = "",
+  locality: String = "",
+  district: String = "",
+  street: String = "",
+  name: String = ""
+}
+model OauthPair { token: String, secret: String }
+
+fn isPhone(account: String): Bool =
+  strLen(account) == 11 && extract(account, "^1[0-9]{10}") == account;
+
+fn academicStudentId(scheduleStudentId: String?, teachingAccount: String?): String {
+  let fromSchedule = trim(scheduleStudentId ?? "");
+  let teaching = trim(teachingAccount ?? "");
+  if !blank(fromSchedule) && !isPhone(fromSchedule) return fromSchedule;
+  return teaching;
+}
+
+fn isCampusLife(name: String, code: String = ""): Bool =
+  trim(name) == "校园生活" || trim(code) == "CampusLife";
+
+fn pocketShortcuts(): List<PocketEntry> = [
+  PocketEntry("二课部落", "pu_organization", ""),
+  PocketEntry("我的活动", "my_activity", ""),
+  PocketEntry("消息", "messages", "")
+];
+
+fn pocketH5Pages(): List<PocketEntry> = [
+  PocketEntry("学分认定", "apply", "https://mobile.pocketuni.net/applyNew/#/"),
+  PocketEntry("活动案例", "nationwide_activity", "https://mobile.pocketuni.net/activity/#/event"),
+  PocketEntry("青年资讯", "youthnews", "https://mobile.pocketuni.net/general/#/news/list"),
+  PocketEntry("问卷调查", "survey", "https://mobile.pocketuni.net/applyNew/#/questionnaire")
+];
+
+fn withoutCampusLife(entries: List<PocketEntry>): List<PocketEntry> =
+  filter(entries, entry => !isCampusLife(entry.name, entry.code));
+
+fn pocketPlaceText(place: PocketPlace): String {
+  let line = trim(place.line);
+  if !blank(line) return line;
+  let parts = filter(
+    map([place.admin, place.locality, place.district, place.street, place.name], p => trim(p)),
+    p => !blank(p)
+  );
+  return join(distinctBy(parts, p => p), "");
+}
+
+// ---------------------------------------------------------------------------
+// Links, H5 session bridge & QR parsing
+// ---------------------------------------------------------------------------
+
+fn isTrustedWebUrl(raw: String?): Bool {
+  let trimmed = trim(raw ?? "");
+  if blank(trimmed) return false;
+  let u = parseUrl(trimmed);
+  if u == null return false;
+  if u.scheme != "https" || u.hasUserInfo return false;
+  if endsWith(u.host, ".") return false;
+  let auth = lower(u.rawAuthority);
+  if auth != u.host && auth != u.host + ":443" return false;
+  return contains(trustedHosts, u.host);
+}
+
+fn positiveId(raw: String?): Long? {
+  let trimmed = trim(raw ?? "");
+  if blank(trimmed) return null;
+  if extract(trimmed, "^[0-9]+") != trimmed return null;
+  let parsed = strictLong(trimmed);
+  if parsed == null return null;
+  return parsed > 0 ? parsed : null;
+}
+
+fn queryParamPart(part: String, targetLower: String): String? {
+  let eq = indexOf(part, "=");
+  if eq <= 0 return null;
+  let key = urlDecode(takeStr(part, eq));
+  if lower(key) != targetLower return null;
+  return urlDecode(sliceStr(part, eq + 1, strLen(part)));
+}
+
+fn queryParam(rawQuery: String, name: String): String? {
+  if blank(rawQuery) return null;
+  let targetLower = lower(name);
+  return first(compactMap(split(rawQuery, "&"), part => queryParamPart(part, targetLower)));
+}
+
+fn isActivityPath(path: String): Bool {
+  let norm = replaceRegex(path, "/+$", "");
+  return norm == "/share/activityDetail" || norm == "share/activityDetail";
+}
+
+fn isSharePath(path: String): Bool {
+  let norm = replaceRegex(path, "/+$", "");
+  return norm == "" || norm == "/share";
+}
+
+fn activityIdFromH5(u: Url): Long? {
+  if isActivityPath(u.path) return positiveId(queryParam(u.rawQuery, "activityId"));
+  let frag = trim(u.fragment);
+  if blank(frag) return null;
+  let q = indexOf(frag, "?");
+  if q < 0 return null;
+  let fragPath = takeStr(frag, q);
+  let fragQuery = sliceStr(frag, q + 1, strLen(frag));
+  if !isActivityPath(fragPath) || blank(fragQuery) return null;
+  return positiveId(queryParam(fragQuery, "activityId"));
+}
+
+fn activityIdFromNishi(u: Url): Long? {
+  let direct = positiveId(queryParam(u.rawQuery, "activityId"));
+  if direct != null return direct;
+  let parts = filter(split(u.path, "/"), p => !blank(p));
+  if size(parts) < 2 return null;
+  let head = lower(first(parts) ?? "");
+  if head != "activity" && head != "event" return null;
+  return positiveId(last(take(parts, 2)));
+}
+
+fn activityIdFromXyhui(u: Url): Long? {
+  if u.host != "activity" && u.host != "event" return null;
+  let parts = filter(split(u.path, "/"), p => !blank(p));
+  return positiveId(first(parts));
+}
+
+fn activityIdFromExtParDoc(doc: Json, depth: Int): Long? {
+  let rtype = text(doc, "redirect_type");
+  if !blank(rtype) && rtype != "event" return null;
+  let relId = longField(doc, "relation_id") ?? 0;
+  if relId > 0 return relId;
+  return activityIdDepth(text(doc, "redirect_url"), depth + 1);
+}
+
+fn activityIdFromExtParRegex(trimmed: String): Long? {
+  let rtype = trim(extractGroup(trimmed, `"redirect_type"\s*:\s*"([^"]*)"`, 1) ?? "");
+  if !blank(rtype) && rtype != "event" return null;
+  return positiveId(extractGroup(trimmed, `"relation_id"\s*:\s*"?([0-9]+)`, 1));
+}
+
+fn activityIdFromExtPar(raw: String?, depth: Int): Long? {
+  let trimmed = trim(raw ?? "");
+  if blank(trimmed) return null;
+  let doc = objectJson(trimmed);
+  if doc == null return activityIdFromExtParRegex(trimmed);
+  return activityIdFromExtParDoc(doc, depth);
+}
+
+fn activityIdFromParam(raw: String?, depth: Int): Long? {
+  let trimmed = trim(raw ?? "");
+  if blank(trimmed) return null;
+  let decoded = base64UrlDecode(trimmed);
+  if decoded == null return null;
+  let doc = objectJson(decoded);
+  if doc == null return null;
+  return activityIdDepth(text(doc, "url"), depth + 1);
+}
+
+fn activityIdFromPuapp(u: Url, depth: Int): Long? {
+  if u.host != "pocketuni.net" || !isSharePath(u.path) return null;
+  let fromExt = activityIdFromExtPar(queryParam(u.rawQuery, "ExtPar"), depth);
+  if fromExt != null return fromExt;
+  let fromParam = activityIdFromParam(queryParam(u.rawQuery, "param"), depth);
+  if fromParam != null return fromParam;
+  return positiveId(queryParam(u.rawQuery, "activityId"));
+}
+
+fn activityIdDepth(raw: String?, depth: Int): Long? {
+  if depth > 3 return null;
+  let trimmed = trim(raw ?? "");
+  if blank(trimmed) return null;
+  let u = parseUrl(trimmed);
+  if u == null return null;
+  if u.scheme == "https" || u.scheme == "http" return u.host == "h5.pocketuni.net" ? activityIdFromH5(u) : null;
+  if u.scheme == "puapp" return activityIdFromPuapp(u, depth);
+  if u.scheme == "nishi" return u.host == "pocket" ? activityIdFromNishi(u) : null;
+  if u.scheme == "xyhui" return activityIdFromXyhui(u);
+  return null;
+}
+
+fn activityId(raw: String?): Long? = activityIdDepth(raw, 0);
+
+const embeddedUrlPattern: String = `(?:https?://h5\.pocketuni\.net|puapp://pocketuni\.net|nishi://pocket|xyhui://)[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+`;
+
+fn extractActivityId(raw: String?): Long? {
+  let trimmed = trim(raw ?? "");
+  if blank(trimmed) return null;
+  let direct = activityId(trimmed);
+  if direct != null return direct;
+  let hits = extractAllCI(trimmed, embeddedUrlPattern, 0);
+  return first(compactMap(hits, hit => activityId(replaceRegex(hit, "[.,;!?。，；！？]+$", ""))));
+}
+
+fn classWebUrl(url: String, token: String, sid: String): String {
+  if blank(token) || !isTrustedWebUrl(url) return url;
+  let u = parseUrl(trim(url));
+  if u == null return url;
+  if u.scheme != "https" || u.host != "class.pocketuni.net" return url;
+  let hash = indexOf(url, "#");
+  let base = hash >= 0 ? takeStr(url, hash) : url;
+  let frag = hash >= 0 ? sliceStr(url, hash, strLen(url)) : "";
+  let sep = contains(base, "?") ? "&" : "?";
+  return base + sep + "token=" + urlEncode(token) + "&sid=" + urlEncode(sid) + frag;
+}
+
+model PocketQr {
+  kind: String,
+  raw: String,
+  uid: String = "",
+  name: String = "",
+  timestamp: Long? = null,
+  activityId: Long? = null,
+  url: String = "",
+  opensActivity: Bool => (kind == "activity" || kind == "event") && (activityId ?? 0) > 0
+}
+
+fn parseUserQr(trimmed: String): PocketQr {
+  let rest = sliceStr(trimmed, 13, strLen(trimmed));
+  let parts = split(rest, "/");
+  let uid = first(parts) ?? "";
+  let tsStr = size(parts) >= 2 ? (last(take(parts, 2)) ?? "") : "";
+  let s1 = indexOf(rest, "/");
+  let after1 = s1 >= 0 ? sliceStr(rest, s1 + 1, strLen(rest)) : "";
+  let s2 = indexOf(after1, "/");
+  let nameRaw = s1 >= 0 && s2 >= 0 ? sliceStr(after1, s2 + 1, strLen(after1)) : "";
+  return PocketQr("user", trimmed, uid, urlDecode(nameRaw), strictLong(tsStr), null, "");
+}
+
+fn parseXyhuiQr(trimmed: String): PocketQr {
+  let rest = sliceStr(trimmed, 8, strLen(trimmed));
+  let parts = split(rest, "/");
+  let head = first(parts) ?? "";
+  let kind = head == "activity" ? "activity" : "event";
+  let idStr = size(parts) >= 2 ? (last(take(parts, 2)) ?? "") : "";
+  let tsStr = size(parts) >= 3 ? (last(take(parts, 3)) ?? "") : "";
+  return PocketQr(kind, trimmed, "", "", strictLong(tsStr), strictLong(idStr), "");
+}
+
+fn parsePocketQr(raw: String): PocketQr {
+  let trimmed = trim(raw);
+  if startsWith(trimmed, "xyhui://user/") return parseUserQr(trimmed);
+  if startsWith(trimmed, "xyhui://") return parseXyhuiQr(trimmed);
+  if startsWith(trimmed, "http://") || startsWith(trimmed, "https://") return PocketQr("url", trimmed, "", "", null, null, trimmed);
+  return PocketQr("text", trimmed, "", "", null, null, "");
+}
+
+fn qrFresh(qr: PocketQr, nowSec: Long, limitSec: Long = 30): Bool {
+  let ts = qr.timestamp;
+  if ts == null return true;
+  return absLong(nowSec - ts) <= limitSec;
+}
+
+// ---------------------------------------------------------------------------
+// Envelope, error classification & auth helpers
+// ---------------------------------------------------------------------------
+
+enum PocketErrorKind { Message, Auth, Transient }
+model PocketError { kind: PocketErrorKind, message: String }
+union PocketOkCheck { Ok, Failed(error: PocketError) }
+
+fn errorMessageFromDoc(doc: Json?): String {
+  let code = text(doc, "code");
+  let msg = firstText(doc, ["message", "msg"]);
+  if code == "401" || contains(msg, "Please Login") return "登录已过期，请重新输入密码";
+  if !blank(msg) return msg;
+  if !blank(code) return "请求失败（" + code + "）";
+  return "PU 口袋暂时不可用";
+}
+
+fn isAuthFailureDoc(doc: Json?, msg: String): Bool {
+  let code = text(doc, "code");
+  return code == "401" || contains(msg, "登录已过期") || (code == "00001" && contains(msg, "认证"));
+}
+
+fn checkPocketBody(body: String): PocketOkCheck {
+  let doc = objectJson(body);
+  if doc == null return PocketOkCheck.Failed(PocketError(PocketErrorKind.Transient, "PU 口袋返回了无法识别的数据"));
+  if text(doc, "code") == "0" return PocketOkCheck.Ok;
+  let msg = errorMessageFromDoc(doc);
+  if isAuthFailureDoc(doc, msg) return PocketOkCheck.Failed(PocketError(PocketErrorKind.Auth, msg));
+  return PocketOkCheck.Failed(PocketError(PocketErrorKind.Message, msg));
+}
+
+fn okDataObject(body: String): Json? {
+  let doc = objectJson(body);
+  if doc == null return null;
+  if text(doc, "code") != "0" return null;
+  let data = jsonField(doc, "data");
+  return isObject(data) ? data : null;
+}
+
+fn parseSchoolItem(row: Json): PocketSchool? {
+  if !isObject(row) return null;
+  let name = text(row, "name");
+  let id = text(row, "id");
+  if blank(name) || blank(id) return null;
+  return PocketSchool(id, name, "");
+}
+
+fn parseSchoolList(body: String): List<PocketSchool> {
+  let data = okDataObject(body);
+  if data == null return [];
+  return compactMap(firstArray(data, ["list"]) ?? [], row => parseSchoolItem(row));
+}
+
+fn legacySchoolRows(body: String): List<Json> {
+  let trimmed = trim(body);
+  if blank(trimmed) return [];
+  if startsWith(trimmed, "[") return jsonArray(trimmed) ?? [];
+  let doc = objectJson(trimmed);
+  if doc == null return [];
+  return firstArray(doc, ["content"]) ?? firstArray(jsonField(doc, "data"), ["list"]) ?? [];
+}
+
+fn parseLegacySchoolCodeRow(row: Json): SchoolCodePair? {
+  if !isObject(row) return null;
+  let name = text(row, "name");
+  let code = text(row, "school");
+  if blank(name) || blank(code) return null;
+  return SchoolCodePair(name, code);
+}
+
+fn parseLegacySchoolCodes(body: String): List<SchoolCodePair> =
+  compactMap(legacySchoolRows(body), row => parseLegacySchoolCodeRow(row));
+
+fn applySchoolCode(school: PocketSchool, codePairs: List<SchoolCodePair>): PocketSchool {
+  let matched = last(filter(codePairs, pair => pair.name == school.name));
+  if matched == null return PocketSchool(school.id, school.name, "");
+  return PocketSchool(school.id, school.name, matched.code);
+}
+
+fn mergeSchoolCodes(schools: List<PocketSchool>, codePairs: List<SchoolCodePair>): List<PocketSchool> =
+  map(schools, school => applySchoolCode(school, codePairs));
+
+fn matchZhengzhouNormal(schools: List<PocketSchool>): PocketSchool? =
+  first(filter(schools, s => trim(s.name) == schoolName));
+
+fn extractOauth(body: String): OauthPair? {
+  let tok = extractGroup(body, `"oauth_token"\s*:\s*"([^"]+)"`, 1);
+  if tok == null return null;
+  if blank(tok) return null;
+  let sec = extractGroup(body, `"oauth_token_secret"\s*:\s*"([^"]+)"`, 1) ?? "";
+  return OauthPair(tok, sec);
+}
+
+fn digUsername(body: String): String {
+  let root = objectJson(body);
+  if root == null return "";
+  let list = firstArray(root, ["data"]);
+  if list == null return isObject(jsonField(root, "data")) ? firstText(jsonField(root, "data"), ["username", "userName", "user_name"]) : "";
+  let entry = first(list);
+  if !isObject(entry) return "";
+  return firstText(entry, ["username", "userName", "user_name"]);
+}
+
+// ---------------------------------------------------------------------------
+// Text, media & time helpers
+// ---------------------------------------------------------------------------
+
+fn plainPocketText(raw: String): String {
+  let s1 = replaceRegex(raw, "<[bB][rR]\\s*/?>", "\n");
+  let s2 = replaceRegex(s1, "</[pP]>", "\n");
+  let s3 = replaceRegex(s2, "<[^>]+>", "");
+  let s4 = replace(s3, "&nbsp;", " ");
+  let s5 = replace(s4, "&amp;", "&");
+  let s6 = replace(s5, "&lt;", "<");
+  let s7 = replace(s6, "&gt;", ">");
+  return trim(s7);
+}
+
+fn pocketMediaUrl(raw: String): String {
+  let trimmed = trim(raw);
+  if !startsWith(trimmed, "https://") && !startsWith(trimmed, "http://") return "";
+  return replace(trimmed, "://img.pocketuni.net//", "://img.pocketuni.net/");
+}
+
+fn pocketImageUrls(raw: String): List<String> {
+  let hits = extractAllCI(raw, `<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']`, 1);
+  let urls = filter(map(hits, h => pocketMediaUrl(h)), u => !blank(u));
+  return distinctBy(urls, u => u);
+}
+
+fn pocketAmount(raw: String): String {
+  let trimmed = trim(raw);
+  if blank(trimmed) || trimmed == "0" || trimmed == "0.0" || trimmed == "0.00" return "";
+  return trimmed;
+}
+
+fn pocketPhone(raw: String): String {
+  let trimmed = trim(raw);
+  return matches(trimmed, "[0-9]") ? trimmed : "";
+}
+
+fn pocketSignTypeName(signType: Int): String {
+  if signType == 1 return "扫码签到";
+  if signType == 2 return "定位签到";
+  return "";
+}
+
+fn parsePocketTime(raw: String): Long? {
+  let trimmed = trim(raw);
+  if blank(trimmed) return null;
+  if extract(trimmed, "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}(?::[0-9]{2})?") != trimmed return null;
+  let pat = "^([0-9]{4})-([0-9]{2})-([0-9]{2})[ T]([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?$";
+  let y = strictInt(extractGroup(trimmed, pat, 1) ?? "");
+  let mo = strictInt(extractGroup(trimmed, pat, 2) ?? "");
+  let d = strictInt(extractGroup(trimmed, pat, 3) ?? "");
+  let h = strictInt(extractGroup(trimmed, pat, 4) ?? "");
+  let mi = strictInt(extractGroup(trimmed, pat, 5) ?? "");
+  let s = strictInt(extractGroup(trimmed, pat, 6) ?? "0");
+  if y == null return null;
+  if mo == null return null;
+  if d == null return null;
+  if h == null return null;
+  if mi == null return null;
+  if s == null return null;
+  return shanghaiMillis(y, mo, d, h, mi, s);
+}
+
+fn activityDuration(start: String, end: String): String {
+  let fromMs = parsePocketTime(start);
+  if fromMs == null return "";
+  let toMs = parsePocketTime(end);
+  if toMs == null return "";
+  let minutes = (toMs - fromMs) / 60000;
+  if minutes <= 0 return "";
+  let hours = minutes / 60;
+  let rest = minutes % 60;
+  return (hours > 0 ? str(hours) + "小时" : "") + (rest > 0 ? str(rest) + "分" : "");
+}
+
+fn pad2Long(v: Long): String = v < 10 ? "0" + str(v) : str(v);
+
+fn countdownText(endAtMillis: Long, nowMs: Long = nowMillis()): String {
+  if endAtMillis <= 0 return "";
+  let diff = endAtMillis - nowMs;
+  if diff <= 0 return "活动已结束";
+  let totalSec = diff / 1000;
+  let days = totalSec / 86400;
+  let hours = (totalSec % 86400) / 3600;
+  let minutes = (totalSec % 3600) / 60;
+  let seconds = totalSec % 60;
+  return str(days) + "天 " + pad2Long(hours) + ":" + pad2Long(minutes) + ":" + pad2Long(seconds);
+}
+
+// ---------------------------------------------------------------------------
+// Activities & Activity Detail
+// ---------------------------------------------------------------------------
+
+model PocketActivity {
+  id: Long,
+  name: String,
+  address: String = "",
+  startTime: String = "",
+  endTime: String = "",
+  statusName: String = "",
+  credit: String = "",
+  puAmount: String = "",
+  joinUserCount: String = "",
+  allowUserCount: String = ""
+}
+model PocketActivityPage {
+  items: List<PocketActivity>,
+  count: Int,
+  page: Int,
+  total: Int
+}
+
+fn parseActivityItem(item: Json): PocketActivity? {
+  if !isObject(item) return null;
+  let primaryId = longField(item, "id") ?? 0;
+  let id = primaryId != 0 ? primaryId : (longField(item, "activityId") ?? 0);
+  if id == 0 return null;
+  let rawName = text(item, "name");
+  return PocketActivity(
+    id,
+    blank(rawName) ? "活动" : rawName,
+    text(item, "address"),
+    text(item, "startTime"),
+    text(item, "endTime"),
+    text(item, "statusName"),
+    text(item, "credit"),
+    text(item, "puAmount"),
+    text(item, "joinUserCount"),
+    text(item, "allowUserCount")
+  );
+}
+
+fn pageCount(data: Json?): Int {
+  let info = jsonField(data, "pageInfo");
+  return toInt(longField(info, "count") ?? 0);
+}
+
+fn pageNumber(data: Json?, fallbackPage: Int): Int {
+  let info = jsonField(data, "pageInfo");
+  let p = longField(info, "page");
+  if p == null return fallbackPage;
+  return toInt(p);
+}
+
+fn pageTotal(data: Json?): Int {
+  let info = jsonField(data, "pageInfo");
+  return toInt(longField(info, "total") ?? 0);
+}
+
+fn parseActivities(body: String, page: Int = 1): PocketActivityPage {
+  let data = okDataObject(body);
+  if data == null return PocketActivityPage([], 0, page, 0);
+  let items = compactMap(firstArray(data, ["list"]) ?? [], item => parseActivityItem(item));
+  return PocketActivityPage(items, pageCount(data), pageNumber(data, page), pageTotal(data));
+}
+
+fn hasMoreItems(loaded: Int, count: Int, lastBatch: Int, limit: Int): Bool =
+  count > 0 ? loaded < count : (lastBatch >= limit && lastBatch > 0);
+
+model PocketActivityDetail {
+  id: Long,
+  name: String,
+  address: String,
+  startTime: String,
+  endTime: String,
+  statusName: String,
+  credit: String,
+  content: String,
+  actionLabel: String,
+  actionEvent: String,
+  actionEnabled: Bool,
+  collected: Bool,
+  ruleName: String,
+  joinStartTime: String = "",
+  joinEndTime: String = "",
+  duration: String = "",
+  allowUserCount: String = "",
+  joinUserCount: String = "",
+  signInUserCount: String = "",
+  signOutUserCount: String = "",
+  creatorName: String = "",
+  levelName: String = "",
+  categoryName: String = "",
+  needAudit: Bool = false,
+  signInAddress: String = "",
+  signOutAddress: String = "",
+  endAtMillis: Long = 0,
+  logoUrl: String = "",
+  pictures: List<String> = [],
+  puAmount: String = "",
+  contact: String = "",
+  signStartTime: String = "",
+  signOutStartTime: String = "",
+  signTypeName: String = "",
+  signOutRule: String = "",
+  newsTitle: String = "",
+  newsContent: String = "",
+  averageStar: String = "",
+  joinScope: String = ""
+}
+
+model ActivityAction { label: String, event: String, enabled: Bool }
+
+fn buttonRows(data: Json?): List<Json> {
+  let arr = firstArray(data, ["buttonInfo"]);
+  if arr == null return filter(objectValuesByIntKey(jsonField(data, "buttonInfo")), row => isObject(row));
+  return filter(arr, row => isObject(row));
+}
+
+fn isBeforeTime(nowMs: Long, target: Long?): Bool {
+  if target == null return false;
+  return nowMs < target;
+}
+
+fn isAfterTime(nowMs: Long, target: Long?): Bool {
+  if target == null return false;
+  return nowMs > target;
+}
+
+fn joinWindowAction(base: Json, nowMs: Long): ActivityAction {
+  let start = parsePocketTime(text(base, "joinStartTime"));
+  let end = parsePocketTime(text(base, "joinEndTime"));
+  let allow = longField(base, "allowUserCount") ?? 0;
+  let joined = longField(base, "joinUserCount") ?? 0;
+  if isBeforeTime(nowMs, start) return ActivityAction("报名未开始", "", false);
+  if isAfterTime(nowMs, end) return ActivityAction("报名已结束", "", false);
+  if allow > 0 && joined >= allow return ActivityAction("名额已满", "", false);
+  return ActivityAction("我要报名", "join", true);
+}
+
+fn actionFromButton(btn: Json?): ActivityAction {
+  let ev = text(btn, "event");
+  let enabled = !blank(ev);
+  let rawLabel = text(btn, "name");
+  let label = !blank(rawLabel) ? rawLabel : (enabled ? "确定" : "暂不可操作");
+  return ActivityAction(label, ev, enabled);
+}
+
+fn joinedAction(userStatus: Json?, joinState: Json?): ActivityAction {
+  let statusCode = toInt(longField(joinState, "joinStatus") ?? 0);
+  let hasSignIn = text(userStatus, "hasSignIn") == "1";
+  let hasSignOut = text(userStatus, "hasSignOut") == "1";
+  if statusCode == 1 return ActivityAction("已报名 · 审核中", "", false);
+  if statusCode == 3 return ActivityAction("已报名 · 签到流程中", "", false);
+  if hasSignOut return ActivityAction("已报名 · 已签退", "", false);
+  if hasSignIn return ActivityAction("已报名 · 已签到", "", false);
+  return ActivityAction("已报名", "", false);
+}
+
+fn resolveActivityAction(base: Json, userStatus: Json?, joinInfo: Json?, joinState: Json?, buttons: List<Json>, nowMs: Long): ActivityAction {
+  let actionBtn = first(filter(buttons, b => text(b, "event") != "collect" && text(b, "event") != "cancelCollect"));
+  if actionBtn != null return actionFromButton(actionBtn);
+  if text(userStatus, "hasJoin") == "1" return joinedAction(userStatus, joinState);
+  if text(joinInfo, "event") == "join" return joinWindowAction(base, nowMs);
+  let secondBtn = size(buttons) >= 2 ? last(take(buttons, 2)) : null;
+  let fallback = secondBtn == null ? "" : text(secondBtn, "name");
+  return ActivityAction(blank(fallback) ? "报名未开始" : fallback, "", false);
+}
+
+fn pureYearLabel(rawName: String, allowPureYear: Bool): String? {
+  if !allowPureYear return null;
+  let year = strictInt(rawName);
+  if year == null return null;
+  if year < 2000 || year > 2099 return null;
+  return str(year) + "级";
+}
+
+fn namedScopeItem(item: Json, allowPureYear: Bool): String? {
+  let rawName = isObject(item) ? firstText(item, ["name", "title"]) : jsonText(item);
+  if blank(rawName) || rawName == "全部" return null;
+  if extract(rawName, "^[0-9]+") == rawName return pureYearLabel(rawName, allowPureYear);
+  if !isObject(item) && (rawName == "true" || rawName == "false" || startsWith(rawName, "[") || startsWith(rawName, "{")) return null;
+  return rawName;
+}
+
+fn pocketNamedList(items: List<Json>?, allowPureYear: Bool = false): String {
+  if items == null return "";
+  let names = compactMap(items, item => namedScopeItem(item, allowPureYear));
+  return join(distinctBy(names, n => n), "、");
+}
+
+fn parseActivityDetail(body: String, nowMs: Long = nowMillis()): PocketActivityDetail? {
+  let data = okDataObject(body);
+  if data == null return null;
+  let baseField = jsonField(data, "baseInfo");
+  let base = isObject(baseField) ? baseField : data;
+  if base == null return null;
+  let userStatus = jsonField(data, "userStatus");
+  let joinInfo = jsonField(data, "joinInfo");
+  let joinState = jsonField(data, "joinStatus");
+  let buttons = buttonRows(data);
+  let collectBtn = last(filter(buttons, b => text(b, "event") == "collect" || text(b, "event") == "cancelCollect"));
+  let collectEvent = collectBtn == null ? "" : text(collectBtn, "event");
+  let action = resolveActivityAction(base, userStatus, joinInfo, joinState, buttons, nowMs);
+
+  let baseId = longField(base, "id") ?? 0;
+  let id = baseId != 0 ? baseId : (longField(data, "id") ?? 0);
+  let rawName = text(base, "name");
+  let startTime = text(base, "startTime");
+  let endTime = text(base, "endTime");
+
+  let rawDesc = text(base, "description");
+  let rawCont = text(base, "content");
+  let plainDesc = plainPocketText(rawDesc);
+  let plainCont = plainPocketText(rawCont);
+  let bestContent = strLen(plainDesc) >= strLen(plainCont) ? plainDesc : plainCont;
+
+  let logoUrl = pocketMediaUrl(firstText(base, ["logo", "cover"]));
+  let allPics = concat(pocketImageUrls(rawDesc), pocketImageUrls(rawCont));
+  let pictures = distinctBy(filter(allPics, p => p != logoUrl), p => p);
+
+  let szDetail = jsonField(base, "szDetail");
+  let primaryCreator = firstText(base, ["creatorName", "sponsor"]);
+  let creatorName = !blank(primaryCreator) ? primaryCreator : text(szDetail, "sponsor");
+
+  let place = firstText(base, ["signInAddress", "signPlace"]);
+  let radius = longField(base, "signRadius") ?? 0;
+  let signInAddress = blank(place) ? "" : (radius > 0 ? place + "（" + str(radius) + "米内）" : place);
+
+  let phone = pocketPhone(text(base, "contactPhone"));
+  let contact = join(filter([text(base, "contact"), phone], s => !blank(s)), " · ");
+
+  let needSignOut = text(base, "needSignOut");
+  let signOutRule = (needSignOut == "1" || needSignOut == "true")
+    ? "需要签退"
+    : ((needSignOut == "0" || needSignOut == "false") ? "无需签退" : "");
+
+  let news = jsonField(data, "newsInfo");
+  let evalInfo = jsonField(data, "evaluateInfo");
+  let joinScope = join(
+    filter([
+      pocketNamedList(firstArray(base, ["allowCollege"]), false),
+      pocketNamedList(firstArray(base, ["allowYear"]), true),
+      pocketNamedList(firstArray(base, ["allowTribe"]), false)
+    ], s => !blank(s)),
+    " · "
+  );
+
+  let allowStr = text(base, "allowUserCount");
+  let joinStr = text(base, "joinUserCount");
+  let signInStr = text(base, "signInUserCount");
+  let signOutStr = text(base, "signOutUserCount");
+
+  return PocketActivityDetail(
+    id,
+    blank(rawName) ? "活动" : rawName,
+    text(base, "address"),
+    startTime,
+    endTime,
+    text(base, "statusName"),
+    text(base, "credit"),
+    bestContent,
+    action.label,
+    action.event,
+    action.enabled,
+    collectEvent == "cancelCollect",
+    text(joinState, "ruleName"),
+    text(base, "joinStartTime"),
+    text(base, "joinEndTime"),
+    activityDuration(startTime, endTime),
+    blank(allowStr) ? "0" : allowStr,
+    blank(joinStr) ? "0" : joinStr,
+    blank(signInStr) ? "0" : signInStr,
+    blank(signOutStr) ? "0" : signOutStr,
+    creatorName,
+    text(base, "levelName"),
+    text(base, "categoryName"),
+    text(base, "joinType") == "2",
+    signInAddress,
+    text(base, "signOutAddress"),
+    parsePocketTime(endTime) ?? 0,
+    logoUrl,
+    pictures,
+    pocketAmount(text(base, "puAmount")),
+    contact,
+    text(base, "signStartTime"),
+    text(base, "signOutStartTime"),
+    pocketSignTypeName(toInt(longField(base, "signType") ?? 0)),
+    signOutRule,
+    text(news, "title"),
+    plainPocketText(text(news, "content")),
+    pocketAmount(text(evalInfo, "averageStar")),
+    joinScope
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Notices, members, sign record, tribes, stats, messages & entries
+// ---------------------------------------------------------------------------
+
+model PocketNotice {
+  id: String,
+  title: String,
+  content: String,
+  time: String,
+  author: String
+}
+model PocketNoticePage {
+  items: List<PocketNotice>,
+  count: Int,
+  page: Int,
+  total: Int
+}
+
+fn parseNoticeItem(idx: Int, item: Json): PocketNotice? {
+  if !isObject(item) return null;
+  let rawTitle = text(item, "title");
+  let title = blank(rawTitle) ? "公告" : rawTitle;
+  let time = text(item, "createdAt");
+  let rawId = text(item, "id");
+  let id = blank(rawId) ? title + "-" + time + "-" + str(idx) : rawId;
+  let creater = jsonField(item, "creater");
+  let fromCreater = creater == null
+    ? ""
+    : (isObject(creater) ? firstText(creater, ["realname", "name"]) : jsonText(creater));
+  let author = blank(fromCreater) ? text(item, "realname") : fromCreater;
+  return PocketNotice(id, title, plainPocketText(text(item, "content")), time, author);
+}
+
+fn parseNotices(body: String, page: Int = 1): PocketNoticePage {
+  let data = okDataObject(body);
+  if data == null return PocketNoticePage([], 0, page, 0);
+  let rows = firstArray(data, ["list"]) ?? [];
+  let items = compactMap(mapIndexed(rows, (idx, row) => parseNoticeItem(idx, row)), n => n);
+  return PocketNoticePage(items, pageCount(data), pageNumber(data, page), pageTotal(data));
+}
+
+model PocketMember {
+  id: String,
+  name: String,
+  level: String,
+  signName: String,
+  meta: String
+}
+model PocketMemberPage {
+  items: List<PocketMember>,
+  count: Int,
+  page: Int,
+  total: Int
+}
+
+fn parseMemberItem(idx: Int, item: Json): PocketMember? {
+  if !isObject(item) return null;
+  let rawName = text(item, "realname");
+  let name = blank(rawName) ? "同学" : rawName;
+  let rawId = firstText(item, ["uid", "id"]);
+  let id = blank(rawId) ? name + "-" + str(idx) : rawId;
+  let majorOrCollege = firstText(item, ["major", "college"]);
+  let meta = join(filter([text(item, "class"), majorOrCollege], s => !blank(s)), " · ");
+  return PocketMember(id, name, text(item, "level"), text(item, "signName"), meta);
+}
+
+fn parseMembers(body: String, page: Int = 1): PocketMemberPage {
+  let data = okDataObject(body);
+  if data == null return PocketMemberPage([], 0, page, 0);
+  let rows = firstArray(data, ["list"]) ?? [];
+  let items = compactMap(mapIndexed(rows, (idx, row) => parseMemberItem(idx, row)), m => m);
+  return PocketMemberPage(items, pageCount(data), pageNumber(data, page), pageTotal(data));
+}
+
+model PocketSignMark {
+  title: String,
+  done: Bool,
+  time: String,
+  address: String,
+  remark: String
+}
+model PocketSignRecord {
+  marks: List<PocketSignMark>,
+  midways: List<PocketSignMark>,
+  multi: Bool,
+  multiDone: String,
+  multiTotal: String
+}
+
+fn parseMidwayMark(item: Json): PocketSignMark? {
+  if !isObject(item) return null;
+  let rawTitle = firstText(item, ["name", "title", "remark"]);
+  return PocketSignMark(
+    blank(rawTitle) ? "中途签到" : rawTitle,
+    true,
+    firstText(item, ["createdAt", "time"]),
+    text(item, "address"),
+    ""
+  );
+}
+
+fn parseSignRecord(body: String): PocketSignRecord? {
+  let data = okDataObject(body);
+  if data == null return null;
+  let marks = [
+    PocketSignMark("签到", flagField(data, "isSignIn"), text(data, "signInTime"), text(data, "signInAddress"), text(data, "signInRemark")),
+    PocketSignMark("签退", flagField(data, "isSignOut"), text(data, "signOutTime"), text(data, "signOutAddress"), text(data, "signOutRemark"))
+  ];
+  let midways: List<PocketSignMark> = flagField(data, "isMidSign")
+    ? compactMap(firstArray(data, ["midSignList"]) ?? [], item => parseMidwayMark(item))
+    : [];
+  let doneRaw = text(data, "multiSignOkCount");
+  let totalRaw = text(data, "multiSignCount");
+  return PocketSignRecord(
+    marks,
+    midways,
+    flagField(data, "multiSign"),
+    blank(doneRaw) ? "0" : doneRaw,
+    blank(totalRaw) ? "0" : totalRaw
+  );
+}
+
+model PocketTribe {
+  id: Long,
+  name: String,
+  typeName: String,
+  college: String,
+  activeNum: String
+}
+model PocketTribePage {
+  items: List<PocketTribe>,
+  count: Int,
+  page: Int,
+  total: Int
+}
+model PocketTribeDetail {
+  id: Long,
+  name: String,
+  typeName: String,
+  college: String,
+  intro: String,
+  member: Bool,
+  pending: Bool
+}
+
+fn parseTribeItem(item: Json): PocketTribe? {
+  if !isObject(item) return null;
+  let id = longField(item, "id") ?? 0;
+  if id == 0 return null;
+  let rawName = text(item, "name");
+  return PocketTribe(
+    id,
+    blank(rawName) ? "部落" : rawName,
+    text(item, "typeName"),
+    text(item, "college"),
+    text(item, "activeNum")
+  );
+}
+
+fn parseTribes(body: String, page: Int = 1): PocketTribePage {
+  let data = okDataObject(body);
+  if data == null return PocketTribePage([], 0, page, 0);
+  let items = compactMap(firstArray(data, ["list"]) ?? [], item => parseTribeItem(item));
+  return PocketTribePage(items, pageCount(data), pageNumber(data, page), pageTotal(data));
+}
+
+fn parseTribeDetail(infoBody: String, joinBody: String? = null): PocketTribeDetail? {
+  let info = okDataObject(infoBody);
+  if info == null return null;
+  let joinDoc = objectJson(joinBody);
+  let pendingRaw = joinDoc != null && text(joinDoc, "code") == "0" && isObject(jsonField(joinDoc, "data"));
+  let member = text(info, "joinStatus") == "3";
+  let rawName = text(info, "name");
+  let intro = plainPocketText(firstText(info, ["intro", "description", "content", "remark"]));
+  return PocketTribeDetail(
+    longField(info, "id") ?? 0,
+    blank(rawName) ? "部落" : rawName,
+    text(info, "typeName"),
+    text(info, "college"),
+    intro,
+    member,
+    pendingRaw && !member
+  );
+}
+
+model PocketStats {
+  credit: String = "",
+  cx: String = "",
+  puAmount: String = "",
+  signIn: Int = 0,
+  signOut: Int = 0,
+  evaluate: Int = 0
+}
+
+fn parseStatsOverview(body: String): PocketStats {
+  let data = okDataObject(body);
+  if data == null return PocketStats();
+  return PocketStats(text(data, "credit"), text(data, "cx"), text(data, "puAmount"), 0, 0, 0);
+}
+
+fn parseTodoCount(body: String): Int {
+  let data = okDataObject(body);
+  if data == null return 0;
+  let info = jsonField(data, "pageInfo");
+  if isObject(info) && has(info, "count") return toInt(longField(info, "count") ?? 0);
+  return size(firstArray(data, ["list"]) ?? []);
+}
+
+fn parseStats(creditBody: String, signInBody: String? = null, signOutBody: String? = null, evaluateBody: String? = null): PocketStats {
+  let base = parseStatsOverview(creditBody);
+  return PocketStats(
+    base.credit,
+    base.cx,
+    base.puAmount,
+    parseTodoCount(signInBody ?? ""),
+    parseTodoCount(signOutBody ?? ""),
+    parseTodoCount(evaluateBody ?? "")
+  );
+}
+
+model PocketMessage {
+  key: String,
+  kind: String,
+  title: String,
+  content: String,
+  time: String,
+  serverRead: Bool
+}
+model PocketFeed { items: List<PocketMessage>, more: Bool }
+union PocketFeedResult { Ok(feed: PocketFeed), Failed(error: PocketError) }
+
+fn pageHasMore(data: Json?): Bool {
+  let info = jsonField(data, "pageInfo");
+  if !isObject(info) return false;
+  let rawPage = toInt(longField(info, "page") ?? 0);
+  let curPage = rawPage < 1 ? 1 : rawPage;
+  let total = toInt(longField(info, "total") ?? 0);
+  return total > curPage;
+}
+
+fn parseSysMessageItem(item: Json): PocketMessage? {
+  if !isObject(item) return null;
+  let code = text(item, "code");
+  let time = text(item, "createdAt");
+  let rawTitle = text(item, "title");
+  return PocketMessage(
+    "sys:" + code + ":" + time + ":" + rawTitle,
+    "sys",
+    blank(rawTitle) ? "系统通知" : rawTitle,
+    plainPocketText(text(item, "content")),
+    time,
+    text(item, "isRead") != "1"
+  );
+}
+
+fn parseSchoolMessageItem(idx: Int, item: Json): PocketMessage? {
+  if !isObject(item) return null;
+  let rawId = text(item, "id");
+  let time = firstText(item, ["updatedAt", "createdAt"]);
+  let rawTitle = text(item, "title");
+  let suffix = blank(rawId) ? rawTitle + ":" + time + ":" + str(idx) : rawId;
+  let read = has(item, "isRead") ? text(item, "isRead") != "1" : true;
+  return PocketMessage(
+    "sch:" + suffix,
+    "school",
+    blank(rawTitle) ? "校内通知" : rawTitle,
+    plainPocketText(firstText(item, ["content", "shortX"])),
+    time,
+    read
+  );
+}
+
+fn mergeMessagesError(sysRaw: Json?, schoolRaw: Json?): PocketFeedResult {
+  let sysMsg = sysRaw == null ? "" : errorMessageFromDoc(sysRaw);
+  if sysRaw != null && isAuthFailureDoc(sysRaw, sysMsg) return PocketFeedResult.Failed(PocketError(PocketErrorKind.Auth, sysMsg));
+  let schMsg = schoolRaw == null ? "" : errorMessageFromDoc(schoolRaw);
+  if schoolRaw != null && isAuthFailureDoc(schoolRaw, schMsg) return PocketFeedResult.Failed(PocketError(PocketErrorKind.Auth, schMsg));
+  let firstRaw = sysRaw ?? schoolRaw;
+  if firstRaw == null return PocketFeedResult.Failed(PocketError(PocketErrorKind.Transient, "消息暂时不可用"));
+  return PocketFeedResult.Failed(PocketError(PocketErrorKind.Message, errorMessageFromDoc(firstRaw)));
+}
+
+fn mergeMessages(sysBody: String?, schoolBody: String?): PocketFeedResult {
+  let sysRaw = objectJson(sysBody);
+  let schoolRaw = objectJson(schoolBody);
+  let sysOk = sysRaw != null && text(sysRaw, "code") == "0";
+  let schoolOk = schoolRaw != null && text(schoolRaw, "code") == "0";
+  if !sysOk && !schoolOk return mergeMessagesError(sysRaw, schoolRaw);
+  let sysData = sysOk ? jsonField(sysRaw, "data") : null;
+  let schoolData = schoolOk ? jsonField(schoolRaw, "data") : null;
+  let sysItems: List<PocketMessage> = sysOk
+    ? compactMap(firstArray(sysData, ["list"]) ?? [], item => parseSysMessageItem(item))
+    : [];
+  let schoolRows = schoolOk ? (firstArray(schoolData, ["msgList", "list"]) ?? []) : [];
+  let schoolItems: List<PocketMessage> = schoolOk
+    ? compactMap(mapIndexed(schoolRows, (idx, item) => parseSchoolMessageItem(idx, item)), m => m)
+    : [];
+  let sorted = sort(concat(sysItems, schoolItems), (a, b) => compare(b.time, a.time));
+  let unique = distinctBy(sorted, m => m.key);
+  let more = (sysOk && pageHasMore(sysData)) || (schoolOk && pageHasMore(schoolData));
+  return PocketFeedResult.Ok(PocketFeed(unique, more));
+}
+
+fn parseEntryItem(item: Json): PocketEntry? {
+  if !isObject(item) return null;
+  let name = text(item, "name");
+  if blank(name) return null;
+  return PocketEntry(name, text(item, "code"), text(item, "url"));
+}
+
+fn parseEntries(body: String): List<PocketEntry> {
+  let doc = objectJson(body);
+  if doc == null return [];
+  let items = compactMap(firstArray(doc, ["content"]) ?? [], item => parseEntryItem(item));
+  return withoutCampusLife(items);
+}
+
+// ---------------------------------------------------------------------------
+// Calendar helpers (Asia/Shanghai)
+// ---------------------------------------------------------------------------
+
+model EpochRange { startSec: Long, endSec: Long }
+
+fn pad2Int(n: Int): String = n < 10 ? "0" + str(n) : str(n);
+
+fn pad4Int(n: Int): String {
+  if n < 10 return "000" + str(n);
+  if n < 100 return "00" + str(n);
+  if n < 1000 return "0" + str(n);
+  return str(n);
+}
+
+fn monthEpochRange(year: Int, month: Int): EpochRange {
+  let nextYear = month == 12 ? year + 1 : year;
+  let nextMonth = month == 12 ? 1 : month + 1;
+  let startMs = shanghaiMillis(year, month, 1, 0, 0, 0) ?? 0;
+  let nextMs = shanghaiMillis(nextYear, nextMonth, 1, 0, 0, 0) ?? 0;
+  return EpochRange(startMs / 1000, nextMs / 1000 - 1);
+}
+
+fn extractActivityDay(a: PocketActivity, prefix: String): Int? {
+  if strLen(a.startTime) < 10 || !startsWith(a.startTime, prefix) return null;
+  let day = strictInt(sliceStr(a.startTime, 8, 10));
+  if day == null return null;
+  return (day >= 1 && day <= 31) ? day : null;
+}
+
+fn markedDaysInMonth(activities: List<PocketActivity>, year: Int, month: Int): List<Int> {
+  let prefix = pad4Int(year) + "-" + pad2Int(month) + "-";
+  let days = compactMap(activities, a => extractActivityDay(a, prefix));
+  return sort(distinctBy(days, d => d), (a, b) => compare(a, b));
+}
+
+fn activitiesOnDay(activities: List<PocketActivity>, year: Int, month: Int, day: Int): List<PocketActivity> {
+  if day <= 0 return activities;
+  let key = pad4Int(year) + "-" + pad2Int(month) + "-" + pad2Int(day);
+  return filter(activities, a => startsWith(a.startTime, key));
+}

@@ -1,5 +1,12 @@
 package com.fengkao.timetable.data.electricity
 
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
+import com.fengkao.timetable.generated.electricity.ElectricityParseResult as GenElectricityParseResult
+import com.fengkao.timetable.generated.electricity.ElectricityRoom as GenElectricityRoom
+import com.fengkao.timetable.generated.electricity.ElectricitySnapshot as GenElectricitySnapshot
+import com.fengkao.timetable.generated.electricity.parse as genElectricityParse
+import com.fengkao.timetable.generated.electricity.parseRoot as genElectricityParseRoot
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -8,18 +15,44 @@ import org.json.JSONTokener
 object ElectricityParser {
 
     fun parse(raw: String, fetchedAt: Long = System.currentTimeMillis()): ElectricityParseResult =
-        try {
-            parseRoot(decodeDocument(raw), fetchedAt)
-        } catch (_: MalformedJsonException) {
-            ElectricityParseResult.Malformed
-        }
+        NishiRollout.execute(
+            domain = NishiDomain.ELECTRICITY,
+            native = {
+                try {
+                    parseRoot(decodeDocument(raw), fetchedAt)
+                } catch (_: MalformedJsonException) {
+                    ElectricityParseResult.Malformed
+                }
+            },
+            generated = { genElectricityParse(raw, fetchedAt).toNative() },
+        )
 
     fun parse(raw: JSONObject, fetchedAt: Long = System.currentTimeMillis()): ElectricityParseResult =
-        try {
-            parseRoot(raw, fetchedAt)
-        } catch (_: MalformedJsonException) {
-            ElectricityParseResult.Malformed
-        }
+        NishiRollout.execute(
+            domain = NishiDomain.ELECTRICITY,
+            native = {
+                try {
+                    parseRoot(raw, fetchedAt)
+                } catch (_: MalformedJsonException) {
+                    ElectricityParseResult.Malformed
+                }
+            },
+            generated = { genElectricityParseRoot(raw, fetchedAt).toNative() },
+        )
+
+    private fun GenElectricityRoom.toNative(): ElectricityRoom =
+        ElectricityRoom(roomName, usedKwh, remainingKwh, isPoweredOn, roomVerify)
+
+    private fun GenElectricitySnapshot.toNative(): ElectricitySnapshot =
+        ElectricitySnapshot(rooms = rooms.map { it.toNative() }, fetchedAt = fetchedAt)
+
+    private fun GenElectricityParseResult.toNative(): ElectricityParseResult = when (this) {
+        is GenElectricityParseResult.Success -> ElectricityParseResult.Success(snapshot.toNative())
+        GenElectricityParseResult.NotBound -> ElectricityParseResult.NotBound
+        GenElectricityParseResult.RoomNotFound -> ElectricityParseResult.RoomNotFound
+        GenElectricityParseResult.Malformed -> ElectricityParseResult.Malformed
+        GenElectricityParseResult.Unrecognized -> ElectricityParseResult.Unrecognized
+    }
 
     private fun parseRoot(root: Any, fetchedAt: Long): ElectricityParseResult {
         var current = root

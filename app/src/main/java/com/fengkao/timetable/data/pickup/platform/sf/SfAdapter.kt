@@ -1,6 +1,12 @@
 package com.fengkao.timetable.data.pickup.platform.sf
 
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
 import com.fengkao.timetable.data.pickup.model.CodeType
+import com.fengkao.timetable.generated.pickup.PickupCode as GenPickupCode
+import com.fengkao.timetable.generated.pickup.Platform as GenPlatform
+import com.fengkao.timetable.generated.pickup.buildSfIdentityCode as genBuildSfIdentityCode
+import com.fengkao.timetable.generated.pickup.parseSfPickup as genParseSfPickup
 import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.ExpressDetail
 import com.fengkao.timetable.data.pickup.model.ExpressItem
@@ -538,8 +544,11 @@ class SfAdapter constructor(
         const val ACS = "ACS"
 
         /** 由时间秒反推校验：本地公式 = 服务端下发的码（三样本实测精确吻合，§4.3） */
-        fun build(timeSec: Long, staticSeg: String): String =
-            "${timeSec - EPOCH_OFFSET}$ACS$staticSeg"
+        fun build(timeSec: Long, staticSeg: String): String = NishiRollout.execute(
+            domain = NishiDomain.PICKUP,
+            native = { "${timeSec - EPOCH_OFFSET}$ACS$staticSeg" },
+            generated = { genBuildSfIdentityCode(timeSec, staticSeg) },
+        )
 
         // —— 网关与接口常量（sf.md §1.2 / §2.2 / §4.2 / §5） ——
         private const val BASE_URL = "https://ant.yshoufa.com"
@@ -598,9 +607,29 @@ private fun JsonObject.isCollected(): Boolean =
     optStr("state") == "already_out_warehouse" || (optLong("outTime") ?: 0) > 0
 
 /** 精查可能仅返回 pickupCode；含单号时必须严格匹配，不能把业务 code 当作取件码。 */
-internal fun sfPickup(item: JsonObject, requested: String): PickupCode? {
-    if (item.isCollected() || requested.isBlank()) return null
-    val no = if ("billCode" in item) item.optStr("billCode") ?: return null else requested
-    val code = item.optStr("pickupCode")?.trim() ?: return null
-    return PickupCodes.match(PickupCode(no, Platform.SF, code), requested, Platform.SF)
-}
+internal fun sfPickup(item: JsonObject, requested: String): PickupCode? = NishiRollout.execute(
+    domain = NishiDomain.PICKUP,
+    native = {
+        if (item.isCollected() || requested.isBlank()) null
+        else {
+            val no = if ("billCode" in item) item.optStr("billCode") else requested
+            val code = item.optStr("pickupCode")?.trim()
+            if (no == null || code == null) null
+            else PickupCodes.match(PickupCode(no, Platform.SF, code), requested, Platform.SF)
+        }
+    },
+    generated = {
+        genParseSfPickup(item.toString(), requested)?.toNativeSfPickupCode()
+    },
+)
+
+private fun GenPickupCode.toNativeSfPickupCode(): PickupCode = PickupCode(
+    expressId = expressId,
+    platform = when (platform) {
+        GenPlatform.Pdd -> Platform.PDD
+        GenPlatform.Taobao -> Platform.TAOBAO
+        GenPlatform.Sf -> Platform.SF
+    },
+    code = code,
+    qrContent = qrContent,
+)

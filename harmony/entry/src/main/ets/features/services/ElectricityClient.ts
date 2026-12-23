@@ -8,6 +8,14 @@
  * 没有发过真实请求、没有使用真实账号。
  */
 
+import { NishiRollout } from '../../core/NishiRollout'
+import {
+  ElectricityRoom as NishiElectricityRoom,
+  normalizeAccount as nishiNormalizeAccount,
+  parse as nishiElectricityParse
+} from '../../generated/NishiElectricity'
+import type { ElectricityParseResult as NishiElectricityParseResult } from '../../generated/NishiElectricity'
+
 export const ELECTRICITY_SCHOOL_CODE: string = '510'
 export const ELECTRICITY_DEFAULT_BASE: string = 'https://xqh5.17wanxiao.com'
 export const ELECTRICITY_DEFAULT_COMMAND: string = 'JBSWaterElecService'
@@ -25,8 +33,15 @@ export function electricityServerError(message: string): ElectricityError { retu
 export function electricityNetworkError(): ElectricityError { return new ElectricityError('network', '网络不可用，请稍后再试') }
 
 export function electricityAccountNormalize(raw: string): string {
-  const trimmed: string = raw.trim()
-  return /^\d{4,32}$/.test(trimmed) ? trimmed : ''
+  return NishiRollout.execute<string>(
+    'electricity',
+    (): string => {
+      const trimmed: string = raw.trim()
+      return /^\d{4,32}$/.test(trimmed) ? trimmed : ''
+    },
+    (): string => nishiNormalizeAccount(raw),
+    (a: string, b: string): boolean => a === b
+  )
 }
 
 export class ElectricityRoom {
@@ -469,10 +484,71 @@ function eParseRoot(root: unknown, fetchedAt: number): ElectricityParseResult {
   return new ElectricityParseResult('unrecognized')
 }
 
+function electricityFromNishi(res: NishiElectricityParseResult): ElectricityParseResult {
+  if (res.kind !== 'success') {
+    return new ElectricityParseResult(res.kind)
+  }
+  const rooms: ElectricityRoom[] = []
+  const srcRooms: ReadonlyArray<NishiElectricityRoom> = res.snapshot.rooms
+  for (let i: number = 0; i < srcRooms.length; i++) {
+    const src: NishiElectricityRoom = srcRooms[i]
+    const room: ElectricityRoom = new ElectricityRoom()
+    room.roomName = src.roomName
+    room.usedKwh = src.usedKwh
+    room.remainingKwh = src.remainingKwh
+    room.isPoweredOn = src.isPoweredOn
+    room.roomVerify = src.roomVerify
+    rooms.push(room)
+  }
+  const snap: ElectricitySnapshot = new ElectricitySnapshot()
+  snap.rooms = rooms
+  snap.fetchedAt = res.snapshot.fetchedAt
+  return new ElectricityParseResult('success', snap)
+}
+
+function electricityParseResultsEqual(a: ElectricityParseResult, b: ElectricityParseResult): boolean {
+  if (a.kind !== b.kind) {
+    return false
+  }
+  if (a.kind !== 'success') {
+    return true
+  }
+  if (a.snapshot === undefined || b.snapshot === undefined) {
+    return a.snapshot === b.snapshot
+  }
+  if (a.snapshot.fetchedAt !== b.snapshot.fetchedAt) {
+    return false
+  }
+  if (a.snapshot.rooms.length !== b.snapshot.rooms.length) {
+    return false
+  }
+  for (let i: number = 0; i < a.snapshot.rooms.length; i++) {
+    const ra: ElectricityRoom = a.snapshot.rooms[i]
+    const rb: ElectricityRoom = b.snapshot.rooms[i]
+    if (
+      ra.roomName !== rb.roomName ||
+      ra.usedKwh !== rb.usedKwh ||
+      ra.remainingKwh !== rb.remainingKwh ||
+      ra.isPoweredOn !== rb.isPoweredOn ||
+      ra.roomVerify !== rb.roomVerify
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 export function electricityParse(raw: string, fetchedAt: number = Date.now()): ElectricityParseResult {
-  const doc: unknown = eDecodeDocument(raw)
-  if (doc === undefined) return new ElectricityParseResult('malformed')
-  return eParseRoot(doc, fetchedAt)
+  return NishiRollout.execute<ElectricityParseResult>(
+    'electricity',
+    (): ElectricityParseResult => {
+      const doc: unknown = eDecodeDocument(raw)
+      if (doc === undefined) return new ElectricityParseResult('malformed')
+      return eParseRoot(doc, fetchedAt)
+    },
+    (): ElectricityParseResult => electricityFromNishi(nishiElectricityParse(raw, fetchedAt)),
+    electricityParseResultsEqual
+  )
 }
 
 export function electricityParseJsonObject(root: Record<string, unknown>, fetchedAt: number = Date.now()): ElectricityParseResult {

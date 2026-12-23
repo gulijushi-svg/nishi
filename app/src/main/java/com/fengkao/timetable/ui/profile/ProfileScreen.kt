@@ -70,9 +70,12 @@ fun ProfileScreen(
     fun go(next: ProfilePage) { stack = pushProfilePage(stack, next) }
     fun back() { stack = popProfilePage(stack) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingAvatar by rememberSaveable { mutableStateOf(false) }
     var confirm by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmXuexitongImport by rememberSaveable { mutableStateOf(false) }
     val s = state.settings
+    val avatarFile = rememberPhotoFile(s.avatarRevision, viewModel::avatarFile)
+    val appearanceLabel = "${ThemePreference.palette.label} · ${ThemePreference.mode.label}"
     val learningReady = xuexitong.loggedIn && !xuexitong.sessionExpired
     val scope = rememberCoroutineScope()
     var academicReady by remember(s.account, s.passwordEnc) { mutableStateOf<Boolean?>(null) }
@@ -109,7 +112,7 @@ fun ProfileScreen(
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardWhite)
                         .clickable { go(ProfilePage.ACCOUNT) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        StudentAvatar(name)
+                        StudentAvatar(name, avatarFile = avatarFile, avatarRevision = s.avatarRevision)
                         Column(Modifier.weight(1f)) {
                             Text(name, color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             Text("学号 ${studentId.ifBlank { "暂无信息" }}", color = InkGray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
@@ -123,6 +126,9 @@ fun ProfileScreen(
                     SettingsSection("校园服务") { SettingsItem("校园服务账户", Icons.Outlined.WaterDrop, "教务 · 喝水 · 洗衣 · 快递 · 学习通 · PU口袋") { go(ProfilePage.SERVICES) } }
 
                     SettingsSection("其他") {
+                        SettingsItem("外观与个性化", Icons.Outlined.Palette, appearanceLabel, divider = true) {
+                            go(ProfilePage.APPEARANCE)
+                        }
                         SettingsItem("应用设置", Icons.Outlined.Settings, divider = true) { go(ProfilePage.APP) }
                         SettingsItem("关于", Icons.Outlined.Info) { go(ProfilePage.ABOUT) }
                     }
@@ -130,7 +136,8 @@ fun ProfileScreen(
                 ProfilePage.ACCOUNT -> {
                     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StudentAvatar(name, large = true)
+                        StudentAvatar(name, large = true, avatarFile = avatarFile, avatarRevision = s.avatarRevision,
+                            showEditBadge = true) { editingAvatar = true }
                         Text(name, fontSize = 21.sp, fontWeight = FontWeight.Bold, color = InkDark)
                         Text("学号 ${studentId.ifBlank { "暂无信息" }}", color = InkGray, fontSize = 13.sp)
                     }
@@ -249,10 +256,17 @@ fun ProfileScreen(
                 ProfilePage.EXPRESS -> PickupAccountScreen()
                 ProfilePage.XUEXITONG -> XuexitongAccountPage(xuexitong, xuexitongModel)
                 ProfilePage.POCKET -> PocketAccountPage(pocketStudentId)
+                ProfilePage.APPEARANCE -> AppearanceScreen(
+                    name = name,
+                    avatarFile = avatarFile,
+                    settings = s,
+                    viewModel = viewModel,
+                    onEditAvatar = { editingAvatar = true },
+                )
                 ProfilePage.APP -> {
                     SettingsSection {
-                        SettingsItem("外观", Icons.Outlined.DarkMode, value = ThemeMode.of(s.themeMode).label,
-                            divider = true) { editor = "theme" }
+                        SettingsItem("外观", Icons.Outlined.DarkMode, value = appearanceLabel,
+                            divider = true) { go(ProfilePage.APPEARANCE) }
                         SettingsItem("欢迎与初次设置", Icons.Outlined.WavingHand,
                             "账户连接、课表偏好", divider = true, onClick = viewModel::reopenWelcome)
                         SettingsItem("高级设置", Icons.Outlined.Settings) { go(ProfilePage.ADVANCED) }
@@ -278,6 +292,9 @@ fun ProfileScreen(
         }
         }
         ProfileEditors(editor, s, start, viewModel) { editor = null }
+        if (editingAvatar) {
+            AvatarCropDialog(name, avatarFile, s.avatarRevision, viewModel) { editingAvatar = false }
+        }
         if (confirmXuexitongImport) {
             LearningImportDialog(
                 busy = importing || xuexitong.busy,

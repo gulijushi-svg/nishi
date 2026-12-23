@@ -37,6 +37,20 @@ data class AppSettings(
     val predictiveBack: Boolean = false,
     /** 外观：system / light / dark */
     val themeMode: String = "system",
+    /** 外观：主题调色板（ThemePaletteId.stored） */
+    val themePalette: String = ThemePaletteId.PINE.stored,
+    /** 个人化：自定义课表背景图开关 */
+    val wallpaperEnabled: Boolean = false,
+    /** 背景图文件版本（每次替换/清除后更新） */
+    val wallpaperRevision: Long = 0L,
+    /** 背景图遮罩浓度百分比 0..85 */
+    val wallpaperScrim: Int = WallpaperConfig.DEFAULT_SCRIM,
+    /** 背景图模糊半径（dp）0..24 */
+    val wallpaperBlur: Int = WallpaperConfig.DEFAULT_BLUR,
+    /** 课表卡片不透明度百分比 45..100 */
+    val scheduleCardAlpha: Int = WallpaperConfig.DEFAULT_CARD_ALPHA,
+    /** 用户头像文件版本（仅当前账号会话有效，退出登录时清除） */
+    val avatarRevision: Long = 0L,
     val welcomeInitialized: Boolean = false,
     val welcomeCompleted: Boolean = false,
     val welcomeStep: Int = 0,
@@ -90,6 +104,14 @@ data class AppSettings(
         else runCatching {
             json.decodeFromString(ListSerializer(PeriodTime.serializer()), periodTimesJson)
         }.getOrDefault(defaultPeriodTimes())
+
+    fun wallpaperConfig(): WallpaperConfig = WallpaperConfig(
+        wallpaperEnabled,
+        wallpaperRevision,
+        wallpaperScrim,
+        wallpaperBlur,
+        scheduleCardAlpha,
+    )
 }
 
 private val json = Json { ignoreUnknownKeys = true }
@@ -111,6 +133,13 @@ class SettingsStore(private val context: Context) {
         val autoSync = booleanPreferencesKey("auto_sync")
         val predictiveBack = booleanPreferencesKey("predictive_back")
     val themeMode = stringPreferencesKey("theme_mode")
+        val themePalette = stringPreferencesKey("theme_palette")
+        val wallpaperEnabled = booleanPreferencesKey("wallpaper_enabled")
+        val wallpaperRevision = longPreferencesKey("wallpaper_revision")
+        val wallpaperScrim = intPreferencesKey("wallpaper_scrim")
+        val wallpaperBlur = intPreferencesKey("wallpaper_blur")
+        val scheduleCardAlpha = intPreferencesKey("schedule_card_alpha")
+        val avatarRevision = longPreferencesKey("avatar_revision")
         val welcomeInitialized = booleanPreferencesKey("welcome_initialized")
         val welcomeCompleted = booleanPreferencesKey("welcome_completed")
         val welcomeStep = intPreferencesKey("welcome_step")
@@ -151,6 +180,19 @@ class SettingsStore(private val context: Context) {
             autoSync = p[Keys.autoSync] ?: false,
             predictiveBack = p[Keys.predictiveBack] ?: false,
             themeMode = p[Keys.themeMode] ?: "system",
+            themePalette = p[Keys.themePalette] ?: ThemePaletteId.PINE.stored,
+            wallpaperEnabled = p[Keys.wallpaperEnabled] ?: false,
+            wallpaperRevision = p[Keys.wallpaperRevision] ?: 0L,
+            wallpaperScrim = WallpaperConfig.clampScrim(
+                p[Keys.wallpaperScrim] ?: WallpaperConfig.DEFAULT_SCRIM,
+            ),
+            wallpaperBlur = WallpaperConfig.clampBlur(
+                p[Keys.wallpaperBlur] ?: WallpaperConfig.DEFAULT_BLUR,
+            ),
+            scheduleCardAlpha = WallpaperConfig.clampCardAlpha(
+                p[Keys.scheduleCardAlpha] ?: WallpaperConfig.DEFAULT_CARD_ALPHA,
+            ),
+            avatarRevision = p[Keys.avatarRevision] ?: 0L,
             welcomeInitialized = p[Keys.welcomeInitialized] ?: false,
             welcomeCompleted = p[Keys.welcomeCompleted] ?: false,
             welcomeStep = (p[Keys.welcomeStep] ?: 0).coerceIn(0, WelcomeProgress.LAST_STEP),
@@ -270,6 +312,19 @@ class SettingsStore(private val context: Context) {
     suspend fun setAutoSync(value: Boolean) = context.dataStore.edit { it[Keys.autoSync] = value }
     suspend fun setPredictiveBack(value: Boolean) = context.dataStore.edit { it[Keys.predictiveBack] = value }
     suspend fun setThemeMode(value: String) = context.dataStore.edit { it[Keys.themeMode] = value }
+    suspend fun setThemePalette(value: String) = context.dataStore.edit { it[Keys.themePalette] = value }
+    suspend fun setWallpaperEnabled(value: Boolean) = context.dataStore.edit { it[Keys.wallpaperEnabled] = value }
+    suspend fun setWallpaperRevision(value: Long) = context.dataStore.edit { it[Keys.wallpaperRevision] = value }
+    suspend fun setWallpaperScrim(value: Int) = context.dataStore.edit {
+        it[Keys.wallpaperScrim] = WallpaperConfig.clampScrim(value)
+    }
+    suspend fun setWallpaperBlur(value: Int) = context.dataStore.edit {
+        it[Keys.wallpaperBlur] = WallpaperConfig.clampBlur(value)
+    }
+    suspend fun setScheduleCardAlpha(value: Int) = context.dataStore.edit {
+        it[Keys.scheduleCardAlpha] = WallpaperConfig.clampCardAlpha(value)
+    }
+    suspend fun setAvatarRevision(value: Long) = context.dataStore.edit { it[Keys.avatarRevision] = value }
     suspend fun setTermStartEpochDay(value: Long, term: TermSpec) = context.dataStore.edit {
         it[Keys.termStart] = value
         it[Keys.termStartXnm] = term.xnm
@@ -411,5 +466,6 @@ class SettingsStore(private val context: Context) {
         it.remove(Keys.lastXnm)
         it.remove(Keys.lastTerm)
         it.remove(Keys.lastSyncAt)
+        it.remove(Keys.avatarRevision)
     }
 }

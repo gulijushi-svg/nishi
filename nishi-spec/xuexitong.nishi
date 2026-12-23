@@ -1,0 +1,620 @@
+// Xuexitong notice formatting, task extraction, schedule-change detection and merge.
+// Follows the Android reference implementation (NoticeFormat, NoticeExtract, NoticeMerge).
+
+enum NoticeCategory { Homework, Signin, Announcement, Other }
+
+fn categoryLabel(category: NoticeCategory): String {
+  if category == NoticeCategory.Homework return "作业";
+  if category == NoticeCategory.Signin return "签到";
+  if category == NoticeCategory.Announcement return "公告";
+  return "通知";
+}
+
+model XuexitongNotice {
+  id: String,
+  title: String,
+  content: String = "",
+  sender: String = "",
+  timeText: String = "",
+  timeMillis: Long = 0,
+  serverUnread: Bool = true,
+  category: NoticeCategory = NoticeCategory.Other,
+  deadline: String? = null,
+  attachmentName: String = "",
+  attachmentUrl: String = "",
+  attachmentKind: String = "",
+  attachmentSize: String = ""
+}
+
+enum TaskKind { Homework, Exam }
+
+fn taskKindLabel(kind: TaskKind): String =
+  kind == TaskKind.Homework ? "作业" : "考试";
+
+enum TaskStatus { Urgent, Open, Closed, Undated }
+
+enum SubmitState { Unknown, NotSubmitted }
+
+model TaskItem {
+  key: String,
+  kind: TaskKind,
+  courseName: String,
+  title: String,
+  deadlineMillis: Long?,
+  deadlineEstimated: Bool,
+  status: TaskStatus,
+  submitState: SubmitState,
+  reminderCount: Int,
+  latest: XuexitongNotice,
+  longWindow: Bool
+}
+
+enum ChangeKind { Move, Swap, Cancel, SyncHint }
+
+model ScheduleChange {
+  noticeId: String,
+  courseName: String,
+  kind: ChangeKind,
+  toDate: String?,
+  toStartPeriod: Int?,
+  toEndPeriod: Int?,
+  fromStartPeriod: Int?,
+  fromEndPeriod: Int?,
+  place: String,
+  excerpt: String,
+  notice: XuexitongNotice,
+  applicable: Bool => kind == ChangeKind.Move && toDate != null && toStartPeriod != null && toEndPeriod != null
+}
+
+model NoticeMergeResult {
+  notices: List<XuexitongNotice>,
+  newUnread: List<XuexitongNotice>,
+  unreadCount: Int
+}
+
+// ---------------------------------------------------------------- Shared text & date helpers
+
+const bracketTitlePrefix: String = `^\s*[\[【]\s*(作业|签到|公告|通知|测验|考试)\s*[\]】]\s*[:：]?\s*`;
+const colonTitlePrefix: String = `^\s*(作业|签到|公告|通知|测验|考试)\s*[:：]\s*`;
+const systemSenders: Set<String> = ["学习通知", "系统通知", "超星", "学习通", "通知中心", "教务通知"];
+
+const courseLinePattern: String = `^课程名称\s*[:：]\s*(.+)$`;
+const homeworkLinePattern: String = `^(?:作业名称|作业标题)\s*[:：]\s*(.+)$`;
+const examLinePattern: String = `^(?:考试名称|试卷名称)\s*[:：]\s*(.+)$`;
+const explicitEndPattern: String = `(?:结束时间|截止时间|截止日期)\s*[:：]\s*([0-9]{4}-[0-9]{2}-[0-9]{2}\s+[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)`;
+const examRangePattern: String = `考试时间\s*[:：]\s*((?:[0-9]{4}-)?[0-9]{2}-[0-9]{2}\s+[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)\s*(?:至|到|—|－|-)\s*((?:[0-9]{4}-)?[0-9]{2}-[0-9]{2}\s+[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)`;
+const reminderLeftPattern: String = `还有\s*(?:([0-9]{1,3})\s*个?\s*小时)?\s*(?:([0-9]{1,2})\s*分(?:钟)?)?\s*就要结束`;
+
+const weekdayPattern: String = `(本周|这周|下周|周|星期|礼拜)\s*([一二三四五六日天])`;
+const monthDayPattern: String = `([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*[日号]`;
+const periodPattern: String = `([0-9][0-9.、,，-]*)\s*节`;
+const meridiemPeriodPattern: String = `(?:上午|下午|晚上)\s*([0-9][0-9.、,，-]*)\s*节`;
+
+fn splitLines(text: String): List<String> =
+  split(replace(replace(text, "\r\n", "\n"), "\r", "\n"), "\n");
+
+fn substringBefore(text: String, sep: String): String {
+  let idx = indexOf(text, sep);
+  return idx < 0 ? text : sliceStr(text, 0, idx);
+}
+
+fn pad2(n: Int): String = n < 10 ? "0" + str(n) : str(n);
+
+fn isoDate(year: Int, month: Int, day: Int): String =
+  str(year) + "-" + pad2(month) + "-" + pad2(day);
+
+fn formatMonthDay(millis: Long): String =
+  str(shanghaiMonth(millis)) + "月" + str(shanghaiDay(millis)) + "日";
+
+fn formatHourMinute(millis: Long): String =
+  pad2(shanghaiHour(millis)) + ":" + pad2(shanghaiMinute(millis));
+
+fn formatMonthDayTime(millis: Long): String =
+  formatMonthDay(millis) + " " + formatHourMinute(millis);
+
+fn minPos(a: Int, b: Int): Int {
+  if a < 0 return b;
+  if b < 0 return a;
+  return a < b ? a : b;
+}
+
+fn minInt(nums: List<Int>): Int = priority(nums, n => n) ?? 0;
+fn maxInt(nums: List<Int>): Int = priority(nums, n => -n) ?? 0;
+
+// ---------------------------------------------------------------- NoticeFormat
+
+fn stripHtmlNotice(raw: String): String = stripHtml(raw);
+
+fn classify(title: String, content: String): NoticeCategory {
+  let text = title + "\n" + content;
+  if matches(text, `签到|手势签到|位置签到|签到码|扫码签到`) return NoticeCategory.Signin;
+  if matches(text, `作业|测验|测试|实验报告|提交|截止|习题|考试|小组任务`) return NoticeCategory.Homework;
+  if matches(text, `公告|通知|调课|停课|补课|讲座|活动|课程安排|课件|资料|附件|安装方法|学习资料`) return NoticeCategory.Announcement;
+  return NoticeCategory.Other;
+}
+
+fn cleanDeadlineMatch(raw: String?): String? {
+  if raw == null return null;
+  let trimmed = trim(raw);
+  let cleaned = contains(trimmed, "\n") ? trimmed : replaceRegex(trimmed, `^[ ：:，,。；;]+|[ ：:，,。；;]+$`, "");
+  if blank(cleaned) return null;
+  return takeStr(cleaned, 28);
+}
+
+fn extractDeadline(title: String, content: String): String? {
+  let text = title + "\n" + content;
+  return cleanDeadlineMatch(extractGroup(text, `(?:截止|结束)时间[：:\s]*([^\n，。；;]{1,28})`, 1))
+    ?? cleanDeadlineMatch(extractGroup(text, `截止(?:时间|日期)?[：:\s]*([^\n，。；;]{1,28})`, 1))
+    ?? cleanDeadlineMatch(extractGroup(text, `(?:请)?于\s*([^\n，。；;]{1,24}?)\s*(?:前|之前)`, 1))
+    ?? cleanDeadlineMatch(extractGroup(text, `([本今明后]?周[一二三四五六日天]\s*(?:[0-9]{1,2}[:：][0-9]{2})?)`, 1))
+    ?? cleanDeadlineMatch(extractGroup(text, `([0-9]{1,2}月[0-9]{1,2}日(?:\s*[0-9]{1,2}[:：][0-9]{2})?)`, 1));
+}
+
+fn parseFullPattern(text: String, pattern: String): Long? {
+  let y = strictInt(extractGroup(text, pattern, 1) ?? "");
+  if y == null return null;
+  let m = strictInt(extractGroup(text, pattern, 2) ?? "");
+  if m == null return null;
+  let d = strictInt(extractGroup(text, pattern, 3) ?? "");
+  if d == null return null;
+  let hh = strictInt(extractGroup(text, pattern, 4) ?? "");
+  if hh == null return null;
+  let mm = strictInt(extractGroup(text, pattern, 5) ?? "");
+  if mm == null return null;
+  let ss = strictInt(extractGroup(text, pattern, 6) ?? "") ?? 0;
+  return shanghaiMillis(y, m, d, hh, mm, ss);
+}
+
+fn parseShortPattern(text: String, pattern: String, nowMillis: Long): Long? {
+  let m = strictInt(extractGroup(text, pattern, 1) ?? "");
+  if m == null return null;
+  let d = strictInt(extractGroup(text, pattern, 2) ?? "");
+  if d == null return null;
+  let hh = strictInt(extractGroup(text, pattern, 3) ?? "");
+  if hh == null return null;
+  let mm = strictInt(extractGroup(text, pattern, 4) ?? "");
+  if mm == null return null;
+  let year = shanghaiYear(nowMillis);
+  let candidate = shanghaiMillis(year, m, d, hh, mm, 0);
+  if candidate == null return null;
+  if candidate > nowMillis + 2592000000
+    return shanghaiMillis(year - 1, m, d, hh, mm, 0) ?? shanghaiMillis(year - 1, 2, 28, hh, mm, 0);
+  return candidate;
+}
+
+fn parseTime(raw: String, nowMillis: Long = nowMillis()): Long {
+  let text = trim(raw);
+  if blank(text) || contains(text, "\n") || contains(text, "\r") return 0;
+  return parseFullPattern(text, `^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$`)
+    ?? parseFullPattern(text, `^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2})$`)
+    ?? parseFullPattern(text, `^([0-9]{4})/([0-9]{2})/([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$`)
+    ?? parseFullPattern(text, `^([0-9]{4})/([0-9]{2})/([0-9]{2}) ([0-9]{2}):([0-9]{2})$`)
+    ?? parseShortPattern(text, `^([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2})$`, nowMillis)
+    ?? parseShortPattern(text, `^([0-9]{2})/([0-9]{2}) ([0-9]{2}):([0-9]{2})$`, nowMillis)
+    ?? parseShortPattern(text, `^([0-9]{1,2})月([0-9]{1,2})日 ([0-9]{2}):([0-9]{2})$`, nowMillis)
+    ?? 0;
+}
+
+fn relativeTime(millis: Long, now: Long = nowMillis()): String {
+  if millis <= 0 return "";
+  let diff = now - millis;
+  if diff < 0 return formatMonthDayTime(millis);
+  let minutes = diff / 60000;
+  if minutes < 1 return "刚刚";
+  if minutes < 60 return str(minutes) + "分钟前";
+  if minutes < 1440 return str(minutes / 60) + "小时前";
+  if minutes < 2880 return "昨天 " + formatHourMinute(millis);
+  if minutes < 10080 return str(minutes / 1440) + "天前";
+  return formatMonthDay(millis);
+}
+
+fn fetchAge(millis: Long, now: Long = nowMillis()): String {
+  if millis <= 0 return "尚未抓取";
+  let diff = now - millis;
+  let clamped: Long = diff < 0 ? 0 : diff;
+  let minutes = clamped / 60000;
+  if minutes < 1 return "刚刚抓取";
+  if minutes < 60 return str(minutes) + "分钟前抓取";
+  if minutes < 1440 return str(minutes / 60) + "小时前抓取";
+  return "昨天抓取";
+}
+
+fn cleanTitle(title: String, category: NoticeCategory = NoticeCategory.Other): String {
+  let text = trim(title);
+  if strLen(text) == 0 return "";
+  let s1 = matches(text, bracketTitlePrefix) ? replaceFirstRegex(text, bracketTitlePrefix, "") : text;
+  let s2 = matches(s1, colonTitlePrefix) ? replaceFirstRegex(s1, colonTitlePrefix, "") : s1;
+  let stripped = trim(s2);
+  return blank(stripped) ? text : stripped;
+}
+
+fn senderLabel(raw: String): String {
+  let name = trim(raw);
+  if strLen(name) == 0 return "";
+  if contains(systemSenders, name) return "";
+  if matches(name, `[0-9]`) return "";
+  if endsWith(name, "老师") || endsWith(name, "助教") || endsWith(name, "管理员") return name;
+  return strLen(name) <= 6 ? name + "老师" : "";
+}
+
+fn shortPlace(raw: String): String {
+  let text = trim(raw);
+  if strLen(text) == 0 return "";
+  let c1 = minPos(indexOf(text, "（"), indexOf(text, "("));
+  let c2 = minPos(indexOf(text, "【"), indexOf(text, "["));
+  let cut = minPos(c1, c2);
+  if cut <= 1 return text;
+  let sub = trim(sliceStr(text, 0, cut));
+  let head = contains(sub, "\n") ? sub : replaceRegex(sub, `^[·,，、]+|[·,，、]+$`, "");
+  return blank(head) ? text : head;
+}
+
+fn shortCourse(raw: String): String {
+  let text = trim(raw);
+  if strLen(text) == 0 return "";
+  let head = shortPlace(text);
+  if head != text return head;
+  if contains(text, "\n") return text;
+  let m = extractGroup(text, `^(.+?)[\s·]*[-—]\s*20[0-9]{2}.*$`, 1);
+  if m == null return text;
+  let cleaned = trim(m);
+  return blank(cleaned) ? text : cleaned;
+}
+
+fn keepContentLine(line: String, titleKey: String, attachKey: String): Bool {
+  if matches(line, `^课程名称\s*[:：]`) return false;
+  if extractGroup(line, `^开始时间\s*[:：]\s*(.+)$`, 1) != null return false;
+  if extractGroup(line, `^结束时间\s*[:：]\s*(.+)$`, 1) != null return false;
+  let job = extractGroup(line, `^作业名称\s*[:：]\s*(.+)$`, 1);
+  if job == null return true;
+  let name = replaceRegex(job, `\s`, "");
+  if blank(name) return true;
+  if contains(titleKey, name) return false;
+  if !blank(attachKey) && attachKey == name return false;
+  return true;
+}
+
+fn contentTimeHeader(start: String, end: String): List<String> {
+  if !blank(start) && !blank(end) return [start + " → " + end];
+  if !blank(start) return [start];
+  if !blank(end) return [end];
+  return [];
+}
+
+fn cleanContent(content: String, title: String = "", attachmentName: String = ""): String {
+  if blank(content) return "";
+  let titleKey = replaceRegex(title, `\s`, "");
+  let attachKey = replaceRegex(attachmentName, `\s`, "");
+  let lines = map(splitLines(content), line => trim(line));
+  let starts = compactMap(lines, line => extractGroup(line, `^开始时间\s*[:：]\s*(.+)$`, 1));
+  let ends = compactMap(lines, line => extractGroup(line, `^结束时间\s*[:：]\s*(.+)$`, 1));
+  let start = trim(last(starts) ?? "");
+  let end = trim(last(ends) ?? "");
+  let kept = filter(lines, line => keepContentLine(line, titleKey, attachKey));
+  let head = contentTimeHeader(start, end);
+  return trim(replaceRegex(join(concat(head, kept), "\n"), `\n{3,}`, "\n\n"));
+}
+
+fn courseHit(haystack: String, candidate: String): Bool =
+  !blank(candidate) && contains(haystack, lower(replace(candidate, " ", "")));
+
+fn matchCourseName(title: String, content: String, courseNames: List<String>): String {
+  let haystack = lower(replace(title + " " + content, " ", ""));
+  let direct = priority(filter(courseNames, c => courseHit(haystack, c)), c => -strLen(c));
+  let stems = filter(
+    map(courseNames, c => trim(substringBefore(substringBefore(c, "（"), "("))),
+    s => strLen(s) >= 3 && courseHit(haystack, s)
+  );
+  return direct ?? (priority(stems, s => -strLen(s)) ?? "");
+}
+
+// ---------------------------------------------------------------- NoticeMerge
+
+fn noticeOrder(a: XuexitongNotice, b: XuexitongNotice): Int {
+  let byTime = compare(b.timeMillis, a.timeMillis);
+  return byTime != 0 ? byTime : compare(a.id, b.id);
+}
+
+fn mergeNotices(
+  fetched: List<XuexitongNotice>,
+  old: List<XuexitongNotice>,
+  locallyRead: Set<String>,
+  firstBaseline: Bool,
+  limit: Int = 200,
+  archived: Set<String> = []
+): NoticeMergeResult {
+  let oldIds = map(old, n => n.id);
+  let fetchedIds = map(fetched, n => n.id);
+  let combined = concat(fetched, filter(old, n => !contains(fetchedIds, n.id)));
+  let merged = take(sort(combined, (a, b) => noticeOrder(a, b)), limit);
+  let empty: List<XuexitongNotice> = [];
+  let newUnread = firstBaseline ? empty : filter(fetched, n =>
+    n.serverUnread && !contains(oldIds, n.id) && !contains(locallyRead, n.id) && !contains(archived, n.id));
+  let unreadCount = size(filter(merged, n =>
+    n.serverUnread && !contains(locallyRead, n.id) && !contains(archived, n.id)));
+  return NoticeMergeResult(merged, newUnread, unreadCount);
+}
+
+// ---------------------------------------------------------------- NoticeExtract: Tasks
+
+fn taskKindOf(notice: XuexitongNotice): TaskKind? {
+  if notice.attachmentKind == "work" return TaskKind.Homework;
+  if notice.attachmentKind == "exam" return TaskKind.Exam;
+  return null;
+}
+
+fn taskRef(notice: XuexitongNotice): String {
+  let url = notice.attachmentUrl;
+  let idx = indexOf(url, "taskrefId=");
+  if idx < 0 return "";
+  let rest = sliceStr(url, idx + 10, strLen(url));
+  return trim(substringBefore(substringBefore(rest, "&"), "#"));
+}
+
+fn extractLine(text: String, pattern: String): String =
+  trim(extractGroup(text, pattern, 1) ?? "");
+
+fn taskBodyName(content: String): String {
+  let hw = extractLine(content, homeworkLinePattern);
+  return !blank(hw) ? hw : extractLine(content, examLinePattern);
+}
+
+fn taskKey(notice: XuexitongNotice): String {
+  let ref = taskRef(notice);
+  if !blank(ref) return "t:" + ref;
+  let course = extractLine(notice.content, courseLinePattern);
+  let bodyName = taskBodyName(notice.content);
+  let name = !blank(bodyName) ? bodyName : notice.attachmentName;
+  if !blank(course) && !blank(name) return "c:" + course + "|" + name;
+  return "n:" + notice.id;
+}
+
+fn parseTaskShortDateTime(text: String, pattern: String, refMillis: Long, fallbackNow: Long): Long? {
+  let m = strictInt(extractGroup(text, pattern, 1) ?? "");
+  if m == null return null;
+  let d = strictInt(extractGroup(text, pattern, 2) ?? "");
+  if d == null return null;
+  let hh = strictInt(extractGroup(text, pattern, 3) ?? "");
+  if hh == null return null;
+  let mm = strictInt(extractGroup(text, pattern, 4) ?? "");
+  if mm == null return null;
+  let ss = strictInt(extractGroup(text, pattern, 5) ?? "") ?? 0;
+  let year = shanghaiYear(refMillis > 0 ? refMillis : fallbackNow);
+  let millis = shanghaiMillis(year, m, d, hh, mm, ss);
+  if millis == null return null;
+  if refMillis > 0 && millis < refMillis - 5184000000
+    return shanghaiMillis(year + 1, m, d, hh, mm, ss) ?? shanghaiMillis(year + 1, 2, 28, hh, mm, ss);
+  return millis;
+}
+
+fn parseTaskDateTime(raw: String, refMillis: Long, fallbackNow: Long): Long? {
+  let text = trim(raw);
+  if blank(text) || contains(text, "\n") || contains(text, "\r") return null;
+  return parseFullPattern(text, `^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$`)
+    ?? parseFullPattern(text, `^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2})$`)
+    ?? parseTaskShortDateTime(text, `^([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$`, refMillis, fallbackNow)
+    ?? parseTaskShortDateTime(text, `^([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2})$`, refMillis, fallbackNow);
+}
+
+fn explicitDeadlineOf(notice: XuexitongNotice, fallbackNow: Long): Long? =
+  parseTaskDateTime(extractGroup(notice.content, explicitEndPattern, 1) ?? "", 0, fallbackNow)
+    ?? parseTaskDateTime(extractGroup(notice.content, examRangePattern, 2) ?? "", notice.timeMillis, fallbackNow);
+
+fn estimatedDeadlineOf(notice: XuexitongNotice): Long? {
+  if notice.timeMillis <= 0 return null;
+  let hours = strictInt(extractGroup(notice.content, reminderLeftPattern, 1) ?? "") ?? 0;
+  let minutes = strictInt(extractGroup(notice.content, reminderLeftPattern, 2) ?? "") ?? 0;
+  if hours == 0 && minutes == 0 return null;
+  return notice.timeMillis + toLong(hours) * 3600000 + toLong(minutes) * 60000;
+}
+
+fn statusOf(deadline: Long?, now: Long = nowMillis()): TaskStatus {
+  if deadline == null return TaskStatus.Undated;
+  if deadline < now return TaskStatus.Closed;
+  if deadline - now <= 86400000 return TaskStatus.Urgent;
+  return TaskStatus.Open;
+}
+
+fn isLongWindow(deadline: Long?, latestMillis: Long): Bool {
+  if deadline == null return false;
+  if latestMillis <= 0 return false;
+  return (deadline - latestMillis) / 86400000 > 30;
+}
+
+fn statusRank(status: TaskStatus): Int {
+  if status == TaskStatus.Urgent return 0;
+  if status == TaskStatus.Open return 1;
+  if status == TaskStatus.Undated return 3;
+  return 4;
+}
+
+fn compareOptionalDeadline(a: Long?, b: Long?): Int {
+  if a == null return b == null ? 0 : 1;
+  if b == null return -1;
+  return compare(a, b);
+}
+
+fn taskOrder(a: TaskItem, b: TaskItem): Int {
+  let r = compare(statusRank(a.status), statusRank(b.status));
+  if r != 0 return r;
+  let w = compare(a.longWindow ? 1 : 0, b.longWindow ? 1 : 0);
+  if w != 0 return w;
+  let d = compareOptionalDeadline(a.deadlineMillis, b.deadlineMillis);
+  if d != 0 return d;
+  return compare(b.latest.timeMillis, a.latest.timeMillis);
+}
+
+fn buildTaskItem(firstNotice: XuexitongNotice, rows: List<XuexitongNotice>, now: Long): TaskItem {
+  let key = taskKey(firstNotice);
+  let sorted = sort(rows, (a, b) => compare(b.timeMillis, a.timeMillis));
+  let latest = first(sorted) ?? firstNotice;
+  let kind = taskKindOf(latest) ?? TaskKind.Homework;
+  let course = first(filter(map(sorted, n => extractLine(n.content, courseLinePattern)), s => !blank(s))) ?? "";
+  let bodyName = first(filter(map(sorted, n => taskBodyName(n.content)), s => !blank(s)));
+  let cleanedTitle = cleanTitle(latest.title, latest.category);
+  let fallbackTitle = !blank(latest.attachmentName) ? latest.attachmentName
+    : (!blank(cleanedTitle) ? cleanedTitle : latest.title);
+  let title = trim(bodyName ?? fallbackTitle);
+  let exactDeadline = first(compactMap(sorted, n => explicitDeadlineOf(n, now)));
+  let estimatedDeadline = exactDeadline == null ? first(compactMap(sorted, n => estimatedDeadlineOf(n))) : null;
+  let deadline = exactDeadline ?? estimatedDeadline;
+  let estimated = exactDeadline == null && estimatedDeadline != null;
+  let notSubmitted = size(filter(sorted, n => contains(n.content, "仍未提交") || contains(n.content, "未提交"))) > 0;
+  return TaskItem(
+    key,
+    kind,
+    course,
+    title,
+    deadline,
+    estimated,
+    statusOf(deadline, now),
+    notSubmitted ? SubmitState.NotSubmitted : SubmitState.Unknown,
+    size(rows),
+    latest,
+    isLongWindow(deadline, latest.timeMillis)
+  );
+}
+
+fn buildTasks(notices: List<XuexitongNotice>, now: Long = nowMillis()): List<TaskItem> {
+  let taskNotices = filter(notices, n => taskKindOf(n) != null);
+  let items = groupBy(taskNotices, n => taskKey(n), (firstNotice, rows) => buildTaskItem(firstNotice, rows, now));
+  return sort(items, (a, b) => taskOrder(a, b));
+}
+
+// ---------------------------------------------------------------- NoticeExtract: Schedule Changes
+
+fn weekdayNum(ch: String): Int {
+  if ch == "一" return 1;
+  if ch == "二" return 2;
+  if ch == "三" return 3;
+  if ch == "四" return 4;
+  if ch == "五" return 5;
+  if ch == "六" return 6;
+  return 7;
+}
+
+fn parseSeparatedPeriods(text: String): List<Int> {
+  let unified = replaceRegex(text, `[-、,，.]`, ",");
+  let parts = compactMap(split(unified, ","), p => strictInt(p));
+  if size(parts) >= 2 return [minInt(parts), maxInt(parts)];
+  if size(parts) == 1 return [minInt(parts), minInt(parts)];
+  return [];
+}
+
+fn parseCompactPeriods(digits: String): List<Int> {
+  let nums = filter(compactMap(split(digits, ""), c => strictInt(c)), n => n >= 1 && n <= 12);
+  if size(nums) >= 2 return [minInt(nums), maxInt(nums)];
+  return [];
+}
+
+fn parsePeriods(raw: String): List<Int> {
+  let text = trim(raw);
+  if strLen(text) == 0 return [];
+  let digits = replaceRegex(text, `[^0-9]`, "");
+  if strLen(digits) == 0 return [];
+  let sep: List<Int> = matches(text, `[-、,，.]`) ? parseSeparatedPeriods(text) : [];
+  if size(sep) == 2 return sep;
+  let compact: List<Int> = strLen(digits) >= 2 ? parseCompactPeriods(digits) : [];
+  if size(compact) == 2 return compact;
+  let single = strictInt(digits);
+  if single == null return [];
+  if single >= 1 && single <= 12 return [single, single];
+  return [];
+}
+
+fn dateOfMonthDay(text: String, refYear: Int, today: String): String? {
+  let m = strictInt(extractGroup(text, monthDayPattern, 1) ?? "");
+  if m == null return null;
+  let d = strictInt(extractGroup(text, monthDayPattern, 2) ?? "");
+  if d == null return null;
+  let dateMs = shanghaiMillis(refYear, m, d, 0, 0, 0);
+  if dateMs == null return null;
+  let cutoff = shanghaiDateMillis(shanghaiAddDays(today, -180)) ?? 0;
+  if dateMs < cutoff
+    return shanghaiMillis(refYear + 1, m, d, 0, 0, 0) != null
+      ? isoDate(refYear + 1, m, d)
+      : isoDate(refYear + 1, 2, 28);
+  return isoDate(refYear, m, d);
+}
+
+fn dateOfWeekday(text: String, refYear: Int, refMonth: Int, refDay: Int, today: String): String? {
+  let prefix = extractGroup(text, weekdayPattern, 1);
+  if prefix == null return null;
+  let ch = extractGroup(text, weekdayPattern, 2);
+  if ch == null return null;
+  let target = weekdayNum(ch);
+  let current = shanghaiIsoWeekday(refYear, refMonth, refDay);
+  let delta = (target - current + 7) % 7;
+  let addDays = prefix == "下周" ? (delta == 0 ? 7 : delta + 7) : delta;
+  return shanghaiAddDays(today, addDays);
+}
+
+fn dateOfChange(text: String, refMillis: Long): String? {
+  let refYear = shanghaiYear(refMillis);
+  let refMonth = shanghaiMonth(refMillis);
+  let refDay = shanghaiDay(refMillis);
+  let today = isoDate(refYear, refMonth, refDay);
+  let md = dateOfMonthDay(text, refYear, today);
+  if md != null return md;
+  if contains(text, "今天") || contains(text, "今日") return today;
+  if contains(text, "明天") || contains(text, "明日") return shanghaiAddDays(today, 1);
+  if contains(text, "后天") return shanghaiAddDays(today, 2);
+  return dateOfWeekday(text, refYear, refMonth, refDay, today);
+}
+
+fn extractChange(notice: XuexitongNotice, nowMillis: Long): ScheduleChange? {
+  let text = notice.content;
+  if blank(text) return null;
+  let isChange = matches(text, `调课|停课|补课|互调|课程调整|上课时间调整|调整到`) ||
+    matches(notice.title, `调课|停课|补课|调整`);
+  if !isChange return null;
+
+  let ref = notice.timeMillis > 0 ? notice.timeMillis : nowMillis;
+  let c1 = extractLine(text, courseLinePattern);
+  let c2 = !blank(c1) ? c1 : (extractGroup(notice.title, `《([^》]{2,20})》`, 1) ?? "");
+  let course = !blank(c2) ? c2 : (extractGroup(text, `《([^》]{2,20})》`, 1) ?? "");
+
+  let p1 = extractGroup(text, `(?:地点在|教室在|地点为|地点|教室|在)\s*([^\s，。；,;]{2,20}?(?:楼|室|馆|中心)[A-Za-z]?[0-9]{0,4})`, 1);
+  let p1Val = p1 ?? "";
+  let place = p1 != null ? trim(p1Val) : (extractGroup(text, `([A-Za-z]{0,3}[0-9]{2,4}\s*实验室)`, 1) ?? "");
+
+  let hitLine = first(filter(splitLines(text), line => matches(line, `调课|停课|调整|互调`)));
+  let hitLineVal = hitLine ?? "";
+  let excerpt = hitLine != null ? takeStr(trim(hitLineVal), 60) : "";
+
+  if contains(text, "互调")
+    return ScheduleChange(notice.id, course, ChangeKind.Swap, null, null, null, null, null, place, excerpt, notice);
+  if matches(text, `停课|不上课|暂停上课|取消`) && !matches(text, `调整到|调到|改为`)
+    return ScheduleChange(notice.id, course, ChangeKind.Cancel, null, null, null, null, null, place, excerpt, notice);
+
+  let movePart = extractGroup(text, `(?:调整到|调到|改到|改为|改在|移至|换到)(.*)`, 1) ?? "";
+  let target = blank(movePart) ? text : movePart;
+  let targetDate = dateOfChange(target, ref) ?? dateOfChange(text, ref);
+  let tp1 = parsePeriods(extractGroup(target, periodPattern, 1) ?? "");
+  let tp2 = size(tp1) == 2 ? tp1 : parsePeriods(extractGroup(target, meridiemPeriodPattern, 1) ?? "");
+
+  let beforeRaw = substringBefore(text, "调整到");
+  let before = blank(beforeRaw) ? text : beforeRaw;
+  let fp = parsePeriods(extractGroup(before, meridiemPeriodPattern, 1) ?? "");
+
+  let isMove = targetDate != null && size(tp2) == 2;
+  let kind = isMove ? ChangeKind.Move : ChangeKind.SyncHint;
+  return ScheduleChange(
+    notice.id,
+    course,
+    kind,
+    isMove ? targetDate : null,
+    isMove ? first(tp2) : null,
+    isMove ? last(tp2) : null,
+    first(fp),
+    last(fp),
+    place,
+    excerpt,
+    notice
+  );
+}
+
+fn buildChanges(notices: List<XuexitongNotice>, nowMillis: Long = nowMillis()): List<ScheduleChange> {
+  let items = compactMap(notices, n => extractChange(n, nowMillis));
+  return sort(items, (a, b) => compare(b.notice.timeMillis, a.notice.timeMillis));
+}

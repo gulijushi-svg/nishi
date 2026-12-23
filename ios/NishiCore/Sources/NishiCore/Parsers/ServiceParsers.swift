@@ -4,12 +4,55 @@ import Foundation
 
 public enum ElectricityParser {
     public static func parse(_ raw: String, fetchedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> ElectricityParseResult {
+        NishiRollout.execute(
+            .electricity,
+            native: { parseNative(raw, fetchedAt: fetchedAt) },
+            generated: { fromGenerated(NishiElectricity.parse(raw, fetchedAt)) }
+        )
+    }
+
+    public static func parse(jsonObject: [String: Any], fetchedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> ElectricityParseResult {
+        NishiRollout.execute(
+            .electricity,
+            native: { parseRoot(jsonObject, fetchedAt: fetchedAt) },
+            generated: {
+                guard JSONSerialization.isValidJSONObject(jsonObject),
+                      let data = try? JSONSerialization.data(withJSONObject: jsonObject),
+                      let raw = String(data: data, encoding: .utf8) else {
+                    return parseRoot(jsonObject, fetchedAt: fetchedAt)
+                }
+                return fromGenerated(NishiElectricity.parse(raw, fetchedAt))
+            }
+        )
+    }
+
+    private static func parseNative(_ raw: String, fetchedAt: Int64) -> ElectricityParseResult {
         guard let doc = decodeDocument(raw) else { return .malformed }
         return parseRoot(doc, fetchedAt: fetchedAt)
     }
 
-    public static func parse(jsonObject: [String: Any], fetchedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> ElectricityParseResult {
-        parseRoot(jsonObject, fetchedAt: fetchedAt)
+    private static func fromGenerated(_ result: NishiElectricity.ElectricityParseResult) -> ElectricityParseResult {
+        switch result {
+        case .success(let snapshot):
+            return .success(
+                ElectricitySnapshot(
+                    rooms: snapshot.rooms.map {
+                        ElectricityRoom(
+                            roomName: $0.roomName,
+                            usedKwh: $0.usedKwh,
+                            remainingKwh: $0.remainingKwh,
+                            isPoweredOn: $0.isPoweredOn,
+                            roomVerify: $0.roomVerify
+                        )
+                    },
+                    fetchedAt: snapshot.fetchedAt
+                )
+            )
+        case .notBound: return .notBound
+        case .roomNotFound: return .roomNotFound
+        case .malformed: return .malformed
+        case .unrecognized: return .unrecognized
+        }
     }
 
     private static func parseRoot(_ root: Any, fetchedAt: Int64) -> ElectricityParseResult {

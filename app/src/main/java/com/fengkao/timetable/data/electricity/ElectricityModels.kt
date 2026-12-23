@@ -1,11 +1,18 @@
 package com.fengkao.timetable.data.electricity
 
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
+import com.fengkao.timetable.generated.electricity.normalizeAccount as genNormalizeAccount
 import kotlinx.serialization.Serializable
 
 object ElectricityAccount {
     private val studentIdPattern = Regex("""\d{4,32}""")
 
-    fun normalize(raw: String): String = raw.trim().takeIf(studentIdPattern::matches).orEmpty()
+    fun normalize(raw: String): String = NishiRollout.execute(
+        domain = NishiDomain.ELECTRICITY,
+        native = { raw.trim().takeIf(studentIdPattern::matches).orEmpty() },
+        generated = { genNormalizeAccount(raw) },
+    )
 }
 
 @Serializable

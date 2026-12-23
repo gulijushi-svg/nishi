@@ -1,5 +1,57 @@
 package com.fengkao.timetable.data.pocket
 
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
+import com.fengkao.timetable.generated.pocket.PocketActivity as GenPocketActivity
+import com.fengkao.timetable.generated.pocket.PocketActivityDetail as GenPocketActivityDetail
+import com.fengkao.timetable.generated.pocket.PocketEntry as GenPocketEntry
+import com.fengkao.timetable.generated.pocket.PocketError as GenPocketError
+import com.fengkao.timetable.generated.pocket.PocketErrorKind as GenPocketErrorKind
+import com.fengkao.timetable.generated.pocket.PocketFeed as GenPocketFeed
+import com.fengkao.timetable.generated.pocket.PocketFeedResult as GenPocketFeedResult
+import com.fengkao.timetable.generated.pocket.PocketMember as GenPocketMember
+import com.fengkao.timetable.generated.pocket.PocketMessage as GenPocketMessage
+import com.fengkao.timetable.generated.pocket.PocketNotice as GenPocketNotice
+import com.fengkao.timetable.generated.pocket.PocketOkCheck as GenPocketOkCheck
+import com.fengkao.timetable.generated.pocket.PocketSchool as GenPocketSchool
+import com.fengkao.timetable.generated.pocket.PocketSignMark as GenPocketSignMark
+import com.fengkao.timetable.generated.pocket.PocketSignRecord as GenPocketSignRecord
+import com.fengkao.timetable.generated.pocket.PocketStats as GenPocketStats
+import com.fengkao.timetable.generated.pocket.PocketTribe as GenPocketTribe
+import com.fengkao.timetable.generated.pocket.PocketTribeDetail as GenPocketTribeDetail
+import com.fengkao.timetable.generated.pocket.SchoolCodePair as GenSchoolCodePair
+import com.fengkao.timetable.generated.pocket.academicStudentId as genAcademicStudentId
+import com.fengkao.timetable.generated.pocket.activityDuration as genActivityDuration
+import com.fengkao.timetable.generated.pocket.checkPocketBody as genCheckPocketBody
+import com.fengkao.timetable.generated.pocket.countdownText as genCountdownText
+import com.fengkao.timetable.generated.pocket.extractOauth as genExtractOauth
+import com.fengkao.timetable.generated.pocket.hasMoreItems as genHasMoreItems
+import com.fengkao.timetable.generated.pocket.isCampusLife as genIsCampusLife
+import com.fengkao.timetable.generated.pocket.isPhone as genIsPhone
+import com.fengkao.timetable.generated.pocket.matchZhengzhouNormal as genMatchZhengzhouNormal
+import com.fengkao.timetable.generated.pocket.mergeMessages as genMergeMessages
+import com.fengkao.timetable.generated.pocket.mergeSchoolCodes as genMergeSchoolCodes
+import com.fengkao.timetable.generated.pocket.parseActivities as genParseActivities
+import com.fengkao.timetable.generated.pocket.parseActivityDetail as genParseActivityDetail
+import com.fengkao.timetable.generated.pocket.parseEntries as genParseEntries
+import com.fengkao.timetable.generated.pocket.parseLegacySchoolCodes as genParseLegacySchoolCodes
+import com.fengkao.timetable.generated.pocket.parseMembers as genParseMembers
+import com.fengkao.timetable.generated.pocket.parseNotices as genParseNotices
+import com.fengkao.timetable.generated.pocket.parsePocketTime as genParsePocketTime
+import com.fengkao.timetable.generated.pocket.parseSchoolList as genParseSchoolList
+import com.fengkao.timetable.generated.pocket.parseSignRecord as genParseSignRecord
+import com.fengkao.timetable.generated.pocket.parseStatsOverview as genParseStatsOverview
+import com.fengkao.timetable.generated.pocket.parseTodoCount as genParseTodoCount
+import com.fengkao.timetable.generated.pocket.parseTribeDetail as genParseTribeDetail
+import com.fengkao.timetable.generated.pocket.parseTribes as genParseTribes
+import com.fengkao.timetable.generated.pocket.plainPocketText as genPlainPocketText
+import com.fengkao.timetable.generated.pocket.pocketAmount as genPocketAmount
+import com.fengkao.timetable.generated.pocket.pocketImageUrls as genPocketImageUrls
+import com.fengkao.timetable.generated.pocket.pocketMediaUrl as genPocketMediaUrl
+import com.fengkao.timetable.generated.pocket.pocketPhone as genPocketPhone
+import com.fengkao.timetable.generated.pocket.pocketShortcuts as genPocketShortcuts
+import com.fengkao.timetable.generated.pocket.pocketSignTypeName as genPocketSignTypeName
+import com.fengkao.timetable.generated.pocket.withoutCampusLife as genWithoutCampusLife
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDateTime
@@ -22,18 +74,34 @@ object PocketIdentity {
     const val LUT_BASE = "https://apis.pocketuni.net/"
     const val LEGACY_BASE = "https://pocketuni.net"
 
-    fun isPhone(account: String): Boolean = account.length == 11 && account.startsWith("1") && account.all(Char::isDigit)
+    internal fun isPhoneNative(account: String): Boolean =
+        account.length == 11 && account.startsWith("1") && account.all(Char::isDigit)
+
+    fun isPhone(account: String): Boolean = NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = { isPhoneNative(account) },
+        generated = { genIsPhone(account) },
+    )
 
     /** 教务课表里的学号优先。学习通课表会把手机号写进学号，那种情况改用教务登录账号。 */
-    fun academicStudentId(scheduleStudentId: String?, teachingAccount: String?): String {
-        val fromSchedule = scheduleStudentId?.trim().orEmpty()
-        val teaching = teachingAccount?.trim().orEmpty()
-        if (fromSchedule.isNotEmpty() && !isPhone(fromSchedule)) return fromSchedule
-        return teaching
-    }
+    fun academicStudentId(scheduleStudentId: String?, teachingAccount: String?): String = NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = {
+            val fromSchedule = scheduleStudentId?.trim().orEmpty()
+            val teaching = teachingAccount?.trim().orEmpty()
+            if (fromSchedule.isNotEmpty() && !isPhoneNative(fromSchedule)) fromSchedule else teaching
+        },
+        generated = { genAcademicStudentId(scheduleStudentId, teachingAccount) },
+    )
 
-    fun isCampusLife(name: String, code: String = ""): Boolean =
+    internal fun isCampusLifeNative(name: String, code: String = ""): Boolean =
         name.trim() == "校园生活" || code.trim() == "CampusLife"
+
+    fun isCampusLife(name: String, code: String = ""): Boolean = NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = { isCampusLifeNative(name, code) },
+        generated = { genIsCampusLife(name, code) },
+    )
 }
 
 data class PocketSchool(val id: String, val name: String, val code: String = "")
@@ -48,14 +116,32 @@ data class PocketWebSession(
     val oauthSecret: String = "",
 )
 
-fun matchZhengzhouNormal(schools: List<PocketSchool>): PocketSchool? =
-    schools.firstOrNull { it.name.trim() == PocketIdentity.SCHOOL_NAME }
+fun matchZhengzhouNormal(schools: List<PocketSchool>): PocketSchool? = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = { schools.firstOrNull { it.name.trim() == PocketIdentity.SCHOOL_NAME } },
+    generated = { genMatchZhengzhouNormal(schools.map { it.toGenSchool() })?.toNativeSchool() },
+)
 
 fun mergeSchoolCodes(schools: List<PocketSchool>, codesByName: Map<String, String>): List<PocketSchool> =
-    schools.map { school -> school.copy(code = codesByName[school.name].orEmpty()) }
+    NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = { schools.map { school -> school.copy(code = codesByName[school.name].orEmpty()) } },
+        generated = {
+            genMergeSchoolCodes(
+                schools = schools.map { it.toGenSchool() },
+                codePairs = codesByName.entries.map { GenSchoolCodePair(it.key, it.value) },
+            ).map { it.toNativeSchool() }
+        },
+    )
 
-fun withoutCampusLife(entries: List<PocketEntry>): List<PocketEntry> =
-    entries.filterNot { PocketIdentity.isCampusLife(it.name, it.code) }
+private fun withoutCampusLifeNative(entries: List<PocketEntry>): List<PocketEntry> =
+    entries.filterNot { PocketIdentity.isCampusLifeNative(it.name, it.code) }
+
+fun withoutCampusLife(entries: List<PocketEntry>): List<PocketEntry> = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = { withoutCampusLifeNative(entries) },
+    generated = { genWithoutCampusLife(entries.map { it.toGenEntry() }).map { it.toNativeEntry() } },
+)
 
 /** 按键保序合并分页结果，避免偏移翻页出现重复 ID 导致 LazyColumn 崩溃。 */
 fun <T, K> mergeUnique(existing: List<T>, incoming: List<T>, key: (T) -> K): List<T> {
@@ -68,10 +154,16 @@ fun <T, K> mergeUnique(existing: List<T>, incoming: List<T>, key: (T) -> K): Lis
 }
 
 /** 第二课堂里保留的原生入口。校园生活被去掉。学分认定等页面单独用网页打开。 */
-fun pocketShortcuts(): List<PocketEntry> = listOf(
-    PocketEntry("二课部落", "pu_organization"),
-    PocketEntry("我的活动", "my_activity"),
-    PocketEntry("消息", "messages"),
+fun pocketShortcuts(): List<PocketEntry> = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        listOf(
+            PocketEntry("二课部落", "pu_organization"),
+            PocketEntry("我的活动", "my_activity"),
+            PocketEntry("消息", "messages"),
+        )
+    },
+    generated = { genPocketShortcuts().map { it.toNativeEntry() } },
 )
 
 open class PocketException(message: String, val transient: Boolean = false) : Exception(message)
@@ -306,51 +398,86 @@ private fun isAuthFailure(json: JSONObject, message: String): Boolean {
     return code == "401" || message.contains("登录已过期") || (code == "00001" && message.contains("认证"))
 }
 
-fun ensureOk(body: String): JSONObject {
-    val json = runCatching { JSONObject(body) }.getOrElse {
-        // 502/网关 HTML 页属于暂时性服务端故障，标为 transient 避免静默重登误删密码
-        throw PocketException("PU 口袋返回了无法识别的数据", transient = true)
-    }
+private fun ensureOkCheckNative(body: String): GenPocketOkCheck {
+    val json = runCatching { JSONObject(body) }.getOrNull()
+        ?: return GenPocketOkCheck.Failed(GenPocketError(GenPocketErrorKind.Transient, "PU 口袋返回了无法识别的数据"))
     val code = jsonText(json.opt("code"))
-    if (code == "0") return json
+    if (code == "0") return GenPocketOkCheck.Ok
     val message = errorText(json)
-    if (isAuthFailure(json, message)) {
-        throw PocketAuthException(message)
+    return if (isAuthFailure(json, message)) {
+        GenPocketOkCheck.Failed(GenPocketError(GenPocketErrorKind.Auth, message))
+    } else {
+        GenPocketOkCheck.Failed(GenPocketError(GenPocketErrorKind.Message, message))
     }
-    throw PocketException(message)
+}
+
+fun ensureOk(body: String): JSONObject {
+    val check = NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = { ensureOkCheckNative(body) },
+        generated = { genCheckPocketBody(body) },
+    )
+    return when (check) {
+        GenPocketOkCheck.Ok -> JSONObject(body)
+        is GenPocketOkCheck.Failed -> when (check.error.kind) {
+            GenPocketErrorKind.Auth -> throw PocketAuthException(check.error.message)
+            GenPocketErrorKind.Transient -> throw PocketException(check.error.message, transient = true)
+            GenPocketErrorKind.Message -> throw PocketException(check.error.message)
+        }
+    }
 }
 
 fun parseSchoolList(body: String): List<PocketSchool> {
-    val list = ensureOk(body).optJSONObject("data")?.optJSONArray("list") ?: JSONArray()
-    return buildList {
-        for (index in 0 until list.length()) {
-            val item = list.optJSONObject(index) ?: continue
-            val name = jsonText(item.opt("name")).trim()
-            val id = jsonText(item.opt("id")).trim()
-            if (name.isNotEmpty() && id.isNotEmpty()) add(PocketSchool(id, name))
-        }
-    }
+    val json = ensureOk(body)
+    return NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = {
+            val list = json.optJSONObject("data")?.optJSONArray("list") ?: JSONArray()
+            buildList {
+                for (index in 0 until list.length()) {
+                    val item = list.optJSONObject(index) ?: continue
+                    val name = jsonText(item.opt("name")).trim()
+                    val id = jsonText(item.opt("id")).trim()
+                    if (name.isNotEmpty() && id.isNotEmpty()) add(PocketSchool(id, name))
+                }
+            }
+        },
+        generated = { genParseSchoolList(body).map { it.toNativeSchool() } },
+    )
 }
 
-fun parseLegacySchoolCodes(body: String): Map<String, String> {
-    val trimmed = body.trim()
-    if (trimmed.isEmpty()) return emptyMap()
-    val array = when {
-        trimmed.startsWith("[") -> runCatching { JSONArray(trimmed) }.getOrNull()
-        trimmed.startsWith("{") -> runCatching { JSONObject(trimmed) }.getOrNull()?.let { json ->
-            json.optJSONArray("content") ?: json.optJSONObject("data")?.optJSONArray("list")
+fun parseLegacySchoolCodes(body: String): Map<String, String> = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) emptyMap()
+        else {
+            val array = when {
+                trimmed.startsWith("[") -> runCatching { JSONArray(trimmed) }.getOrNull()
+                trimmed.startsWith("{") -> runCatching { JSONObject(trimmed) }.getOrNull()?.let { json ->
+                    json.optJSONArray("content") ?: json.optJSONObject("data")?.optJSONArray("list")
+                }
+                else -> null
+            }
+            if (array == null) emptyMap()
+            else buildMap {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val name = jsonText(item.opt("name")).trim()
+                    val code = jsonText(item.opt("school")).trim()
+                    if (name.isNotEmpty() && code.isNotEmpty()) put(name, code)
+                }
+            }
         }
-        else -> null
-    } ?: return emptyMap()
-    return buildMap {
-        for (index in 0 until array.length()) {
-            val item = array.optJSONObject(index) ?: continue
-            val name = jsonText(item.opt("name")).trim()
-            val code = jsonText(item.opt("school")).trim()
-            if (name.isNotEmpty() && code.isNotEmpty()) put(name, code)
+    },
+    generated = {
+        buildMap {
+            for (pair in genParseLegacySchoolCodes(body)) {
+                put(pair.name, pair.code)
+            }
         }
-    }
-}
+    },
+)
 
 /** 登录成功返回 null；需要短信验证时返回挑战，不写入 token。 */
 fun applyLogin(session: PocketSession, body: String): SmsChallenge? {
@@ -405,11 +532,15 @@ fun loginBody(account: String, password: String, sid: Long, resolvedUserName: St
             .put("device", PocketIdentity.DEVICE)
     }
 
-fun extractOauth(body: String): Pair<String, String>? {
-    val token = Regex("\"oauth_token\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.getOrNull(1).orEmpty()
-    val secret = Regex("\"oauth_token_secret\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.getOrNull(1).orEmpty()
-    return token.takeIf { it.isNotEmpty() }?.let { it to secret }
-}
+fun extractOauth(body: String): Pair<String, String>? = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        val token = Regex("\"oauth_token\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.getOrNull(1).orEmpty()
+        val secret = Regex("\"oauth_token_secret\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.getOrNull(1).orEmpty()
+        token.takeIf { it.isNotEmpty() }?.let { it to secret }
+    },
+    generated = { genExtractOauth(body)?.let { it.token to it.secret } },
+)
 
 private fun pageMeta(data: JSONObject): Triple<Int, Int, Int> {
     val info = data.optJSONObject("pageInfo") ?: JSONObject()
@@ -434,20 +565,33 @@ private fun parseActivity(item: JSONObject): PocketActivity? {
 }
 
 fun parseActivities(body: String): PocketPage<PocketActivity> {
-    val data = ensureOk(body).optJSONObject("data") ?: JSONObject()
-    val list = data.optJSONArray("list") ?: JSONArray()
-    val items = buildList {
-        for (index in 0 until list.length()) {
-            val item = list.optJSONObject(index) ?: continue
-            parseActivity(item)?.let { add(it) }
-        }
-    }
-    val (count, page, total) = pageMeta(data)
-    return PocketPage(items, count, page, total)
+    val json = ensureOk(body)
+    return NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = {
+            val data = json.optJSONObject("data") ?: JSONObject()
+            val list = data.optJSONArray("list") ?: JSONArray()
+            val items = buildList {
+                for (index in 0 until list.length()) {
+                    val item = list.optJSONObject(index) ?: continue
+                    parseActivity(item)?.let { add(it) }
+                }
+            }
+            val (count, page, total) = pageMeta(data)
+            PocketPage(items, count, page, total)
+        },
+        generated = {
+            val g = genParseActivities(body, page = 0)
+            PocketPage(g.items.map { it.toNativeActivity() }, g.count, g.page, g.total)
+        },
+    )
 }
 
-fun hasMoreItems(loaded: Int, page: PocketPage<*>, lastBatch: Int, limit: Int): Boolean =
-    if (page.count > 0) loaded < page.count else lastBatch >= limit && lastBatch > 0
+fun hasMoreItems(loaded: Int, page: PocketPage<*>, lastBatch: Int, limit: Int): Boolean = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = { if (page.count > 0) loaded < page.count else lastBatch >= limit && lastBatch > 0 },
+    generated = { genHasMoreItems(loaded, page.count, lastBatch, limit) },
+)
 
 private fun buttonInfo(data: JSONObject): JSONArray {
     val raw = data.opt("buttonInfo") ?: return JSONArray()
@@ -460,7 +604,16 @@ private fun buttonInfo(data: JSONObject): JSONArray {
 }
 
 fun parseActivityDetail(body: String, nowMillis: Long = System.currentTimeMillis()): PocketActivityDetail {
-    val data = ensureOk(body).optJSONObject("data") ?: JSONObject()
+    val json = ensureOk(body)
+    return NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = { parseActivityDetailNative(json, nowMillis) },
+        generated = { genParseActivityDetail(body, nowMillis)?.toNativeDetail() ?: parseActivityDetailNative(json, nowMillis) },
+    )
+}
+
+private fun parseActivityDetailNative(json: JSONObject, nowMillis: Long): PocketActivityDetail {
+    val data = json.optJSONObject("data") ?: JSONObject()
     val base = data.optJSONObject("baseInfo") ?: data
     val userStatus = data.optJSONObject("userStatus") ?: JSONObject()
     val joinInfo = data.optJSONObject("joinInfo") ?: JSONObject()
@@ -613,9 +766,15 @@ private fun activityFacts(base: JSONObject, data: JSONObject): ActivityFacts {
     )
 }
 
-fun activityDuration(start: String, end: String): String {
-    val from = parsePocketTime(start) ?: return ""
-    val to = parsePocketTime(end) ?: return ""
+fun activityDuration(start: String, end: String): String = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = { activityDurationNative(start, end) },
+    generated = { genActivityDuration(start, end) },
+)
+
+private fun activityDurationNative(start: String, end: String): String {
+    val from = parsePocketTimeNative(start) ?: return ""
+    val to = parsePocketTimeNative(end) ?: return ""
     val minutes = (to - from) / 60_000
     if (minutes <= 0) return ""
     val hours = minutes / 60
@@ -626,62 +785,99 @@ fun activityDuration(start: String, end: String): String {
     }
 }
 
-fun countdownText(endAtMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
-    if (endAtMillis <= 0L) return ""
-    val diff = endAtMillis - nowMillis
-    if (diff <= 0L) return "活动已结束"
-    val totalSeconds = diff / 1000
-    val days = totalSeconds / 86_400
-    val hours = (totalSeconds % 86_400) / 3_600
-    val minutes = (totalSeconds % 3_600) / 60
-    val seconds = totalSeconds % 60
-    fun two(value: Long) = value.toString().padStart(2, '0')
-    return "${days}天 ${two(hours)}:${two(minutes)}:${two(seconds)}"
-}
+fun countdownText(endAtMillis: Long, nowMillis: Long = System.currentTimeMillis()): String = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        if (endAtMillis <= 0L) ""
+        else {
+            val diff = endAtMillis - nowMillis
+            if (diff <= 0L) "活动已结束"
+            else {
+                val totalSeconds = diff / 1000
+                val days = totalSeconds / 86_400
+                val hours = (totalSeconds % 86_400) / 3_600
+                val minutes = (totalSeconds % 3_600) / 60
+                val seconds = totalSeconds % 60
+                fun two(value: Long) = value.toString().padStart(2, '0')
+                "${days}天 ${two(hours)}:${two(minutes)}:${two(seconds)}"
+            }
+        }
+    },
+    generated = { genCountdownText(endAtMillis, nowMillis) },
+)
 
 fun parseNotices(body: String): PocketPage<PocketNotice> {
-    val data = ensureOk(body).optJSONObject("data") ?: JSONObject()
-    val list = data.optJSONArray("list") ?: JSONArray()
-    val items = buildList {
-        for (index in 0 until list.length()) {
-            val item = list.optJSONObject(index) ?: continue
-            val title = jsonText(item.opt("title")).ifBlank { "公告" }
-            val time = jsonText(item.opt("createdAt"))
-            val id = jsonText(item.opt("id")).ifBlank { "$title-$time-$index" }
-            val creater = item.opt("creater")
-            val fromCreater = when {
-                creater == null || creater == JSONObject.NULL -> ""
-                creater is JSONObject -> jsonText(creater.opt("realname")).ifBlank { jsonText(creater.opt("name")) }
-                else -> jsonText(creater)
+    val json = ensureOk(body)
+    return NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = {
+            val data = json.optJSONObject("data") ?: JSONObject()
+            val list = data.optJSONArray("list") ?: JSONArray()
+            val items = buildList {
+                for (index in 0 until list.length()) {
+                    val item = list.optJSONObject(index) ?: continue
+                    val title = jsonText(item.opt("title")).ifBlank { "公告" }
+                    val time = jsonText(item.opt("createdAt"))
+                    val id = jsonText(item.opt("id")).ifBlank { "$title-$time-$index" }
+                    val creater = item.opt("creater")
+                    val fromCreater = when {
+                        creater == null || creater == JSONObject.NULL -> ""
+                        creater is JSONObject -> jsonText(creater.opt("realname")).ifBlank { jsonText(creater.opt("name")) }
+                        else -> jsonText(creater)
+                    }
+                    val author = fromCreater.ifBlank { jsonText(item.opt("realname")) }
+                    add(PocketNotice(id, title, plainPocketTextNative(jsonText(item.opt("content"))), time, author))
+                }
             }
-            val author = fromCreater.ifBlank { jsonText(item.opt("realname")) }
-            add(PocketNotice(id, title, plainPocketText(jsonText(item.opt("content"))), time, author))
-        }
-    }
-    val (count, page, total) = pageMeta(data)
-    return PocketPage(items, count, page, total)
+            val (count, page, total) = pageMeta(data)
+            PocketPage(items, count, page, total)
+        },
+        generated = {
+            val g = genParseNotices(body, page = 0)
+            PocketPage(g.items.map { it.toNativeNotice() }, g.count, g.page, g.total)
+        },
+    )
 }
 
 fun parseMembers(body: String): PocketPage<PocketMember> {
-    val data = ensureOk(body).optJSONObject("data") ?: JSONObject()
-    val list = data.optJSONArray("list") ?: JSONArray()
-    val items = buildList {
-        for (index in 0 until list.length()) {
-            val item = list.optJSONObject(index) ?: continue
-            val name = jsonText(item.opt("realname")).ifBlank { "同学" }
-            val id = jsonText(item.opt("uid")).ifBlank { jsonText(item.opt("id")).ifBlank { "$name-$index" } }
-            val meta = listOf(jsonText(item.opt("class")), jsonText(item.opt("major")).ifBlank { jsonText(item.opt("college")) })
-                .filter { it.isNotBlank() }
-                .joinToString(" · ")
-            add(PocketMember(id, name, jsonText(item.opt("level")), jsonText(item.opt("signName")), meta))
-        }
-    }
-    val (count, page, total) = pageMeta(data)
-    return PocketPage(items, count, page, total)
+    val json = ensureOk(body)
+    return NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = {
+            val data = json.optJSONObject("data") ?: JSONObject()
+            val list = data.optJSONArray("list") ?: JSONArray()
+            val items = buildList {
+                for (index in 0 until list.length()) {
+                    val item = list.optJSONObject(index) ?: continue
+                    val name = jsonText(item.opt("realname")).ifBlank { "同学" }
+                    val id = jsonText(item.opt("uid")).ifBlank { jsonText(item.opt("id")).ifBlank { "$name-$index" } }
+                    val meta = listOf(jsonText(item.opt("class")), jsonText(item.opt("major")).ifBlank { jsonText(item.opt("college")) })
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                    add(PocketMember(id, name, jsonText(item.opt("level")), jsonText(item.opt("signName")), meta))
+                }
+            }
+            val (count, page, total) = pageMeta(data)
+            PocketPage(items, count, page, total)
+        },
+        generated = {
+            val g = genParseMembers(body, page = 0)
+            PocketPage(g.items.map { it.toNativeMember() }, g.count, g.page, g.total)
+        },
+    )
 }
 
 fun parseSignRecord(body: String): PocketSignRecord {
-    val data = ensureOk(body).optJSONObject("data") ?: JSONObject()
+    val json = ensureOk(body)
+    return NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = { parseSignRecordNative(json) },
+        generated = { genParseSignRecord(body)?.toNativeSignRecord() ?: parseSignRecordNative(json) },
+    )
+}
+
+private fun parseSignRecordNative(json: JSONObject): PocketSignRecord {
+    val data = json.optJSONObject("data") ?: JSONObject()
     fun mark(title: String, flag: String, time: String, address: String, remark: String) = PocketSignMark(
         title = title,
         done = jsonOn(data.opt(flag)),
@@ -740,7 +936,7 @@ private fun joinWindowAction(base: JSONObject, nowMillis: Long): Triple<String, 
 private val POCKET_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 private val SHANGHAI = ZoneId.of("Asia/Shanghai")
 
-fun parsePocketTime(raw: String): Long? {
+private fun parsePocketTimeNative(raw: String): Long? {
     val text = raw.trim()
     if (text.isEmpty()) return null
     val local = runCatching { LocalDateTime.parse(text, POCKET_TIME) }.getOrNull()
@@ -749,7 +945,13 @@ fun parsePocketTime(raw: String): Long? {
     return local.atZone(SHANGHAI).toInstant().toEpochMilli()
 }
 
-fun plainPocketText(raw: String): String = raw
+fun parsePocketTime(raw: String): Long? = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = { parsePocketTimeNative(raw) },
+    generated = { genParsePocketTime(raw) },
+)
+
+private fun plainPocketTextNative(raw: String): String = raw
     .replace(Regex("(?i)<br\\s*/?>"), "\n")
     .replace(Regex("(?i)</p>"), "\n")
     .replace(Regex("<[^>]+>"), "")
@@ -759,32 +961,63 @@ fun plainPocketText(raw: String): String = raw
     .replace("&gt;", ">")
     .trim()
 
+fun plainPocketText(raw: String): String = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = { plainPocketTextNative(raw) },
+    generated = { genPlainPocketText(raw) },
+)
+
 private val POCKET_IMAGE = Regex("""<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
 
-fun pocketMediaUrl(raw: String): String {
+private fun pocketMediaUrlNative(raw: String): String {
     val trimmed = raw.trim()
     if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) return ""
     return trimmed.replace("://img.pocketuni.net//", "://img.pocketuni.net/")
 }
 
-fun pocketImageUrls(raw: String): List<String> =
-    POCKET_IMAGE.findAll(raw).map { pocketMediaUrl(it.groupValues[1]) }.filter { it.isNotBlank() }.distinct().toList()
+fun pocketMediaUrl(raw: String): String = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = { pocketMediaUrlNative(raw) },
+    generated = { genPocketMediaUrl(raw) },
+)
 
-fun pocketAmount(value: Any?): String {
-    val text = jsonText(value).trim()
-    return if (text.isBlank() || text == "0" || text == "0.0" || text == "0.00") "" else text
-}
+fun pocketImageUrls(raw: String): List<String> = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        POCKET_IMAGE.findAll(raw).map { pocketMediaUrlNative(it.groupValues[1]) }.filter { it.isNotBlank() }.distinct().toList()
+    },
+    generated = { genPocketImageUrls(raw) },
+)
 
-fun pocketPhone(raw: String): String {
-    val text = raw.trim()
-    return if (text.any { it.isDigit() }) text else ""
-}
+fun pocketAmount(value: Any?): String = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        val text = jsonText(value).trim()
+        if (text.isBlank() || text == "0" || text == "0.0" || text == "0.00") "" else text
+    },
+    generated = { genPocketAmount(jsonText(value)) },
+)
 
-fun pocketSignTypeName(value: Any?): String = when (jsonLong(value).toInt()) {
-    1 -> "扫码签到"
-    2 -> "定位签到"
-    else -> ""
-}
+fun pocketPhone(raw: String): String = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        val text = raw.trim()
+        if (text.any { it.isDigit() }) text else ""
+    },
+    generated = { genPocketPhone(raw) },
+)
+
+fun pocketSignTypeName(value: Any?): String = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        when (jsonLong(value).toInt()) {
+            1 -> "扫码签到"
+            2 -> "定位签到"
+            else -> ""
+        }
+    },
+    generated = { genPocketSignTypeName(jsonLong(value).toInt()) },
+)
 
 fun pocketNamedList(value: Any?, allowPureYear: Boolean = false): String {
     val array = value as? JSONArray ?: return ""
@@ -812,28 +1045,47 @@ fun pocketNamedList(value: Any?, allowPureYear: Boolean = false): String {
 }
 
 fun parseTribes(body: String): PocketPage<PocketTribe> {
-    val data = ensureOk(body).optJSONObject("data") ?: JSONObject()
-    val list = data.optJSONArray("list") ?: JSONArray()
-    val items = buildList {
-        for (index in 0 until list.length()) {
-            val item = list.optJSONObject(index) ?: continue
-            val id = jsonLong(item.opt("id"))
-            if (id == 0L) continue
-            add(PocketTribe(
-                id = id,
-                name = jsonText(item.opt("name")).ifBlank { "部落" },
-                typeName = jsonText(item.opt("typeName")),
-                college = jsonText(item.opt("college")),
-                activeNum = jsonText(item.opt("activeNum")),
-            ))
-        }
-    }
-    val (count, page, total) = pageMeta(data)
-    return PocketPage(items, count, page, total)
+    val json = ensureOk(body)
+    return NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = {
+            val data = json.optJSONObject("data") ?: JSONObject()
+            val list = data.optJSONArray("list") ?: JSONArray()
+            val items = buildList {
+                for (index in 0 until list.length()) {
+                    val item = list.optJSONObject(index) ?: continue
+                    val id = jsonLong(item.opt("id"))
+                    if (id == 0L) continue
+                    add(PocketTribe(
+                        id = id,
+                        name = jsonText(item.opt("name")).ifBlank { "部落" },
+                        typeName = jsonText(item.opt("typeName")),
+                        college = jsonText(item.opt("college")),
+                        activeNum = jsonText(item.opt("activeNum")),
+                    ))
+                }
+            }
+            val (count, page, total) = pageMeta(data)
+            PocketPage(items, count, page, total)
+        },
+        generated = {
+            val g = genParseTribes(body, page = 0)
+            PocketPage(g.items.map { it.toNativeTribe() }, g.count, g.page, g.total)
+        },
+    )
 }
 
 fun parseTribeDetail(infoBody: String, joinBody: String?): PocketTribeDetail {
-    val info = ensureOk(infoBody).optJSONObject("data") ?: JSONObject()
+    val infoJson = ensureOk(infoBody)
+    return NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = { parseTribeDetailNative(infoJson, joinBody) },
+        generated = { genParseTribeDetail(infoBody, joinBody)?.toNativeTribeDetail() ?: parseTribeDetailNative(infoJson, joinBody) },
+    )
+}
+
+private fun parseTribeDetailNative(infoJson: JSONObject, joinBody: String?): PocketTribeDetail {
+    val info = infoJson.optJSONObject("data") ?: JSONObject()
     val join = joinBody?.let { runCatching { JSONObject(it) }.getOrNull() }
     val pending = join != null && jsonText(join.opt("code")) == "0" && join.optJSONObject("data") != null
     val member = jsonText(info.opt("joinStatus")) == "3"
@@ -845,29 +1097,62 @@ fun parseTribeDetail(infoBody: String, joinBody: String?): PocketTribeDetail {
         intro = listOf("intro", "description", "content", "remark")
             .firstNotNullOfOrNull { key -> jsonText(info.opt(key)).takeIf { it.isNotBlank() } }
             .orEmpty()
-            .let(::plainPocketText),
+            .let(::plainPocketTextNative),
         member = member,
         pending = pending && !member,
     )
 }
 
 fun parseStats(body: String): PocketStats {
-    val data = ensureOk(body).optJSONObject("data") ?: JSONObject()
-    return PocketStats(
-        credit = jsonText(data.opt("credit")),
-        cx = jsonText(data.opt("cx")),
-        puAmount = jsonText(data.opt("puAmount")),
+    val json = ensureOk(body)
+    return NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = {
+            val data = json.optJSONObject("data") ?: JSONObject()
+            PocketStats(
+                credit = jsonText(data.opt("credit")),
+                cx = jsonText(data.opt("cx")),
+                puAmount = jsonText(data.opt("puAmount")),
+            )
+        },
+        generated = { genParseStatsOverview(body).toNativeStats() },
     )
 }
 
 fun parseTodoCount(body: String): Int {
-    val data = ensureOk(body).optJSONObject("data") ?: return 0
-    val info = data.optJSONObject("pageInfo")
-    if (info != null && info.has("count")) return jsonLong(info.opt("count")).toInt()
-    return data.optJSONArray("list")?.length() ?: 0
+    val json = ensureOk(body)
+    return NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = {
+            val data = json.optJSONObject("data")
+            if (data == null) 0
+            else {
+                val info = data.optJSONObject("pageInfo")
+                if (info != null && info.has("count")) jsonLong(info.opt("count")).toInt()
+                else data.optJSONArray("list")?.length() ?: 0
+            }
+        },
+        generated = { genParseTodoCount(body) },
+    )
 }
 
 fun mergeMessages(sysBody: String, schoolBody: String): PocketFeed {
+    val result = NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = { mergeMessagesNativeResult(sysBody, schoolBody) },
+        generated = { genMergeMessages(sysBody, schoolBody) },
+    )
+    return when (result) {
+        is GenPocketFeedResult.Ok -> PocketFeed(result.feed.items.map { it.toNativeMessage() }, result.feed.more)
+        is GenPocketFeedResult.Failed -> when (result.error.kind) {
+            GenPocketErrorKind.Auth -> throw PocketAuthException(result.error.message)
+            GenPocketErrorKind.Transient -> throw PocketException(result.error.message, transient = true)
+            GenPocketErrorKind.Message -> throw PocketException(result.error.message)
+        }
+    }
+}
+
+private fun mergeMessagesNativeResult(sysBody: String, schoolBody: String): GenPocketFeedResult {
     val sysRaw = runCatching { JSONObject(sysBody) }.getOrNull()
     val schoolRaw = runCatching { JSONObject(schoolBody) }.getOrNull()
     val sys = sysRaw?.takeIf { jsonText(it.opt("code")) == "0" }
@@ -875,13 +1160,15 @@ fun mergeMessages(sysBody: String, schoolBody: String): PocketFeed {
     if (sys == null && school == null) {
         for (raw in listOfNotNull(sysRaw, schoolRaw)) {
             val message = errorText(raw)
-            if (isAuthFailure(raw, message)) throw PocketAuthException(message)
+            if (isAuthFailure(raw, message)) {
+                return GenPocketFeedResult.Failed(GenPocketError(GenPocketErrorKind.Auth, message))
+            }
         }
         val raw = sysRaw ?: schoolRaw
-            ?: throw PocketException("消息暂时不可用", transient = true)
-        throw PocketException(errorText(raw))
+            ?: return GenPocketFeedResult.Failed(GenPocketError(GenPocketErrorKind.Transient, "消息暂时不可用"))
+        return GenPocketFeedResult.Failed(GenPocketError(GenPocketErrorKind.Message, errorText(raw)))
     }
-    val items = mutableListOf<PocketMessage>()
+    val items = mutableListOf<GenPocketMessage>()
     var more = false
     if (sys != null) {
         val data = sys.optJSONObject("data") ?: JSONObject()
@@ -891,11 +1178,11 @@ fun mergeMessages(sysBody: String, schoolBody: String): PocketFeed {
             val code = jsonText(item.opt("code"))
             val time = jsonText(item.opt("createdAt"))
             val title = jsonText(item.opt("title"))
-            items += PocketMessage(
+            items += GenPocketMessage(
                 key = "sys:$code:$time:$title",
                 kind = "sys",
                 title = title.ifBlank { "系统通知" },
-                content = plainPocketText(jsonText(item.opt("content"))),
+                content = plainPocketTextNative(jsonText(item.opt("content"))),
                 time = time,
                 serverRead = jsonText(item.opt("isRead")) != "1",
             )
@@ -910,11 +1197,11 @@ fun mergeMessages(sysBody: String, schoolBody: String): PocketFeed {
             val id = jsonText(item.opt("id"))
             val time = jsonText(item.opt("updatedAt")).ifBlank { jsonText(item.opt("createdAt")) }
             val title = jsonText(item.opt("title"))
-            items += PocketMessage(
+            items += GenPocketMessage(
                 key = "sch:" + id.ifBlank { "$title:$time:$index" },
                 kind = "school",
                 title = title.ifBlank { "校内通知" },
-                content = plainPocketText(jsonText(item.opt("content")).ifBlank { jsonText(item.opt("shortX")) }),
+                content = plainPocketTextNative(jsonText(item.opt("content")).ifBlank { jsonText(item.opt("shortX")) }),
                 time = time,
                 serverRead = if (item.has("isRead")) jsonText(item.opt("isRead")) != "1" else true,
             )
@@ -922,7 +1209,7 @@ fun mergeMessages(sysBody: String, schoolBody: String): PocketFeed {
         more = more || pageHasMore(data)
     }
     items.sortByDescending { it.time }
-    return PocketFeed(items.distinctBy { it.key }, more)
+    return GenPocketFeedResult.Ok(GenPocketFeed(items.distinctBy { it.key }, more))
 }
 
 private fun pageHasMore(data: JSONObject): Boolean {
@@ -932,15 +1219,58 @@ private fun pageHasMore(data: JSONObject): Boolean {
     return total > page
 }
 
-fun parseEntries(body: String): List<PocketEntry> {
-    val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
-    val content = json.optJSONArray("content") ?: return emptyList()
-    return buildList {
-        for (index in 0 until content.length()) {
-            val item = content.optJSONObject(index) ?: continue
-            val name = jsonText(item.opt("name"))
-            if (name.isBlank()) continue
-            add(PocketEntry(name, jsonText(item.opt("code")), jsonText(item.opt("url"))))
-        }
-    }.let(::withoutCampusLife)
-}
+fun parseEntries(body: String): List<PocketEntry> = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        val json = runCatching { JSONObject(body) }.getOrNull()
+        val content = json?.optJSONArray("content")
+        if (content == null) emptyList()
+        else buildList {
+            for (index in 0 until content.length()) {
+                val item = content.optJSONObject(index) ?: continue
+                val name = jsonText(item.opt("name"))
+                if (name.isBlank()) continue
+                add(PocketEntry(name, jsonText(item.opt("code")), jsonText(item.opt("url"))))
+            }
+        }.let(::withoutCampusLifeNative)
+    },
+    generated = { genParseEntries(body).map { it.toNativeEntry() } },
+)
+
+private fun PocketSchool.toGenSchool(): GenPocketSchool = GenPocketSchool(id, name, code)
+private fun GenPocketSchool.toNativeSchool(): PocketSchool = PocketSchool(id, name, code)
+private fun PocketEntry.toGenEntry(): GenPocketEntry = GenPocketEntry(name, code, url)
+private fun GenPocketEntry.toNativeEntry(): PocketEntry = PocketEntry(name, code, url)
+private fun GenPocketActivity.toNativeActivity(): PocketActivity = PocketActivity(
+    id, name, address, startTime, endTime, statusName, credit, puAmount, joinUserCount, allowUserCount,
+)
+private fun GenPocketActivityDetail.toNativeDetail(): PocketActivityDetail = PocketActivityDetail(
+    id = id, name = name, address = address, startTime = startTime, endTime = endTime,
+    statusName = statusName, credit = credit, content = content,
+    actionLabel = actionLabel, actionEvent = actionEvent, actionEnabled = actionEnabled,
+    collected = collected, ruleName = ruleName, joinStartTime = joinStartTime,
+    joinEndTime = joinEndTime, duration = duration, allowUserCount = allowUserCount,
+    joinUserCount = joinUserCount, signInUserCount = signInUserCount,
+    signOutUserCount = signOutUserCount, creatorName = creatorName, levelName = levelName,
+    categoryName = categoryName, needAudit = needAudit, signInAddress = signInAddress,
+    signOutAddress = signOutAddress, endAtMillis = endAtMillis, logoUrl = logoUrl,
+    pictures = pictures, puAmount = puAmount, contact = contact,
+    signStartTime = signStartTime, signOutStartTime = signOutStartTime,
+    signTypeName = signTypeName, signOutRule = signOutRule, newsTitle = newsTitle,
+    newsContent = newsContent, averageStar = averageStar, joinScope = joinScope,
+)
+private fun GenPocketNotice.toNativeNotice(): PocketNotice = PocketNotice(id, title, content, time, author)
+private fun GenPocketMember.toNativeMember(): PocketMember = PocketMember(id, name, level, signName, meta)
+private fun GenPocketSignMark.toNativeSignMark(): PocketSignMark = PocketSignMark(title, done, time, address, remark)
+private fun GenPocketSignRecord.toNativeSignRecord(): PocketSignRecord = PocketSignRecord(
+    marks = marks.map { it.toNativeSignMark() },
+    midways = midways.map { it.toNativeSignMark() },
+    multi = multi,
+    multiDone = multiDone,
+    multiTotal = multiTotal,
+)
+private fun GenPocketTribe.toNativeTribe(): PocketTribe = PocketTribe(id, name, typeName, college, activeNum)
+private fun GenPocketTribeDetail.toNativeTribeDetail(): PocketTribeDetail =
+    PocketTribeDetail(id, name, typeName, college, intro, member, pending)
+private fun GenPocketStats.toNativeStats(): PocketStats = PocketStats(credit, cx, puAmount, signIn, signOut, evaluate)
+private fun GenPocketMessage.toNativeMessage(): PocketMessage = PocketMessage(key, kind, title, content, time, serverRead)

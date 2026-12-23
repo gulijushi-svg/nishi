@@ -9,7 +9,11 @@ public final class SfAdapter: PlatformAdapter, @unchecked Sendable {
 
     /// 本地伪动态身份码公式：`{Unix秒 - 1640010000}ACS{10位静态段}`
     public static func build(timeSec: Int64, staticSeg: String) -> String {
-        "\(timeSec - epochOffset)\(acs)\(staticSeg)"
+        NishiRollout.execute(
+            .pickup,
+            native: { "\(timeSec - epochOffset)\(acs)\(staticSeg)" },
+            generated: { NishiPickup.buildSfIdentityCode(timeSec, staticSeg) }
+        )
     }
 
     private static let baseUrl = "https://ant.yshoufa.com"
@@ -543,6 +547,24 @@ public final class SfAdapter: PlatformAdapter, @unchecked Sendable {
 
     /// 精查可能仅返回 pickupCode；含单号时必须严格匹配，不能把业务 code 当作取件码。
     public static func sfPickup(item: [String: PickupJSON], requested: String) -> PickupCode? {
+        NishiRollout.execute(
+            .pickup,
+            native: { sfPickupNative(item: item, requested: requested) },
+            generated: {
+                let raw = item.toJSONString()
+                return NishiPickup.parseSfPickup(raw, requested).map {
+                    PickupCode(
+                        expressId: $0.expressId,
+                        platform: PickupCodes.fromGeneratedPlatform($0.platform),
+                        code: $0.code,
+                        qrContent: $0.qrContent
+                    )
+                }
+            }
+        )
+    }
+
+    private static func sfPickupNative(item: [String: PickupJSON], requested: String) -> PickupCode? {
         guard !isCollected(item), !requested.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
@@ -556,7 +578,7 @@ public final class SfAdapter: PlatformAdapter, @unchecked Sendable {
         guard let code = item.optStr("pickupCode")?.trimmingCharacters(in: .whitespacesAndNewlines) else {
             return nil
         }
-        return PickupCodes.match(PickupCode(expressId: no, platform: .sf, code: code), no: requested, platform: .sf)
+        return PickupCodes.matchNative(PickupCode(expressId: no, platform: .sf, code: code), no: requested, platform: .sf)
     }
 
     private actor ThrottleGate {

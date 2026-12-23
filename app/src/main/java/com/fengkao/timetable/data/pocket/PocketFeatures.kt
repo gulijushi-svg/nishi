@@ -1,5 +1,16 @@
 package com.fengkao.timetable.data.pocket
 
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
+import com.fengkao.timetable.generated.pocket.PocketActivity as GenPocketActivity
+import com.fengkao.timetable.generated.pocket.PocketQr as GenPocketQr
+import com.fengkao.timetable.generated.pocket.activitiesOnDay as genActivitiesOnDay
+import com.fengkao.timetable.generated.pocket.classWebUrl as genClassWebUrl
+import com.fengkao.timetable.generated.pocket.markedDaysInMonth as genMarkedDaysInMonth
+import com.fengkao.timetable.generated.pocket.monthEpochRange as genMonthEpochRange
+import com.fengkao.timetable.generated.pocket.parsePocketQr as genParsePocketQr
+import com.fengkao.timetable.generated.pocket.pocketH5Pages as genPocketH5Pages
+import com.fengkao.timetable.generated.pocket.qrFresh as genQrFresh
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
@@ -15,15 +26,27 @@ import javax.crypto.spec.SecretKeySpec
 private val SHANGHAI: ZoneId = ZoneId.of("Asia/Shanghai")
 
 /** 第二课堂里用网页打开的入口。校园生活不在其中。活动日历走原生格子。 */
-fun pocketH5Pages(): List<PocketEntry> = listOf(
-    PocketEntry("学分认定", "apply", "https://mobile.pocketuni.net/applyNew/#/"),
-    PocketEntry("活动案例", "nationwide_activity", "https://mobile.pocketuni.net/activity/#/event"),
-    PocketEntry("青年资讯", "youthnews", "https://mobile.pocketuni.net/general/#/news/list"),
-    PocketEntry("问卷调查", "survey", "https://mobile.pocketuni.net/applyNew/#/questionnaire"),
+fun pocketH5Pages(): List<PocketEntry> = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        listOf(
+            PocketEntry("学分认定", "apply", "https://mobile.pocketuni.net/applyNew/#/"),
+            PocketEntry("活动案例", "nationwide_activity", "https://mobile.pocketuni.net/activity/#/event"),
+            PocketEntry("青年资讯", "youthnews", "https://mobile.pocketuni.net/general/#/news/list"),
+            PocketEntry("问卷调查", "survey", "https://mobile.pocketuni.net/applyNew/#/questionnaire"),
+        )
+    },
+    generated = { genPocketH5Pages().map { PocketEntry(it.name, it.code, it.url) } },
 )
 
 /** 严格校验 `https://class.pocketuni.net` 主机后才附加 token，防止子串伪造域名泄露凭据。 */
-fun classWebUrl(url: String, token: String, sid: String): String {
+fun classWebUrl(url: String, token: String, sid: String): String = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = { classWebUrlNative(url, token, sid) },
+    generated = { genClassWebUrl(url, token, sid) },
+)
+
+private fun classWebUrlNative(url: String, token: String, sid: String): String {
     if (token.isBlank() || !PocketLinks.isTrustedWebUrl(url)) return url
     val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return url
     if (!uri.scheme.equals("https", ignoreCase = true) ||
@@ -40,11 +63,18 @@ fun classWebUrl(url: String, token: String, sid: String): String {
     return "$base${sep}token=$encodedToken&sid=$encodedSid$frag"
 }
 
-fun monthEpochRange(year: Int, month: Int): Pair<Long, Long> {
-    val start = LocalDate.of(year, month, 1).atStartOfDay(SHANGHAI).toEpochSecond()
-    val end = LocalDate.of(year, month, 1).plusMonths(1).atStartOfDay(SHANGHAI).toEpochSecond() - 1
-    return start to end
-}
+fun monthEpochRange(year: Int, month: Int): Pair<Long, Long> = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        val start = LocalDate.of(year, month, 1).atStartOfDay(SHANGHAI).toEpochSecond()
+        val end = LocalDate.of(year, month, 1).plusMonths(1).atStartOfDay(SHANGHAI).toEpochSecond() - 1
+        start to end
+    },
+    generated = {
+        val range = genMonthEpochRange(year, month)
+        range.startSec to range.endSec
+    },
+)
 
 fun activityListBody(
     page: Int,
@@ -101,6 +131,14 @@ fun parsePocketQr(scanned: String): PocketQr {
         pocketDesDecrypt(text)?.takeIf { it.startsWith("xyhui://") }
     }
     val raw = decoded ?: text
+    return NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = { parsePocketQrNative(raw) },
+        generated = { genParsePocketQr(raw).toNativeQr() },
+    )
+}
+
+private fun parsePocketQrNative(raw: String): PocketQr {
     if (raw.startsWith("xyhui://user/")) {
         val parts = raw.removePrefix("xyhui://user/").split('/')
         val name = parts.drop(2).joinToString("/").let { value ->
@@ -131,27 +169,82 @@ fun parsePocketQr(scanned: String): PocketQr {
     return PocketQr(kind = "text", raw = raw)
 }
 
-fun qrFresh(timestamp: Long?, nowSeconds: Long, limitSeconds: Long): Boolean {
-    if (timestamp == null) return true
-    return kotlin.math.abs(nowSeconds - timestamp) <= limitSeconds
-}
+fun qrFresh(timestamp: Long?, nowSeconds: Long, limitSeconds: Long): Boolean = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        if (timestamp == null) true
+        else kotlin.math.abs(nowSeconds - timestamp) <= limitSeconds
+    },
+    generated = {
+        genQrFresh(GenPocketQr(kind = "text", raw = "", timestamp = timestamp), nowSeconds, limitSeconds)
+    },
+)
 
 fun monthLabel(year: Int, month: Int): String = "${year}年${month}月"
 
-fun markedDaysInMonth(items: List<PocketActivity>, year: Int, month: Int): Set<Int> {
-    val prefix = String.format(Locale.US, "%04d-%02d-", year, month)
-    return items.mapNotNull { item ->
-        if (item.startTime.length >= 10 && item.startTime.startsWith(prefix)) {
-            item.startTime.substring(8, 10).toIntOrNull()
-        } else {
-            null
-        }
-    }.toSet()
-}
+fun markedDaysInMonth(items: List<PocketActivity>, year: Int, month: Int): Set<Int> = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        val prefix = String.format(Locale.US, "%04d-%02d-", year, month)
+        items.mapNotNull { item ->
+            if (item.startTime.length >= 10 && item.startTime.startsWith(prefix)) {
+                item.startTime.substring(8, 10).toIntOrNull()
+            } else {
+                null
+            }
+        }.toSet()
+    },
+    generated = {
+        genMarkedDaysInMonth(items.map { it.toGenFeatureActivity() }, year, month).toSet()
+    },
+)
 
-fun activitiesOnDay(items: List<PocketActivity>, day: LocalDate): List<PocketActivity> {
-    val key = day.toString()
-    return items.filter { it.startTime.startsWith(key) }
-}
+fun activitiesOnDay(items: List<PocketActivity>, day: LocalDate): List<PocketActivity> = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        val key = day.toString()
+        items.filter { it.startTime.startsWith(key) }
+    },
+    generated = {
+        genActivitiesOnDay(items.map { it.toGenFeatureActivity() }, day.year, day.monthValue, day.dayOfMonth)
+            .map { it.toNativeFeatureActivity() }
+    },
+)
+
+private fun GenPocketQr.toNativeQr(): PocketQr = PocketQr(
+    kind = kind,
+    raw = raw,
+    uid = uid,
+    name = name,
+    timestamp = timestamp,
+    activityId = activityId,
+    url = url,
+)
+
+private fun PocketActivity.toGenFeatureActivity(): GenPocketActivity = GenPocketActivity(
+    id = id,
+    name = name,
+    address = address,
+    startTime = startTime,
+    endTime = endTime,
+    statusName = statusName,
+    credit = credit,
+    puAmount = puAmount,
+    joinUserCount = joinUserCount,
+    allowUserCount = allowUserCount,
+)
+
+private fun GenPocketActivity.toNativeFeatureActivity(): PocketActivity = PocketActivity(
+    id = id,
+    name = name,
+    address = address,
+    startTime = startTime,
+    endTime = endTime,
+    statusName = statusName,
+    credit = credit,
+    puAmount = puAmount,
+    joinUserCount = joinUserCount,
+    allowUserCount = allowUserCount,
+)
 
 fun epochDay(seconds: Long): LocalDate = Instant.ofEpochSecond(seconds).atZone(SHANGHAI).toLocalDate()
