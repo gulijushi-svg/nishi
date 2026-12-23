@@ -419,6 +419,6 @@ final class NishiRolloutTests: XCTestCase {
 
 private struct PickupRolloutDummyTransport: PickupHTTPTransport {
     func send(_ request: URLRequest, followRedirects: Bool) async throws -> PickupHTTPResponse {
-        PickupHTTPResponse(statusCode: 200, headers: [:], setCookies: [], body: Data())
+        PickupHTTPResponse(statusCode: 200, body: Data(), setCookies: [], headers: [:])
     }
 }
