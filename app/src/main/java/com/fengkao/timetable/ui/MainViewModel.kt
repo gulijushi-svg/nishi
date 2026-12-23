@@ -8,6 +8,8 @@ import com.fengkao.timetable.launchAcademic
 import com.fengkao.timetable.data.model.resolveCourseKeys
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -21,7 +23,9 @@ import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.grades.GradeRepository
 import com.fengkao.timetable.data.TermSpec
 import com.fengkao.timetable.data.local.AppSettings
+import com.fengkao.timetable.data.local.AvatarCropMath
 import com.fengkao.timetable.data.local.Crypto
+import com.fengkao.timetable.data.local.ThemePaletteId
 import com.fengkao.timetable.data.model.CachedSchedule
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.PeriodTime
@@ -41,6 +45,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.LocalDate
 
 internal const val LOGOUT_EFFECTS = "将删除本机的教务与学习通登录信息、课表、成绩、课程异动、笔记和配图、自建课程、个人课表设置、电费学号与关注房间，并停止相关提醒。喝水、洗衣、快递和 PU 账户保留。"
@@ -689,6 +694,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         com.fengkao.timetable.ui.theme.ThemePreference.mode = mode
         viewModelScope.launchAcademic { container.settings.setThemeMode(mode.stored) }
     }
+
+    // ------------------------------------------------------------ 个人化
+
+    fun setThemePalette(palette: ThemePaletteId) {
+        viewModelScope.launchAcademic { container.settings.setThemePalette(palette.stored) }
+    }
+
+    fun setWallpaperEnabled(enabled: Boolean) {
+        viewModelScope.launchAcademic { container.settings.setWallpaperEnabled(enabled) }
+    }
+
+    fun setWallpaperScrim(scrim: Int) {
+        viewModelScope.launchAcademic { container.settings.setWallpaperScrim(scrim) }
+    }
+
+    fun setWallpaperBlur(blur: Int) {
+        viewModelScope.launchAcademic { container.settings.setWallpaperBlur(blur) }
+    }
+
+    fun setScheduleCardAlpha(alpha: Int) {
+        viewModelScope.launchAcademic { container.settings.setScheduleCardAlpha(alpha) }
+    }
+
+    suspend fun saveWallpaperFromUri(uri: Uri): Boolean = academicTasks.run {
+        val revision = withContext(Dispatchers.IO) {
+            container.mediaPhotos.saveWallpaperFromUri(uri)
+        } ?: return@run false
+        container.settings.setWallpaperRevision(revision)
+        container.settings.setWallpaperEnabled(true)
+        true
+    }
+
+    fun clearWallpaper() = viewModelScope.launchAcademic {
+        withContext(Dispatchers.IO) { container.mediaPhotos.clearWallpaper() }
+        container.settings.setWallpaperEnabled(false)
+        container.settings.setWallpaperRevision(0L)
+    }
+
+    suspend fun decodeAvatarPreview(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
+        container.mediaPhotos.decodeSourceBitmap(uri, maxEdge = 1600)
+    }
+
+    suspend fun saveCroppedAvatar(bitmap: Bitmap, crop: AvatarCropMath.CropRect): Boolean = academicTasks.run {
+        val revision = withContext(Dispatchers.IO) {
+            try {
+                container.mediaPhotos.saveAvatarCropped(bitmap, crop)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        } ?: return@run false
+        container.settings.setAvatarRevision(revision)
+        true
+    }
+
+    fun clearAvatar() = viewModelScope.launchAcademic {
+        withContext(Dispatchers.IO) { container.mediaPhotos.clearAvatar() }
+        container.settings.setAvatarRevision(0L)
+    }
+
+    fun avatarFile(): File? = container.mediaPhotos.existingAvatarFile()
+
+    fun wallpaperFile(): File? = container.mediaPhotos.existingWallpaperFile()
 
     fun setBaseUrl(value: String) {
         viewModelScope.launchAcademic {
