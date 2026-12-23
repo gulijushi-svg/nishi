@@ -289,7 +289,7 @@ public enum NishiPocket {
         return activityIdDepth(raw, 0)
     }
 
-    public static let embeddedUrlPattern: String = "(?:https?://h5\\.pocketuni\\.net|puapp://pocketuni\\.net|nishi://pocket|xyhui://)[^\\s\"'<>）)】》」』]+"
+    public static let embeddedUrlPattern: String = "(?:https?://h5\\.pocketuni\\.net|puapp://pocketuni\\.net|nishi://pocket|xyhui://)[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]+"
 
     public static func extractActivityId(_ raw: String?) -> Int64? {
         let trimmed: String = _nsTrim((raw ?? ""))

@@ -20,7 +20,7 @@ import java.util.Base64
  */
 object PocketLinks {
     private val EMBEDDED_URL = Regex(
-        """(?:https?://h5\.pocketuni\.net|puapp://pocketuni\.net|nishi://pocket|xyhui://)[^\s"'<>）)】》]+""",
+        """(?:https?://h5\.pocketuni\.net|puapp://pocketuni\.net|nishi://pocket|xyhui://)[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+""",
         RegexOption.IGNORE_CASE,
     )
 

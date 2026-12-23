@@ -179,6 +179,10 @@ class NishiPocketTest {
             392549955928069L,
             extractActivityId("点这里进泥石：nishi://pocket/activity/392549955928069。")
         )
+        assertEquals(
+            42L,
+            extractActivityId("邀请参加 https://h5.pocketuni.net/share/activityDetail?activityId=42，快来看看！")
+        )
         assertEquals(null, extractActivityId("普通聊天文字"))
     }
 

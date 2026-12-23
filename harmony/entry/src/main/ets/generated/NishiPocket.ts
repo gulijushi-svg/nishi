@@ -1221,7 +1221,7 @@ export function activityId(raw: string | undefined): number | undefined {
   return activityIdDepth(raw, 0)
 }
 
-export const embeddedUrlPattern: string = "(?:https?://h5\\.pocketuni\\.net|puapp://pocketuni\\.net|nishi://pocket|xyhui://)[^\\s\"'<>）)】》」』]+"
+export const embeddedUrlPattern: string = "(?:https?://h5\\.pocketuni\\.net|puapp://pocketuni\\.net|nishi://pocket|xyhui://)[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]+"
 
 export function extractActivityId(raw: string | undefined): number | undefined {
   const trimmed: string = _nsTrim((raw ?? ""))

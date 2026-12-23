@@ -217,7 +217,7 @@ fun activityId(raw: String?): Long? {
     return activityIdDepth(raw, 0)
 }
 
-const val embeddedUrlPattern: String = "(?:https?://h5\\.pocketuni\\.net|puapp://pocketuni\\.net|nishi://pocket|xyhui://)[^\\s\"'<>）)】》」』]+"
+const val embeddedUrlPattern: String = "(?:https?://h5\\.pocketuni\\.net|puapp://pocketuni\\.net|nishi://pocket|xyhui://)[A-Za-z0-9._~:/?#\\[\\]@!\$&'()*+,;=%-]+"
 
 fun extractActivityId(raw: String?): Long? {
     val trimmed: String = (raw ?: "").trim()

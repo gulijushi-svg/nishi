@@ -1267,7 +1267,7 @@ private func pocketParseEntriesNative(_ body: String) -> [(name: String, code: S
 
 public enum PocketLinks {
     private static let embeddedUrlRegex = try? NSRegularExpression(
-        pattern: #"(?:https?://h5\.pocketuni\.net|puapp://pocketuni\.net|nishi://pocket|xyhui://)[^\s"'<>）)】》」』]+"#,
+        pattern: #"(?:https?://h5\.pocketuni\.net|puapp://pocketuni\.net|nishi://pocket|xyhui://)[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+"#,
         options: [.caseInsensitive]
     )
 

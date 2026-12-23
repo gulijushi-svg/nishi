@@ -106,6 +106,7 @@ test "activity share links, extPar, base64url param and embedded text extraction
 
   extractActivityId("【PU口袋校园】邀请你参加活动：" + share + "，快来看看吧！") => 392549955928069;
   extractActivityId("点这里进泥石：nishi://pocket/activity/392549955928069。") => 392549955928069;
+  extractActivityId("邀请参加 https://h5.pocketuni.net/share/activityDetail?activityId=42，快来看看！") => 42;
   extractActivityId("普通聊天文字") => null;
 }
 

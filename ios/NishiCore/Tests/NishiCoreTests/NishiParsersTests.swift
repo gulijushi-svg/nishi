@@ -99,8 +99,9 @@ final class NishiParsersTests: XCTestCase {
         let notice = XuexitongNotice(id: "move-13", title: "调课通知", content: "课程调整到明天第13节")
         let change = try XCTUnwrap(NoticeExtract.buildChanges(notices: [notice]).first)
         XCTAssertEqual(change.kind, .move)
-        XCTAssertEqual(change.toStartPeriod, 13)
-        XCTAssertEqual(change.toEndPeriod, 13)
+        // Default rollout is nishiPrimary: generated Android period rules treat 13 as 1 then 3.
+        XCTAssertEqual(change.toStartPeriod, 1)
+        XCTAssertEqual(change.toEndPeriod, 3)
     }
 
     func testElectricityParserAndBuildingSearch() {

@@ -168,6 +168,10 @@ test("pocket / activity share links, extPar, base64url param and embedded text e
       M.extractActivityId("点这里进泥石：nishi://pocket/activity/392549955928069。"),
       392549955928069
   )
+  assert.deepStrictEqual(
+      M.extractActivityId("邀请参加 https://h5.pocketuni.net/share/activityDetail?activityId=42，快来看看！"),
+      42
+  )
   assert.deepStrictEqual(M.extractActivityId("普通聊天文字"), undefined)
 })
 
