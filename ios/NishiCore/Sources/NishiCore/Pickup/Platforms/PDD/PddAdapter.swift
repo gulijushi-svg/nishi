@@ -623,6 +623,27 @@ public final class PddAdapter: PlatformAdapter, @unchecked Sendable {
 
     /// 优先使用剩余毫秒数，兼容毫秒时间戳。拒绝过期或不完整的响应，避免用默认时长复活旧码。
     public static func pddIdentity(_ result: [String: PickupJSON]?, requestedAt: Int64) throws -> IdentityCode {
+        try NishiRollout.executeThrowing(
+            .pickup,
+            native: { try pddIdentityNative(result, requestedAt: requestedAt) },
+            generated: { try pddIdentityGenerated(result, requestedAt: requestedAt) }
+        )
+    }
+
+    private static func pddIdentityGenerated(_ result: [String: PickupJSON]?, requestedAt: Int64) throws -> IdentityCode {
+        let raw = result?.toJSONString() ?? "null"
+        guard let parsed = NishiPickup.parsePddIdentity(raw, requestedAt) else {
+            throw PlatformError.parseFailed(platform: .pdd, detail: "拼多多未返回有效身份码，请重新获取")
+        }
+        return IdentityCode(
+            platform: PickupCodes.fromGeneratedPlatform(parsed.platform),
+            type: PickupCodes.fromGeneratedCodeType(parsed.type),
+            content: parsed.content,
+            expireAt: parsed.expireAt
+        )
+    }
+
+    private static func pddIdentityNative(_ result: [String: PickupJSON]?, requestedAt: Int64) throws -> IdentityCode {
         func invalid() throws -> Never {
             throw PlatformError.parseFailed(platform: .pdd, detail: "拼多多未返回有效身份码，请重新获取")
         }
@@ -645,6 +666,26 @@ public final class PddAdapter: PlatformAdapter, @unchecked Sendable {
 
     /// 已签收、已过期的物流历史里可能仍含原码。只从取件专用字段或明确文案读取。
     public static func pddPickup(_ item: [String: PickupJSON]) -> (ExpressStatus, String?) {
+        NishiRollout.execute(
+            .pickup,
+            native: { pddPickupNative(item) },
+            generated: { pddPickupGenerated(item) },
+            equivalent: samePddPickup
+        )
+    }
+
+    private static func pddPickupGenerated(_ item: [String: PickupJSON]) -> (ExpressStatus, String?) {
+        guard let parsed = NishiPickup.parsePddPickup(item.toJSONString()) else {
+            return (.unknown, nil)
+        }
+        return (PickupCodes.fromGeneratedStatus(parsed.status), parsed.code)
+    }
+
+    private static func samePddPickup(_ lhs: (ExpressStatus, String?), _ rhs: (ExpressStatus, String?)) -> Bool {
+        lhs.0 == rhs.0 && lhs.1 == rhs.1
+    }
+
+    private static func pddPickupNative(_ item: [String: PickupJSON]) -> (ExpressStatus, String?) {
         func field(_ key: String) -> String? {
             item[key]?.primitiveContent?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -674,7 +715,7 @@ public final class PddAdapter: PlatformAdapter, @unchecked Sendable {
                 cleaned = String(cleaned.dropFirst("取件码".count))
             }
             cleaned = String(cleaned.drop(while: { $0 == ":" || $0 == "：" || $0 == " " }))
-            if PickupCodes.usable(cleaned),
+            if PickupCodes.usableNative(cleaned),
                trackingNo.map({ cleaned.caseInsensitiveCompare($0) != .orderedSame }) ?? true {
                 code = cleaned
                 break
@@ -697,6 +738,14 @@ public final class PddAdapter: PlatformAdapter, @unchecked Sendable {
     }
 
     public static func sanitizePddError(_ rawMsg: String?, errCode: String) -> String {
+        NishiRollout.execute(
+            .pickup,
+            native: { sanitizePddErrorNative(rawMsg, errCode: errCode) },
+            generated: { NishiPickup.sanitizePddError(rawMsg, errCode) }
+        )
+    }
+
+    private static func sanitizePddErrorNative(_ rawMsg: String?, errCode: String) -> String {
         let raw = rawMsg ?? ""
         let nsRaw = raw as NSString
         let collapsed = whitespaceRegex

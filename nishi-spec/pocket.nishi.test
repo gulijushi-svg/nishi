@@ -1,0 +1,286 @@
+// Synthetic tests for PU Pocket (pocket.nishi). No live tokens or accounts.
+
+fixture schoolListJson = `{"code":0,"data":{"list":[{"id":11,"name":"郑州师范学院附属中学"},{"id":2401,"name":"郑州师范学院"},{"id":12,"name":"郑州大学"},{"id":"","name":"bad"}]}}`;
+fixture legacySchoolArray = `[{"name":"郑州师范学院","school":"88"}]`;
+fixture legacySchoolContent = `{"content":[{"name":"郑州师范学院","school":"88"}]}`;
+fixture legacySchoolDataList = `{"data":{"list":[{"name":"郑州师范学院","school":"88"}]}}`;
+
+fixture activityListJson = `{"code":0,"data":{"list":[{"id":7,"name":"志愿","address":"图书馆","startTime":"2026-03-01 09:00:00","endTime":"2026-03-01 11:00:00","statusName":"进行中","credit":"0.5","puAmount":"2","joinUserCount":1,"allowUserCount":20},{"id":0,"activityId":12,"name":"活动A"},{"id":0,"activityId":0,"name":"skip"}],"pageInfo":{"count":3,"page":2,"total":9}}}`;
+
+fixture activityDetailButtonsJson = `{"code":0,"data":{"baseInfo":{"id":7,"name":"志愿","content":"你好<br>世界"},"buttonInfo":[{"name":"已收藏","event":"cancelCollect"},{"name":"我要报名","event":"join"}],"joinStatus":{"ruleName":"开始前可取消"}}}`;
+
+fixture activityDetailObjectButtonsJson = `{"code":0,"data":{"baseInfo":{"id":8,"name":"茶话"},"buttonInfo":{"1":{"name":"我要报名","event":"join"},"0":{"name":"收藏","event":"collect"}}}}`;
+
+fixture activityDetailJoinWindowJson = `{"code":0,"data":{"baseInfo":{"id":8,"startTime":"2026-11-09 13:00:00","endTime":"2026-11-09 14:30:00","signType":2,"signPlace":"教学楼","signRadius":50,"needSignOut":true,"joinStartTime":"2026-11-08 08:00:00","joinEndTime":"2026-11-09 12:00:00","joinUserCount":4,"allowUserCount":4},"joinInfo":{"event":"join"}}}`;
+
+fixture activityDetailJoinedJson = `{"code":0,"data":{"baseInfo":{"id":10,"name":"已报名活动"},"userStatus":{"hasJoin":"1","hasSignIn":"1","hasSignOut":"0"},"joinStatus":{"joinStatus":0}}}`;
+
+fixture activityDetailLiveJson = `{"code":0,"data":{"baseInfo":{"id":9,"name":"读书角","logo":"https://img.pocketuni.net//lzlg/cover.png","statusName":"未开始","categoryName":"学术科技","levelName":"校级","credit":2,"puAmount":3,"joinStartTime":"2024-04-01 00:00:00","joinEndTime":"2024-04-07 21:00:00","startTime":"2024-04-01 19:30:00","endTime":"2024-04-07 21:00:00","address":"图书馆211","allowUserCount":100,"joinUserCount":1,"signInUserCount":1,"signOutUserCount":1,"description":"现场签到<img src='https://img.pocketuni.net/a.png'><img src='https://img.pocketuni.net//lzlg/cover.png'>","joinType":2,"signType":2,"signPlace":"图书馆门口","signRadius":100,"needSignOut":1,"contact":"时慧","contactPhone":"13800001111","signStartTime":"2024-04-01 18:30:00","signOutStartTime":"2024-04-07 20:30:00","allowCollege":[{"name":"全部"},{"name":"文学院"}],"allowYear":["2023",2024],"allowTribe":[{"title":"青协"}],"szDetail":{"sponsor":"校团委"}},"newsInfo":{"title":"集合","content":"门口见"},"evaluateInfo":{"averageStar":4.5}}}`;
+
+fixture noticesJson = `{"code":0,"data":{"list":[{"id":3,"title":"集合","content":"门口<br>见","createdAt":"2026-12-18 12:00:00","creater":{"realname":"主办"}},{"title":"空对象回退","content":"正文","createdAt":"2026-12-19 10:00:00","creater":{},"realname":"回退作者"}],"pageInfo":{"count":2,"page":1,"total":1}}}`;
+
+fixture membersJson = `{"code":0,"data":{"list":[{"uid":8,"realname":"李四","level":"管理员","class":"软工1班","college":"计算机","signName":"已签到"}],"pageInfo":{"count":1,"page":1,"total":1}}}`;
+
+fixture signRecordJson = `{"code":0,"data":{"isSignIn":1,"signInTime":"12:10","signInAddress":"图书馆","isSignOut":"0","isMidSign":1,"midSignList":[{"name":"中场","createdAt":"12:30"}],"multiSign":true,"multiSignOkCount":1,"multiSignCount":3}}`;
+
+fixture tribesJson = `{"code":0,"data":{"list":[{"id":2,"name":"读书会","typeName":"文体","college":"文学院","activeNum":"99"},{"id":0,"name":"无效"}],"pageInfo":{"count":1,"page":1,"total":1}}}`;
+
+fixture tribeInfoJson = `{"code":0,"data":{"id":2,"name":"读书会","typeName":"文体","college":"文学院","intro":"<p>一起读书</p>","joinStatus":0}}`;
+fixture tribeJoinPendingJson = `{"code":0,"data":{"id":5}}`;
+fixture tribeInfoMemberJson = `{"code":0,"data":{"id":2,"name":"读书会","joinStatus":"3"}}`;
+
+fixture sysMsgJson = `{"code":0,"data":{"list":[{"code":"n1","title":"系统","content":"甲","createdAt":"2026-03-01 10:00:00","isRead":1}],"pageInfo":{"page":1,"total":2}}}`;
+fixture schoolMsgJson = `{"code":0,"data":{"msgList":[{"id":9,"title":"校内","content":"乙","updatedAt":"2026-03-02 10:00:00"}],"pageInfo":{"page":1,"total":1}}}`;
+fixture authExpiredJson = `{"code":401,"message":"Please Login"}`;
+
+fixture entriesJson = `{"content":[{"name":"二课部落","code":"pu_organization","url":"https://class.pocketuni.net/#/tribe"},{"name":"校园生活","code":"CampusLife","url":"https://class.pocketuni.net/#/service"},{"name":"活动日历","code":"eventCalendar","url":"https://class.pocketuni.net/#/activity"}]}`;
+
+test "identity, phone, student id, campus life, entries and place text" {
+  schoolName => "郑州师范学院";
+  device => "app";
+  isPhone("13800138000") => true;
+  isPhone("1380013800a") => false;
+  isPhone("1380013800") => false;
+  isPhone("23800138000") => false;
+  academicStudentId("20240101", "other") => "20240101";
+  academicStudentId("  20240101  ", "") => "20240101";
+  academicStudentId("", "20240002") => "20240002";
+  academicStudentId(null, " 20240002 ") => "20240002";
+  academicStudentId("13800138000", "20240002") => "20240002";
+  academicStudentId("13800138000", "") => "";
+  isCampusLife("校园生活", "") => true;
+  isCampusLife("其他", "CampusLife") => true;
+  isCampusLife("二课部落", "pu_organization") => false;
+  size(pocketShortcuts()) => 3;
+  map(pocketH5Pages(), p => p.name) => ["学分认定", "活动案例", "青年资讯", "问卷调查"];
+  map(parseEntries(entriesJson), e => e.name) => ["二课部落", "活动日历"];
+  pocketPlaceText(PocketPlace("郑州师范学院", "河南省")) => "郑州师范学院";
+  pocketPlaceText(PocketPlace("", "河南省", "郑州市", "金水区", "", "郑州市")) => "河南省郑州市金水区";
+}
+
+test "trusted web urls and classWebUrl bridge" {
+  isTrustedWebUrl("https://mobile.pocketuni.net/applyNew/#/") => true;
+  isTrustedWebUrl("https://class.pocketuni.net/#/tribe") => true;
+  isTrustedWebUrl("https://pocketuni.net/") => true;
+  isTrustedWebUrl("https://h5.pocketuni.net:443/") => true;
+  isTrustedWebUrl("http://mobile.pocketuni.net/applyNew/#/") => false;
+  isTrustedWebUrl("https://evilpocketuni.net/steal") => false;
+  isTrustedWebUrl("https://other.pocketuni.net/") => false;
+  isTrustedWebUrl("https://class.pocketuni.net:444/") => false;
+  isTrustedWebUrl("https://user@class.pocketuni.net/") => false;
+  isTrustedWebUrl("https://class.pocketuni.net./") => false;
+  isTrustedWebUrl("https://class.pocketuni.net:/") => false;
+  isTrustedWebUrl("javascript:alert(1)") => false;
+  isTrustedWebUrl(null) => false;
+
+  classWebUrl("https://class.pocketuni.net/#/tribe", "tok en", "2040") => "https://class.pocketuni.net/?token=tok%20en&sid=2040#/tribe";
+  classWebUrl("https://class.pocketuni.net/a?x=1#/tribe", "t1", "2") => "https://class.pocketuni.net/a?x=1&token=t1&sid=2#/tribe";
+  classWebUrl("https://mobile.pocketuni.net/applyNew/#/", "t1", "2") => "https://mobile.pocketuni.net/applyNew/#/";
+  classWebUrl("https://class.pocketuni.net./", "t1", "2") => "https://class.pocketuni.net./";
+  classWebUrl("https://class.pocketuni.net/#/tribe", "", "2") => "https://class.pocketuni.net/#/tribe";
+}
+
+test "activity share links, extPar, base64url param and embedded text extraction" {
+  let share = "https://h5.pocketuni.net/share/activityDetail?activityId=392549955928069&sid=204033791164416";
+  activityId(share) => 392549955928069;
+  activityId("https://h5.pocketuni.net/share/activityDetail/?activityId=392549955928069") => 392549955928069;
+  activityId("http://h5.pocketuni.net/share/activityDetail?activityId=392549955928069") => 392549955928069;
+  activityId("https://h5.pocketuni.net/#/share/activityDetail?activityId=392549955928069&sid=1") => 392549955928069;
+  activityId("https://h5.pocketuni.net/share/weibo?activityId=392549955928069") => null;
+  activityId("https://h5.pocketuni.net/share/activityDetail?activityId=0") => null;
+  activityId("https://h5.pocketuni.net/share/activityDetail?activityId=12abc") => null;
+  activityId("nishi://pocket/activity/392549955928069") => 392549955928069;
+  activityId("nishi://pocket?activityId=392549955928069") => 392549955928069;
+  activityId("nishi://other/activity/392549955928069") => null;
+  activityId("xyhui://activity/392549955928069/99") => 392549955928069;
+  activityId("xyhui://event/392549955928069") => 392549955928069;
+  activityId("xyhui://event/9007199254740992") => null;
+
+  activityId("puapp://pocketuni.net/share?ExtPar=%7B%22redirect_type%22%3A%22event%22%2C%22relation_id%22%3A%22392549955928069%22%7D") => 392549955928069;
+  activityId("puapp://pocketuni.net?ExtPar=%7B%22redirect_type%22%3A%22tribe%22%2C%22relation_id%22%3A%2299%22%7D") => null;
+  activityId("puapp://pocketuni.net/share?activityId=392549955928069") => 392549955928069;
+  // base64url of {"url":"https://h5.pocketuni.net/#/share/activityDetail?activityId=88"}
+  activityId("puapp://pocketuni.net/share?param=eyJ1cmwiOiJodHRwczovL2g1LnBvY2tldHVuaS5uZXQvIy9zaGFyZS9hY3Rpdml0eURldGFpbD9hY3Rpdml0eUlkPTg4In0") => 88;
+  // malformed JSON ExtPar regex fallback
+  activityId("puapp://pocketuni.net/share?ExtPar=%7B%22redirect_type%22%3A%22event%22%2C%22relation_id%22%3A%2275%22%2Cbad") => 75;
+
+  extractActivityId("【PU口袋校园】邀请你参加活动：" + share + "，快来看看吧！") => 392549955928069;
+  extractActivityId("点这里进泥石：nishi://pocket/activity/392549955928069。") => 392549955928069;
+  extractActivityId("普通聊天文字") => null;
+}
+
+test "QR parsing and freshness window" {
+  let user = parsePocketQr("xyhui://user/9/1700000000/%E6%9D%8E%E5%9B%9B");
+  user.kind => "user";
+  user.uid => "9";
+  user.timestamp => 1700000000;
+  user.name => "李四";
+  user.opensActivity => false;
+  qrFresh(user, 1700000010) => true;
+  qrFresh(user, 1700000040) => false;
+
+  let act = parsePocketQr("xyhui://activity/42/99");
+  act.kind => "activity";
+  act.activityId => 42;
+  act.opensActivity => true;
+
+  let ev = parsePocketQr("xyhui://event/88/99");
+  ev.kind => "event";
+  ev.activityId => 88;
+  ev.opensActivity => true;
+
+  parsePocketQr("https://mobile.pocketuni.net/a").kind => "url";
+  parsePocketQr("plain text").kind => "text";
+}
+
+test "envelope check, schools, oauth and username extraction" {
+  checkPocketBody(`{"code":0,"data":{}}`) => PocketOkCheck.Ok;
+  checkPocketBody("<html>502</html>") => PocketOkCheck.Failed(PocketError(PocketErrorKind.Transient, "PU 口袋返回了无法识别的数据"));
+  checkPocketBody(authExpiredJson) => PocketOkCheck.Failed(PocketError(PocketErrorKind.Auth, "登录已过期，请重新输入密码"));
+  checkPocketBody(`{"code":"00001","message":"认证失败"}`) => PocketOkCheck.Failed(PocketError(PocketErrorKind.Auth, "认证失败"));
+  checkPocketBody(`{"code":"2"}`) => PocketOkCheck.Failed(PocketError(PocketErrorKind.Message, "请求失败（2）"));
+
+  let schools = parseSchoolList(schoolListJson);
+  size(schools) => 3;
+  let merged = mergeSchoolCodes(schools, parseLegacySchoolCodes(legacySchoolArray));
+  matchZhengzhouNormal(merged) => PocketSchool("2401", "郑州师范学院", "88");
+  size(parseLegacySchoolCodes(legacySchoolContent)) => 1;
+  size(parseLegacySchoolCodes(legacySchoolDataList)) => 1;
+
+  extractOauth(`{"content":{"oauth_token":"tok","oauth_token_secret":"sec"}}`) => OauthPair("tok", "sec");
+  extractOauth(`{"content":{}}`) => null;
+  digUsername(`{"code":0,"data":{"username":"u1"}}`) => "u1";
+  digUsername(`{"code":0,"data":[{"userName":"u2"}]}`) => "u2";
+}
+
+test "activities, activity detail, join windows, duration and countdown" {
+  let page = parseActivities(activityListJson);
+  page.count => 3;
+  page.page => 2;
+  page.total => 9;
+  map(page.items, a => a.id) => [7, 12];
+  hasMoreItems(2, page.count, 2, 20) => true;
+  hasMoreItems(3, page.count, 2, 20) => false;
+
+  parseActivityDetail(activityDetailButtonsJson, 0) => PocketActivityDetail(
+    7, "志愿", "", "", "", "", "", "你好\n世界",
+    "我要报名", "join", true, true, "开始前可取消",
+    "", "", "", "0", "0", "0", "0"
+  );
+  parseActivityDetail(activityDetailObjectButtonsJson, 0) => PocketActivityDetail(
+    8, "茶话", "", "", "", "", "", "",
+    "我要报名", "join", true, false, "",
+    "", "", "", "0", "0", "0", "0"
+  );
+  parseActivityDetail(activityDetailJoinedJson, 0) => PocketActivityDetail(
+    10, "已报名活动", "", "", "", "", "", "",
+    "已报名 · 已签到", "", false, false, "",
+    "", "", "", "0", "0", "0", "0"
+  );
+  parseActivityDetail(activityDetailLiveJson, 0) => PocketActivityDetail(
+    9, "读书角", "图书馆211", "2024-04-01 19:30:00", "2024-04-07 21:00:00", "未开始", "2", "现场签到",
+    "报名未开始", "", false, false, "",
+    "2024-04-01 00:00:00", "2024-04-07 21:00:00", "145小时30分",
+    "100", "1", "1", "1", "校团委", "校级", "学术科技", true,
+    "图书馆门口（100米内）", "", 1712494800000,
+    "https://img.pocketuni.net/lzlg/cover.png", ["https://img.pocketuni.net/a.png"],
+    "3", "时慧 · 13800001111", "2024-04-01 18:30:00", "2024-04-07 20:30:00",
+    "定位签到", "需要签退", "集合", "门口见", "4.5", "文学院 · 2023级、2024级 · 青协"
+  );
+
+  // Join window transitions (Shanghai): start 2026-11-08 08:00:00, end 2026-11-09 12:00:00
+  let beforeStart = parsePocketTime("2026-11-08 07:00:00") ?? 0;
+  let duringFull = parsePocketTime("2026-11-08 09:00:00") ?? 0;
+  let afterEnd = parsePocketTime("2026-11-09 12:00:01") ?? 0;
+  parseActivityDetail(activityDetailJoinWindowJson, beforeStart) => PocketActivityDetail(
+    8, "活动", "", "2026-11-09 13:00:00", "2026-11-09 14:30:00", "", "", "",
+    "报名未开始", "", false, false, "",
+    "2026-11-08 08:00:00", "2026-11-09 12:00:00", "1小时30分",
+    "4", "4", "0", "0", "", "", "", false,
+    "教学楼（50米内）", "", 1794205800000, "", [], "", "", "", "",
+    "定位签到", "需要签退", "", "", "", ""
+  );
+  parseActivityDetail(activityDetailJoinWindowJson, duringFull) => PocketActivityDetail(
+    8, "活动", "", "2026-11-09 13:00:00", "2026-11-09 14:30:00", "", "", "",
+    "名额已满", "", false, false, "",
+    "2026-11-08 08:00:00", "2026-11-09 12:00:00", "1小时30分",
+    "4", "4", "0", "0", "", "", "", false,
+    "教学楼（50米内）", "", 1794205800000, "", [], "", "", "", "",
+    "定位签到", "需要签退", "", "", "", ""
+  );
+  parseActivityDetail(activityDetailJoinWindowJson, afterEnd) => PocketActivityDetail(
+    8, "活动", "", "2026-11-09 13:00:00", "2026-11-09 14:30:00", "", "", "",
+    "报名已结束", "", false, false, "",
+    "2026-11-08 08:00:00", "2026-11-09 12:00:00", "1小时30分",
+    "4", "4", "0", "0", "", "", "", false,
+    "教学楼（50米内）", "", 1794205800000, "", [], "", "", "", "",
+    "定位签到", "需要签退", "", "", "", ""
+  );
+  parseActivityDetail(authExpiredJson, 0) => null;
+
+  plainPocketText("<p>a</p><br>b") => "a\n\nb";
+  pocketPhone("***********") => "";
+  pocketPhone("13800001111") => "13800001111";
+  pocketSignTypeName(1) => "扫码签到";
+  pocketSignTypeName(2) => "定位签到";
+  pocketAmount("0.00") => "";
+  pocketAmount("4.5") => "4.5";
+  activityDuration("2026-11-09 13:00:00", "2026-11-09 14:30:00") => "1小时30分";
+  countdownText(2000000000000, 1998883160000) => "12天 22:14:00";
+  countdownText(1000, 2000) => "活动已结束";
+  countdownText(0, 1) => "";
+}
+
+test "notices, members, sign record, tribes, stats, messages and calendar" {
+  let notices = parseNotices(noticesJson);
+  map(notices.items, n => n.author) => ["主办", "回退作者"];
+  map(notices.items, n => n.content) => ["门口\n见", "正文"];
+
+  let members = parseMembers(membersJson);
+  map(members.items, m => m.meta) => ["软工1班 · 计算机"];
+
+  parseSignRecord(signRecordJson) => PocketSignRecord(
+    [
+      PocketSignMark("签到", true, "12:10", "图书馆", ""),
+      PocketSignMark("签退", false, "", "", "")
+    ],
+    [PocketSignMark("中场", true, "12:30", "", "")],
+    true, "1", "3"
+  );
+
+  let tribes = parseTribes(tribesJson);
+  map(tribes.items, t => t.id) => [2];
+
+  parseTribeDetail(tribeInfoJson, tribeJoinPendingJson) => PocketTribeDetail(2, "读书会", "文体", "文学院", "一起读书", false, true);
+  parseTribeDetail(tribeInfoMemberJson, tribeJoinPendingJson) => PocketTribeDetail(2, "读书会", "", "", "", true, false);
+  parseTribeDetail(authExpiredJson, null) => null;
+
+  parseStats(`{"code":0,"data":{"credit":1.5,"cx":99,"puAmount":2}}`, `{"code":0,"data":{"pageInfo":{"count":8}}}`, `{"code":0,"data":{"list":[]}}`, null) =>
+    PocketStats("1.5", "99", "2", 8, 0, 0);
+
+  mergeMessages(sysMsgJson, schoolMsgJson) => PocketFeedResult.Ok(PocketFeed([
+    PocketMessage("sch:9", "school", "校内", "乙", "2026-03-02 10:00:00", true),
+    PocketMessage("sys:n1:2026-03-01 10:00:00:系统", "sys", "系统", "甲", "2026-03-01 10:00:00", false)
+  ], true));
+  mergeMessages(null, schoolMsgJson) => PocketFeedResult.Ok(PocketFeed([
+    PocketMessage("sch:9", "school", "校内", "乙", "2026-03-02 10:00:00", true)
+  ], false));
+  mergeMessages(authExpiredJson, authExpiredJson) =>
+    PocketFeedResult.Failed(PocketError(PocketErrorKind.Auth, "登录已过期，请重新输入密码"));
+  mergeMessages("<html>502</html>", "<html>502</html>") =>
+    PocketFeedResult.Failed(PocketError(PocketErrorKind.Transient, "消息暂时不可用"));
+
+  let marchRange = monthEpochRange(2026, 3);
+  marchRange.startSec => 1772294400;
+  marchRange.endSec => 1774972799;
+  let leapFeb = monthEpochRange(2028, 2);
+  leapFeb.endSec - leapFeb.startSec + 1 => 2505600;
+
+  let calItems = [
+    PocketActivity(1, "甲", "", "2026-03-02 09:00:00"),
+    PocketActivity(2, "乙", "", "2026-03-03 09:00:00"),
+    PocketActivity(3, "跨月", "", "2026-02-28 23:00:00")
+  ];
+  markedDaysInMonth(calItems, 2026, 3) => [2, 3];
+  map(activitiesOnDay(calItems, 2026, 3, 2), a => a.id) => [1];
+}

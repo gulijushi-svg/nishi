@@ -1,6 +1,10 @@
 package com.fengkao.timetable.data.pocket
 
 import android.annotation.SuppressLint
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
+import com.fengkao.timetable.generated.pocket.PocketPlace as GenPocketPlace
+import com.fengkao.timetable.generated.pocket.pocketPlaceText as genPocketPlaceText
 import android.content.Context
 import android.location.Address
 import android.location.Geocoder
@@ -30,15 +34,30 @@ data class PocketPlace(
     val name: String = "",
 )
 
-fun pocketPlaceText(place: PocketPlace): String {
-    val line = place.line.trim()
-    if (line.isNotBlank()) return line
-    return listOf(place.admin, place.locality, place.district, place.street, place.name)
-        .map { it.trim() }
-        .filter { it.isNotBlank() }
-        .distinct()
-        .joinToString("")
-}
+fun pocketPlaceText(place: PocketPlace): String = NishiRollout.execute(
+    domain = NishiDomain.POCKET,
+    native = {
+        val line = place.line.trim()
+        if (line.isNotBlank()) line
+        else listOf(place.admin, place.locality, place.district, place.street, place.name)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("")
+    },
+    generated = {
+        genPocketPlaceText(
+            GenPocketPlace(
+                line = place.line,
+                admin = place.admin,
+                locality = place.locality,
+                district = place.district,
+                street = place.street,
+                name = place.name,
+            ),
+        )
+    },
+)
 
 object PocketLocation {
     @SuppressLint("MissingPermission")

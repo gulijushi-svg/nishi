@@ -4,6 +4,14 @@ public enum NoticeFormat {
     private static let shanghaiTimeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
 
     public static func stripHtml(_ raw: String) -> String {
+        NishiRollout.execute(
+            .xuexitong,
+            native: { stripHtmlNative(raw) },
+            generated: { NishiXuexitong.stripHtmlNotice(raw) }
+        )
+    }
+
+    internal static func stripHtmlNative(_ raw: String) -> String {
         if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "" }
         var text = raw
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -42,6 +50,14 @@ public enum NoticeFormat {
     }
 
     public static func classify(title: String, content: String) -> NoticeCategory {
+        NishiRollout.execute(
+            .xuexitong,
+            native: { classifyNative(title: title, content: content) },
+            generated: { NoticeRolloutBridge.toNativeCategory(NishiXuexitong.classify(title, content)) }
+        )
+    }
+
+    internal static func classifyNative(title: String, content: String) -> NoticeCategory {
         let text = "\(title)\n\(content)"
         if text.range(of: "签到|手势签到|位置签到|签到码|扫码签到", options: .regularExpression) != nil {
             return .signin
@@ -56,6 +72,14 @@ public enum NoticeFormat {
     }
 
     public static func extractDeadline(title: String, content: String) -> String? {
+        NishiRollout.execute(
+            .xuexitong,
+            native: { extractDeadlineNative(title: title, content: content) },
+            generated: { NishiXuexitong.extractDeadline(title, content) }
+        )
+    }
+
+    internal static func extractDeadlineNative(title: String, content: String) -> String? {
         let text = "\(title)\n\(content)"
         let patterns = [
             "(?:截止|结束)时间[：:\\s]*([^\\n，。；;]{1,28})",
@@ -77,6 +101,15 @@ public enum NoticeFormat {
     }
 
     public static func parseTime(_ raw: String, now: Date = Date()) -> Int64 {
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1000)
+        return NishiRollout.execute(
+            .xuexitong,
+            native: { parseTimeNative(raw, now: now) },
+            generated: { NishiXuexitong.parseTime(raw, nowMillis) }
+        )
+    }
+
+    internal static func parseTimeNative(_ raw: String, now: Date = Date()) -> Int64 {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return 0 }
         let fullFormats = [
@@ -107,6 +140,14 @@ public enum NoticeFormat {
     }
 
     public static func relativeTime(_ millis: Int64, nowMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> String {
+        NishiRollout.execute(
+            .xuexitong,
+            native: { relativeTimeNative(millis, nowMillis: nowMillis) },
+            generated: { NishiXuexitong.relativeTime(millis, nowMillis) }
+        )
+    }
+
+    internal static func relativeTimeNative(_ millis: Int64, nowMillis: Int64) -> String {
         if millis <= 0 { return "" }
         let diff = nowMillis - millis
         let date = Date(timeIntervalSince1970: Double(millis) / 1000.0)
@@ -121,6 +162,14 @@ public enum NoticeFormat {
     }
 
     public static func cleanTitle(_ title: String, category: NoticeCategory) -> String {
+        NishiRollout.execute(
+            .xuexitong,
+            native: { cleanTitleNative(title, category: category) },
+            generated: { NishiXuexitong.cleanTitle(title, NoticeRolloutBridge.toGeneratedCategory(category)) }
+        )
+    }
+
+    internal static func cleanTitleNative(_ title: String, category: NoticeCategory) -> String {
         let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return "" }
         let stripped = text
@@ -143,6 +192,14 @@ public enum NoticeExtract {
     private static let shanghaiZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
 
     public static func statusOf(deadline: Int64?, nowMillis: Int64) -> TaskStatus {
+        NishiRollout.execute(
+            .xuexitong,
+            native: { statusOfNative(deadline: deadline, nowMillis: nowMillis) },
+            generated: { NoticeRolloutBridge.toNativeTaskStatus(NishiXuexitong.statusOf(deadline, nowMillis)) }
+        )
+    }
+
+    private static func statusOfNative(deadline: Int64?, nowMillis: Int64) -> TaskStatus {
         guard let deadline else { return .undated }
         if deadline < nowMillis { return .closed }
         if deadline - nowMillis <= 24 * 3_600_000 { return .urgent }
@@ -152,6 +209,20 @@ public enum NoticeExtract {
     public static func buildTasks(
         notices: [XuexitongNotice],
         nowMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> [TaskItem] {
+        NishiRollout.execute(
+            .xuexitong,
+            native: { buildTasksNative(notices: notices, nowMillis: nowMillis) },
+            generated: {
+                NishiXuexitong.buildTasks(notices.map(NoticeRolloutBridge.toGeneratedNotice), nowMillis)
+                    .map(NoticeRolloutBridge.toNativeTaskItem)
+            }
+        )
+    }
+
+    private static func buildTasksNative(
+        notices: [XuexitongNotice],
+        nowMillis: Int64
     ) -> [TaskItem] {
         var groupOrder: [String] = []
         var groups: [String: [XuexitongNotice]] = [:]
@@ -186,7 +257,7 @@ public enum NoticeExtract {
                 let hw = firstGroup("(?m)^(?:作业名称|作业标题)\\s*[:：]\\s*(.+)$", in: n.content)
                 return hw.isEmpty ? firstGroup("(?m)^(?:考试名称|试卷名称)\\s*[:：]\\s*(.+)$", in: n.content) : hw
             }.first { !$0.isEmpty }
-            let title = (nameFromBody ?? (!latest.attachmentName.isEmpty ? latest.attachmentName : NoticeFormat.cleanTitle(latest.title, category: latest.category)))
+            let title = (nameFromBody ?? (!latest.attachmentName.isEmpty ? latest.attachmentName : NoticeFormat.cleanTitleNative(latest.title, category: latest.category)))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
 
             let (deadline, estimated) = deadlineOf(sorted)
@@ -200,7 +271,7 @@ public enum NoticeExtract {
                 title: title.isEmpty ? latest.title : title,
                 deadlineMillis: deadline,
                 deadlineEstimated: estimated && deadline != nil,
-                status: statusOf(deadline: deadline, nowMillis: nowMillis),
+                status: statusOfNative(deadline: deadline, nowMillis: nowMillis),
                 submitState: notSubmitted ? .notSubmitted : .unknown,
                 reminderCount: list.count,
                 latest: latest,
@@ -217,6 +288,18 @@ public enum NoticeExtract {
     }
 
     public static func buildChanges(notices: [XuexitongNotice], now: Date = Date()) -> [ScheduleChange] {
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1000)
+        return NishiRollout.execute(
+            .xuexitong,
+            native: { buildChangesNative(notices: notices, now: now) },
+            generated: {
+                NishiXuexitong.buildChanges(notices.map(NoticeRolloutBridge.toGeneratedNotice), nowMillis)
+                    .map(NoticeRolloutBridge.toNativeScheduleChange)
+            }
+        )
+    }
+
+    private static func buildChangesNative(notices: [XuexitongNotice], now: Date) -> [ScheduleChange] {
         var result: [ScheduleChange] = []
         for notice in notices {
             let text = notice.content
@@ -436,6 +519,42 @@ public enum NoticeMerge {
         firstBaseline: Bool,
         limit: Int = 200
     ) -> NoticeMergeResult {
+        NishiRollout.execute(
+            .xuexitong,
+            native: {
+                mergeNative(
+                    fetched: fetched,
+                    old: old,
+                    locallyRead: locallyRead,
+                    firstBaseline: firstBaseline,
+                    limit: limit
+                )
+            },
+            generated: {
+                let merged = NishiXuexitong.mergeNotices(
+                    fetched.map(NoticeRolloutBridge.toGeneratedNotice),
+                    old.map(NoticeRolloutBridge.toGeneratedNotice),
+                    locallyRead,
+                    firstBaseline,
+                    limit,
+                    []
+                )
+                return NoticeMergeResult(
+                    notices: merged.notices.map(NoticeRolloutBridge.toNativeNotice),
+                    newUnread: merged.newUnread.map(NoticeRolloutBridge.toNativeNotice),
+                    unreadCount: merged.unreadCount
+                )
+            }
+        )
+    }
+
+    private static func mergeNative(
+        fetched: [XuexitongNotice],
+        old: [XuexitongNotice],
+        locallyRead: Set<String>,
+        firstBaseline: Bool,
+        limit: Int
+    ) -> NoticeMergeResult {
         let oldIds = Set(old.map(\.id))
         let fetchedIds = Set(fetched.map(\.id))
         let combined = fetched + old.filter { !fetchedIds.contains($0.id) }
@@ -459,5 +578,139 @@ public enum NoticeMerge {
 private extension String {
     func ifEmpty(_ fallback: () -> String) -> String {
         isEmpty ? fallback() : self
+    }
+}
+
+private enum NoticeRolloutBridge {
+    private static let shanghaiTimeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+
+    static func toNativeCategory(_ category: NishiXuexitong.NoticeCategory) -> NoticeCategory {
+        switch category {
+        case .homework: return .homework
+        case .signin: return .signin
+        case .announcement: return .announcement
+        case .other: return .other
+        }
+    }
+
+    static func toGeneratedCategory(_ category: NoticeCategory) -> NishiXuexitong.NoticeCategory {
+        switch category {
+        case .homework: return .homework
+        case .signin: return .signin
+        case .announcement: return .announcement
+        case .other: return .other
+        }
+    }
+
+    static func toNativeTaskKind(_ kind: NishiXuexitong.TaskKind) -> TaskKind {
+        switch kind {
+        case .homework: return .homework
+        case .exam: return .exam
+        }
+    }
+
+    static func toNativeTaskStatus(_ status: NishiXuexitong.TaskStatus) -> TaskStatus {
+        switch status {
+        case .urgent: return .urgent
+        case .open: return .open
+        case .closed: return .closed
+        case .undated: return .undated
+        }
+    }
+
+    static func toNativeSubmitState(_ state: NishiXuexitong.SubmitState) -> SubmitState {
+        switch state {
+        case .unknown: return .unknown
+        case .notSubmitted: return .notSubmitted
+        }
+    }
+
+    static func toNativeChangeKind(_ kind: NishiXuexitong.ChangeKind) -> ChangeKind {
+        switch kind {
+        case .move: return .move
+        case .swap: return .swap
+        case .cancel: return .cancel
+        case .syncHint: return .syncHint
+        }
+    }
+
+    static func toGeneratedNotice(_ notice: XuexitongNotice) -> NishiXuexitong.XuexitongNotice {
+        NishiXuexitong.XuexitongNotice(
+            id: notice.id,
+            title: notice.title,
+            content: notice.content,
+            sender: notice.sender,
+            timeText: notice.timeText,
+            timeMillis: notice.timeMillis,
+            serverUnread: notice.serverUnread,
+            category: toGeneratedCategory(notice.category),
+            deadline: notice.deadline,
+            attachmentName: notice.attachmentName,
+            attachmentUrl: notice.attachmentUrl,
+            attachmentKind: notice.attachmentKind,
+            attachmentSize: notice.attachmentSize
+        )
+    }
+
+    static func toNativeNotice(_ notice: NishiXuexitong.XuexitongNotice) -> XuexitongNotice {
+        XuexitongNotice(
+            id: notice.id,
+            title: notice.title,
+            content: notice.content,
+            sender: notice.sender,
+            timeText: notice.timeText,
+            timeMillis: notice.timeMillis,
+            serverUnread: notice.serverUnread,
+            category: toNativeCategory(notice.category),
+            deadline: notice.deadline,
+            attachmentName: notice.attachmentName,
+            attachmentUrl: notice.attachmentUrl,
+            attachmentKind: notice.attachmentKind,
+            attachmentSize: notice.attachmentSize
+        )
+    }
+
+    static func toNativeTaskItem(_ task: NishiXuexitong.TaskItem) -> TaskItem {
+        TaskItem(
+            key: task.key,
+            kind: toNativeTaskKind(task.kind),
+            courseName: task.courseName,
+            title: task.title,
+            deadlineMillis: task.deadlineMillis,
+            deadlineEstimated: task.deadlineEstimated,
+            status: toNativeTaskStatus(task.status),
+            submitState: toNativeSubmitState(task.submitState),
+            reminderCount: task.reminderCount,
+            latest: toNativeNotice(task.latest),
+            longWindow: task.longWindow
+        )
+    }
+
+    static func toNativeScheduleChange(_ change: NishiXuexitong.ScheduleChange) -> ScheduleChange {
+        ScheduleChange(
+            noticeId: change.noticeId,
+            courseName: change.courseName,
+            kind: toNativeChangeKind(change.kind),
+            toDate: parseIsoDate(change.toDate),
+            toStartPeriod: change.toStartPeriod,
+            toEndPeriod: change.toEndPeriod,
+            fromStartPeriod: change.fromStartPeriod,
+            fromEndPeriod: change.fromEndPeriod,
+            place: change.place,
+            excerpt: change.excerpt,
+            notice: toNativeNotice(change.notice)
+        )
+    }
+
+    private static func parseIsoDate(_ raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let parts = raw.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]),
+              let month = Int(parts[1]),
+              let day = Int(parts[2]) else { return nil }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = shanghaiTimeZone
+        return cal.date(from: DateComponents(year: year, month: month, day: day))
     }
 }

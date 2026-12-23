@@ -1,6 +1,17 @@
 // Shared pure TypeScript models, transport/crypto contracts, and helpers for Harmony pickup.
 // Keep zero @kit.* imports so Node host tests can import this file directly via stripTypeScriptTypes.
 
+import { NishiRollout } from '../../../core/NishiRollout'
+import {
+  PlatformCases as NishiPlatformCases,
+  isCompleteWaybill as nishiIsCompleteWaybill,
+  isSfWaybill as nishiIsSfWaybill,
+  normalizePlatform as nishiNormalizePlatform,
+  platformLabel as nishiPlatformLabel,
+  usablePickupCode as nishiUsablePickupCode
+} from '../../../generated/NishiPickup'
+import type { Platform as NishiPlatform } from '../../../generated/NishiPickup'
+
 export const PICKUP_PLATFORMS: string[] = ['sf', 'taobao', 'pdd']
 
 export class PickupCredential {
@@ -539,18 +550,37 @@ export function asJsonObj(val: Object | undefined): Record<string, Object> | und
 // ---------------------------------------------------------------------------
 
 export function usablePickupCode(code: string): boolean {
-  const s: string = code.trim()
-  return s.length >= 3 && s.length <= 16 && /\d/.test(s) &&
-    /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(s) && !/[Xx]{2,}/.test(s) && !/^\d{9,}$/.test(s)
+  return NishiRollout.execute<boolean>(
+    'pickup',
+    (): boolean => {
+      const s: string = code.trim()
+      return s.length >= 3 && s.length <= 16 && /\d/.test(s) &&
+        /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(s) && !/[Xx]{2,}/.test(s) && !/^\d{9,}$/.test(s)
+    },
+    (): boolean => nishiUsablePickupCode(code),
+    (a: boolean, b: boolean): boolean => a === b
+  )
 }
 
 export function isCompleteWaybill(no: string): boolean {
-  const s: string = no.trim().toUpperCase()
-  return /^[A-Z0-9]{6,24}$/.test(s) && s.replace(/\D/g, '').length >= 6 && !/^(?:86)?1[3-9]\d{9}$/.test(s)
+  return NishiRollout.execute<boolean>(
+    'pickup',
+    (): boolean => {
+      const s: string = no.trim().toUpperCase()
+      return /^[A-Z0-9]{6,24}$/.test(s) && s.replace(/\D/g, '').length >= 6 && !/^(?:86)?1[3-9]\d{9}$/.test(s)
+    },
+    (): boolean => nishiIsCompleteWaybill(no),
+    (a: boolean, b: boolean): boolean => a === b
+  )
 }
 
 export function isSfWaybill(no: string): boolean {
-  return /^SF\d{12,15}$/.test(no.trim().toUpperCase())
+  return NishiRollout.execute<boolean>(
+    'pickup',
+    (): boolean => /^SF\d{12,15}$/.test(no.trim().toUpperCase()),
+    (): boolean => nishiIsSfWaybill(no),
+    (a: boolean, b: boolean): boolean => a === b
+  )
 }
 
 export function isValidChinaMobile(phone: string): boolean {
@@ -572,9 +602,21 @@ export function parseChinaDateTimeMs(raw: string): number {
 }
 
 export function pickupPlatformLabel(platform: string): string {
-  if (platform === 'pdd') return '拼多多'
-  if (platform === 'taobao' || platform === 'cainiao') return '淘宝'
-  return '顺丰'
+  return NishiRollout.execute<string>(
+    'pickup',
+    (): string => {
+      if (platform === 'pdd') return '拼多多'
+      if (platform === 'taobao' || platform === 'cainiao') return '淘宝'
+      return '顺丰'
+    },
+    (): string => {
+      const normalized: NishiPlatform | undefined = platform === 'cainiao'
+        ? NishiPlatformCases.Taobao
+        : nishiNormalizePlatform(platform)
+      return nishiPlatformLabel(normalized ?? NishiPlatformCases.Sf)
+    },
+    (a: string, b: string): boolean => a === b
+  )
 }
 
 export function pickupItemKey(item: PickupExpressItem): string {

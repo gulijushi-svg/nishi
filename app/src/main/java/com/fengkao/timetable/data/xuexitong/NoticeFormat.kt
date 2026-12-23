@@ -1,5 +1,20 @@
 package com.fengkao.timetable.data.xuexitong
 
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
+import com.fengkao.timetable.generated.xuexitong.NoticeCategory as GenNoticeCategory
+import com.fengkao.timetable.generated.xuexitong.classify as genClassify
+import com.fengkao.timetable.generated.xuexitong.cleanContent as genCleanContent
+import com.fengkao.timetable.generated.xuexitong.cleanTitle as genCleanTitle
+import com.fengkao.timetable.generated.xuexitong.extractDeadline as genExtractDeadline
+import com.fengkao.timetable.generated.xuexitong.fetchAge as genFetchAge
+import com.fengkao.timetable.generated.xuexitong.matchCourseName as genMatchCourseName
+import com.fengkao.timetable.generated.xuexitong.parseTime as genParseTime
+import com.fengkao.timetable.generated.xuexitong.relativeTime as genRelativeTime
+import com.fengkao.timetable.generated.xuexitong.senderLabel as genSenderLabel
+import com.fengkao.timetable.generated.xuexitong.shortCourse as genShortCourse
+import com.fengkao.timetable.generated.xuexitong.shortPlace as genShortPlace
+import com.fengkao.timetable.generated.xuexitong.stripHtmlNotice as genStripHtml
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -14,7 +29,13 @@ object NoticeFormat {
 
     private val ZONE: ZoneId = com.fengkao.timetable.data.TermCalculator.campusZone
 
-    fun stripHtml(raw: String): String {
+    fun stripHtml(raw: String): String = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { stripHtmlNative(raw) },
+        generated = { genStripHtml(raw) },
+    )
+
+    private fun stripHtmlNative(raw: String): String {
         if (raw.isBlank()) return ""
         var text = raw.replace("\r\n", "\n").replace('\r', '\n')
             .replace(Regex("(?i)<br\\s*/?>"), "\n")
@@ -41,7 +62,13 @@ object NoticeFormat {
             .trim()
     }
 
-    fun classify(title: String, content: String): NoticeCategory {
+    fun classify(title: String, content: String): NoticeCategory = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { classifyNative(title, content) },
+        generated = { genClassify(title, content).toNative() },
+    )
+
+    private fun classifyNative(title: String, content: String): NoticeCategory {
         val text = "$title\n$content"
         return when {
             Regex("签到|手势签到|位置签到|签到码|扫码签到").containsMatchIn(text) -> NoticeCategory.SIGNIN
@@ -59,7 +86,13 @@ object NoticeFormat {
         Regex("""(\d{1,2}月\d{1,2}日(?:\s*\d{1,2}[:：]\d{2})?)"""),
     )
 
-    fun extractDeadline(title: String, content: String): String? {
+    fun extractDeadline(title: String, content: String): String? = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { extractDeadlineNative(title, content) },
+        generated = { genExtractDeadline(title, content) },
+    )
+
+    private fun extractDeadlineNative(title: String, content: String): String? {
         val text = "$title\n$content"
         for (pattern in deadlinePatterns) {
             val raw = pattern.find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
@@ -69,7 +102,13 @@ object NoticeFormat {
         return null
     }
 
-    fun parseTime(raw: String, now: ZonedDateTime = ZonedDateTime.now(ZONE)): Long {
+    fun parseTime(raw: String, now: ZonedDateTime = ZonedDateTime.now(ZONE)): Long = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { parseTimeNative(raw, now) },
+        generated = { genParseTime(raw, now.toInstant().toEpochMilli()) },
+    )
+
+    private fun parseTimeNative(raw: String, now: ZonedDateTime): Long {
         val text = raw.trim()
         if (text.isBlank()) return 0L
         val fullFormats = listOf(
@@ -110,7 +149,13 @@ object NoticeFormat {
         return 0L
     }
 
-    fun relativeTime(millis: Long, now: Long = System.currentTimeMillis()): String {
+    fun relativeTime(millis: Long, now: Long = System.currentTimeMillis()): String = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { relativeTimeNative(millis, now) },
+        generated = { genRelativeTime(millis, now) },
+    )
+
+    private fun relativeTimeNative(millis: Long, now: Long): String {
         if (millis <= 0L) return ""
         val diff = now - millis
         if (diff < 0L) return format(millis, "M月d日 HH:mm")
@@ -125,7 +170,13 @@ object NoticeFormat {
         }
     }
 
-    fun fetchAge(millis: Long, now: Long = System.currentTimeMillis()): String {
+    fun fetchAge(millis: Long, now: Long = System.currentTimeMillis()): String = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { fetchAgeNative(millis, now) },
+        generated = { genFetchAge(millis, now) },
+    )
+
+    private fun fetchAgeNative(millis: Long, now: Long): String {
         if (millis <= 0L) return "尚未抓取"
         val minutes = ((now - millis).coerceAtLeast(0L)) / 60_000L
         return when {
@@ -143,7 +194,13 @@ object NoticeFormat {
      * 类型标签已在 UI 前置渲染，标题自带的「作业:」「【作业】」前缀属于重复信息；
      * 去掉后可省下 3~4 个汉字的横向空间，也避免窄屏被截断。
      */
-    fun cleanTitle(title: String, category: NoticeCategory): String {
+    fun cleanTitle(title: String, category: NoticeCategory): String = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { cleanTitleNative(title, category) },
+        generated = { genCleanTitle(title, category.toGen()) },
+    )
+
+    internal fun cleanTitleNative(title: String, category: NoticeCategory): String {
         val text = title.trim()
         if (text.isEmpty()) return ""
         val stripped = text
@@ -162,7 +219,13 @@ object NoticeFormat {
      * 真实数据里作业通知的 creater 是「学习通知」这类系统账号，直接加「老师」会
      * 变成「学习通知老师」；系统账号返回空串，让调用方只保留抓取时间。
      */
-    fun senderLabel(raw: String): String {
+    fun senderLabel(raw: String): String = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { senderLabelNative(raw) },
+        generated = { genSenderLabel(raw) },
+    )
+
+    private fun senderLabelNative(raw: String): String {
         val name = raw.trim()
         if (name.isEmpty()) return ""
         if (name in systemSenders) return ""
@@ -173,7 +236,13 @@ object NoticeFormat {
     }
 
     /** 「明科楼713（软件室2）」→「明科楼713」：胶囊里只保留主地点。 */
-    fun shortPlace(raw: String): String {
+    fun shortPlace(raw: String): String = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { shortPlaceNative(raw) },
+        generated = { genShortPlace(raw) },
+    )
+
+    private fun shortPlaceNative(raw: String): String {
         val text = raw.trim()
         if (text.isEmpty()) return ""
         val cut = text.indexOfFirst { it == '（' || it == '(' || it == '【' || it == '[' }
@@ -186,11 +255,17 @@ object NoticeFormat {
      * 课程名精简：`WEB应用开发技术（2026春）` → `WEB应用开发技术`。
      * 真实数据里课程名常带年级/班号后缀，胶囊里只需要能认出是哪门课。
      */
-    fun shortCourse(raw: String): String {
+    fun shortCourse(raw: String): String = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { shortCourseNative(raw) },
+        generated = { genShortCourse(raw) },
+    )
+
+    private fun shortCourseNative(raw: String): String {
         val text = raw.trim()
         if (text.isEmpty()) return ""
         // 先试括号；没有括号就试「-2026」这类横杠后缀，都不命中就用原名
-        val head = shortPlace(text)
+        val head = shortPlaceNative(text)
         if (head != text) return head
         val m = Regex("""^(.+?)[\s·]*[-—]\s*20\d{2}.*$""").find(text)
         return m?.groupValues?.get(1)?.trim()?.ifBlank { text } ?: text
@@ -206,7 +281,13 @@ object NoticeFormat {
      *   「2026-10-23 → 2026-10-30」一行，并删掉冒号后的全角空格。
      * 末尾压缩连续空行，让通知卡片更矮。
      */
-    fun cleanContent(content: String, title: String = "", attachmentName: String = ""): String {
+    fun cleanContent(content: String, title: String = "", attachmentName: String = ""): String = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { cleanContentNative(content, title, attachmentName) },
+        generated = { genCleanContent(content, title, attachmentName) },
+    )
+
+    private fun cleanContentNative(content: String, title: String, attachmentName: String): String {
         if (content.isBlank()) return ""
         val titleKey = title.replace(Regex("\\s"), "")
         val attachKey = attachmentName.replace(Regex("\\s"), "")
@@ -244,7 +325,13 @@ object NoticeFormat {
     }
 
     /** 在标题与正文中寻找最长命中的课程名；找不到返回空串。 */
-    fun matchCourseName(title: String, content: String, courseNames: Collection<String>): String {
+    fun matchCourseName(title: String, content: String, courseNames: Collection<String>): String = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { matchCourseNameNative(title, content, courseNames) },
+        generated = { genMatchCourseName(title, content, courseNames.toList()) },
+    )
+
+    private fun matchCourseNameNative(title: String, content: String, courseNames: Collection<String>): String {
         val haystack = (title + " " + content).replace(" ", "").lowercase()
         fun hit(candidate: String) =
             candidate.trim().isNotBlank() &&
@@ -264,4 +351,18 @@ object NoticeFormat {
     private fun format(millis: Long, pattern: String): String =
         DateTimeFormatter.ofPattern(pattern, Locale.CHINA)
             .format(Instant.ofEpochMilli(millis).atZone(ZONE))
+
+    private fun GenNoticeCategory.toNative(): NoticeCategory = when (this) {
+        GenNoticeCategory.Homework -> NoticeCategory.HOMEWORK
+        GenNoticeCategory.Signin -> NoticeCategory.SIGNIN
+        GenNoticeCategory.Announcement -> NoticeCategory.ANNOUNCEMENT
+        GenNoticeCategory.Other -> NoticeCategory.OTHER
+    }
+
+    private fun NoticeCategory.toGen(): GenNoticeCategory = when (this) {
+        NoticeCategory.HOMEWORK -> GenNoticeCategory.Homework
+        NoticeCategory.SIGNIN -> GenNoticeCategory.Signin
+        NoticeCategory.ANNOUNCEMENT -> GenNoticeCategory.Announcement
+        NoticeCategory.OTHER -> GenNoticeCategory.Other
+    }
 }

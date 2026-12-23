@@ -99,6 +99,14 @@ public enum SmsCodeExtractor {
     )
 
     public static func containsVerificationCode(_ text: String) -> Bool {
+        NishiRollout.execute(
+            .pickup,
+            native: { containsVerificationCodeNative(text) },
+            generated: { NishiPickup.containsVerificationCode(text) }
+        )
+    }
+
+    internal static func containsVerificationCodeNative(_ text: String) -> Bool {
         let ns = text as NSString
         return verificationRegex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) != nil
     }
@@ -132,7 +140,15 @@ public enum SmsCodeExtractor {
 
     /// 从短信/剪贴板粘贴文本提取单条取件信息。
     public static func extract(body: String, date: Int64 = PickupClock.nowMs()) -> SmsPickup? {
-        if body.count > 500 || containsVerificationCode(body) {
+        NishiRollout.execute(
+            .pickup,
+            native: { extractNative(body: body, date: date) },
+            generated: { fromGeneratedSms(NishiPickup.extractPickupMessage(body, date)) }
+        )
+    }
+
+    private static func extractNative(body: String, date: Int64) -> SmsPickup? {
+        if body.count > 500 || containsVerificationCodeNative(body) {
             return nil
         }
         let text = body
@@ -157,10 +173,10 @@ public enum SmsCodeExtractor {
             code = nil
         }
 
-        guard let code, PickupCodes.usable(code) else {
+        guard let code, PickupCodes.usableNative(code) else {
             return nil
         }
-        let number = WaybillNumbers.extractFromMessage(text)
+        let number = WaybillNumbers.extractFromMessageNative(text)
         if let number, code.caseInsensitiveCompare(number) == .orderedSame {
             return nil
         }
@@ -181,10 +197,32 @@ public enum SmsCodeExtractor {
         text: String,
         whenMs: Int64
     ) -> SmsPickup? {
+        NishiRollout.execute(
+            .pickup,
+            native: {
+                extractFromNotificationNative(
+                    packageName: packageName,
+                    title: title,
+                    text: text,
+                    whenMs: whenMs
+                )
+            },
+            generated: {
+                fromGeneratedSms(NishiPickup.extractPickupNotification(packageName, title, text, whenMs))
+            }
+        )
+    }
+
+    private static func extractFromNotificationNative(
+        packageName: String,
+        title: String,
+        text: String,
+        whenMs: Int64
+    ) -> SmsPickup? {
         let combined = [title, text]
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .joined(separator: " ")
-        guard !combined.isEmpty, let parsed = extract(body: combined, date: whenMs) else {
+        guard !combined.isEmpty, let parsed = extractNative(body: combined, date: whenMs) else {
             return nil
         }
         let defaultStation: String
@@ -362,6 +400,18 @@ public enum SmsCodeExtractor {
         }
         // 明文旧记录在下次读取时自动加密迁移
         return (stored, true)
+    }
+
+    private static func fromGeneratedSms(_ item: NishiPickup.SmsPickup?) -> SmsPickup? {
+        guard let item else { return nil }
+        return SmsPickup(
+            id: item.id,
+            code: item.code,
+            carrier: item.carrier,
+            station: item.station,
+            trackingNo: item.trackingNo,
+            receivedAt: item.receivedAt
+        )
     }
 
     // MARK: - Regex helpers

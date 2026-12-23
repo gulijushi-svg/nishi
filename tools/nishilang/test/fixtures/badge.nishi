@@ -1,0 +1,49 @@
+// A small third module exercises constructs independently of the pilots.
+enum Access { Open, Closed, Default }
+model Badge {
+  id: String, access: Access = Access.Open, note: String? = null,
+  tags: Set<String> = [], codes: Map<String, List<Int>> = {},
+  enabled: Bool => access == Access.Open
+}
+union Attempt { Found(value: Badge, cached: Bool), Missing, Error(reason: String) }
+const fallback: String = "—";
+table aliases: Map<Int, String?> = {1: "西", 2: "东", 3: null};
+fn nextSlot(slots: List<Int?>, backup: Int = strictInt("7") ?? 0): Int =
+  priority(slots, n => n ?? 99) ?? backup;
+fn campus(n: Int): String = lookup(aliases, n) ?? fallback;
+fn title(attempt: Attempt): String = match attempt {
+  Found(badge, cached) => cached ? badge.id : (badge.note ?? badge.id),
+  Missing => fallback, Error(reason) => reason
+};
+extern fn token(id: String): String;
+service Library {
+  endpoint find(host: Host, base: String, id: String): String {
+    method: GET;
+    url: "{base}lookup/{id}";
+    query: {"id": id};
+    headers: {"X-Token": host.token(id)};
+    expires: status == 302 || contains(body, "login");
+    parse: trim(body);
+  }
+}
+fixture demo = "西 $2 \\ \"\n";
+test "nested fields and exhaustive result" {
+  let badge = Badge(demo);
+  badge.enabled => true;
+  title(Attempt.Found(badge, true)) => demo;
+  title(Attempt.Missing) => "—";
+  title(Attempt.Error("oops")) => "oops";
+  campus(2) => "东";
+  campus(3) => fallback;
+  Badge("off", Access.Closed, "closed", ["a"], {"x": [2, 3]}).enabled => false;
+}
+
+test "optional elements and default arguments" {
+  Badge("fallback", Access.Default).enabled => false;
+  nextSlot([null, 4, 2]) => 2;
+  nextSlot([null]) => 7;
+  nextSlot([], 5) => 5;
+  str(-1) => "-1";
+  compare(-2, -10) => 1;
+  compare("A", "Z") => -1;
+}

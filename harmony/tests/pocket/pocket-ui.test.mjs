@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
 import { compileFunction } from 'node:vm'
-import * as proto from '../../entry/src/main/ets/features/pocket/PocketProtocol.ts'
+import { root, useHostKits } from '../integration/host-kits.mjs'
+const hooks = useHostKits({})
+const proto = await import(new URL('features/pocket/PocketProtocol.ts', root))
+hooks.deregister()
 
 const ets = new URL('../../entry/src/main/ets/', import.meta.url)
 const read = name => readFileSync(new URL(name, ets), 'utf8').replaceAll('\r\n', '\n')

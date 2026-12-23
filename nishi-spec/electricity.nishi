@@ -1,0 +1,101 @@
+// WMXY dorm electricity. Host code owns the encrypted envelope and transport.
+model ElectricityRoom {
+  roomName: String, usedKwh: Double, remainingKwh: Double,
+  isPoweredOn: Bool, roomVerify: String = ""
+}
+model ElectricitySnapshot {
+  rooms: List<ElectricityRoom> = [], fetchedAt: Long = 0
+}
+union ElectricityParseResult {
+  Success(snapshot: ElectricitySnapshot), NotBound, RoomNotFound, Malformed, Unrecognized
+}
+
+fn normalizeAccount(raw: String): String {
+  let value = trim(raw);
+  return extract(value, "^[0-9]{4,32}") == value ? value : "";
+}
+
+const roomError: String = `(?:学号|账号|帐户|账户).{0,20}(?:查不到|找不到|查无|不存在|未找到|没有|未绑定|有误|错误|无效)|(?:查不到|找不到|查无|不存在|未找到).{0,20}(?:学号|账号|帐户|账户)|(?:未查询到|没有|查询不到).{0,12}(?:房间|宿舍)`;
+fn failure(message: String): ElectricityParseResult =
+  matches(message, roomError) ? ElectricityParseResult.RoomNotFound : ElectricityParseResult.Unrecognized;
+
+fn meterRank(item: Json): Int {
+  let business = firstText(item, ["businesstype", "businessType"]);
+  let device = firstText(item, ["devicename", "deviceName"]);
+  if business == "0" && !contains(device, "空调") return 0;
+  let account = firstText(item, ["accode", "ecardacccode"]);
+  if business == "0" || startsWith(account, "51101") || startsWith(account, "51102") return 1;
+  return 2;
+}
+
+fn selectMeter(items: List<Json>?): Json? =
+  priority(filter(items ?? [], item => isObject(item)), item => meterRank(item));
+
+fn parseRoom(room: Json): ElectricityRoom? {
+  let name = firstText(room, ["roomfullname", "roomnum"]);
+  if blank(name) return null;
+  let detail = selectMeter(firstArray(room, ["detaillist"]));
+  let meter = detail ?? selectMeter(firstArray(room, ["modlist", "modList"]));
+  if meter == null return null;
+  // Aliases belong only to modlist. A present but invalid use is fatal.
+  let today = number(meter, "todayuse") ?? (detail == null ? number(meter, "todayUse") : null);
+  let used = has(meter, "use") ? number(meter, "use") : (today ?? 0.0);
+  if used == null return null;
+  let remaining = number(meter, "odd") ?? (detail == null ? number(meter, "remaining") : null);
+  if remaining == null return null;
+  let on = numericEquals(meter, "status", 1.0) || stringEquals(meter, "status", "1");
+  return ElectricityRoom(name, used, remaining, on, text(room, "roomverify"));
+}
+
+fn parseRoot(root: Json, fetchedAt: Long = nowMillis()): ElectricityParseResult {
+  let envelope = peelBody(root, 3, 4, ["message_", "message", "msg"]);
+  if envelope.blank && matches(envelope.message, roomError) return ElectricityParseResult.RoomNotFound;
+  if envelope.malformed return ElectricityParseResult.Malformed;
+  let payload = envelope.payload;
+  if payload == null return failure(envelope.message);
+  let listed = has(payload, "roomlist");
+  let list = firstArray(payload, ["roomlist"]);
+  if listed && list == null return failure(envelope.message);
+  // The legacy existflag test intentionally checks the lower-case spelling only.
+  if !listed && text(payload, "existflag") == "0" && !has(payload, "detaillist") && !has(payload, "modlist")
+    return ElectricityParseResult.NotBound;
+  let rows = list ?? [payload];
+  if size(rows) == 0 return ElectricityParseResult.NotBound;
+  let rooms = compactMap(rows, row => parseRoom(row));
+  if size(rooms) != size(rows) return failure(envelope.message);
+  return ElectricityParseResult.Success(ElectricitySnapshot(rooms, fetchedAt));
+}
+
+fn parse(raw: String, fetchedAt: Long = nowMillis()): ElectricityParseResult {
+  let root = unwrapJson(raw, 4);
+  if root == null return ElectricityParseResult.Malformed;
+  return parseRoot(root, fetchedAt);
+}
+
+fn roomCount(result: ElectricityParseResult): Int = match result {
+  Success(snapshot) => size(snapshot.rooms), NotBound => 0,
+  RoomNotFound => 0, Malformed => 0, Unrecognized => 0
+};
+
+extern fn encryptRoomQuery(account: String, timestamp: String, randomStr: String): String;
+extern fn decryptResponse(raw: String): String;
+
+service ElectricityService {
+  endpoint fetchRooms(host: Host, account: String, timestamp: String, randomStr: String): ElectricityParseResult {
+    method: POST;
+    url: "https://xqh5.17wanxiao.com/smartWaterAndElectricityService/SWAEEncryptServlet";
+    form: {
+      "encryptData": host.encryptRoomQuery(account, timestamp, randomStr),
+      "randomStr": randomStr, "timestamp": timestamp, "method": "getbindroom"
+    };
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+      "User-Agent": "Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/127.0.0.0 Mobile Safari/537.36 Wanxiao/5.8.6",
+      "Accept": "application/json, text/plain, */*", "Origin": "https://xqh5.17wanxiao.com",
+      "X-Requested-With": "com.newcapec.mobile.ncp",
+      "Referer": "https://xqh5.17wanxiao.com/userwaterelecmini/index.html"
+    };
+    expires: status == 302 || status == 401;
+    parse: parse(host.decryptResponse(body));
+  }
+}

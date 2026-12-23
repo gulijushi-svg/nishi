@@ -1,5 +1,16 @@
 package com.fengkao.timetable.data.classroom
 
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
+import com.fengkao.timetable.generated.classroom.BuildingClassroomGroup as GenBuildingClassroomGroup
+import com.fengkao.timetable.generated.classroom.BuildingOption as GenBuildingOption
+import com.fengkao.timetable.generated.classroom.CampusOption as GenCampusOption
+import com.fengkao.timetable.generated.classroom.EmptyClassroomItem as GenEmptyClassroomItem
+import com.fengkao.timetable.generated.classroom.EmptyClassroomMeta as GenEmptyClassroomMeta
+import com.fengkao.timetable.generated.classroom.groupByBuilding as genGroupByBuilding
+import com.fengkao.timetable.generated.classroom.groupRoomsByFloor as genGroupRoomsByFloor
+import com.fengkao.timetable.generated.classroom.parseClassrooms as genParseClassrooms
+import com.fengkao.timetable.generated.classroom.parseMeta as genParseMeta
 import org.json.JSONObject
 
 /**
@@ -7,7 +18,14 @@ import org.json.JSONObject
  */
 object EmptyClassroomParser {
 
-    fun parseMeta(xqjcJson: String?, qtlbJson: String?): EmptyClassroomMeta {
+    fun parseMeta(xqjcJson: String?, qtlbJson: String?): EmptyClassroomMeta =
+        NishiRollout.execute(
+            domain = NishiDomain.CLASSROOM,
+            native = { parseMetaNative(xqjcJson, qtlbJson) },
+            generated = { genParseMeta(xqjcJson, qtlbJson).toNative() },
+        )
+
+    private fun parseMetaNative(xqjcJson: String?, qtlbJson: String?): EmptyClassroomMeta {
         val buildings = parseBuildings(xqjcJson)
         val qtlb = qtlbJson
             ?.takeIf { it.isNotBlank() }
@@ -27,7 +45,14 @@ object EmptyClassroomParser {
         )
     }
 
-    fun parseClassrooms(kxcdlbJson: String): List<EmptyClassroomItem> {
+    fun parseClassrooms(kxcdlbJson: String): List<EmptyClassroomItem> =
+        NishiRollout.execute(
+            domain = NishiDomain.CLASSROOM,
+            native = { parseClassroomsNative(kxcdlbJson) },
+            generated = { genParseClassrooms(kxcdlbJson).map { it.toNative() } },
+        )
+
+    private fun parseClassroomsNative(kxcdlbJson: String): List<EmptyClassroomItem> {
         val root = runCatching { JSONObject(kxcdlbJson) }.getOrNull() ?: return emptyList()
         val items = root.optJSONArray("items") ?: return emptyList()
         return buildList {
@@ -44,6 +69,25 @@ object EmptyClassroomParser {
         campusId: String = "",
         regularOnly: Boolean = true,
         searchQuery: String = "",
+    ): List<BuildingClassroomGroup> =
+        NishiRollout.execute(
+            domain = NishiDomain.CLASSROOM,
+            native = { groupByBuildingNative(items, campusId, regularOnly, searchQuery) },
+            generated = {
+                genGroupByBuilding(
+                    items = items.map { it.toGen() },
+                    campusId = campusId,
+                    regularOnly = regularOnly,
+                    searchQuery = searchQuery,
+                ).map { it.toNative() }
+            },
+        )
+
+    private fun groupByBuildingNative(
+        items: List<EmptyClassroomItem>,
+        campusId: String,
+        regularOnly: Boolean,
+        searchQuery: String,
     ): List<BuildingClassroomGroup> {
         val query = searchQuery.trim()
         val filtered = items.filter { item ->
@@ -77,7 +121,18 @@ object EmptyClassroomParser {
         )
     }
 
-    fun groupRoomsByFloor(rooms: List<EmptyClassroomItem>): List<Pair<String, List<EmptyClassroomItem>>> {
+    fun groupRoomsByFloor(rooms: List<EmptyClassroomItem>): List<Pair<String, List<EmptyClassroomItem>>> =
+        NishiRollout.execute(
+            domain = NishiDomain.CLASSROOM,
+            native = { groupRoomsByFloorNative(rooms) },
+            generated = {
+                genGroupRoomsByFloor(rooms.map { it.toGen() }).map { group ->
+                    group.label to group.rooms.map { it.toNative() }
+                }
+            },
+        )
+
+    private fun groupRoomsByFloorNative(rooms: List<EmptyClassroomItem>): List<Pair<String, List<EmptyClassroomItem>>> {
         val grouped = LinkedHashMap<String, MutableList<EmptyClassroomItem>>()
         for (room in rooms) {
             val label = floorLabel(room.floor)
@@ -90,6 +145,55 @@ object EmptyClassroomParser {
                 .thenBy { it.first }
         )
     }
+
+    private fun GenCampusOption.toNative(): CampusOption = CampusOption(id, name)
+
+    private fun GenBuildingOption.toNative(): BuildingOption = BuildingOption(code, name, campusId, displayName)
+
+    private fun GenEmptyClassroomItem.toNative(): EmptyClassroomItem = EmptyClassroomItem(
+        id = id,
+        code = code,
+        name = name,
+        buildingCode = buildingCode,
+        buildingName = buildingName,
+        campusId = campusId,
+        campusName = campusName,
+        category = category,
+        seats = seats,
+        floor = floor,
+        borrowable = borrowable,
+    )
+
+    private fun EmptyClassroomItem.toGen(): GenEmptyClassroomItem = GenEmptyClassroomItem(
+        id = id,
+        code = code,
+        name = name,
+        buildingCode = buildingCode,
+        buildingName = buildingName,
+        campusId = campusId,
+        campusName = campusName,
+        category = category,
+        seats = seats,
+        floor = floor,
+        borrowable = borrowable,
+    )
+
+    private fun GenBuildingClassroomGroup.toNative(): BuildingClassroomGroup = BuildingClassroomGroup(
+        buildingCode = buildingCode,
+        officialName = officialName,
+        displayName = displayName,
+        campusId = campusId,
+        campusName = campusName,
+        rooms = rooms.map { it.toNative() },
+    )
+
+    private fun GenEmptyClassroomMeta.toNative(): EmptyClassroomMeta = EmptyClassroomMeta(
+        campuses = campuses.map { it.toNative() },
+        buildings = buildings.map { it.toNative() },
+        currentWeek = currentWeek,
+        currentDayOfWeek = currentDayOfWeek,
+        totalWeeks = totalWeeks,
+    )
 
     private fun parseBuildings(xqjcJson: String?): List<BuildingOption> {
         val raw = xqjcJson?.takeIf { it.isNotBlank() } ?: return emptyList()

@@ -12,6 +12,17 @@
  * `harmony/tests/study/xuexitong-client.test.mjs` 用合成 wire 覆盖。
  */
 
+import { NishiRollout } from '../../core/NishiRollout'
+import {
+  NoticeCategoryCases as NishiNoticeCategoryCases,
+  categoryLabel as nishiCategoryLabel,
+  classify as nishiClassify,
+  extractDeadline as nishiExtractDeadline,
+  parseTime as nishiParseTime,
+  stripHtmlNotice as nishiStripHtmlNotice
+} from '../../generated/NishiXuexitong'
+import type { NoticeCategory as NishiNoticeCategory } from '../../generated/NishiXuexitong'
+
 export const XUEXITONG_PASSPORT_ORIGIN: string = 'https://passport2.chaoxing.com'
 export const XUEXITONG_NOTICE_ORIGIN: string = 'https://notice.chaoxing.com'
 export const XUEXITONG_SCHEDULE_ORIGIN: string = 'https://kb.chaoxing.com'
@@ -241,90 +252,139 @@ function arr(value: unknown): unknown[] {
   return Array.isArray(value) ? value as unknown[] : []
 }
 
-/** Bounded HTML -> plain text, same intent as iOS/Android NoticeFormat.stripHtml. */
-export function xuexitongStripHtml(raw: string): string {
-  if (raw.trim() === '') return ''
-  let text: string = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p\s*>/gi, '\n')
-    .replace(/<\/div\s*>/gi, '\n')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, '&')
-  text = text.replace(/&#(\d+);/g, (_all: string, code: string): string => {
-    const n: number = Number(code)
-    return n > 0 && n <= 0x10FFFF ? String.fromCodePoint(n) : ''
-  })
-  return text.split('\n').map((row: string): string => row.trim()).join('\n')
-    .replace(/\n{3,}/g, '\n\n').trim()
-}
-
-export function xuexitongClassify(title: string, content: string): string {
-  const text: string = title + '\n' + content
-  if (/签到|手势签到|位置签到|签到码|扫码签到/.test(text)) return 'SIGNIN'
-  if (/作业|测验|测试|实验报告|提交|截止|习题|考试|小组任务/.test(text)) return 'HOMEWORK'
-  if (/公告|通知|调课|停课|补课|讲座|活动|课程安排|课件|资料|附件|安装方法|学习资料/.test(text)) return 'ANNOUNCEMENT'
+function xuexitongCategoryFromNishi(category: NishiNoticeCategory): string {
+  if (category === NishiNoticeCategoryCases.Homework) return 'HOMEWORK'
+  if (category === NishiNoticeCategoryCases.Signin) return 'SIGNIN'
+  if (category === NishiNoticeCategoryCases.Announcement) return 'ANNOUNCEMENT'
   return 'OTHER'
 }
 
+function xuexitongCategoryToNishi(category: string): NishiNoticeCategory {
+  if (category === 'HOMEWORK') return NishiNoticeCategoryCases.Homework
+  if (category === 'SIGNIN') return NishiNoticeCategoryCases.Signin
+  if (category === 'ANNOUNCEMENT') return NishiNoticeCategoryCases.Announcement
+  return NishiNoticeCategoryCases.Other
+}
+
+/** Bounded HTML -> plain text, same intent as iOS/Android NoticeFormat.stripHtml. */
+export function xuexitongStripHtml(raw: string): string {
+  return NishiRollout.execute<string>(
+    'xuexitong',
+    (): string => {
+      if (raw.trim() === '') return ''
+      let text: string = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/p\s*>/gi, '\n')
+        .replace(/<\/div\s*>/gi, '\n')
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&apos;/g, "'")
+        .replace(/&amp;/g, '&')
+      text = text.replace(/&#(\d+);/g, (_all: string, code: string): string => {
+        const n: number = Number(code)
+        return n > 0 && n <= 0x10FFFF ? String.fromCodePoint(n) : ''
+      })
+      return text.split('\n').map((row: string): string => row.trim()).join('\n')
+        .replace(/\n{3,}/g, '\n\n').trim()
+    },
+    (): string => nishiStripHtmlNotice(raw),
+    (a: string, b: string): boolean => a === b
+  )
+}
+
+export function xuexitongClassify(title: string, content: string): string {
+  return NishiRollout.execute<string>(
+    'xuexitong',
+    (): string => {
+      const text: string = title + '\n' + content
+      if (/签到|手势签到|位置签到|签到码|扫码签到/.test(text)) return 'SIGNIN'
+      if (/作业|测验|测试|实验报告|提交|截止|习题|考试|小组任务/.test(text)) return 'HOMEWORK'
+      if (/公告|通知|调课|停课|补课|讲座|活动|课程安排|课件|资料|附件|安装方法|学习资料/.test(text)) return 'ANNOUNCEMENT'
+      return 'OTHER'
+    },
+    (): string => xuexitongCategoryFromNishi(nishiClassify(title, content)),
+    (a: string, b: string): boolean => a === b
+  )
+}
+
 export function xuexitongCategoryLabel(category: string): string {
-  switch (category) {
-    case 'HOMEWORK': return '作业'
-    case 'SIGNIN': return '签到'
-    case 'ANNOUNCEMENT': return '公告'
-    default: return '通知'
-  }
+  return NishiRollout.execute<string>(
+    'xuexitong',
+    (): string => {
+      switch (category) {
+        case 'HOMEWORK': return '作业'
+        case 'SIGNIN': return '签到'
+        case 'ANNOUNCEMENT': return '公告'
+        default: return '通知'
+      }
+    },
+    (): string => nishiCategoryLabel(xuexitongCategoryToNishi(category)),
+    (a: string, b: string): boolean => a === b
+  )
 }
 
 export function xuexitongExtractDeadline(title: string, content: string): string {
-  const text: string = title + '\n' + content
-  const patterns: RegExp[] = [
-    /(?:截止|结束)时间[：:\s]*([^\n，。；;]{1,28})/,
-    /截止(?:时间|日期)?[：:\s]*([^\n，。；;]{1,28})/,
-    /(?:请)?于\s*([^\n，。；;]{1,24}?)\s*(?:前|之前)/,
-    /([本今明后]?周[一二三四五六日天]\s*(?:\d{1,2}[:：]\d{2})?)/,
-    /(\d{1,2}月\d{1,2}日(?:\s*\d{1,2}[:：]\d{2})?)/
-  ]
-  for (let i: number = 0; i < patterns.length; i++) {
-    const m: RegExpExecArray | null = patterns[i].exec(text)
-    if (m !== null) {
-      const raw: string = m[1].replace(/^[ ：:，,。；;\t]+|[ ：:，,。；;\t]+$/g, '')
-      if (raw !== '') return raw.slice(0, 28)
-    }
-  }
-  return ''
+  return NishiRollout.execute<string>(
+    'xuexitong',
+    (): string => {
+      const text: string = title + '\n' + content
+      const patterns: RegExp[] = [
+        /(?:截止|结束)时间[：:\s]*([^\n，。；;]{1,28})/,
+        /截止(?:时间|日期)?[：:\s]*([^\n，。；;]{1,28})/,
+        /(?:请)?于\s*([^\n，。；;]{1,24}?)\s*(?:前|之前)/,
+        /([本今明后]?周[一二三四五六日天]\s*(?:\d{1,2}[:：]\d{2})?)/,
+        /(\d{1,2}月\d{1,2}日(?:\s*\d{1,2}[:：]\d{2})?)/
+      ]
+      for (let i: number = 0; i < patterns.length; i++) {
+        const m: RegExpExecArray | null = patterns[i].exec(text)
+        if (m !== null) {
+          const raw: string = m[1].replace(/^[ ：:，,。；;\t]+|[ ：:，,。；;\t]+$/g, '')
+          if (raw !== '') return raw.slice(0, 28)
+        }
+      }
+      return ''
+    },
+    (): string => nishiExtractDeadline(title, content) ?? '',
+    (a: string, b: string): boolean => a === b
+  )
 }
 
 /** Approximate iOS NoticeFormat.parseTime (Asia/Shanghai dates -> epoch milliseconds). */
 export function xuexitongParseTime(raw: string, now: number = Date.now()): number {
-  const text: string = raw.trim()
-  if (text === '') return 0
-  const normalized: string = text.replace(/\//g, '-').replace(/年|月/g, '-').replace(/日/g, '')
-  const full: RegExpExecArray | null = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(normalized)
-  if (full !== null) {
-    const ms: number = Date.UTC(Number(full[1]), Number(full[2]) - 1, Number(full[3]),
-      Number(full[4] ?? '0') - 8, Number(full[5] ?? '0'), Number(full[6] ?? '0'))
-    return Number.isFinite(ms) && ms > 0 ? ms : 0
-  }
-  const short: RegExpExecArray | null = /^(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(normalized)
-  if (short === null) return 0
-  const current: Date = new Date(now + 28800000)
-  let year: number = current.getUTCFullYear()
-  let ms: number = Date.UTC(year, Number(short[1]) - 1, Number(short[2]), Number(short[3] ?? '0') - 8,
-    Number(short[4] ?? '0'), Number(short[5] ?? '0'))
-  if (ms > now + 30 * 86400000) {
-    year--
-    ms = Date.UTC(year, Number(short[1]) - 1, Number(short[2]), Number(short[3] ?? '0') - 8,
-      Number(short[4] ?? '0'), Number(short[5] ?? '0'))
-  }
-  return Number.isFinite(ms) && ms > 0 ? ms : 0
+  return NishiRollout.execute<number>(
+    'xuexitong',
+    (): number => {
+      const text: string = raw.trim()
+      if (text === '') return 0
+      const normalized: string = text.replace(/\//g, '-').replace(/年|月/g, '-').replace(/日/g, '')
+      const full: RegExpExecArray | null = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(normalized)
+      if (full !== null) {
+        const ms: number = Date.UTC(Number(full[1]), Number(full[2]) - 1, Number(full[3]),
+          Number(full[4] ?? '0') - 8, Number(full[5] ?? '0'), Number(full[6] ?? '0'))
+        return Number.isFinite(ms) && ms > 0 ? ms : 0
+      }
+      const short: RegExpExecArray | null = /^(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(normalized)
+      if (short === null) return 0
+      const current: Date = new Date(now + 28800000)
+      let year: number = current.getUTCFullYear()
+      let ms: number = Date.UTC(year, Number(short[1]) - 1, Number(short[2]), Number(short[3] ?? '0') - 8,
+        Number(short[4] ?? '0'), Number(short[5] ?? '0'))
+      if (ms > now + 30 * 86400000) {
+        year--
+        ms = Date.UTC(year, Number(short[1]) - 1, Number(short[2]), Number(short[3] ?? '0') - 8,
+          Number(short[4] ?? '0'), Number(short[5] ?? '0'))
+      }
+      return Number.isFinite(ms) && ms > 0 ? ms : 0
+    },
+    (): number => nishiParseTime(raw, now),
+    (a: number, b: number): boolean => a === b
+  )
 }
 
 export function xuexitongParseWeeks(raw: string): number[] {

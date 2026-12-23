@@ -2,7 +2,9 @@
 import { strict as assert } from 'node:assert'
 import crypto from 'node:crypto'
 import { test } from 'node:test'
-import {
+import { root, useHostKits } from '../integration/host-kits.mjs'
+const hooks = useHostKits({})
+const {
   pocketCanSend, pocketMore, mergePocketActivities, pocketSharedActivity, pocketScan,
   POCKET_SCHOOL_NAME, PocketClient, PocketError, MemoryPocketSessionStore,
   pocketAcademicStudentId, pocketApplyLogin, pocketEnsureOk, pocketFailureKind, pocketFlag,
@@ -14,7 +16,8 @@ import {
   pocketMonthGrid, pocketMarkedDays, pocketActivitiesOnDay, pocketCreditTabs, pocketCreditLabel,
   pocketParseCreditOverview, pocketParseCreditCategories, filterPocketCreditCategories,
   pocketParseCreditRecords, pocketParseCreditRecordDetail, mergePocketCreditRecords
-} from '../../entry/src/main/ets/features/pocket/PocketProtocol.ts'
+} = await import(new URL('features/pocket/PocketProtocol.ts', root))
+hooks.deregister()
 
 class QueueWire {
   constructor(replies) { this.queue = replies.slice(); this.seen = [] }

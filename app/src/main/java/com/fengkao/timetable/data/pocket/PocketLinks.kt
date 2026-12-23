@@ -1,5 +1,10 @@
 package com.fengkao.timetable.data.pocket
 
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
+import com.fengkao.timetable.generated.pocket.activityId as genActivityId
+import com.fengkao.timetable.generated.pocket.extractActivityId as genExtractActivityId
+import com.fengkao.timetable.generated.pocket.isTrustedWebUrl as genIsTrustedWebUrl
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
@@ -23,7 +28,13 @@ object PocketLinks {
         .mapTo(linkedSetOf()) { "https://$it" }
 
     /** Bridge permissions apply only to exact, known TLS origins. */
-    fun isTrustedWebUrl(raw: String?): Boolean {
+    fun isTrustedWebUrl(raw: String?): Boolean = NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = { isTrustedWebUrlNative(raw) },
+        generated = { genIsTrustedWebUrl(raw) },
+    )
+
+    private fun isTrustedWebUrlNative(raw: String?): Boolean {
         val uri = runCatching { URI(raw?.trim().orEmpty()) }.getOrNull() ?: return false
         val host = uri.host?.lowercase() ?: return false
         if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawUserInfo != null) return false
@@ -32,18 +43,30 @@ object PocketLinks {
     }
 
     /** 从整段聊天/分享文案或纯链接中提取活动编号。 */
-    fun extractActivityId(raw: String?): Long? {
+    fun extractActivityId(raw: String?): Long? = NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = { extractActivityIdNative(raw) },
+        generated = { genExtractActivityId(raw) },
+    )
+
+    private fun extractActivityIdNative(raw: String?): Long? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
-        activityId(text)?.let { return it }
+        activityIdNative(text)?.let { return it }
         for (match in EMBEDDED_URL.findAll(text)) {
             val candidate = match.value.trimEnd('.', ',', ';', '!', '?', '。', '，', '；', '！', '？')
-            activityId(candidate)?.let { return it }
+            activityIdNative(candidate)?.let { return it }
         }
         return null
     }
 
-    fun activityId(raw: String?): Long? {
+    fun activityId(raw: String?): Long? = NishiRollout.execute(
+        domain = NishiDomain.POCKET,
+        native = { activityIdNative(raw) },
+        generated = { genActivityId(raw) },
+    )
+
+    private fun activityIdNative(raw: String?): Long? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
         val uri = runCatching { URI(text) }.getOrNull() ?: return null
@@ -120,7 +143,7 @@ object PocketLinks {
             if (type.isNotEmpty() && type != "event") return null
             val id = jsonLong(json.opt("relation_id"))
             if (id > 0L) return id
-            return activityId(json.optString("redirect_url"))
+            return activityIdNative(json.optString("redirect_url"))
         }
         val type = Regex(""""redirect_type"\s*:\s*"([^"]*)"""").find(text)?.groupValues?.get(1)?.trim().orEmpty()
         if (type.isNotEmpty() && type != "event") return null
@@ -130,7 +153,7 @@ object PocketLinks {
     private fun activityIdFromParam(raw: String): Long? {
         val decoded = decodeBase64(raw) ?: return null
         val json = runCatching { JSONObject(decoded) }.getOrNull() ?: return null
-        return activityId(json.optString("url"))
+        return activityIdNative(json.optString("url"))
     }
 
     private fun decodeBase64(raw: String): String? {

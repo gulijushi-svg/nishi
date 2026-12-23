@@ -1,0 +1,120 @@
+fixture multiple = `{"result_":"true","body":{"roomlist":[
+  {"roomfullname":" 东1-101 ","roomverify":" v1 ","detaillist":[
+    {"businesstype":"0","devicename":"空调","use":"999","odd":999},
+    {"businessType":0,"deviceName":"照明","use":"12.5","odd":"33.25","status":" 1 "}]},
+  {"roomnum":"B202","modlist":[{"todayUse":"2.5","remaining":"8","status":0}]}
+]}}`;
+fixture mixed = `{"roomlist":[{"roomnum":"A","detaillist":[{"odd":1}]},null]}`;
+fixture wrapped = `{"body":"{\"body\":\"{\\\"roomlist\\\":[]}\"}"}`;
+fixture detail = `{"roomfullname":" null ","roomnum":" C ","roomverify":null,"detaillist":[false,{"todayuse":"bad","todayUse":99,"odd":" -1e1 ","status":1}]}`;
+fixture fallback = `{"roomnum":"R","detaillist":[null],"modlist":{},"modList":[
+  {"businessType":"1","odd":-1},{"ecardacccode":"51102001","use":"0.25","remaining":7,"status":"1.0"},
+  {"businesstype":0,"devicename":"空调","odd":33}]}`;
+
+test "account boundaries use trimmed digits only" {
+  normalizeAccount("  0012 ") => "0012";
+  normalizeAccount("123") => "";
+  normalizeAccount("00001111222233334444555566667777") => "00001111222233334444555566667777";
+  normalizeAccount("000011112222333344445555666677778") => "";
+  normalizeAccount("1A23") => "";
+}
+test "the first non-AC electric meter wins and the timestamp is preserved" {
+  let value = parse(multiple, 1766000000000);
+  value => ElectricityParseResult.Success(ElectricitySnapshot([
+    ElectricityRoom("东1-101", 12.5, 33.25, true, "v1"), ElectricityRoom("B202", 2.5, 8.0, false)
+  ], 1766000000000));
+  roomCount(value) => 2;
+}
+test "detail fields have narrower aliases and usable zero defaults" {
+  parse(detail, 12) => ElectricityParseResult.Success(ElectricitySnapshot([ElectricityRoom("C", 0.0, -10.0, true)], 12));
+  parse(`{"roomnum":"A","detaillist":[{"remaining":5}],"modlist":[{"odd":4}]}`, 1) => ElectricityParseResult.Unrecognized;
+  parse(`{"roomnum":"A","detaillist":[{"use":null,"todayuse":2,"odd":4}]}`, 1) => ElectricityParseResult.Unrecognized;
+}
+test "account-prefix fallback is stable and string status must equal one" {
+  parse(fallback, 7) => ElectricityParseResult.Success(ElectricitySnapshot([ElectricityRoom("R", 0.25, 7.0, false)], 7));
+  parse(`{"roomnum":"S","modlist":[{"odd":"bad","remaining":5,"status":true}]}`, 9) =>
+    ElectricityParseResult.Success(ElectricitySnapshot([ElectricityRoom("S", 0.0, 5.0, false)], 9));
+  parse(`{"roomnum":"S","modlist":[],"modList":[{"odd":5}]}`, 9) => ElectricityParseResult.Unrecognized;
+}
+test "null, nonfinite and non-numeric readings invalidate a room" {
+  parse(`{"roomnum":"S","detaillist":[{"odd":"NaN"}]}`, 1) => ElectricityParseResult.Unrecognized;
+  parse(`{"roomnum":"S","detaillist":[{"use":"Infinity","odd":2}]}`, 1) => ElectricityParseResult.Unrecognized;
+  parse(`{"roomnum":"S","modlist":[{"use":true,"odd":2}]}`, 1) => ElectricityParseResult.Unrecognized;
+  parse(mixed, 8) => ElectricityParseResult.Unrecognized;
+}
+test "unbound accounts and the case-sensitive existflag rule" {
+  parse(wrapped, 1) => ElectricityParseResult.NotBound;
+  parse(`{"roomlist":[]}`, 1) => ElectricityParseResult.NotBound;
+  parse(`{"existflag":0}`, 1) => ElectricityParseResult.NotBound;
+  parse(`{"existflag":"0","modList":[{"odd":5}]}`, 1) => ElectricityParseResult.NotBound;
+  parse(`{"existflag":"0","modlist":null}`, 1) => ElectricityParseResult.Unrecognized;
+  parse(`{"roomlist":null}`, 1) => ElectricityParseResult.Unrecognized;
+}
+test "retain the last nonempty message and respect the alias order" {
+  parse(`{"message_":"学号查不到房间","message":"其他","body":"  "}`, 1) => ElectricityParseResult.RoomNotFound;
+  parse(`{"message":"没有查询到该宿舍","body":{"msg":" null ","roomlist":[{}]}}`, 1) => ElectricityParseResult.RoomNotFound;
+  parse(`{"message":"学号无效","body":{"msg":"其他","body":null}}`, 1) => ElectricityParseResult.Unrecognized;
+  parse(`{"msg":"未找到\n该帐户","body":false}`, 1) => ElectricityParseResult.RoomNotFound;
+  parse(`{"msg":"未查询到宿舍","body":"[]"}`, 1) => ElectricityParseResult.Unrecognized;
+  parse(`{"msg":"账号有误","body":"{"}`, 1) => ElectricityParseResult.Malformed;
+}
+test "document and body budgets are independent" {
+  parse(`"\"\\\"{\\\\\\\"roomlist\\\\\\\":[]}\\\"\""`, 1) => ElectricityParseResult.NotBound;
+  parse(`"\"\\\"\\\\\\\"{}\\\\\\\"\\\"\""`, 1) => ElectricityParseResult.Malformed;
+  parse(`{"body":{"body":{"body":{"roomlist":[]}}}}`, 1) => ElectricityParseResult.Unrecognized;
+  parse(`{"body":""}`, 1) => ElectricityParseResult.Malformed;
+  parse("{} trailing", 1) => ElectricityParseResult.Malformed;
+  parse("{", 1) => ElectricityParseResult.Malformed;
+  parse("[]", 1) => ElectricityParseResult.Unrecognized;
+  parse("null", 1) => ElectricityParseResult.Unrecognized;
+}
+test "all negative cases match exhaustively" {
+  roomCount(ElectricityParseResult.NotBound) => 0;
+  roomCount(ElectricityParseResult.Unrecognized) => 0;
+  roomCount(ElectricityParseResult.Malformed) => 0;
+  roomCount(ElectricityParseResult.RoomNotFound) => 0;
+}
+
+test "error lengths include the boundaries and exclude unrelated room errors" {
+  failure("账户12345678901234567890无效") => ElectricityParseResult.RoomNotFound;
+  failure("账户123456789012345678901无效") => ElectricityParseResult.Unrecognized;
+  failure("找不到12345678901234567890学号") => ElectricityParseResult.RoomNotFound;
+  failure("没有123456789012宿舍") => ElectricityParseResult.RoomNotFound;
+  failure("查询不到1234567890123房间") => ElectricityParseResult.Unrecognized;
+  failure("房间不存在") => ElectricityParseResult.Unrecognized;
+}
+test "fallback meters retain order and credentials use alias priority" {
+  parse(`{"roomnum":203,"modList":[null,{"odd":9},{"accode":"511019","odd":1,"status":1.5},{"businessType":0,"deviceName":"空调","odd":8}]}`, 8) =>
+    ElectricityParseResult.Success(ElectricitySnapshot([ElectricityRoom("203", 0.0, 1.0, false)], 8));
+  parse(`{"roomnum":"南","detaillist":[{"odd":4,"status":"01"},{"odd":5}]}`, 3) =>
+    ElectricityParseResult.Success(ElectricitySnapshot([ElectricityRoom("南", 0.0, 4.0, false)], 3));
+  parse(`{"roomnum":"X","modlist":[{"use":" 1.25f ","odd":"-.5D","status":1.0}]}`, 11) =>
+    ElectricityParseResult.Success(ElectricitySnapshot([ElectricityRoom("X", 1.25, -0.5, true)], 11));
+  parse(`{"roomnum":"X","modlist":[{"use":"0x10","odd":2}]}`, 0) => ElectricityParseResult.Unrecognized;
+}
+test "JSON absence and numeric zero remain distinguishable" {
+  let doc = unwrapJson(`{"a":"null","b":"  B  ","v":null,"zero":0,"rows":[],"backup":[1]}`, 1);
+  has(doc, "missing") => false;
+  has(doc, "v") => true;
+  firstText(doc, ["a", "v", "b"]) => "B";
+  number(doc, "v") => null;
+  number(doc, "zero") ?? 5.0 => 0.0;
+  size(firstArray(doc, ["rows","backup"]) ?? []) => 0;
+  has(unwrapJson("{}", 0), "x") => false;
+}
+
+test "JSON null is a value and malformed input takes the fallback" {
+  let empty = unwrapJson("null", 1) ?? objectJson("{}");
+  let repaired = unwrapJson("{", 1) ?? objectJson("{}");
+  isObject(empty) => false;
+  isObject(repaired) => true;
+}
+
+test "account trim accepts campus whitespace and rejects a BOM or zero width space" {
+  normalizeAccount("\u001c1234\u001f") => "1234";
+  normalizeAccount("\u00a01234\u3000") => "1234";
+  normalizeAccount("1234\u200b") => "";
+  normalizeAccount("1234\u0085") => "";
+  normalizeAccount("\ufeff1234") => "";
+  normalizeAccount("１２３４") => "";
+}

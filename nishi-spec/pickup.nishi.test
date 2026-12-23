@@ -1,0 +1,195 @@
+fixture taobaoMixed = `{"data":{"data":{"pkgResultResps":[{"stationName":"测试驿站","certainPickupWaybillList":[{"pickupCode":"1111"},{"waybillNo":"YT1234****9012","pickupCode":"2222"},{"waybillNo":"YT123456789013","pickupCode":"3333"},{"waybillNo":"yt123456789012","status":"3","stationType":"YZ","pickupCode":"A-12-0304"}]}]}}}`;
+fixture taobaoClosedA = `{"data":{"data":{"pkgResultResps":[{"stationName":"测试驿站","certainPickupWaybillList":[{"waybillNo":"YT123456789012","status":"3","pickupCode":"A-12-0304"},{"waybillNo":"YT123456789012","status":"4","pickupCode":"A-12-0304"}]}]}}}`;
+fixture taobaoClosedB = `{"data":{"data":{"pkgResultResps":[{"stationName":"测试驿站","certainPickupWaybillList":[{"waybillNo":"YT123456789012","pickedWaybill":true,"pickupCode":"A-12-0304"},{"waybillNo":"YT123456789012","status":"3","pickupCode":"A-12-0304"}]}]}}}`;
+fixture taobaoClosedC = `{"data":{"data":{"pkgResultResps":[{"stationName":"测试驿站","certainPickupWaybillList":[{"waybillNo":"YT123456789012","status":"3","pickupCode":"A-12-0304"},{"waybillNo":"YT123456789012","signTime":1234,"pickupCode":"A-12-0304"}]}]}}}`;
+fixture taobaoMasked = `{"data":{"data":{"pkgResultResps":[{"stationName":"测试驿站","certainPickupWaybillList":[{"waybillNo":"YT123456789012","status":"3","stationType":"other","pickupCode":"1-**-1234"}]}]}}}`;
+fixture taobaoUnrelated = `{"data":{"data":{"pkgResultResps":[{"stationName":"测试驿站","certainPickupWaybillList":[{"pickupCode":"1111"},{"waybillNo":"YT1234****9012","pickupCode":"2222"},{"waybillNo":"YT123456789013","pickupCode":"3333"}]}]}}}`;
+
+test "platform labels and normalization cover all cases" {
+  platformLabel(Platform.Pdd) => "拼多多";
+  platformLabel(Platform.Taobao) => "淘宝";
+  platformLabel(Platform.Sf) => "顺丰";
+  normalizePlatform("pdd") => Platform.Pdd;
+  normalizePlatform(" PDD ") => Platform.Pdd;
+  normalizePlatform("taobao") => Platform.Taobao;
+  normalizePlatform("TAOBAO") => Platform.Taobao;
+  normalizePlatform("sf") => Platform.Sf;
+  normalizePlatform(" SF ") => Platform.Sf;
+  normalizePlatform("cainiao") => null;
+  normalizePlatform("") => null;
+}
+
+test "waybill extraction skips phones and masked numbers" {
+  isCompleteWaybill("YT123456789012") => true;
+  isCompleteWaybill("yt123456789012") => true;
+  isCompleteWaybill("13800138000") => false;
+  isCompleteWaybill("8613800138000") => false;
+  isCompleteWaybill("ABC12345") => false;
+  isCompleteWaybill("YT1234****9012") => false;
+  isSfWaybill("SF1234567890123") => true;
+  isSfWaybill("sf1234567890123") => false;
+  isSfWaybill("YT1234567890123") => false;
+  extractWaybill("您的顺丰包裹已到达，运单号 SF1234567890123，请及时取件。") => "SF1234567890123";
+  extractWaybill("收件人 13800138000 单号 YT1234567890123") => "YT1234567890123";
+  extractWaybill("包裹sf123456789012已到站") => "SF123456789012";
+  extractWaybill("订单 123456789099 运单号：123456789012") => "123456789012";
+  extractWaybill("13800138000") => "";
+  extractWaybill("+86 13800138000") => "";
+  extractWaybill("YT123456789012***") => "";
+  extractWaybill("单号 YT123456789012＊") => "";
+  extractWaybill("****123456789012") => "";
+  extractWaybill("YT12345678****9012") => "";
+  extractWaybill("请用验证码 123456 登录") => "";
+  extractWaybillFromMessage("123456789012") => null;
+}
+
+test "pickup code usability and binding match Android rules" {
+  usablePickupCode("0123") => true;
+  usablePickupCode("A-12-0304") => true;
+  usablePickupCode("12345678") => true;
+  usablePickupCode("123456789") => false;
+  usablePickupCode("12-xx-3344") => false;
+  usablePickupCode("***") => false;
+  usablePickupCode("12--33") => false;
+  usablePickupCode("123-") => false;
+  usablePickupCode("ABC") => false;
+  usablePickupCode(null) => false;
+  let pddCode = PickupCode("YT123456789012", Platform.Pdd, "0123");
+  matchPickupCode(pddCode, "YT123456789012", Platform.Pdd) => pddCode;
+  matchPickupCode(pddCode, "YT123456789012", Platform.Taobao) => null;
+  matchPickupCode(PickupCode("YT123456789012", Platform.Pdd, "YT123456789012"), "YT123456789012", Platform.Pdd) => null;
+  matchPickupCode(PickupCode("YT123456789012", Platform.Pdd, "12-xx-3344"), "YT123456789012", Platform.Pdd) => null;
+}
+
+test "sms and notification extraction ignore verification and dates" {
+  containsVerificationCode("您的验证码是 382911") => true;
+  containsVerificationCode("Your OTP is 123456") => true;
+  containsVerificationCode("取件码 5-2-1088") => false;
+  normalizeStationName("包裹已到妈妈驿站") => "妈妈驿站";
+  normalizeStationName("东门代收点") => "东门代收点";
+
+  extractPickupMessage("【菜鸟驿站】您的圆通包裹已到菜鸟驿站，取件码 5-2-1088，请凭码取件。", 1700000000000) =>
+    SmsPickup("5-2-1088|菜鸟驿站|19675", "5-2-1088", "圆通速递", "菜鸟驿站", null, 1700000000000);
+  extractPickupMessage("顺丰快递已到菜鸟驿站，取件码为【5－1－1008】", 1) =>
+    SmsPickup("5-1-1008|菜鸟驿站|0", "5-1-1008", "顺丰速运", "菜鸟驿站", null, 1);
+  extractPickupMessage("您的包裹已到妈妈驿站，请凭 A-12-0345 取件", 1) =>
+    SmsPickup("A-12-0345|妈妈驿站|0", "A-12-0345", "", "妈妈驿站", null, 1);
+  extractPickupMessage("请凭1009取件", 1) =>
+    SmsPickup("1009||0", "1009", "", "", null, 1);
+  extractPickupMessage("快递已到凭5-2-1008到店取货", 1) =>
+    SmsPickup("5-2-1008||0", "5-2-1008", "", "", null, 1);
+  extractPickupMessage("取件码 12-12-2026", 1) =>
+    SmsPickup("12-12-2026||0", "12-12-2026", "", "", null, 1);
+  extractPickupMessage("妈妈驿站 12-12-2026，凭442-2-809到店领取", 1) =>
+    SmsPickup("442-2-809|妈妈驿站|0", "442-2-809", "", "妈妈驿站", null, 1);
+  extractPickupMessage("菜鸟驿站 A1-3-0543", 1) =>
+    SmsPickup("A1-3-0543|菜鸟驿站|0", "A1-3-0543", "菜鸟驿站", "菜鸟驿站", null, 1);
+  extractPickupMessage("【菜鸟驿站】张三 13900001111，运单号SF123456789012，取件码 5-1-1088，其他私密文字", 1234) =>
+    SmsPickup("5-1-1088|菜鸟驿站|0", "5-1-1088", "菜鸟驿站", "菜鸟驿站", "SF123456789012", 1234);
+
+  extractPickupMessage("您的验证码是 382911，请勿泄露。", 1) => null;
+  extractPickupMessage("验证码123456，取件码 1111", 1) => null;
+  extractPickupMessage("快递将在12-12-2026送达", 1) => null;
+  extractPickupMessage("菜鸟驿站 4-56-789＊", 1) => null;
+  extractPickupMessage("中通包裹 *4-56-789", 1) => null;
+  extractPickupMessage("取件码 4-xx-789", 1) => null;
+  extractPickupMessage("取件码 123***", 1) => null;
+  extractPickupMessage("取件码 ***123", 1) => null;
+  extractPickupMessage("取件码是SF12345678", 1) => null;
+  extractPickupMessage("取件码 123456789", 1) => null;
+
+  extractPickupNotification("com.cainiao.wireless", "包裹到站", "取件码 A12-3456", 1700000000000) =>
+    SmsPickup("A12-3456|菜鸟驿站|19675", "A12-3456", "菜鸟驿站", "菜鸟驿站", null, 1700000000000);
+  extractPickupNotification("com.xunmeng.pinduoduo", "到站提醒", "取件码 3-2-1009", 86400000) =>
+    SmsPickup("3-2-1009|多多驿站|1", "3-2-1009", "多多驿站", "多多驿站", null, 86400000);
+  extractPickupNotification("com.fcbox.hivebox", "", "取件码 582963", 0) =>
+    SmsPickup("582963|丰巢|0", "582963", "丰巢", "丰巢", null, 0);
+}
+
+test "sf identity formula and pickup parsing enforce collection guards" {
+  buildSfIdentityCode(1790620521, "2853414300") => "150610521ACS2853414300";
+  parseSfPickup(`{"code":"200"}`, "SF123456789012") => null;
+  parseSfPickup(`{"billCode":"SF123456789013","pickupCode":"4112"}`, "SF123456789012") => null;
+  parseSfPickup(`{"state":"already_out_warehouse","pickupCode":"4112"}`, "SF123456789012") => null;
+  parseSfPickup(`{"outTime":100,"state":"wait_out_warehouse","pickupCode":"4112"}`, "SF123456789012") => null;
+  parseSfPickup(`{"outTime":0,"pickupCode":"0412"}`, "SF123456789012") =>
+    PickupCode("SF123456789012", Platform.Sf, "0412");
+}
+
+test "pdd error sanitization, identity expiry, and pickup parsing" {
+  sanitizePddError("手机号 13800138000 发码过频", "40012") => "拼多多请求失败（错误码 40012）";
+  sanitizePddError("138****1234", "40012") => "拼多多请求失败（错误码 40012）";
+  sanitizePddError(`{"uid":123456}`, "40012") => "拼多多请求失败（错误码 40012）";
+  sanitizePddError("见 https://example.com/help", "40012") => "拼多多请求失败（错误码 40012）";
+  sanitizePddError("账户 123456789 异常", "40012") => "拼多多请求失败（错误码 40012）";
+  sanitizePddError("操作过于频繁，请稍后再试", "54001") => "操作过于频繁，请稍后再试 (54001)";
+  sanitizePddError(null, "40001") => "拼多多请求失败（错误码 40001）";
+
+  let now: Long = 1850000000000;
+  let expectedId = IdentityCode(Platform.Pdd, CodeType.Barcode, "DD-SAMPLE-01", 1850000603000);
+  parsePddIdentity(`{"identification_code":"DD-SAMPLE-01","expire_mills":603000}`, now) => expectedId;
+  parsePddIdentity(`{"identification_code":"DD-SAMPLE-01","expire_mills":"603000"}`, now) => expectedId;
+  parsePddIdentity(`{"identification_code":"DD-SAMPLE-01","expire_mills":1850000603000}`, now) => expectedId;
+  parsePddIdentity(`{"result":{"identification_code":"DD-SAMPLE-01","expire_mills":603000}}`, now) => expectedId;
+  parsePddIdentity(`{"identification_code":"DD-SAMPLE-01","expire_mills":0}`, now) => null;
+  parsePddIdentity(`{"identification_code":"DD-SAMPLE-01","expire_mills":-1}`, now) => null;
+  parsePddIdentity(`{"identification_code":"DD-SAMPLE-01","expire_mills":1}`, now) => null;
+  parsePddIdentity(`{"identification_code":"DD-SAMPLE-01","expire_mills":1849999999999}`, now) => null;
+  parsePddIdentity(`{"identification_code":"DD-SAMPLE-01","expire_mills":9223372036854775807}`, now) => null;
+  parsePddIdentity(`{"identification_code":"DD-****-01","expire_mills":603000}`, now) => null;
+  parsePddIdentity(`{"identification_code":12345678,"expire_mills":603000}`, now) => null;
+
+  parsePddPickup(`{"status_type":400,"pick_code":"取件码：A-05-0432"}`) =>
+    PddPickupParsed("A-05-0432", null, ExpressStatus.WaitPickup);
+  parsePddPickup(`{"pick_code":"***","track_desc":"已放入驿站，取货码 4-12-0801"}`) =>
+    PddPickupParsed("4-12-0801", null, ExpressStatus.WaitPickup);
+  parsePddPickup(`{"track_desc":"已到达[妈妈驿站]东门门店，取件码 9-1-2026"}`) =>
+    PddPickupParsed("9-1-2026", "妈妈驿站东门门店", ExpressStatus.WaitPickup);
+  parsePddPickup(`{"track_desc":"已投递至【菜鸟驿站西门】，待取件"}`) =>
+    PddPickupParsed(null, "菜鸟驿站西门", ExpressStatus.WaitPickup);
+  parsePddPickup(`{"track_desc":"已揽收【上海转运中心】","status_type":200}`) =>
+    PddPickupParsed(null, null, ExpressStatus.InTransit);
+  parsePddPickup(`{"track_desc":"取件码 123***","verify_code":"663344"}`) =>
+    PddPickupParsed(null, null, ExpressStatus.Unknown);
+  parsePddPickup(`{"tracking_number":"YT123456789012","pickup_code":"YT123456789012"}`) =>
+    PddPickupParsed(null, null, ExpressStatus.Unknown);
+  parsePddPickup(`{"status_type":"500","pick_code":"1111"}`) =>
+    PddPickupParsed(null, null, ExpressStatus.Picked);
+  parsePddPickup(`{"track_desc":"已取件，取件码 1111"}`) =>
+    PddPickupParsed(null, null, ExpressStatus.Picked);
+  parsePddPickup(`{"status_type_desc":"已过期","pick_code":"1111"}`) =>
+    PddPickupParsed(null, null, ExpressStatus.Timeout);
+}
+
+test "taobao search matching requires full waybill and lets closed status win" {
+  matchTaobaoSearch(taobaoUnrelated, "YT123456789012") => null;
+  matchTaobaoSearch(taobaoMixed, "YT123456789012") =>
+    TaobaoSearchMatch("测试驿站", "YZ", "A-12-0304", ExpressStatus.WaitPickup);
+  matchTaobaoSearch(taobaoClosedA, "YT123456789012") =>
+    TaobaoSearchMatch("测试驿站", null, null, ExpressStatus.Picked);
+  matchTaobaoSearch(taobaoClosedB, "YT123456789012") =>
+    TaobaoSearchMatch("测试驿站", null, null, ExpressStatus.Picked);
+  matchTaobaoSearch(taobaoClosedC, "YT123456789012") =>
+    TaobaoSearchMatch("测试驿站", null, null, ExpressStatus.Picked);
+  matchTaobaoSearch(taobaoMasked, "YT123456789012") =>
+    TaobaoSearchMatch("测试驿站", null, null, ExpressStatus.WaitPickup);
+  matchTaobaoSearch(`{"data":{"data":{"needLogin":true,"pkgResultResps":[{"stationName":"测试驿站","certainPickupWaybillList":[{"waybillNo":"YT123456789012","status":"3","pickupCode":"A-12-0304"}]}]}}}`, "YT123456789012") => null;
+}
+
+test "login url verification enforces https platform origins" {
+  acceptsLoginUrl(Platform.Taobao, "https://login.m.taobao.com/login.htm") => true;
+  acceptsLoginUrl(Platform.Taobao, "https://passport.taobao.com/iv/") => true;
+  acceptsLoginUrl(Platform.Taobao, "https://taobao.com:443/") => true;
+  acceptsLoginUrl(Platform.Pdd, "https://mobile.yangkeduo.com/psnl_verification.html") => true;
+  acceptsLoginUrl(Platform.Sf, "https://appassets.androidplatform.net/assets/sf_geetest.html") => true;
+  acceptsLoginUrl(Platform.Taobao, "http://login.m.taobao.com/") => false;
+  acceptsLoginUrl(Platform.Taobao, "https://taobao.com.example.org/") => false;
+  acceptsLoginUrl(Platform.Taobao, "https://x@taobao.com/") => false;
+  acceptsLoginUrl(Platform.Taobao, "https://taobao.com:444/") => false;
+  acceptsLoginUrl(Platform.Taobao, "https://faketaobao.com/") => false;
+  acceptsLoginUrl(Platform.Taobao, "file:///android_asset/index.html") => false;
+  acceptsLoginUrl(Platform.Taobao, "data:text/plain,taobao.com") => false;
+  acceptsLoginUrl(Platform.Taobao, "intent://taobao.com") => false;
+  acceptsLoginUrl(Platform.Pdd, "https://example.org/?url=https://mobile.yangkeduo.com/") => false;
+  acceptsLoginUrl(Platform.Sf, "https://appassets.androidplatform.net/assets/other.html") => false;
+}

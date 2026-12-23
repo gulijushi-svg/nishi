@@ -2,7 +2,9 @@
 import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import {
+import { root, useHostKits } from '../integration/host-kits.mjs'
+const hooks = useHostKits({})
+const {
   XUEXITONG_AES_KEY,
   XUEXITONG_CAPTCHA, XUEXITONG_INVALID_INPUT, XUEXITONG_LOGIN_FAILED, XUEXITONG_NETWORK,
   XUEXITONG_RATE_LIMITED, XUEXITONG_RESPONSE, XUEXITONG_SESSION_EXPIRED, XUEXITONG_SERVICE,
@@ -10,7 +12,8 @@ import {
   readXuexitongPayload, xuexitongClassify, xuexitongCompressWeeks, xuexitongExtractDeadline,
   xuexitongFailureKind, xuexitongFormEncode, xuexitongHelp, xuexitongParseWeeks, xuexitongParseTime,
   xuexitongSha256Prefix, xuexitongStripHtml
-} from '../../entry/src/main/ets/features/study/XuexitongClient.ts'
+} = await import(new URL('features/study/XuexitongClient.ts', root))
+hooks.deregister()
 
 const NOW = 1766000000000 // fixed instant for cookie expiry tests
 const UTF8 = new TextEncoder()

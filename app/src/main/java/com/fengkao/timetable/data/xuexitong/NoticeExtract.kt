@@ -1,5 +1,18 @@
 package com.fengkao.timetable.data.xuexitong
 
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
+import com.fengkao.timetable.generated.xuexitong.ChangeKind as GenChangeKind
+import com.fengkao.timetable.generated.xuexitong.NoticeCategory as GenNoticeCategory
+import com.fengkao.timetable.generated.xuexitong.ScheduleChange as GenScheduleChange
+import com.fengkao.timetable.generated.xuexitong.SubmitState as GenSubmitState
+import com.fengkao.timetable.generated.xuexitong.TaskItem as GenTaskItem
+import com.fengkao.timetable.generated.xuexitong.TaskKind as GenTaskKind
+import com.fengkao.timetable.generated.xuexitong.TaskStatus as GenTaskStatus
+import com.fengkao.timetable.generated.xuexitong.XuexitongNotice as GenXuexitongNotice
+import com.fengkao.timetable.generated.xuexitong.buildChanges as genBuildChanges
+import com.fengkao.timetable.generated.xuexitong.buildTasks as genBuildTasks
+import com.fengkao.timetable.generated.xuexitong.statusOf as genStatusOf
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -196,7 +209,13 @@ object NoticeExtract {
         return null
     }
 
-    fun statusOf(deadline: Long?, now: Long): TaskStatus = when {
+    fun statusOf(deadline: Long?, now: Long): TaskStatus = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { statusOfNative(deadline, now) },
+        generated = { genStatusOf(deadline, now).toNative() },
+    )
+
+    private fun statusOfNative(deadline: Long?, now: Long): TaskStatus = when {
         deadline == null -> TaskStatus.UNDATED
         deadline < now -> TaskStatus.CLOSED
         deadline - now <= 24L * 3_600_000L -> TaskStatus.URGENT
@@ -210,6 +229,15 @@ object NoticeExtract {
     fun buildTasks(
         notices: List<XuexitongNotice>,
         now: Long = System.currentTimeMillis(),
+    ): List<TaskItem> = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { buildTasksNative(notices, now) },
+        generated = { genBuildTasks(notices.map { it.toGen() }, now).map { it.toNative() } },
+    )
+
+    private fun buildTasksNative(
+        notices: List<XuexitongNotice>,
+        now: Long,
     ): List<TaskItem> {
         val groups = LinkedHashMap<String, MutableList<XuexitongNotice>>()
         notices.forEach { notice ->
@@ -242,7 +270,7 @@ object NoticeExtract {
                 }
                 .firstOrNull { it.isNotBlank() }
                 ?: latest.attachmentName.takeIf { it.isNotBlank() }
-                ?: NoticeFormat.cleanTitle(latest.title, latest.category).ifBlank { latest.title }
+                ?: NoticeFormat.cleanTitleNative(latest.title, latest.category).ifBlank { latest.title }
             val (deadline, estimated) = deadlineOf(sorted)
             val notSubmitted = sorted.any { it.content.contains("仍未提交") || it.content.contains("未提交") }
             val windowDays = if (deadline != null && latest.timeMillis > 0L) {
@@ -257,7 +285,7 @@ object NoticeExtract {
                 title = name.trim(),
                 deadlineMillis = deadline,
                 deadlineEstimated = estimated && deadline != null,
-                status = statusOf(deadline, now),
+                status = statusOfNative(deadline, now),
                 submitState = if (notSubmitted) SubmitState.NOT_SUBMITTED else SubmitState.UNKNOWN,
                 reminderCount = list.size,
                 latest = latest,
@@ -355,6 +383,20 @@ object NoticeExtract {
     fun buildChanges(
         notices: List<XuexitongNotice>,
         now: ZonedDateTime = ZonedDateTime.now(ZONE),
+    ): List<ScheduleChange> = NishiRollout.execute(
+        domain = NishiDomain.XUEXITONG,
+        native = { buildChangesNative(notices, now) },
+        generated = {
+            genBuildChanges(
+                notices = notices.map { it.toGen() },
+                nowMillis = now.toInstant().toEpochMilli(),
+            ).map { it.toNative() }
+        },
+    )
+
+    private fun buildChangesNative(
+        notices: List<XuexitongNotice>,
+        now: ZonedDateTime,
     ): List<ScheduleChange> {
         val result = mutableListOf<ScheduleChange>()
         notices.forEach { notice ->
@@ -436,4 +478,102 @@ object NoticeExtract {
         }
         return result.sortedByDescending { it.notice.timeMillis }
     }
+
+    private fun NoticeCategory.toGen(): GenNoticeCategory = when (this) {
+        NoticeCategory.HOMEWORK -> GenNoticeCategory.Homework
+        NoticeCategory.SIGNIN -> GenNoticeCategory.Signin
+        NoticeCategory.ANNOUNCEMENT -> GenNoticeCategory.Announcement
+        NoticeCategory.OTHER -> GenNoticeCategory.Other
+    }
+
+    private fun GenNoticeCategory.toNative(): NoticeCategory = when (this) {
+        GenNoticeCategory.Homework -> NoticeCategory.HOMEWORK
+        GenNoticeCategory.Signin -> NoticeCategory.SIGNIN
+        GenNoticeCategory.Announcement -> NoticeCategory.ANNOUNCEMENT
+        GenNoticeCategory.Other -> NoticeCategory.OTHER
+    }
+
+    private fun GenTaskKind.toNative(): TaskKind = when (this) {
+        GenTaskKind.Homework -> TaskKind.HOMEWORK
+        GenTaskKind.Exam -> TaskKind.EXAM
+    }
+
+    private fun GenTaskStatus.toNative(): TaskStatus = when (this) {
+        GenTaskStatus.Urgent -> TaskStatus.URGENT
+        GenTaskStatus.Open -> TaskStatus.OPEN
+        GenTaskStatus.Closed -> TaskStatus.CLOSED
+        GenTaskStatus.Undated -> TaskStatus.UNDATED
+    }
+
+    private fun GenSubmitState.toNative(): SubmitState = when (this) {
+        GenSubmitState.Unknown -> SubmitState.UNKNOWN
+        GenSubmitState.NotSubmitted -> SubmitState.NOT_SUBMITTED
+    }
+
+    private fun GenChangeKind.toNative(): ChangeKind = when (this) {
+        GenChangeKind.Move -> ChangeKind.MOVE
+        GenChangeKind.Swap -> ChangeKind.SWAP
+        GenChangeKind.Cancel -> ChangeKind.CANCEL
+        GenChangeKind.SyncHint -> ChangeKind.SYNC_HINT
+    }
+
+    private fun XuexitongNotice.toGen(): GenXuexitongNotice = GenXuexitongNotice(
+        id = id,
+        title = title,
+        content = content,
+        sender = sender,
+        timeText = timeText,
+        timeMillis = timeMillis,
+        serverUnread = serverUnread,
+        category = category.toGen(),
+        deadline = deadline,
+        attachmentName = attachmentName,
+        attachmentUrl = attachmentUrl,
+        attachmentKind = attachmentKind,
+        attachmentSize = attachmentSize,
+    )
+
+    private fun GenXuexitongNotice.toNative(): XuexitongNotice = XuexitongNotice(
+        id = id,
+        title = title,
+        content = content,
+        sender = sender,
+        timeText = timeText,
+        timeMillis = timeMillis,
+        serverUnread = serverUnread,
+        category = category.toNative(),
+        deadline = deadline,
+        attachmentName = attachmentName,
+        attachmentUrl = attachmentUrl,
+        attachmentKind = attachmentKind,
+        attachmentSize = attachmentSize,
+    )
+
+    private fun GenTaskItem.toNative(): TaskItem = TaskItem(
+        key = key,
+        kind = kind.toNative(),
+        courseName = courseName,
+        title = title,
+        deadlineMillis = deadlineMillis,
+        deadlineEstimated = deadlineEstimated,
+        status = status.toNative(),
+        submitState = submitState.toNative(),
+        reminderCount = reminderCount,
+        latest = latest.toNative(),
+        longWindow = longWindow,
+    )
+
+    private fun GenScheduleChange.toNative(): ScheduleChange = ScheduleChange(
+        noticeId = noticeId,
+        courseName = courseName,
+        kind = kind.toNative(),
+        toDate = toDate?.let(LocalDate::parse),
+        toStartPeriod = toStartPeriod,
+        toEndPeriod = toEndPeriod,
+        fromStartPeriod = fromStartPeriod,
+        fromEndPeriod = fromEndPeriod,
+        place = place,
+        excerpt = excerpt,
+        notice = notice.toNative(),
+    )
 }

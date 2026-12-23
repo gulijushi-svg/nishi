@@ -1,6 +1,11 @@
 package com.fengkao.timetable.data.pickup.platform.taobao
 
+import com.fengkao.timetable.data.nishi.NishiDomain
+import com.fengkao.timetable.data.nishi.NishiRollout
 import com.fengkao.timetable.data.pickup.platform.api.acceptsLoginUrl
+import com.fengkao.timetable.generated.pickup.ExpressStatus as GenExpressStatus
+import com.fengkao.timetable.generated.pickup.TaobaoSearchMatch as GenTaobaoSearchMatch
+import com.fengkao.timetable.generated.pickup.matchTaobaoSearch as genMatchTaobaoSearch
 import java.io.IOException
 import com.fengkao.timetable.data.pickup.model.Credential
 import com.fengkao.timetable.data.pickup.model.ExpressDetail
@@ -389,6 +394,27 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
     internal fun matchSearch(json: JsonObject, expressId: String): Pair<ExpressItem, String?>? {
         if (!WaybillNumbers.isComplete(expressId)) return null
         CainiaoIdentity.checkAccess(json)
+        val normalizedNo = expressId.trim().uppercase()
+        return NishiRollout.execute(
+            domain = NishiDomain.PICKUP,
+            native = { matchSearchNative(json, expressId) },
+            generated = { genMatchTaobaoSearch(json.toString(), expressId)?.toNativePair(normalizedNo) },
+            equivalent = { a, b ->
+                when {
+                    a == null && b == null -> true
+                    a == null || b == null -> false
+                    else -> a.first.station == b.first.station &&
+                        a.second == b.second &&
+                        a.first.pickupCode == b.first.pickupCode &&
+                        a.first.status == b.first.status &&
+                        a.first.trackingNo == b.first.trackingNo &&
+                        a.first.platform == b.first.platform
+                }
+            },
+        )
+    }
+
+    private fun matchSearchNative(json: JsonObject, expressId: String): Pair<ExpressItem, String?>? {
         val responses = (((json["data"] as? JsonObject)?.get("data") as? JsonObject)
             ?.get("pkgResultResps") as? JsonArray).orEmpty()
         var match: ExpressItem? = null
@@ -406,6 +432,22 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
         }
         return match?.let { it to stationType }
     }
+
+    private fun GenTaobaoSearchMatch.toNativePair(normalizedNo: String): Pair<ExpressItem, String?> =
+        ExpressItem(
+            id = normalizedNo,
+            platform = Platform.TAOBAO,
+            station = station,
+            trackingNo = normalizedNo,
+            pickupCode = pickupCode,
+            status = when (status) {
+                GenExpressStatus.WaitPickup -> ExpressStatus.WAIT_PICKUP
+                GenExpressStatus.InTransit -> ExpressStatus.IN_TRANSIT
+                GenExpressStatus.Picked -> ExpressStatus.PICKED
+                GenExpressStatus.Timeout -> ExpressStatus.TIMEOUT
+                GenExpressStatus.Unknown -> ExpressStatus.UNKNOWN
+            },
+        ) to stationType
 
     /** 先查本人在站列表。若本轮已刷新列表，直接精查，必要时只复查返回的目标站。 */
     suspend fun lookupWaybill(cred: Credential, expressId: String, listChecked: Boolean = false): ExpressItem? {

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import { root, useHostKits } from './host-kits.mjs'
-import * as protocol from '../../entry/src/main/ets/features/study/XuexitongClient.ts'
+const preHooks = useHostKits({})
+const protocol = await import(new URL('features/study/XuexitongClient.ts', root))
+preHooks.deregister()
 
 const props = new Map(), assets = new Map(), books = new Map(), operations = []
 globalThis.AppStorage = { get: key => props.get(key), setOrCreate: (key, value) => props.set(key, value) }

@@ -1,0 +1,159 @@
+// ZFSoft classroom data. The first building record for each code wins.
+model CampusOption { id: String, name: String }
+model BuildingOption { code: String, name: String, campusId: String, displayName: String }
+const campuses: List<CampusOption> = [CampusOption("1", "西校区"), CampusOption("2", "东校区")];
+table campusNames: Map<String, String> = {"1": "西校区", "2": "东校区"};
+table buildingNames: Map<String, String> = {
+  "02a": "崇义楼", "04": "崇智楼", "05": "崇信楼", "08": "图书馆",
+  "10": "10 号楼", "120": "西操场", "220": "东操场"
+};
+table terms: Map<Int, String> = {1: "3", 2: "12", 3: "16"};
+const regularCategories: Set<String> = ["单班教室", "合班教室", "投影仪", "阶梯教室", "多媒体教室", "普通教室"];
+const otherFloor: String = "其他楼层";
+const lastFloor: Int = 2147483647;
+
+fn friendlyBuildingName(code: String, officialName: String): String =
+  lookup(buildingNames, lower(trim(code))) ?? (blank(officialName) ? code : officialName);
+
+model EmptyClassroomItem {
+  id: String, code: String, name: String, buildingCode: String, buildingName: String,
+  campusId: String, campusName: String, category: String, seats: Int, floor: String, borrowable: Bool,
+  isRegularClassroom: Bool => contains(regularCategories, category) && !contains(name, "会议室"),
+  displayBuildingName: String => friendlyBuildingName(buildingCode, buildingName)
+}
+model BuildingClassroomGroup {
+  buildingCode: String, officialName: String, displayName: String,
+  campusId: String, campusName: String, rooms: List<EmptyClassroomItem>,
+  totalSeats: Int => sumBy(rooms, room => room.seats),
+  freeCount: Int => size(rooms)
+}
+model FloorGroup { label: String, rooms: List<EmptyClassroomItem> }
+model EmptyClassroomMeta {
+  campuses: List<CampusOption>, buildings: List<BuildingOption>,
+  currentWeek: Int?, currentDayOfWeek: Int?, totalWeeks: Int?
+}
+model EmptyClassroomQuery {
+  xnm: Int, term: Int, week: Int, dayOfWeek: Int, periods: Set<Int>,
+  campusId: String = "", buildingCode: String = "",
+  xqm: String => lookup(terms, term) ?? "3",
+  weekMask: Long => mask([week], 30),
+  periodMask: Long => mask(periods, 16)
+}
+
+fn building(row: Json): BuildingOption? {
+  let code = text(row, "JXLDM");
+  if blank(code) return null;
+  let name = text(row, "JXLMC");
+  return BuildingOption(code, name, text(row, "XQH_ID"), friendlyBuildingName(code, name));
+}
+fn parseBuildings(raw: String?): List<BuildingOption> {
+  let rows = firstArray(objectJson(raw), ["lhList"]) ?? [];
+  return distinctBy(compactMap(rows, row => building(row)), option => option.code);
+}
+fn parseMeta(xqjcJson: String?, qtlbJson: String?): EmptyClassroomMeta {
+  let calendar = objectJson(qtlbJson);
+  let weeks = size(firstArray(calendar, ["nxqzcList"]) ?? []);
+  return EmptyClassroomMeta(campuses, parseBuildings(xqjcJson),
+    intField(calendar, "DQZC"), intField(calendar, "DQXQ"), weeks > 0 ? weeks : null);
+}
+
+fn parseItem(row: Json): EmptyClassroomItem? {
+  let id = text(row, "cd_id");
+  let code = text(row, "cdbh");
+  let name = text(row, "cdmc");
+  if id == "" && code == "" && name == "" return null;
+  let campus = text(row, "xqh_id");
+  let official = text(row, "xqmc");
+  return EmptyClassroomItem(id, code, name, text(row, "lh"), text(row, "jxlmc"), campus,
+    blank(official) ? (lookup(campusNames, campus) ?? "") : official,
+    text(row, "cdlbmc"), intField(row, "zws") ?? 0, text(row, "lch"), text(row, "sfkjy") == "是");
+}
+fn parseClassrooms(kxcdlbJson: String): List<EmptyClassroomItem> =
+  compactMap(firstArray(objectJson(kxcdlbJson), ["items"]) ?? [], row => parseItem(row));
+
+fn floorNumber(floor: String): Int? =
+  strictInt(floor) ?? strictInt(extract(floor, `-?[0-9]+`) ?? "");
+fn floorLabel(floor: String): String {
+  let level = floorNumber(floor);
+  if level == null return otherFloor;
+  return str(level) + " 楼";
+}
+fn floorOrder(a: String, b: String): Int =
+  compare(floorNumber(a) ?? lastFloor, floorNumber(b) ?? lastFloor);
+fn roomOrder(a: EmptyClassroomItem, b: EmptyClassroomItem): Int {
+  let order = floorOrder(a.floor, b.floor);
+  return order == 0 ? naturalCompare(a.name, b.name) : order;
+}
+fn byLabel(a: FloorGroup, b: FloorGroup): Int {
+  let order = floorOrder(a.label, b.label);
+  return order == 0 ? compare(a.label, b.label) : order;
+}
+fn groupRoomsByFloor(rooms: List<EmptyClassroomItem>): List<FloorGroup> {
+  let groups = groupBy(rooms, item => floorLabel(item.floor), (first, rows) =>
+    FloorGroup(floorLabel(first.floor), sort(rows, (a, b) => naturalCompare(a.name, b.name))));
+  return sort(groups, (a, b) => byLabel(a, b));
+}
+
+fn search(item: EmptyClassroomItem, query: String): Bool =
+  query == "" || containsCI(item.name, query) || containsCI(item.code, query) ||
+  containsCI(item.buildingName, query) || containsCI(item.displayBuildingName, query) ||
+  containsCI(item.category, query);
+fn groupCode(item: EmptyClassroomItem): String =
+  blank(item.buildingCode) ? item.buildingName : item.buildingCode;
+fn groupByBuilding(items: List<EmptyClassroomItem>, campusId: String = "",
+                   regularOnly: Bool = true, searchQuery: String = ""): List<BuildingClassroomGroup> {
+  let query = trim(searchQuery);
+  let selected = filter(items, item => (blank(campusId) || item.campusId == campusId) &&
+    (!regularOnly || item.isRegularClassroom) && search(item, query));
+  let groups = groupBy(selected, item => pairKey(item.campusId, groupCode(item)), (first, rows) =>
+    BuildingClassroomGroup(groupCode(first), first.buildingName, first.displayBuildingName,
+      first.campusId, first.campusName, sort(rows, (a, b) => roomOrder(a, b))));
+  return sort(groups, (a, b) => a.freeCount == b.freeCount ?
+    compare(a.displayName, b.displayName) : compare(b.freeCount, a.freeCount));
+}
+
+const browser: String = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
+const ajax: String = "application/json, text/javascript, */*; q=0.01";
+fn classroomHeaders(base: String, accept: String): Map<String, String> =
+  {"User-Agent": browser, "Accept": accept, "X-Requested-With": "XMLHttpRequest",
+   "Referer": base + "cdjy/cdjy_cxKxcdlb.html?gnmkdm=N2155&layout=default"};
+fn sessionExpired(code: Int, raw: String): Bool =
+  contains([302, 401, 901, 902, 910], code) || contains(raw, "统一身份认证平台") ||
+  contains(raw, "<h5>用户登录</h5>") ||
+  (contains(raw, "csrftoken") && (contains(raw, "login_slogin") || contains(raw, "用户登录")));
+
+// Inject the trusted base ending in /jwglxt/ and the native clock at the boundary.
+service ClassroomService {
+  endpoint buildings(base: String, q: EmptyClassroomQuery): List<BuildingOption> {
+    method: GET;
+    url: "{base}cdjy/cdjy_cxXqjc.html";
+    query: {"gnmkdm": "N2155", "xqh_id": "1", "xnm": str(q.xnm), "xqm": q.xqm};
+    headers: classroomHeaders(base, "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8");
+    expires: sessionExpired(status, body);
+    parse: parseBuildings(body);
+  }
+  endpoint calendar(base: String, q: EmptyClassroomQuery, buildingsJson: String?): EmptyClassroomMeta {
+    method: POST;
+    url: "{base}cdjy/cdjy_cxQtlb.html";
+    query: {"gnmkdm": "N2155"};
+    form: {"xnm": str(q.xnm), "xqm": q.xqm, "xqh_id": "1"};
+    headers: classroomHeaders(base, ajax);
+    expires: sessionExpired(status, body);
+    parse: parseMeta(buildingsJson, body);
+  }
+  endpoint rooms(base: String, q: EmptyClassroomQuery, timestamp: Long): List<EmptyClassroomItem> {
+    method: POST;
+    url: "{base}cdjy/cdjy_cxKxcdlb.html";
+    query: {"doType": "query", "gnmkdm": "N2155"};
+    form: {
+      "fwzt": "cx", "xqh_id": q.campusId, "xnm": str(q.xnm), "xqm": q.xqm,
+      "cdlb_id": "", "cdejlb_id": "", "qszws": "", "jszws": "", "cdmc": "", "lh": q.buildingCode,
+      "jyfs": "0", "cdjylx": "", "zcd": str(q.weekMask), "xqj": str(q.dayOfWeek), "jcd": str(q.periodMask),
+      "_search": "false", "nd": str(timestamp), "queryModel.showCount": "5000",
+      "queryModel.currentPage": "1", "queryModel.sortName": "cdbh", "queryModel.sortOrder": "asc", "time": "1"
+    };
+    headers: classroomHeaders(base, ajax);
+    expires: sessionExpired(status, body);
+    parse: parseClassrooms(body);
+  }
+}

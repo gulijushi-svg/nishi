@@ -634,6 +634,14 @@ public struct PocketCreditSubmission: Sendable, Equatable {
 public extension PocketLinks {
     /// 判断是否为 PU 学分认定（`applyNew` 根路径及表单/历史/搜索子路由），排除问卷/投票/双创/综测等独立模块。
     static func isCreditApplyWebUrl(_ raw: String?) -> Bool {
+        NishiRollout.execute(
+            .credit,
+            native: { isCreditApplyWebUrlNative(raw) },
+            generated: { NishiCredit.isCreditApplyWebUrl(raw) }
+        )
+    }
+
+    private static func isCreditApplyWebUrlNative(_ raw: String?) -> Bool {
         let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty, let components = URLComponents(string: text) else { return false }
         let scheme = components.scheme?.lowercased() ?? ""
@@ -659,6 +667,14 @@ public extension PocketLinks {
 // MARK: - Parsers & Builders
 
 func pocketCreditAuditorModuleCode(for puType: Int) -> Int {
+    NishiRollout.execute(
+        .credit,
+        native: { pocketCreditAuditorModuleCodeNative(for: puType) },
+        generated: { NishiCredit.creditAuditorModuleCode(puType) }
+    )
+}
+
+private func pocketCreditAuditorModuleCodeNative(for puType: Int) -> Int {
     switch puType {
     case 1: return 14
     case 2: return 31
@@ -668,6 +684,28 @@ func pocketCreditAuditorModuleCode(for puType: Int) -> Int {
 }
 
 func pocketParseCreditOverview(infoBody: String?, moduleBody: String?) -> PocketCreditOverview {
+    NishiRollout.execute(
+        .credit,
+        native: { pocketParseCreditOverviewNative(infoBody: infoBody, moduleBody: moduleBody) },
+        generated: { pocketParseCreditOverviewGenerated(infoBody: infoBody, moduleBody: moduleBody) }
+    )
+}
+
+private func pocketParseCreditOverviewGenerated(infoBody: String?, moduleBody: String?) -> PocketCreditOverview {
+    let g = NishiCredit.parseCreditOverview(infoBody ?? "", moduleBody ?? "")
+    return PocketCreditOverview(
+        creditName: g.creditName,
+        laborCreditName: g.laborCreditName,
+        laborName: g.laborName,
+        laborNameShort: g.laborNameShort,
+        hasLabor: g.hasLabor,
+        hasYoungMarx: g.hasYoungMarx,
+        realname: g.realname,
+        username: g.username
+    )
+}
+
+private func pocketParseCreditOverviewNative(infoBody: String?, moduleBody: String?) -> PocketCreditOverview {
     var overview = PocketCreditOverview()
     if let infoBody, let json = PocketJSON.object(from: infoBody), PocketJSON.text(json["code"]) == "0",
        let data = PocketJSON.dict(json["data"]) {
@@ -691,8 +729,30 @@ func pocketParseCreditOverview(infoBody: String?, moduleBody: String?) -> Pocket
 }
 
 func pocketParseCreditCategories(_ body: String) throws -> [PocketCreditCategory] {
+    try NishiRollout.executeThrowing(
+        .credit,
+        native: { try pocketParseCreditCategoriesNative(body) },
+        generated: { try pocketParseCreditCategoriesGenerated(body) }
+    )
+}
+
+private func pocketParseCreditCategoriesGenerated(_ body: String) throws -> [PocketCreditCategory] {
+    try pocketCheckGeneratedBody(body)
+    return NishiCredit.parseCreditCategories(body).map(fromGeneratedCreditCategory)
+}
+
+private func pocketParseCreditCategoriesNative(_ body: String) throws -> [PocketCreditCategory] {
     let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
     return PocketJSON.list(data["list"]).compactMap(parseCategoryNode)
+}
+
+private func fromGeneratedCreditCategory(_ g: NishiCredit.PocketCreditCategory) -> PocketCreditCategory {
+    PocketCreditCategory(
+        id: g.id,
+        name: g.name,
+        children: g.children.map(fromGeneratedCreditCategory),
+        forms: g.forms.map { PocketCreditFormEntry(id: $0.id, name: $0.name, subtitle: $0.subtitle) }
+    )
 }
 
 private func parseCategoryNode(_ node: [String: Any]) -> PocketCreditCategory? {
@@ -711,6 +771,45 @@ private func parseCategoryNode(_ node: [String: Any]) -> PocketCreditCategory? {
 }
 
 func pocketParseCreditRecords(_ body: String) throws -> PocketPage<PocketCreditRecord> {
+    try NishiRollout.executeThrowing(
+        .credit,
+        native: { try pocketParseCreditRecordsNative(body) },
+        generated: { try pocketParseCreditRecordsGenerated(body) },
+        equivalent: pocketSamePage
+    )
+}
+
+private func pocketParseCreditRecordsGenerated(_ body: String) throws -> PocketPage<PocketCreditRecord> {
+    try pocketCheckGeneratedBody(body)
+    let page = NishiCredit.parseCreditRecords(body, 0)
+    return PocketPage(
+        items: page.items.map { item in
+            PocketCreditRecord(
+                id: item.id,
+                formId: item.formId,
+                name: item.name,
+                categoryName: item.categoryName,
+                subCategoryName: item.subCategoryName,
+                formName: item.formName,
+                puType: item.puType,
+                createdAt: item.createdAt,
+                auditor: item.auditor,
+                auditor2: item.auditor2,
+                rejectReason: item.rejectReason,
+                credit: item.credit,
+                isVolunteerMinutes: item.isVolunteerMinutes,
+                volunteerMinutes: item.volunteerMinutes,
+                semesterName: item.semesterName,
+                limitNote: item.limitNote
+            )
+        },
+        count: page.count,
+        page: page.page,
+        total: page.total
+    )
+}
+
+private func pocketParseCreditRecordsNative(_ body: String) throws -> PocketPage<PocketCreditRecord> {
     let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
     let items: [PocketCreditRecord] = PocketJSON.list(data["list"]).compactMap { item in
         let id = PocketJSON.long(item["id"])
@@ -744,6 +843,61 @@ func pocketParseCreditRecords(_ body: String) throws -> PocketPage<PocketCreditR
 }
 
 func pocketParseCreditRecordDetail(_ body: String, fallbackFormId: Int64 = 0) throws -> PocketCreditRecordDetail {
+    try NishiRollout.executeThrowing(
+        .credit,
+        native: { try pocketParseCreditRecordDetailNative(body, fallbackFormId: fallbackFormId) },
+        generated: { try pocketParseCreditRecordDetailGenerated(body, fallbackFormId: fallbackFormId) }
+    )
+}
+
+private func pocketParseCreditRecordDetailGenerated(_ body: String, fallbackFormId: Int64) throws -> PocketCreditRecordDetail {
+    try pocketCheckGeneratedBody(body)
+    guard let g = NishiCredit.parseCreditRecordDetail(body, fallbackFormId) else {
+        throw PocketError.transient("PU 口袋返回了无法识别的数据")
+    }
+    let status: PocketCreditStatusTab
+    switch g.status {
+    case .pending: status = .pending
+    case .approved: status = .approved
+    case .rejected: status = .rejected
+    }
+    return PocketCreditRecordDetail(
+        id: g.id,
+        formId: g.formId,
+        status: status,
+        name: g.name,
+        categoryName: g.categoryName,
+        subCategoryName: g.subCategoryName,
+        formName: g.formName,
+        createdAt: g.createdAt,
+        semesterLabel: g.semesterLabel,
+        semesterValue: g.semesterValue,
+        isVolunteerMinutes: g.isVolunteerMinutes,
+        ymName: g.ymName,
+        fields: g.fields.map { f in
+            PocketCreditDetailField(
+                id: f.id,
+                title: f.title,
+                valueText: f.valueText,
+                attachments: f.attachments.map {
+                    PocketCreditAttachment(id: $0.id, name: $0.name, url: $0.url)
+                }
+            )
+        },
+        auditSteps: g.auditSteps.map { s in
+            PocketCreditAuditStep(
+                id: s.id,
+                auditorName: s.auditorName,
+                statusName: s.statusName,
+                stepName: s.stepName,
+                time: s.time,
+                reason: s.reason
+            )
+        }
+    )
+}
+
+private func pocketParseCreditRecordDetailNative(_ body: String, fallbackFormId: Int64) throws -> PocketCreditRecordDetail {
     let data = PocketJSON.dict(try pocketEnsureOk(body)["data"]) ?? [:]
     let id = PocketJSON.long(data["id"])
     let parsedFormId = PocketJSON.long(data["formId"])
@@ -1326,6 +1480,14 @@ func pocketBuildCreditSubmitBody(_ submission: PocketCreditSubmission) throws ->
 }
 
 func pocketNormalizeCreditUrl(_ raw: String) -> String {
+    NishiRollout.execute(
+        .credit,
+        native: { pocketNormalizeCreditUrlNative(raw) },
+        generated: { NishiCredit.normalizeCreditUrl(raw) }
+    )
+}
+
+private func pocketNormalizeCreditUrlNative(_ raw: String) -> String {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return "" }
     if trimmed.hasPrefix("https://") || trimmed.hasPrefix("http://") {
@@ -1338,7 +1500,7 @@ private func parseAttachmentList(_ value: Any?) -> [PocketCreditAttachment] {
     PocketJSON.list(value).compactMap { item in
         let id = PocketJSON.long(item["id"])
         let rawPath = creditNonBlank(item["path"]) ?? PocketJSON.text(item["url"])
-        let normalizedUrl = pocketNormalizeCreditUrl(rawPath)
+        let normalizedUrl = pocketNormalizeCreditUrlNative(rawPath)
         let rawName = creditNonBlank(item["name"])
             ?? (normalizedUrl.split(separator: "/").last.map(String.init))
             ?? "附件"
