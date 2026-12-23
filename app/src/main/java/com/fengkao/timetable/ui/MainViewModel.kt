@@ -182,6 +182,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         container.settings.flow.collect { settings ->
             com.fengkao.timetable.ui.theme.ThemePreference.mode =
                 com.fengkao.timetable.ui.theme.ThemeMode.of(settings.themeMode)
+            com.fengkao.timetable.ui.theme.ThemePreference.palette = ThemePaletteId.of(settings.themePalette)
             val previous = _state.value.settings
             val fresh = if (settings.lastSyncAt > 0 && settings.lastSyncAt != previous.lastSyncAt && settings.account == previous.account) {
                 withContext(Dispatchers.IO) { container.cache.load() }
@@ -253,6 +254,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         container.settings.migrateTermWeeksDefault18()
         container.settings.migratePeriodTimesDefault13()
         var s = container.settings.first()
+        com.fengkao.timetable.ui.theme.ThemePreference.mode = com.fengkao.timetable.ui.theme.ThemeMode.of(s.themeMode)
+        com.fengkao.timetable.ui.theme.ThemePreference.palette = ThemePaletteId.of(s.themePalette)
         val cached = withContext(Dispatchers.IO) { container.cache.load() }
         val hidden = s.hiddenCourses.resolveCourseKeys(cached?.courses.orEmpty() + s.customCourses.map { it.toCourseBlock() })
         if (hidden != s.hiddenCourses) {
@@ -698,6 +701,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------ 个人化
 
     fun setThemePalette(palette: ThemePaletteId) {
+        com.fengkao.timetable.ui.theme.ThemePreference.palette = palette
         viewModelScope.launchAcademic { container.settings.setThemePalette(palette.stored) }
     }
 

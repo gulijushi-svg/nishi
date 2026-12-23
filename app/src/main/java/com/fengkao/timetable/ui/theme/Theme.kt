@@ -1,18 +1,25 @@
 package com.fengkao.timetable.ui.theme
 
+import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -20,45 +27,39 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import android.app.Activity
+import com.fengkao.timetable.data.local.ThemePaletteId
 
-// 注意：配色方案里只能用固定色值，不能引用 SageBg / InkDark 这类按 themeDark 计算的 getter。
-// 旧实现把 getter 放进顶层 val，在首次访问（此时 themeDark 还是 false）时就被定格成浅色值，
-// 导致深色模式下 Material 组件（对话框、输入框、按钮等）全部拿到浅色配色。
-private val LightScheme = lightColorScheme(
-    primary = Color(0xFF174B8E),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE8EDF4),
-    onPrimaryContainer = Color(0xFF174B8E),
-    secondary = Color(0xFF5A6172),
-    background = Color(0xFFF5F5F7),
-    onBackground = Color(0xFF1D1D1F),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF1D1D1F),
-    surfaceVariant = Color(0xFFE6ECFA),
-    onSurfaceVariant = Color(0xB83C3C43),
-    outlineVariant = Color(0xFFD8E0F2),
-    error = Color(0xFFD64541),
-)
+/** 系统只提供强调色和辅助面色。背景、状态色与文字仍由应用控制。 */
+@Composable
+internal fun rememberDynamicScheme(dark: Boolean): ColorScheme? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    return remember(context, configuration, dark) {
+        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    }
+}
 
-private val DarkScheme = darkColorScheme(
-    // 深色下主色用同色相的浅蓝：#174B8E 作为文字/按钮前景在深色底上对比度不足。
-    primary = Color(0xFF8AB4F8),
-    onPrimary = Color(0xFF0B1F3A),
-    primaryContainer = Color(0xFF132C4F),
-    onPrimaryContainer = Color(0xFFA8CFFF),
-    secondary = Color(0xFF9AA1B0),
-    background = Color(0xFF060608),
-    onBackground = Color(0xF5FFFFFF),
-    surface = Color(0xFF1C1C20),
-    onSurface = Color(0xF5FFFFFF),
-    surfaceVariant = Color(0xFF23262E),
-    onSurfaceVariant = Color(0xBDEBEBF5),
-    surfaceContainerHigh = Color(0xFF2A2A31),
-    surfaceContainerHighest = Color(0xFF303038),
-    outlineVariant = Color(0xFF2A2D36),
-    error = Color(0xFFFF6B61),
-)
+private fun materialColors(spec: ThemeSpec, dark: Boolean): ColorScheme {
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = spec.ink, onPrimary = spec.onInk,
+        primaryContainer = spec.soft, onPrimaryContainer = spec.onSoft,
+        secondary = InkMid, onSecondary = OnInkDark,
+        secondaryContainer = spec.soft, onSecondaryContainer = spec.onSoft,
+        tertiary = spec.ink, onTertiary = spec.onInk,
+        tertiaryContainer = spec.soft, onTertiaryContainer = spec.onSoft,
+        background = spec.canvas, onBackground = InkDark,
+        surface = spec.card, onSurface = InkDark,
+        surfaceTint = spec.ink, surfaceVariant = spec.surfaceVariant, onSurfaceVariant = InkMid,
+        surfaceBright = GlassElevatedColor, surfaceDim = spec.canvas,
+        surfaceContainerLowest = spec.canvas, surfaceContainerLow = spec.card,
+        surfaceContainer = GlassSurfaceColor, surfaceContainerHigh = GlassControlColor,
+        surfaceContainerHighest = if (dark) GlassElevatedColor else spec.surfaceVariant,
+        outline = InkGray, outlineVariant = spec.hairline,
+        error = if (dark) Color(0xFFFF6B61) else Color(0xFFD64541),
+    )
+}
 
 private val AppTypography = Typography(
     titleLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp),
@@ -92,6 +93,7 @@ enum class ThemeMode(val stored: String, val label: String) {
 /** 当前外观偏好，由设置页写入，TimetableTheme 读取。 */
 object ThemePreference {
     var mode by mutableStateOf(ThemeMode.System)
+    var palette by mutableStateOf(ThemePaletteId.PINE)
 }
 
 @Composable
@@ -104,9 +106,14 @@ fun TimetableTheme(content: @Composable () -> Unit) {
     }
     val view = LocalView.current
     val context = LocalContext.current
+    val palette = ThemePreference.palette
+    val dynamic = if (palette == ThemePaletteId.DYNAMIC) rememberDynamicScheme(dark) else null
     // 在组合阶段同步写入（而不是 LaunchedEffect），保证本帧所有读取 IsDark / InkDark 等 getter 的组件
     // 一开始就拿到正确的明暗值，避免冷启动先闪一帧浅色。值没变时这是无操作。
     updateThemeDark(dark)
+    updateThemePalette(palette, dynamic)
+    val spec = currentTheme
+    val scheme = remember(spec, dark) { materialColors(spec, dark) }
     LaunchedEffect(dark) {
         // 强制浅色/深色时同步系统栏图标明暗，避免深色页面配深色状态栏文字。
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
@@ -116,7 +123,7 @@ fun TimetableTheme(content: @Composable () -> Unit) {
         }
     }
     MaterialTheme(
-        colorScheme = if (dark) DarkScheme else LightScheme,
+        colorScheme = scheme,
         typography = AppTypography,
         shapes = AppShapes,
         content = content,

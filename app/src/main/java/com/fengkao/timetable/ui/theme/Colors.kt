@@ -1,73 +1,178 @@
 package com.fengkao.timetable.ui.theme
 
+import androidx.compose.material3.ColorScheme
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import com.fengkao.timetable.data.local.ThemePaletteId
 
-// ---------------- 动态主题状态（TimetableTheme 按 system dark 更新，全部组合期读取） ----------------
+/** 高光卡片也用 ink 作白字按钮的底色，明暗模式共用一组浅渐变与深墨色。 */
+internal data class Highlight(val start: Color, val end: Color, val ink: Color, val muted: Color)
+
+/** 同一套颜色供应用、Material 组件和外观页的样片使用。accent 一律配白字，ink 用于前景。 */
+internal data class ThemeSpec(
+    val canvas: Color,
+    val card: Color,
+    val hairline: Color,
+    val accent: Color,
+    val soft: Color,
+    val glow: Color,
+    val highlight: Highlight,
+    val ink: Color = accent,
+    val onInk: Color = Color.White,
+    val onSoft: Color = ink,
+    val surfaceVariant: Color = soft,
+    val campusBase: Color = canvas,
+    val campusCard: Color = card,
+    val campusEdge: Color = hairline,
+    val appBase: Color = canvas,
+)
+
+private val pine = ThemeSpec(
+    canvas = Color(0xFFF6F5F2), card = Color.White, hairline = Color(0xFFE6E4DD),
+    accent = Color(0xFF0F766E), soft = Color(0xFFE6F3F1), glow = Color(0xFFE4F2EF),
+    highlight = Highlight(Color(0xFFD8EFEA), Color(0xFFBCE3DC), Color(0xFF0B4A45), Color(0xFF2B6862)),
+)
+private val pineDark = ThemeSpec(
+    canvas = Color(0xFF0C0E11), card = Color(0xFF161A1E), hairline = Color(0xFF2B3437),
+    accent = pine.accent, soft = Color(0xFF112D2B), glow = Color(0xFF153331),
+    ink = Color(0xFF5EEAD4), onInk = Color(0xFF042F2E), highlight = pine.highlight,
+)
+
+private val mist = ThemeSpec(
+    canvas = Color(0xFFF4F6FA), card = Color.White, hairline = Color(0xFFE0E4EF),
+    accent = Color(0xFF4F5BD5), soft = Color(0xFFEAEBFD), glow = Color(0xFFE7ECFD),
+    highlight = Highlight(Color(0xFFE0E5FD), Color(0xFFC8D2FA), Color(0xFF232B78), Color(0xFF464F94)),
+)
+private val mistDark = ThemeSpec(
+    canvas = Color(0xFF0C0E15), card = Color(0xFF171A24), hairline = Color(0xFF303545),
+    accent = mist.accent, soft = Color(0xFF1C2147), glow = Color(0xFF1E2548),
+    ink = Color(0xFFA5B4FC), onInk = Color(0xFF161B4A), highlight = mist.highlight,
+)
+
+private val paper = ThemeSpec(
+    canvas = Color(0xFFFAF7F2), card = Color.White, hairline = Color(0xFFEBE1D8),
+    accent = Color(0xFFB85A3A), soft = Color(0xFFF8EAE4), glow = Color(0xFFF5E8E0),
+    // 陶土色填充配白字为 4.60:1；在象牙底上用更深的同色相文字。
+    ink = Color(0xFFA34B2F),
+    highlight = Highlight(Color(0xFFF7E3D8), Color(0xFFEFCAB8), Color(0xFF5E2512), Color(0xFF7A422C)),
+)
+private val paperDark = ThemeSpec(
+    canvas = Color(0xFF110E0C), card = Color(0xFF1D1815), hairline = Color(0xFF3B302B),
+    accent = paper.accent, soft = Color(0xFF351D15), glow = Color(0xFF341F17),
+    ink = Color(0xFFF5A98E), onInk = Color(0xFF3C1609), highlight = paper.highlight,
+)
+
+private val obsidian = ThemeSpec(
+    canvas = Color(0xFFF5F5F7), card = Color.White, hairline = Color(0xFFE1E3E8),
+    accent = Color(0xFF1F242D), soft = Color(0xFFE8EBF0), glow = Color(0xFFE9ECF2),
+    highlight = Highlight(Color(0xFFE4E7EE), Color(0xFFD2D7E2), Color(0xFF111418), Color(0xFF485161)),
+)
+private val obsidianDark = ThemeSpec(
+    canvas = Color(0xFF090A0D), card = Color(0xFF15171C), hairline = Color(0xFF30333C),
+    accent = Color(0xFF252A34), soft = Color(0xFF18242B), glow = Color(0xFF162328),
+    ink = Color(0xFF67E8F9), onInk = Color(0xFF06282E), highlight = obsidian.highlight,
+)
+
+private val classic = ThemeSpec(
+    canvas = Color(0xFFF5F5F7), card = Color.White, hairline = Color(0xFFE0E0E0),
+    accent = Color(0xFF174B8E), soft = Color(0xFFE8EDF4), glow = Color(0xFFEAF1FD),
+    highlight = Highlight(Color(0xFFD8E8FC), Color(0xFFB9CFF0), Color(0xFF142C53), Color(0xFF395379)),
+    surfaceVariant = Color(0xFFE6ECFA), campusBase = Color(0xFFF5F7FB),
+    campusEdge = Color(0xFFDCE5F1), appBase = Color(0xFFF7F7F9),
+)
+private val classicDark = ThemeSpec(
+    canvas = Color(0xFF060608), card = Color(0xFF1C1C20), hairline = Color(0x24FFFFFF),
+    accent = classic.accent, soft = Color(0xFF132C4F), glow = Color(0xFF293C58),
+    ink = Color(0xFF8AB4F8), onInk = Color(0xFF0B1F3A), onSoft = Color(0xFFA8CFFF),
+    highlight = classic.highlight, surfaceVariant = Color(0xFF23262E),
+    campusBase = Color(0xFF111824), campusCard = Color(0xFF1D2635),
+    campusEdge = Color(0xFF303E52), appBase = Color(0xFF08080B),
+)
+
+internal fun themeSpecFor(
+    palette: ThemePaletteId,
+    dark: Boolean,
+    dynamicScheme: ColorScheme? = null,
+): ThemeSpec = when (palette) {
+    ThemePaletteId.PINE -> if (dark) pineDark else pine
+    ThemePaletteId.MIST -> if (dark) mistDark else mist
+    ThemePaletteId.PAPER -> if (dark) paperDark else paper
+    ThemePaletteId.OBSIDIAN -> if (dark) obsidianDark else obsidian
+    ThemePaletteId.CLASSIC -> if (dark) classicDark else classic
+    ThemePaletteId.DYNAMIC -> dynamicScheme?.let { scheme ->
+        val neutral = if (dark) obsidianDark else obsidian
+        val highlight = if (dark) scheme.primary else scheme.primaryContainer
+        val ink = if (dark) scheme.onPrimary else scheme.onPrimaryContainer
+        neutral.copy(
+            accent = if (dark) scheme.onPrimary else scheme.primary,
+            ink = scheme.primary, onInk = scheme.onPrimary,
+            soft = scheme.primaryContainer, onSoft = scheme.onPrimaryContainer,
+            surfaceVariant = scheme.surfaceVariant,
+            glow = lerp(neutral.canvas, scheme.primaryContainer, 0.52f),
+            highlight = Highlight(lerp(highlight, Color.White, 0.38f), highlight, ink, ink),
+        )
+    } ?: if (dark) pineDark else pine
+}
+
 private var themeDark by mutableStateOf(false)
+private var themePalette by mutableStateOf(ThemePaletteId.PINE)
+private var systemScheme by mutableStateOf<ColorScheme?>(null)
+internal val currentTheme by derivedStateOf(structuralEqualityPolicy()) {
+    themeSpecFor(themePalette, themeDark, systemScheme)
+}
 
-/** 当前是否深色模式 */
 val IsDark: Boolean get() = themeDark
 
 fun updateThemeDark(dark: Boolean) {
     themeDark = dark
 }
 
-// ---------------- 画布 / 卡片 ----------------
-val SageBg: Color get() = if (themeDark) Color(0xFF060608) else Color(0xFFF5F5F7)
-val CardWhite: Color get() = if (themeDark) Color(0xFF1C1C20) else Color(0xFFFFFFFF)
-val Hairline: Color get() = if (themeDark) Color(0x24FFFFFF) else Color(0xFFE0E0E0)
+fun updateThemePalette(palette: ThemePaletteId, dynamicScheme: ColorScheme? = null) {
+    themePalette = palette
+    systemScheme = dynamicScheme
+}
 
-// ---------------- 文字（iOS 语义色：label / secondary / tertiary） ----------------
-val InkDark: Color get() = if (themeDark) Color(0xF5FFFFFF) else Color(0xFF1D1D1F)
-// 次级文字也承载教室和时间；固定前景色，避免在渐变和玻璃卡片上叠加透明度。
-val InkMid: Color get() = if (themeDark) Color(0xFFCCD3DE) else Color(0xFF505B6F)
-val InkGray: Color get() = if (themeDark) Color(0xFFAEBBD1) else Color(0xFF606B7D)
+val SageBg: Color get() = currentTheme.canvas
+val CardWhite: Color get() = currentTheme.card
+val Hairline: Color get() = currentTheme.hairline
 
-// ---------------- 泥石主强调色：RGB 23 / 75 / 142 ----------------
-val BrandGreen: Color get() = Color(0xFF174B8E)
-/**
- * 品牌色用于“前景”（文字、图标、细线、进度条）时用这个：深色模式下 #174B8E 落在深色卡片上对比度只有 ~1.6:1，
- * 这里换成同色相的浅蓝，保证 ≥ 4.5:1。浅色模式与 BrandGreen 完全相同。
- * BrandGreen 本身继续用于填充背景（配白字）。
- */
-val BrandInk: Color get() = if (themeDark) Color(0xFF8AB4F8) else Color(0xFF174B8E)
-/** 放在 BrandInk 填充背景上的文字色 */
-val OnBrandInk: Color get() = if (themeDark) Color(0xFF0B1F3A) else Color.White
+// 固定前景避免在半透明玻璃上重复叠加 alpha。
+val InkDark: Color get() = if (IsDark) Color(0xF5FFFFFF) else Color(0xFF1D1D1F)
+val InkMid: Color get() = if (IsDark) Color(0xFFCCD3DE) else Color(0xFF505B6F)
+val InkGray: Color get() = if (IsDark) Color(0xFFAEBBD1) else Color(0xFF5C6679)
+val BrandGreen: Color get() = currentTheme.accent
+val BrandInk: Color get() = currentTheme.ink
+val OnBrandInk: Color get() = currentTheme.onInk
+val OnInkDark: Color get() = if (IsDark) Color(0xFF1D1D1F) else Color.White
+val ChipSurface: Color get() = if (IsDark) GlassControlColor else CardWhite.copy(alpha = 0.9f)
+val BrandGreenSoft: Color get() = currentTheme.soft
 
-/** 放在 InkDark 填充背景（深色模式下接近白色）上的文字/图标色，避免“白字白底”。 */
-val OnInkDark: Color get() = if (themeDark) Color(0xFF1D1D1F) else Color.White
+internal val CampusCard: Color get() = currentTheme.campusCard
+internal val CampusCardEdge: Color get() = currentTheme.campusEdge
+internal val CampusHighlightInk: Color get() = currentTheme.highlight.ink
+internal val CampusHighlightMuted: Color get() = currentTheme.highlight.muted
 
-/** 卡片内的浅色胶囊/小块底色：浅色模式保持原来的半透明白，深色模式用深灰，配 InkDark/InkMid 文字。 */
-val ChipSurface: Color get() = if (themeDark) Color(0xFF2E2E35) else Color.White.copy(alpha = 0.9f)
+internal fun campusBackground(): Brush = with(currentTheme) {
+    Brush.verticalGradient(0f to glow, (if (IsDark) 0.42f else 0.46f) to campusBase, 1f to campusBase)
+}
 
-val BrandGreenSoft: Color get() = if (themeDark) Color(0xFF132C4F) else Color(0xFFE8EDF4)
+internal fun campusHighlight(): Brush = with(currentTheme.highlight) {
+    Brush.horizontalGradient(listOf(start, end))
+}
 
-internal val CampusCard: Color get() = if (themeDark) Color(0xFF1D2635) else Color.White
-internal val CampusCardEdge: Color get() = if (themeDark) Color(0xFF303E52) else Color(0xFFDCE5F1)
-internal val CampusHighlightInk = Color(0xFF142C53)
-internal val CampusHighlightMuted = Color(0xFF395379)
-
-internal fun campusBackground(): Brush = if (themeDark)
-    Brush.verticalGradient(0f to Color(0xFF293C58), 0.42f to Color(0xFF111824), 1f to Color(0xFF111824))
-else
-    Brush.verticalGradient(0f to Color(0xFFEAF1FD), 0.46f to Color(0xFFF5F7FB), 1f to Color(0xFFF5F7FB))
-
-internal fun campusHighlight(): Brush = Brush.horizontalGradient(
-    listOf(Color(0xFFD8E8FC), Color(0xFFB9CFF0)),
-)
-
-// ---------------- 玻璃材质分层（亮：白系；暗：深灰 tile 系） ----------------
-val GlassSurfaceColor: Color get() = if (themeDark) Color(0xFF222228) else Color.White
-val GlassControlColor: Color get() = if (themeDark) Color(0xFF2E2E35) else Color(0xFFF3F5F8)
-val GlassElevatedColor: Color get() = if (themeDark) Color(0xFF303038) else Color.White
-val GlassSelectedColor: Color get() = if (themeDark) Color(0xFF3A3A44) else Color(0xFFE8F2EC)
-val GlassEdge: Color get() = if (themeDark) Color.White.copy(alpha = 0.18f) else Color(0xFFE2E8F0)
-val SheetColor: Color get() = if (themeDark) Color(0xF62A2A31) else Color.White.copy(alpha = 0.97f)
+val GlassSurfaceColor: Color get() = if (IsDark) lerp(CardWhite, Color.White, 0.035f) else CardWhite
+val GlassControlColor: Color get() = if (IsDark) lerp(CardWhite, Color.White, 0.09f) else SageBg
+val GlassElevatedColor: Color get() = if (IsDark) lerp(CardWhite, Color.White, 0.10f) else CardWhite
+val GlassSelectedColor: Color get() = BrandGreenSoft
+val GlassEdge: Color get() = if (IsDark) Color.White.copy(alpha = 0.18f) else Hairline
+val SheetColor: Color get() = GlassElevatedColor.copy(alpha = 0.97f)
 
 /** 玻璃高光描边（三段：顶亮 / 中弱 / 底亮） */
 fun glassRim(): Brush = if (themeDark)
@@ -87,13 +192,8 @@ else
         )
     )
 
-/** 应用画布：纯净灰白 #F7F7F9（深色 #08080B），不做渐变 */
-fun appBackground(): Brush = if (themeDark)
-    SolidColor(Color(0xFF08080B))
-else
-    SolidColor(Color(0xFFF7F7F9))
+fun appBackground(): Brush = SolidColor(currentTheme.appBase)
 
-/** Shared icon surfaces use the same solid brand color as the SVG. */
 fun brandGradient(): Brush = SolidColor(BrandGreen)
 
 // ---------------- 课程色（Apple 系统色降饱和 50%，明暗通用） ----------------
