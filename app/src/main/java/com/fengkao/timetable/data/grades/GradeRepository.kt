@@ -4,6 +4,10 @@ import com.fengkao.timetable.data.net.SharedHttp
 import android.content.Context
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.TermSpec
+import com.fengkao.timetable.data.classroom.EmptyClassroomItem
+import com.fengkao.timetable.data.classroom.EmptyClassroomMeta
+import com.fengkao.timetable.data.classroom.EmptyClassroomParser
+import com.fengkao.timetable.data.classroom.EmptyClassroomQuery
 import com.fengkao.timetable.data.model.CachedSchedule
 import com.fengkao.timetable.data.schedule.WebScheduleParser
 import kotlinx.coroutines.Dispatchers
@@ -377,6 +381,127 @@ class GradeRepository(
                 )
             })
         }.getOrElse { ApiResult.Err(it.message ?: "考试信息解析失败") }
+    }
+
+    /** 空教室楼栋/校区元信息（校历周次、可选楼栋）。 */
+    suspend fun fetchEmptyClassroomMeta(
+        term: TermSpec = TermCalculator.autoTerm(),
+    ): ApiResult<EmptyClassroomMeta> = withContext(Dispatchers.IO) {
+        if (!ensureCookieInJar()) return@withContext sessionError()
+        val xqm = xqmOf(term.term)
+        val referer = baseUrl + "cdjy/cdjy_cxKxcdlb.html?gnmkdm=N2155&layout=default"
+        try {
+            val xqjcBody = client.newCall(
+                Request.Builder()
+                    .url(baseUrl + "cdjy/cdjy_cxXqjc.html?gnmkdm=N2155&xqh_id=1&xnm=${term.xnm}&xqm=$xqm")
+                    .header("User-Agent", BROWSER_USER_AGENT)
+                    .header("Accept", HTML_ACCEPT)
+                    .header("X-Requested-With", "XMLHttpRequest")
+                    .header("Referer", referer)
+                    .get()
+                    .build()
+            ).execute().use { resp ->
+                if (isSessionExpiredCode(resp.code) || isLoginRedirect(resp.request.url)) {
+                    invalidateSession()
+                    return@withContext sessionError()
+                }
+                if (!resp.isSuccessful) return@withContext ApiResult.Err("读取空教室信息失败")
+                resp.body?.string().orEmpty()
+            }
+            if (loginPage(xqjcBody)) {
+                invalidateSession()
+                return@withContext sessionError()
+            }
+            val qtlbBody = client.newCall(
+                Request.Builder()
+                    .url(baseUrl + "cdjy/cdjy_cxQtlb.html?gnmkdm=N2155")
+                    .header("User-Agent", BROWSER_USER_AGENT)
+                    .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                    .header("X-Requested-With", "XMLHttpRequest")
+                    .header("Referer", referer)
+                    .post(
+                        FormBody.Builder()
+                            .add("xnm", term.xnm.toString())
+                            .add("xqm", xqm)
+                            .add("xqh_id", "1")
+                            .build()
+                    )
+                    .build()
+            ).execute().use { resp ->
+                if (isSessionExpiredCode(resp.code) || isLoginRedirect(resp.request.url)) {
+                    invalidateSession()
+                    return@withContext sessionError()
+                }
+                if (!resp.isSuccessful) return@withContext ApiResult.Err("读取空教室信息失败")
+                resp.body?.string().orEmpty()
+            }
+            if (loginPage(qtlbBody)) {
+                invalidateSession()
+                return@withContext sessionError()
+            }
+            ApiResult.Ok(EmptyClassroomParser.parseMeta(xqjcBody, qtlbBody))
+        } catch (e: Exception) {
+            ApiResult.Err("读取空教室信息失败")
+        }
+    }
+
+    /** 按周次/星期/节次查询可用空教室。 */
+    suspend fun fetchEmptyClassrooms(
+        query: EmptyClassroomQuery,
+    ): ApiResult<List<EmptyClassroomItem>> = withContext(Dispatchers.IO) {
+        if (!ensureCookieInJar()) return@withContext sessionError()
+        val form = FormBody.Builder()
+            .add("fwzt", "cx")
+            .add("xqh_id", query.campusId)
+            .add("xnm", query.xnm.toString())
+            .add("xqm", xqmOf(query.term))
+            .add("cdlb_id", "")
+            .add("cdejlb_id", "")
+            .add("qszws", "")
+            .add("jszws", "")
+            .add("cdmc", "")
+            .add("lh", query.buildingCode)
+            .add("jyfs", "0")
+            .add("cdjylx", "")
+            .add("zcd", query.weekMask().toString())
+            .add("xqj", query.dayOfWeek.toString())
+            .add("jcd", query.periodMask().toString())
+            .add("_search", "false")
+            .add("nd", System.currentTimeMillis().toString())
+            .add("queryModel.showCount", "5000")
+            .add("queryModel.currentPage", "1")
+            .add("queryModel.sortName", "cdbh")
+            .add("queryModel.sortOrder", "asc")
+            .add("time", "1")
+            .build()
+        val body = try {
+            client.newCall(
+                Request.Builder()
+                    .url(baseUrl + "cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155")
+                    .header("User-Agent", BROWSER_USER_AGENT)
+                    .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                    .header("X-Requested-With", "XMLHttpRequest")
+                    .header("Referer", baseUrl + "cdjy/cdjy_cxKxcdlb.html?gnmkdm=N2155&layout=default")
+                    .post(form)
+                    .build()
+            ).execute().use { resp ->
+                if (isSessionExpiredCode(resp.code) || isLoginRedirect(resp.request.url)) {
+                    invalidateSession()
+                    return@withContext ApiResult.Err(SESSION_EXPIRED_MESSAGE)
+                }
+                if (!resp.isSuccessful) return@withContext ApiResult.Err("读取空教室失败")
+                resp.body?.string().orEmpty()
+            }
+        } catch (_: Exception) {
+            return@withContext ApiResult.Err("读取空教室失败")
+        }
+        if (loginPage(body)) {
+            invalidateSession()
+            return@withContext ApiResult.Err(SESSION_EXPIRED_MESSAGE)
+        }
+        runCatching { JSONObject(body) }.getOrNull()
+            ?: return@withContext ApiResult.Err("空教室数据解析失败")
+        ApiResult.Ok(EmptyClassroomParser.parseClassrooms(body))
     }
 
     /** 教务通知 / 停补换课消息。 */
