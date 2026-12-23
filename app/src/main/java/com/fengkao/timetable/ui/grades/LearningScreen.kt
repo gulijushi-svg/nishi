@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fengkao.timetable.ui.MainViewModel
+import com.fengkao.timetable.ui.classroom.EmptyClassroomScreen
 import com.fengkao.timetable.ui.collectMainPageState
 import com.fengkao.timetable.ui.navigation.PageStack
 import com.fengkao.timetable.ui.profile.SettingsPage
@@ -45,6 +46,7 @@ enum class LearningPage(val title: String) {
     HOME("学习"),
     OVERVIEW("学业生涯"),
     EXAMS("考试信息"),
+    EMPTY_CLASSROOMS("空教室"),
     NOTICES("通知消息"),
     SELECTED("已选课程"),
     BLOCKS("板块课"),
@@ -82,54 +84,63 @@ fun LearningScreen(
         PageStack(stack, ::back) { key ->
             val page = LearningPage.valueOf(key)
             pageStateHolder.SaveableStateProvider(page.name) {
-                SettingsPage(
-                    page.title,
-                    if (page == LearningPage.HOME && initialPage == LearningPage.HOME) null else ::back,
-                ) {
-                    when (page) {
-                        LearningPage.HOME -> {
-                            GradeEntryCard {
-                                context.startActivity(Intent(context, GradesActivity::class.java))
+                if (page == LearningPage.EMPTY_CLASSROOMS) {
+                    EmptyClassroomScreen(
+                        onBack = ::back,
+                        onOpenLogin = { onNeedLogin?.invoke() ?: viewModel.setTab(3) },
+                    )
+                } else {
+                    SettingsPage(
+                        page.title,
+                        if (page == LearningPage.HOME && initialPage == LearningPage.HOME) null else ::back,
+                    ) {
+                        when (page) {
+                            LearningPage.HOME -> {
+                                GradeEntryCard {
+                                    context.startActivity(Intent(context, GradesActivity::class.java))
+                                }
+                                AcademicToolsScreen(
+                                    loggedIn = state.loggedIn || state.schedule?.courses.isNullOrEmpty() == false,
+                                    onLogin = { onNeedLogin?.invoke() ?: viewModel.setTab(3) },
+                                    onOverview = { go(LearningPage.OVERVIEW) },
+                                    onExams = { go(LearningPage.EXAMS) },
+                                    onEmptyClassrooms = { go(LearningPage.EMPTY_CLASSROOMS) },
+                                    onNotices = { go(LearningPage.NOTICES) },
+                                    onSelected = { go(LearningPage.SELECTED) },
+                                    onBlocks = { go(LearningPage.BLOCKS) },
+                                    onExport = { go(LearningPage.EXPORT) },
+                                )
                             }
-                            AcademicToolsScreen(
-                                loggedIn = state.loggedIn || state.schedule?.courses.isNullOrEmpty() == false,
-                                onLogin = { onNeedLogin?.invoke() ?: viewModel.setTab(3) },
-                                onOverview = { go(LearningPage.OVERVIEW) },
-                                onExams = { go(LearningPage.EXAMS) },
-                                onNotices = { go(LearningPage.NOTICES) },
-                                onSelected = { go(LearningPage.SELECTED) },
-                                onBlocks = { go(LearningPage.BLOCKS) },
-                                onExport = { go(LearningPage.EXPORT) },
+                            LearningPage.OVERVIEW -> {
+                                LaunchedEffect(Unit) { toolsModel.loadOverview() }
+                                AcademicOverviewPage(toolsState)
+                            }
+                            LearningPage.EXAMS -> {
+                                LaunchedEffect(Unit) { toolsModel.loadExams() }
+                                AcademicExamsPage(toolsState)
+                            }
+                            LearningPage.NOTICES -> {
+                                LaunchedEffect(Unit) { toolsModel.loadNotices() }
+                                AcademicNoticesPage(toolsState)
+                            }
+                            LearningPage.SELECTED -> {
+                                LaunchedEffect(Unit) { toolsModel.loadSelected() }
+                                AcademicSelectedPage(toolsState)
+                            }
+                            LearningPage.BLOCKS -> AcademicBlocksPage(
+                                state = toolsState,
+                                account = state.settings.account,
+                                onLoad = toolsModel::loadBlocks,
+                                onSelect = { toolsModel.select(it, state.settings.account) },
                             )
+                            LearningPage.EXPORT -> AcademicExportPage(
+                                state = toolsState,
+                                schedule = state.schedule,
+                                onExportSchedule = { state.schedule?.let(toolsModel::exportSchedule) },
+                                onExportGrades = toolsModel::exportGrades,
+                            )
+                            LearningPage.EMPTY_CLASSROOMS -> Unit
                         }
-                        LearningPage.OVERVIEW -> {
-                            LaunchedEffect(Unit) { toolsModel.loadOverview() }
-                            AcademicOverviewPage(toolsState)
-                        }
-                        LearningPage.EXAMS -> {
-                            LaunchedEffect(Unit) { toolsModel.loadExams() }
-                            AcademicExamsPage(toolsState)
-                        }
-                        LearningPage.NOTICES -> {
-                            LaunchedEffect(Unit) { toolsModel.loadNotices() }
-                            AcademicNoticesPage(toolsState)
-                        }
-                        LearningPage.SELECTED -> {
-                            LaunchedEffect(Unit) { toolsModel.loadSelected() }
-                            AcademicSelectedPage(toolsState)
-                        }
-                        LearningPage.BLOCKS -> AcademicBlocksPage(
-                            state = toolsState,
-                            account = state.settings.account,
-                            onLoad = toolsModel::loadBlocks,
-                            onSelect = { toolsModel.select(it, state.settings.account) },
-                        )
-                        LearningPage.EXPORT -> AcademicExportPage(
-                            state = toolsState,
-                            schedule = state.schedule,
-                            onExportSchedule = { state.schedule?.let(toolsModel::exportSchedule) },
-                            onExportGrades = toolsModel::exportGrades,
-                        )
                     }
                 }
             }
