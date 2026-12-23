@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material.icons.outlined.LocalShipping
+import androidx.compose.material.icons.outlined.MeetingRoom
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,6 +79,7 @@ import com.fengkao.timetable.data.pickup.PickupGraph
 import com.fengkao.timetable.data.pocket.PocketIdentity
 import com.fengkao.timetable.ui.LocalHomeFullscreen
 import com.fengkao.timetable.ui.MainViewModel
+import com.fengkao.timetable.ui.classroom.EmptyClassroomScreen
 import com.fengkao.timetable.ui.collectMainPageState
 import com.fengkao.timetable.ui.electricity.ElectricityScreen
 import com.fengkao.timetable.ui.electricity.ElectricityViewModel
@@ -124,7 +126,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.delay
 
-private enum class HomeSection { HOME, SERVICE, EXAMS, POCKET }
+private enum class HomeSection { HOME, SERVICE, EXAMS, POCKET, CLASSROOMS }
 
 @Composable
 fun HomeScreen(
@@ -170,6 +172,13 @@ fun HomeScreen(
             onActivityOpened = viewModel::consumePocketActivity,
             onBack = { sectionName = HomeSection.HOME.name },
         )
+        HomeSection.CLASSROOMS -> EmptyClassroomScreen(
+            onBack = { sectionName = HomeSection.HOME.name },
+            onOpenLogin = {
+                sectionName = HomeSection.HOME.name
+                viewModel.setTab(3)
+            },
+        )
         HomeSection.HOME -> HomeDashboard(
             viewModel = viewModel,
             waterModel = waterModel,
@@ -186,6 +195,7 @@ fun HomeScreen(
             },
             onOpenExams = { sectionName = HomeSection.EXAMS.name },
             onOpenPocket = { sectionName = HomeSection.POCKET.name },
+            onOpenClassrooms = { sectionName = HomeSection.CLASSROOMS.name },
         )
     }
 }
@@ -202,6 +212,7 @@ private fun HomeDashboard(
     onOpenService: (Int) -> Unit,
     onOpenExams: () -> Unit,
     onOpenPocket: () -> Unit,
+    onOpenClassrooms: () -> Unit,
 ) {
     val state = viewModel.collectMainPageState(observeWeek = false)
     val water by waterModel.state.collectAsStateWithLifecycle()
@@ -342,6 +353,13 @@ private fun HomeDashboard(
                             },
                             modifier = card,
                             onClick = onOpenExams,
+                        )
+                        HomeShortcut(
+                            title = "空教室",
+                            icon = Icons.Outlined.MeetingRoom,
+                            subtitle = if (!state.loggedIn) "登录后查自习室" else "按教学楼查空闲教室",
+                            modifier = card,
+                            onClick = onOpenClassrooms,
                         )
                         HomeShortcut(
                             title = "喝水",

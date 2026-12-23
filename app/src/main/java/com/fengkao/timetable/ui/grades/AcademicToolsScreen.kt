@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.MeetingRoom
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.ShoppingCart
@@ -49,6 +50,7 @@ internal fun AcademicToolsScreen(
     onLogin: () -> Unit,
     onOverview: () -> Unit,
     onExams: () -> Unit,
+    onEmptyClassrooms: () -> Unit,
     onNotices: () -> Unit,
     onSelected: () -> Unit,
     onBlocks: () -> Unit,
@@ -75,6 +77,7 @@ internal fun AcademicToolsScreen(
     SettingsSection("学业信息") {
         SettingsItem("学业生涯", Icons.Outlined.School, "GPA、学分与通过课程", divider = true) { onOverview() }
         SettingsItem("考试信息", Icons.Outlined.Event, "考试时间、地点、座位号", divider = true) { onExams() }
+        SettingsItem("空教室", Icons.Outlined.MeetingRoom, "按教学楼查询空闲自习教室", divider = true) { onEmptyClassrooms() }
         SettingsItem("通知消息", Icons.Outlined.Notifications, "停补换课与教务通知") { onNotices() }
     }
     SettingsSection("选课") {
