@@ -60,6 +60,9 @@ struct WashServiceView: View {
                     loginCard
                 } else {
                     pagePicker
+                    if pendingTrade != nil {
+                        pendingOrderCard
+                    }
                     if page == .nearby {
                         nearbyPage
                     } else {
@@ -173,7 +176,6 @@ struct WashServiceView: View {
     private var pagePicker: some View {
         HStack(spacing: 8) {
             pageButton(.nearby, title: "附近设备", icon: "washer")
-                .disabled(pendingTrade != nil || paymentRecovery != nil)
             pageButton(.orders, title: "历史订单", icon: "list.bullet.rectangle")
         }
     }
@@ -220,13 +222,13 @@ struct WashServiceView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(isBusy)
+                .disabled(isBusy || orderingBlocked)
                 Button("手动输入设备编号或二维码") {
                     showManual = true
                 }
                 .font(.footnote)
                 .frame(maxWidth: .infinity)
-                .disabled(isBusy || payingSkuID != nil)
+                .disabled(isBusy || payingSkuID != nil || orderingBlocked)
                 Text("扫码后在设备详情里选择洗衣模式并支付；洗衣机由校园洗衣平台控制。")
                     .font(.footnote)
                     .foregroundStyle(NishiTheme.inkSecondary)
@@ -287,7 +289,7 @@ struct WashServiceView: View {
                         .nishiCard(cornerRadius: 20)
                     }
                     .buttonStyle(.plain)
-                    .disabled(isBusy)
+                    .disabled(isBusy || orderingBlocked)
                 }
             }
             if let user {
@@ -296,6 +298,33 @@ struct WashServiceView: View {
                     .foregroundStyle(NishiTheme.inkTertiary)
             }
         }
+    }
+
+    private var orderingBlocked: Bool {
+        pendingTrade != nil || paymentRecovery != nil
+    }
+
+    private var pendingOrderCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let pending = pendingTrade {
+                Text("待核对订单 · 设备 \(pending.device)").font(.headline)
+                if let reference = pending.references.first { Text("订单号 \(reference)").textSelection(.enabled) }
+                Text("请核对洗衣订单和支付记录，避免重复下单。")
+                if paymentRecovery == nil, !ordersLoading, payingSkuID == nil,
+                   pending.mayConfirmMissing(in: orders) {
+                    Button(pending.references.isEmpty ? "未返回编号，已在官方渠道核对" : "已在官方渠道核对") {
+                        confirmCheckedOrder = true
+                    }
+                    .confirmationDialog("确认原订单未创建或已结束，且无需继续支付？",
+                                        isPresented: $confirmCheckedOrder, titleVisibility: .visible) {
+                        Button("已核对，解除提醒") { clearPending(pending) }
+                        Button("取消", role: .cancel) {}
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .nishiCard(cornerRadius: 20)
     }
 
     private var ordersPage: some View {
@@ -320,24 +349,6 @@ struct WashServiceView: View {
                     }
                     .disabled(payingSkuID != nil)
                 }
-            }
-            if let pending = pendingTrade {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("待核对订单 · 设备 \(pending.device)").font(.headline)
-                    if let reference = pending.references.first { Text("订单号 \(reference)").textSelection(.enabled) }
-                    Text("请核对洗衣订单和支付记录，避免重复下单。")
-                    if paymentRecovery == nil, !ordersLoading, payingSkuID == nil,
-                       pending.mayConfirmMissing(in: orders) {
-                        Button("未返回编号，已在官方渠道核对") { confirmCheckedOrder = true }
-                            .confirmationDialog("确认原订单未创建或已结束，且无需继续支付？",
-                                                isPresented: $confirmCheckedOrder, titleVisibility: .visible) {
-                                Button("已核对，解除提醒") { clearPending(pending) }
-                                Button("取消", role: .cancel) {}
-                            }
-                    }
-                }
-                .padding(16)
-                .nishiCard(cornerRadius: 20)
             }
             if paymentRecovery != nil {
                 // Don't present a cached page or allow pagination until page one is verified.
@@ -538,7 +549,6 @@ struct WashServiceView: View {
                 do {
                     pendingTrade = try journal?.load()
                     if pendingTrade != nil {
-                        page = .orders
                         showDetail = false
                         paymentRecovery = .orderUnconfirmed
                     }
@@ -596,10 +606,15 @@ struct WashServiceView: View {
             if let pending = pendingTrade {
                 if pending.resolved(by: orders) {
                     clearPending(pending)
-                } else if let number = pending.references.first, !orders.contains(where: pending.matches) {
-                    let detail = try? await env.washService.orderDetail(token: session.token, orderId: number)
-                    guard active() else { return nil }
-                    if let detail, pending.resolvedDetail(detail) { clearPending(pending) }
+                } else if !pending.references.isEmpty, !orders.contains(where: pending.matches) {
+                    var details: [WashOrderDetail] = []
+                    for number in pending.references {
+                        if let detail = try? await env.washService.orderDetail(token: session.token, orderId: number) {
+                            details.append(detail)
+                        }
+                        guard active() else { return nil }
+                    }
+                    if pending.resolved(afterLookup: orders, details: details) { clearPending(pending) }
                 }
             }
             orderPage = page
@@ -772,6 +787,10 @@ struct WashServiceView: View {
 
     private func openDevice(_ goodsID: Int) {
         guard isCurrent(washSession), goodsID > 0, !token.isEmpty, payingSkuID == nil else { return }
+        guard !orderingBlocked else {
+            show("请先核对历史订单，勿重复下单。", error: true)
+            return
+        }
         detail = nil
         skus = []
         addons = []
@@ -783,6 +802,10 @@ struct WashServiceView: View {
 
     private func scan(_ raw: String, manual: Bool = false) async {
         guard !isBusy, payingSkuID == nil else { return }
+        guard !orderingBlocked else {
+            show("请先核对历史订单，勿重复下单。", error: true)
+            return
+        }
         guard !token.isEmpty else {
             show("请先登录洗衣账户", error: true)
             return
@@ -824,6 +847,9 @@ struct WashServiceView: View {
         do {
             try journal.release(pending)
             pendingTrade = nil
+            paymentRecovery = nil
+            showDetail = false
+            page = .nearby
         } catch {
             show("无法更新待核对订单，请重新进入洗衣页。", error: true)
         }
@@ -935,6 +961,11 @@ struct WashServiceView: View {
                 showDetail = false
                 show(washPaidMessage(categoryCode: detail.categoryCode, portName: sku.name, minutes: timed ? minutes : nil), error: false)
                 await loadAccountData()
+                if pendingTrade == nil {
+                    page = .nearby
+                } else {
+                    page = .orders
+                }
             }
         } catch {
             guard isCurrent(session), !Task.isCancelled, !nishiIsCancellation(error) else { return }
