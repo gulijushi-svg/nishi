@@ -22,7 +22,10 @@ class WashTradeJournalTest {
         assertThrows(IllegalStateException::class.java) { restarted.reserve(42) }
         assertFalse(trade.resolvedBy(emptyList()))
         assertFalse(trade.resolvedBy(listOf(WashOrderItem(id = "O2", orderStatus = 2))))
-        assertFalse(trade.canConfirmMissing(emptyList()))
+        assertTrue(trade.canConfirmMissing(emptyList()))
+        assertTrue(trade.canConfirmMissing(listOf(WashOrderItem(id = "O2", orderStatus = 2))))
+        assertFalse(trade.canConfirmMissing(listOf(WashOrderItem(id = "O1", orderStatus = 2))))
+        assertFalse(trade.canConfirmMissing(listOf(WashOrderItem(id = "O2", orderStatus = 0))))
         for (s in listOf(0, -82, 1, 2, 3, 10)) {
             assertEquals(s in 1..3, trade.resolvedBy(listOf(WashOrderItem(orderNo = "T1", orderStatus = s))))
         }

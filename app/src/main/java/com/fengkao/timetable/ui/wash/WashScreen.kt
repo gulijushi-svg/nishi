@@ -34,6 +34,8 @@ import com.fengkao.timetable.data.wash.washDeviceIsTimed
 import com.fengkao.timetable.data.wash.washMoney
 import com.fengkao.timetable.data.wash.washPortSummary
 import com.fengkao.timetable.data.wash.supportsWashAddons
+import com.fengkao.timetable.data.wash.washNearbyTabEnabled
+import com.fengkao.timetable.data.wash.washOrderingEnabled
 import com.fengkao.timetable.ui.navigation.LocalPageActive
 import com.fengkao.timetable.ui.service.rememberDeviceQrScanner
 import com.fengkao.timetable.ui.theme.*
@@ -86,7 +88,12 @@ private fun PendingOrderCard(state: WashUiState, model: WashViewModel) {
         Text(state.pendingOrder ?: "暂时无法核对订单", color = InkDark, fontWeight = FontWeight.Bold)
         Text("下单已暂停。请先刷新历史订单，核对支付记录，避免重复付款。", color = InkMid)
         if (state.allowOrderConfirmation && !state.ordersLoading && !state.ordersOutdated) {
-            TextButton(onClick = { confirm = true }) { Text("未返回编号，已在官方渠道核对") }
+            TextButton(onClick = { confirm = true }) {
+                Text(
+                    if (state.pendingOrder?.contains("编号未返回") == true) "未返回编号，已在官方渠道核对"
+                    else "已在官方渠道核对",
+                )
+            }
         }
     }
     if (confirm) AlertDialog(
@@ -115,7 +122,7 @@ private fun WashServiceSwitch(state: WashUiState, model: WashViewModel) {
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (selected) ServiceKind.Laundry.soft else Color.Transparent)
-                    .clickable(enabled = orders || !state.paymentBlocked) { model.selectService(orders) },
+                    .clickable(enabled = orders || washNearbyTabEnabled()) { model.selectService(orders) },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -518,7 +525,7 @@ private fun WashDetailPage(model: WashViewModel, state: WashUiState, embedded: B
             text = { Text(summary) },
             confirmButton = {
                 TextButton(
-                    enabled = !state.paymentBlocked && !state.busy && !state.detailLoading && state.payingSkuId == null,
+                    enabled = washOrderingEnabled(state.paymentBlocked) && !state.busy && !state.detailLoading && state.payingSkuId == null,
                     onClick = {
                         review = null
                         model.pay(activity, detail.goodsId, sku, minutes)

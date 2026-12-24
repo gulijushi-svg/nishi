@@ -3,6 +3,8 @@ package com.fengkao.timetable.ui.wash
 import com.fengkao.timetable.data.wash.WashOrderItem
 import com.fengkao.timetable.data.wash.WashOrderPage
 import com.fengkao.timetable.data.wash.WashSessionExpired
+import com.fengkao.timetable.data.wash.washNearbyTabEnabled
+import com.fengkao.timetable.data.wash.washOrderingEnabled
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +52,20 @@ class WashOrderHistoryTest {
             }
             assertTrue(state.value.message.orEmpty().contains(notice))
         }
+    }
+
+    @Test fun paidCallbackKeepsHistoryUntilThePendingJournalIsReleased() = runBlocking {
+        val blocked = initial.copy(pendingOrder = "待核对订单 · O1 · 设备 42")
+        val state = MutableStateFlow(blocked)
+        val history = WashOrderHistory(this, state, { "current" }, {
+            WashOrderPage(items = latest)
+        }, { throw it })
+        history.afterPayment("9000", "到账回执")
+        yield()
+        assertTrue(state.value.paymentBlocked)
+        assertTrue(state.value.showOrders)
+        assertTrue(washNearbyTabEnabled())
+        assertFalse(washOrderingEnabled(state.value.paymentBlocked))
     }
 
     @Test fun stalePaginationCannotAppendToTheNewFirstPageOrExpireTheSession() = runBlocking {
