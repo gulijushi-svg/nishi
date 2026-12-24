@@ -19,8 +19,21 @@ internal data class PendingWashTrade(
         return found.isNotEmpty() && found.all { it.orderStatus in 1..3 }
     }
 
-    fun canConfirmMissing(rows: List<WashOrderItem>): Boolean =
-        references.isEmpty() && rows.all { it.orderStatus in 1..3 }
+    fun resolvedBy(detail: WashOrderDetail): Boolean =
+        matches(WashOrderItem(id = detail.id, orderNo = detail.orderNo)) &&
+            detail.orderStatus in 1..3 &&
+            (detail.lineItems.isNullOrEmpty() || detail.lineItems.any { it.goodsId == device })
+
+    /**
+     * Manual release is allowed only after a verified list still cannot identify this trade.
+     * A stored reference that never matches may be confirmed when no unpaid order is visible.
+     * A matched unpaid order, or any 待支付 row, keeps the lock.
+     */
+    fun canConfirmMissing(rows: List<WashOrderItem>): Boolean {
+        if (rows.any { it.orderStatus == 0 }) return false
+        if (references.isEmpty()) return rows.all { it.orderStatus in 1..3 }
+        return rows.none(::matches)
+    }
 }
 
 /** Synchronous durable writes form a boundary around the first chargeable operation.

@@ -55,8 +55,23 @@ struct PendingWashTrade: Codable, Equatable {
         [row.id, row.orderNo].compactMap { $0 }.contains { !$0.isEmpty && references.contains($0) }
     }
 
+    /// Manual release is allowed only after a verified list still cannot identify this trade.
+    /// A stored reference that never matches may be confirmed when no unpaid order is visible.
     func mayConfirmMissing(in rows: [WashOrderItem]) -> Bool {
-        references.isEmpty && rows.allSatisfy { [1, 2, 3].contains($0.orderStatus) }
+        if rows.contains(where: { $0.orderStatus == 0 }) { return false }
+        if references.isEmpty { return rows.allSatisfy { [1, 2, 3].contains($0.orderStatus) } }
+        return !rows.contains(where: matches)
+    }
+
+    /// Release only when a stored reference matches a terminal order. Never guess from time or amount.
+    func resolved(afterLookup rows: [WashOrderItem], details: [WashOrderDetail]) -> Bool {
+        if rows.contains(where: matches) { return resolved(by: rows) }
+        for detail in details {
+            let ids = [detail.id, detail.orderNo].compactMap { $0 }
+            guard ids.contains(where: references.contains) else { continue }
+            return resolvedDetail(detail)
+        }
+        return false
     }
 
     func resolvedDetail(_ detail: WashOrderDetail) -> Bool {
