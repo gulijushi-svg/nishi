@@ -102,8 +102,11 @@ class UpdateChecker(
          * 解析不出来时退回 false（宁可漏报，也不给用户推一个假更新）。
          */
         fun isNewer(candidate: String, current: String): Boolean {
-            val a = candidate.split('.').map { it.toIntOrNull() ?: return false }
-            val b = current.split('.').map { it.toIntOrNull() ?: return false }
+            val normA = normalizeVersion(candidate)
+            val normB = normalizeVersion(current)
+            if (normA.isBlank() || normB.isBlank()) return false
+            val a = normA.split('.').map { it.toIntOrNull() ?: return false }
+            val b = normB.split('.').map { it.toIntOrNull() ?: return false }
             for (i in 0 until maxOf(a.size, b.size)) {
                 val x = a.getOrElse(i) { 0 }
                 val y = b.getOrElse(i) { 0 }

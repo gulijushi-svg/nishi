@@ -128,11 +128,13 @@ fun PddQrLoginDialog(
             // 进入二次验证（短信/答题）后不再显示登录二维码，聚焦验证操作
             if (!state.pddSmsVerifySent && state.pddQuiz == null && state.pddQrContent != null) {
                 qrBitmap?.let { bmp ->
+                    val qrImage = remember(bmp) { bmp.asImageBitmap() }
                     Image(
-                        bitmap = bmp.asImageBitmap(),
+                        bitmap = qrImage,
                         contentDescription = "登录二维码",
                         modifier = Modifier.size(240.dp).background(androidx.compose.ui.graphics.Color.White),
                         contentScale = ContentScale.Fit,
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
                     )
                     Spacer(Modifier.height(12.dp))
                     Text("仅限本人扫码，请勿转发给他人。请选择本机保存，使用后请删除登录码。", style = MaterialTheme.typography.bodySmall)

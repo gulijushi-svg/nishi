@@ -170,7 +170,7 @@ class SettingsStore(private val context: Context) {
             courseMeta = p[Keys.courseMeta]
                 ?.let { raw ->
                     runCatching {
-                        Json.decodeFromString(metaMapSerializer, raw)
+                        json.decodeFromString(metaMapSerializer, raw)
                     }.getOrNull()
                 }
                 ?: emptyMap(),
@@ -178,14 +178,14 @@ class SettingsStore(private val context: Context) {
             customCourses = p[Keys.customCourses]
                 ?.let { raw ->
                     runCatching {
-                        Json.decodeFromString(ListSerializer(com.fengkao.timetable.data.model.CustomCourse.serializer()), raw)
+                        json.decodeFromString(ListSerializer(com.fengkao.timetable.data.model.CustomCourse.serializer()), raw)
                     }.getOrNull()
                 }
                 ?: emptyList(),
             nameOverrides = p[Keys.nameOverrides]
                 ?.let { raw ->
                     runCatching {
-                        Json.decodeFromString(strMapSerializer, raw)
+                        json.decodeFromString(strMapSerializer, raw)
                     }.getOrNull()
                 }
                 ?: emptyMap(),
@@ -333,7 +333,7 @@ class SettingsStore(private val context: Context) {
     /** 设置课程标签（类型/学分/硬核） */
     suspend fun setCourseMeta(fullName: String, meta: CourseMeta) = context.dataStore.edit { p ->
         val cur = runCatching {
-            Json.decodeFromString(metaMapSerializer, p[Keys.courseMeta] ?: "{}")
+            json.decodeFromString(metaMapSerializer, p[Keys.courseMeta] ?: "{}")
         }.getOrNull() ?: emptyMap()
         p[Keys.courseMeta] = json.encodeToString(metaMapSerializer, cur + (fullName to meta))
     }
@@ -341,7 +341,7 @@ class SettingsStore(private val context: Context) {
     /** 添加/删除用户手动课程 */
     suspend fun addCustomCourse(c: com.fengkao.timetable.data.model.CustomCourse) = context.dataStore.edit { p ->
         val cur = runCatching {
-            Json.decodeFromString(ListSerializer(com.fengkao.timetable.data.model.CustomCourse.serializer()), p[Keys.customCourses] ?: "[]")
+            json.decodeFromString(ListSerializer(com.fengkao.timetable.data.model.CustomCourse.serializer()), p[Keys.customCourses] ?: "[]")
         }.getOrNull() ?: emptyList()
         p[Keys.customCourses] = json.encodeToString(
             ListSerializer(com.fengkao.timetable.data.model.CustomCourse.serializer()),
@@ -351,7 +351,7 @@ class SettingsStore(private val context: Context) {
 
     suspend fun removeCustomCourse(c: com.fengkao.timetable.data.model.CustomCourse) = context.dataStore.edit { p ->
         val cur = runCatching {
-            Json.decodeFromString(ListSerializer(com.fengkao.timetable.data.model.CustomCourse.serializer()), p[Keys.customCourses] ?: "[]")
+            json.decodeFromString(ListSerializer(com.fengkao.timetable.data.model.CustomCourse.serializer()), p[Keys.customCourses] ?: "[]")
         }.getOrNull() ?: emptyList()
         val next = cur.filterNot { it == c }
         if (next.isEmpty()) p.remove(Keys.customCourses)
@@ -375,7 +375,7 @@ class SettingsStore(private val context: Context) {
     /** 设置某门课在桌面 Widget 上的显示简称（short 为空则恢复全称） */
     suspend fun setNameOverride(fullName: String, short: String) = context.dataStore.edit { p ->
         val cur = runCatching {
-            Json.decodeFromString(strMapSerializer, p[Keys.nameOverrides] ?: "{}")
+            json.decodeFromString(strMapSerializer, p[Keys.nameOverrides] ?: "{}")
         }.getOrNull() ?: emptyMap()
         val next = if (short.isBlank()) cur - fullName else cur + (fullName to short)
         if (next.isEmpty()) p.remove(Keys.nameOverrides)

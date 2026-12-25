@@ -22,7 +22,8 @@ class CourseNoteStore(private val directory: File) {
     private val serializer = ListSerializer(CourseNote.serializer())
 
     fun all(): List<CourseNote> = synchronized(lock) {
-        if (!file.exists()) emptyList() else json.decodeFromString(serializer, file.readText())
+        if (!file.exists()) return emptyList()
+        json.decodeFromString(serializer, file.readText())
     }
 
     fun forCourse(course: String): List<CourseNote> =

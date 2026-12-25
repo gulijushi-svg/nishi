@@ -426,7 +426,7 @@ private fun NoticeRawDialog(notice: XuexitongNotice, onDismiss: () -> Unit) {
                 .fillMaxWidth()
                 .padding(horizontal = 22.dp)
                 .clip(RoundedCornerShape(22.dp))
-                .background(Color.White)
+                .background(NoticeCard)
                 .padding(18.dp),
         ) {
             Text(

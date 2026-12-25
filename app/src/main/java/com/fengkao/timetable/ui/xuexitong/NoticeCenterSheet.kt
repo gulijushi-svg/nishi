@@ -647,7 +647,7 @@ private fun NoticeItemCard(
     onUnarchive: () -> Unit,
     onOpenChaoxing: () -> Unit,
 ) {
-    val visual = noticeCourseVisual(notice, courses)
+    val visual = remember(notice.id, courses) { noticeCourseVisual(notice, courses) }
     val shape = RoundedCornerShape(18.dp)
     val content = remember(notice.content, notice.title, notice.attachmentName) {
         NoticeFormat.cleanContent(notice.content, notice.title, notice.attachmentName)

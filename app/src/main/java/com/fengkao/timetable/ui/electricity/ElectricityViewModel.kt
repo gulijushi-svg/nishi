@@ -141,23 +141,37 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, message = null, error = false) }
         viewModelScope.launchAcademic {
-            when (val outcome = container.electricityRepository.unbindRoom(account, room.roomVerify)) {
-                is ElectricityBindOutcome.Success -> {
-                    _state.update {
-                        it.copy(
-                            rooms = it.rooms.filterNot { item -> item.roomVerify == room.roomVerify },
-                            busy = false,
-                            message = "已解绑 ${room.roomName}",
-                            error = false,
-                        )
+            try {
+                when (val outcome = container.electricityRepository.unbindRoom(account, room.roomVerify)) {
+                    is ElectricityBindOutcome.Success -> {
+                        val updatedRooms = _state.value.rooms.filterNot { item -> item.roomVerify == room.roomVerify }
+                        val fetchedAt = _state.value.fetchedAt
+                        withContext(Dispatchers.IO) {
+                            container.electricityStore.save(
+                                com.fengkao.timetable.data.electricity.ElectricitySnapshot(updatedRooms, fetchedAt)
+                            )
+                        }
+                        _state.update {
+                            it.copy(
+                                rooms = updatedRooms,
+                                message = "已解绑 ${room.roomName}",
+                                error = false,
+                            )
+                        }
+                    }
+                    is ElectricityBindOutcome.Failed -> {
+                        _state.update { it.copy(message = outcome.message, error = true) }
+                    }
+                    ElectricityBindOutcome.Unavailable -> {
+                        _state.update { it.copy(message = "解绑接口暂时不可用，请稍后再试", error = true) }
                     }
                 }
-                is ElectricityBindOutcome.Failed -> {
-                    _state.update { it.copy(busy = false, message = outcome.message, error = true) }
-                }
-                ElectricityBindOutcome.Unavailable -> {
-                    _state.update { it.copy(busy = false, message = "解绑接口暂时不可用，请稍后再试", error = true) }
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(message = "解绑失败，请稍后再试", error = true) }
+            } finally {
+                _state.update { it.copy(busy = false) }
             }
         }
     }

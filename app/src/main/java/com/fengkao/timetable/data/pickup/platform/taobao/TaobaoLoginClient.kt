@@ -4,8 +4,10 @@ import com.fengkao.timetable.data.pickup.model.Platform
 import com.fengkao.timetable.data.pickup.model.PlatformError
 import com.fengkao.timetable.data.pickup.platform.api.acceptsLoginUrl
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.FormBody
@@ -92,6 +94,7 @@ internal sealed class SelectOutcome {
 }
 
 internal class TaobaoLoginClient(private val http: OkHttpClient) {
+    private val noRedirectHttp: OkHttpClient = http.newBuilder().followRedirects(false).build()
 
     /** 会话 Cookie（send → login 同会话）。含 httpOnly；Android OkHttp 直读无 WebView/Node 的限制 */
     val cookies = TaobaoCookieStore()
@@ -197,7 +200,14 @@ internal class TaobaoLoginClient(private val http: OkHttpClient) {
         repeat(5) {
             if (!visited.add(url)) reject(TaobaoLoginIssue.VERIFY_ON_WEB)
             if (url.substringBefore('?').contains("/iv/verify_modes")) return url
-            val result = taobaoGetNoRedirect(http, url, cookies.header(), LOGIN_PAGE_URL, LOGIN_UA)
+            val result = taobaoGetNoRedirect(
+                noRedirectHttp,
+                url,
+                cookies.header(),
+                LOGIN_PAGE_URL,
+                LOGIN_UA,
+                alreadyNoRedirect = true,
+            )
             cookies.store(result.setCookies)
             if (result.code in 300..399) {
                 url = resolveLoginPage(url, result.location ?: reject(TaobaoLoginIssue.INCOMPLETE))
@@ -226,30 +236,64 @@ internal class TaobaoLoginClient(private val http: OkHttpClient) {
      */
     private suspend fun parseAccountSelectPage(selectUrl: String) {
         val page = get(selectUrl).body
-        // 账号对象含一层嵌套（extra:{}），正则容忍一层大括号
-        val objs = Regex("\\{[^{}]*(?:\\{[^{}]*\\})?[^{}]*\\}").findAll(page)
-            .filter { it.value.contains("\"uniqId\"") }
-        val accounts = objs.mapNotNull { o ->
-            fun f(k: String) =
-                Regex("\"$k\"\\s*:\\s*\"([^\"]*)\"").find(o.value)?.groupValues?.get(1)?.replace("\\/", "/") ?: ""
-            val uniqId = f("uniqId")
+        val viewData = extractViewDataJson(page) ?: reject(TaobaoLoginIssue.ACCOUNT_SELECTION)
+        val rawAccounts = viewData["mutiAccountDOS"] as? JsonArray ?: reject(TaobaoLoginIssue.ACCOUNT_SELECTION)
+        val accounts = rawAccounts.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val uniqId = (obj["uniqId"] as? JsonPrimitive)?.contentOrNull.orEmpty()
             if (uniqId.isEmpty()) return@mapNotNull null
             TbAccountOption(
                 uniqId = uniqId,
-                nick = f("taobaoNick"),
-                avatarUrl = f("imageUrl"),
-                mostFrequent = o.value.contains("\"isMostFrequently\"\\s*:\\s*true".toRegex()) ||
-                    o.value.contains("\"isMostFrequently\":true"),
-                lastActiveTime = f("lastActiveTime"),
+                nick = (obj["taobaoNick"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                avatarUrl = (obj["imageUrl"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                mostFrequent = (obj["isMostFrequently"] as? JsonPrimitive)?.booleanOrNull == true,
+                lastActiveTime = (obj["lastActiveTime"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
             )
-        }.toList()
+        }
         if (accounts.isEmpty()) {
             reject(TaobaoLoginIssue.ACCOUNT_SELECTION)
         }
-        selectReturnUrl = Regex("\"returnUrl\"\\s*:\\s*\"([^\"]+)\"").find(page)
-            ?.groupValues?.get(1)?.replace("\\/", "/")
+        selectReturnUrl = (viewData["returnUrl"] as? JsonPrimitive)?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
             ?: reject(TaobaoLoginIssue.ACCOUNT_SELECTION)
         pendingAccounts = accounts
+    }
+
+    private fun extractViewDataJson(page: String): JsonObject? {
+        val marker = Regex("""window\.viewData\s*=\s*""").find(page)?.range?.last?.plus(1)
+            ?: page.indexOf("\"mutiAccountDOS\"").takeIf { it >= 0 }?.let { idx ->
+                page.lastIndexOf('{', idx)
+            }
+            ?: return null
+        val start = page.indexOf('{', marker)
+        if (start < 0) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until page.length) {
+            val ch = page[i]
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (inString) {
+                if (ch == '\\') escaped = true
+                else if (ch == '"') inString = false
+                continue
+            }
+            when (ch) {
+                '"' -> inString = true
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) {
+                        val candidate = page.substring(start, i + 1)
+                        return runCatching { Json.parseToJsonElement(candidate) as? JsonObject }.getOrNull()
+                    }
+                }
+            }
+        }
+        return null
     }
 
     /**
@@ -309,7 +353,7 @@ internal class TaobaoLoginClient(private val http: OkHttpClient) {
 
     /** POST + 收 Set-Cookie + 非 2xx 归一 NetworkError（登录链路统一手机 UA） */
     private suspend fun post(url: String, form: FormBody): TaobaoHttpResponse {
-        val resp = taobaoPost(http.newBuilder().followRedirects(false).build(), url, form, cookies.header(), LOGIN_PAGE_URL, "https://login.m.taobao.com", LOGIN_UA)
+        val resp = taobaoPost(noRedirectHttp, url, form, cookies.header(), LOGIN_PAGE_URL, "https://login.m.taobao.com", LOGIN_UA)
         cookies.store(resp.setCookies)
         if (resp.code == 429) reject(TaobaoLoginIssue.RATE_LIMIT)
         if (resp.code !in 200..299 && !(url == LOGIN_URL && resp.code in 300..399)) {

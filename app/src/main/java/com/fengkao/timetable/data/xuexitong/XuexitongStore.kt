@@ -17,6 +17,8 @@ class XuexitongStore internal constructor(
     )
 
     private val json = Json { ignoreUnknownKeys = true }
+    @Volatile private var cachedNotices: List<XuexitongNotice>? = null
+    @Volatile private var cachedCookies: String? = null
 
     fun phone(): String = prefs.getString(KEY_PHONE, "").orEmpty()
 
@@ -58,42 +60,54 @@ class XuexitongStore internal constructor(
                 .remove(KEY_LAST_FETCH)
         }
         check(editor.commit()) { "学习通登录信息保存失败，请重试" }
+        cachedCookies = cookiesJson
+        if (changed) cachedNotices = emptyList()
     }
 
     fun cookies(): String {
-        val stored = prefs.getString(KEY_COOKIES, null) ?: return ""
+        cachedCookies?.let { return it }
+        val stored = prefs.getString(KEY_COOKIES, null) ?: return "".also { cachedCookies = it }
         if (stored.isBlank()) {
             prefs.edit().remove(KEY_COOKIES).apply()
-            return ""
+            return "".also { cachedCookies = it }
         }
         return runCatching { decrypt(stored) }.getOrElse {
             prefs.edit().remove(KEY_COOKIES).putBoolean(KEY_SESSION_EXPIRED, true).apply()
             ""
-        }
+        }.also { cachedCookies = it }
     }
 
     fun saveCookies(cookiesJson: String) {
+        cachedCookies = cookiesJson
         if (cookiesJson.isBlank()) {
             prefs.edit().remove(KEY_COOKIES).apply()
             return
         }
         val encrypted = runCatching { encrypt(cookiesJson) }.getOrNull() ?: run {
+            cachedCookies = ""
             prefs.edit().remove(KEY_COOKIES).putBoolean(KEY_SESSION_EXPIRED, true).apply()
             return
         }
         prefs.edit().putString(KEY_COOKIES, encrypted).apply()
     }
 
-    fun notices(): List<XuexitongNotice> = runCatching {
-        json.decodeFromString(
-            ListSerializer(XuexitongNotice.serializer()),
-            prefs.getString(KEY_NOTICES, "[]").orEmpty(),
-        )
-    }.getOrDefault(emptyList())
+    fun notices(): List<XuexitongNotice> {
+        cachedNotices?.let { return it }
+        val decoded = runCatching {
+            json.decodeFromString(
+                ListSerializer(XuexitongNotice.serializer()),
+                prefs.getString(KEY_NOTICES, "[]").orEmpty(),
+            )
+        }.getOrDefault(emptyList())
+        cachedNotices = decoded
+        return decoded
+    }
 
     fun saveNotices(notices: List<XuexitongNotice>) {
+        val trimmed = notices.take(200)
+        cachedNotices = trimmed
         val encoded = runCatching {
-            json.encodeToString(ListSerializer(XuexitongNotice.serializer()), notices.take(200))
+            json.encodeToString(ListSerializer(XuexitongNotice.serializer()), trimmed)
         }.getOrDefault("[]")
         prefs.edit().putString(KEY_NOTICES, encoded).apply()
     }
@@ -154,6 +168,8 @@ class XuexitongStore internal constructor(
     }
 
     fun clear() {
+        cachedNotices = emptyList()
+        cachedCookies = ""
         prefs.edit().clear().apply()
     }
 

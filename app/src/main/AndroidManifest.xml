@@ -37,11 +37,13 @@
             android:name=".ui.pickup.StationWebActivity"
             android:exported="false"
             android:process=":station_web"
+            android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".ui.pickup.StationAltActivity"
             android:exported="false"
             android:process=":station_alt"
+            android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
         <receiver android:name=".ui.pickup.StationClearReceiver"
             android:exported="false" android:process=":station_web" />
@@ -102,6 +104,7 @@
             android:name=".ui.pocket.WebActivity"
             android:exported="false"
             android:hardwareAccelerated="true"
+            android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".ui.login.ScheduleWebImportActivity"

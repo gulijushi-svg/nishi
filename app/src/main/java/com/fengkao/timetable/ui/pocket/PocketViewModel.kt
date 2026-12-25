@@ -88,6 +88,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     private var scanWriteJob: Job? = null
     private var pendingAction = false
     private var calendarJob: Job? = null
+    private var monthRequestKey = ""
     private var scanJob: Job? = null
     private var statsLoaded = false
     private var suggestedAccount = ""
@@ -124,7 +125,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
         val id = account.trim()
         pendingAccount = id
         pendingPassword = password
-        launch(action = true, block = { repo.login(id, password) }) { state, challenge ->
+        launch(action = true, block = { repo.login(id, password) }, onError = { pendingPassword = "" }) { state, challenge ->
             if (challenge == null) {
                 pendingPassword = ""
                 val active = repo.session
@@ -194,8 +195,17 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun logout() {
-        repo.logout()
         clearSessionState()
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.logout()
+            runCatching {
+                android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                android.webkit.CookieManager.getInstance().flush()
+            }
+            withContext(Dispatchers.Main) {
+                runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
+            }
+        }
     }
 
     fun syncSession() {
@@ -206,6 +216,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
         loadJob?.cancel()
         actionJob?.cancel()
         calendarJob?.cancel()
+        monthRequestKey = ""
         scanJob?.cancel()
         scanWriteJob?.cancel()
         pendingAction = false
@@ -234,8 +245,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadActivities(reset: Boolean) {
-        if (reset) activityPage = 0
-        val page = activityPage + 1
+        val page = if (reset) 1 else activityPage + 1
         val query = activityQuery
         val quiet = !reset && _state.value.activities.isNotEmpty()
         launch(quiet = quiet, block = { repo.activities(page, query) }) { state, result ->
@@ -275,8 +285,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadNotices(id: Long, reset: Boolean) {
-        if (reset) noticePage = 0
-        val page = noticePage + 1
+        val page = if (reset) 1 else noticePage + 1
         launch(block = { repo.notices(id, page) }) { state, result ->
             noticePage = page
             val items = if (reset) result.items.distinctBy { it.id } else mergeUnique(state.notices, result.items) { it.id }
@@ -285,8 +294,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadMembers(id: Long, reset: Boolean) {
-        if (reset) memberPage = 0
-        val page = memberPage + 1
+        val page = if (reset) 1 else memberPage + 1
         launch(block = { repo.members(id, page) }) { state, result ->
             memberPage = page
             val items = if (reset) result.items.distinctBy { it.id } else mergeUnique(state.members, result.items) { it.id }
@@ -342,8 +350,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadTribes(reset: Boolean) {
-        if (reset) tribePage = 0
-        val page = tribePage + 1
+        val page = if (reset) 1 else tribePage + 1
         val query = tribeQuery
         val quiet = !reset && _state.value.tribes.isNotEmpty()
         launch(quiet = quiet, block = { repo.tribes(page, query) }) { state, result ->
@@ -380,8 +387,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadMessages(reset: Boolean) {
-        if (reset) messagePage = 0
-        val page = messagePage + 1
+        val page = if (reset) 1 else messagePage + 1
         val quiet = !reset && _state.value.messages.isNotEmpty()
         launch(quiet = quiet, block = { repo.messages(page) }) { state, feed ->
             messagePage = page
@@ -405,17 +411,18 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     fun loadMonth(year: Int, month: Int, mine: Boolean, force: Boolean = false) {
         val key = "$year-$month-${if (mine) 1 else 0}"
         if (!force && _state.value.monthKey == key && !_state.value.monthLoading) return
+        monthRequestKey = key
         calendarJob?.cancel()
         calendarJob = viewModelScope.launch {
-            _state.update { it.copy(monthLoading = true, monthKey = key, monthItems = emptyList(), error = false, message = null) }
+            _state.update { it.copy(monthLoading = true, monthItems = if (it.monthKey == key) it.monthItems else emptyList(), error = false, message = null) }
             try {
                 val items = withContext(Dispatchers.IO) { repo.monthActivities(year, month, mine) }.distinctBy { it.id }
-                if (_state.value.monthKey != key) return@launch
-                _state.update { it.copy(monthLoading = false, monthItems = items, loggedIn = repo.loggedIn()) }
+                if (monthRequestKey != key) return@launch
+                _state.update { it.copy(monthLoading = false, monthKey = key, monthItems = items, loggedIn = repo.loggedIn()) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: PocketException) {
-                if (_state.value.monthKey != key) return@launch
+                if (monthRequestKey != key) return@launch
                 val stillLoggedIn = repo.loggedIn()
                 _state.update {
                     it.copy(
@@ -461,27 +468,27 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         if (_state.value.scanSubmitting || scanWriteJob?.isActive == true || pendingAction) return
         scanWriteJob = viewModelScope.launch {
+            val self = kotlin.coroutines.coroutineContext[Job]
             _state.update { it.copy(scanSubmitting = true) }
             try {
                 val msg = withContext(Dispatchers.IO) { repo.scanSign(activityId, uid, signOut) }
-                _state.update { it.copy(scanSubmitting = false, loggedIn = repo.loggedIn()) }
+                _state.update { it.copy(loggedIn = repo.loggedIn()) }
                 onResult(true, msg)
             } catch (cancelled: CancellationException) {
-                _state.update { it.copy(scanSubmitting = false) }
                 throw cancelled
             } catch (error: PocketException) {
                 val stillLoggedIn = repo.loggedIn()
                 _state.update {
                     it.copy(
-                        scanSubmitting = false,
                         loggedIn = stillLoggedIn,
                         account = if (stillLoggedIn) repo.boundStudentId() else suggestedAccount.ifBlank { it.account },
                     )
                 }
                 onResult(false, if (error.transient) "签到结果未确认，请先核对签到记录，勿重复提交" else "请核对签到状态或重新登录")
             } catch (_: Exception) {
-                _state.update { it.copy(scanSubmitting = false) }
                 onResult(false, "签到结果未确认，请先核对签到记录，勿重复提交")
+            } finally {
+                if (scanWriteJob === self) _state.update { it.copy(scanSubmitting = false) }
             }
         }
     }
@@ -514,13 +521,12 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     fun loadMyActivities(type: Int, title: String, reset: Boolean = true) {
         val kind = "mine:$type"
         val switched = reset || listKind != kind
-        if (switched) {
-            listPage = 0
-            listKind = kind
+        val page = if (switched) 1 else listPage + 1
+        if (switched && listKind != kind) {
             _state.update { it.copy(listTitle = title, listItems = emptyList(), listMore = false) }
         }
-        val page = listPage + 1
         launch(quiet = !switched, block = { repo.myActivities(type, page) }) { state, result ->
+            listKind = kind
             listPage = page
             val items = if (page == 1) result.items.distinctBy { it.id } else mergeUnique(state.listItems, result.items) { it.id }
             state.copy(
@@ -534,13 +540,12 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
     fun loadTodo(name: String, title: String, reset: Boolean = true) {
         val kind = "todo:$name"
         val switched = reset || listKind != kind
-        if (switched) {
-            listPage = 0
-            listKind = kind
+        val page = if (switched) 1 else listPage + 1
+        if (switched && listKind != kind) {
             _state.update { it.copy(listTitle = title, listItems = emptyList(), listMore = false) }
         }
-        val page = listPage + 1
         launch(quiet = !switched, block = { repo.todo(name, page) }) { state, result ->
+            listKind = kind
             listPage = page
             val items = if (page == 1) result.items.distinctBy { it.id } else mergeUnique(state.listItems, result.items) { it.id }
             state.copy(
@@ -553,13 +558,12 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
 
     fun loadCollects(reset: Boolean = true) {
         val switched = reset || listKind != "collects"
-        if (switched) {
-            listPage = 0
-            listKind = "collects"
+        val page = if (switched) 1 else listPage + 1
+        if (switched && listKind != "collects") {
             _state.update { it.copy(listTitle = "我的收藏", listItems = emptyList(), listMore = false) }
         }
-        val page = listPage + 1
         launch(quiet = !switched, block = { repo.collects(page) }) { state, result ->
+            listKind = "collects"
             listPage = page
             val items = if (page == 1) result.items.distinctBy { it.id } else mergeUnique(state.listItems, result.items) { it.id }
             state.copy(
@@ -591,6 +595,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
         pendingAction = true
         _state.update { it.copy(busy = true, error = false, message = null) }
         actionJob = viewModelScope.launch {
+            val self = kotlin.coroutines.coroutineContext[Job]
             try {
                 val result = submitPocketWrite(
                     write = { withContext(Dispatchers.IO) { write() } },
@@ -622,8 +627,10 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
                         pendingWrites = if (uncertain && receipt == null) it.pendingWrites + (key to hint) else it.pendingWrites)
                 }
             } finally {
-                pendingAction = false
-                _state.update { it.copy(busy = false) }
+                if (actionJob === self) {
+                    pendingAction = false
+                    _state.update { it.copy(busy = false) }
+                }
             }
         }
     }
@@ -632,6 +639,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
         action: Boolean = false,
         quiet: Boolean = false,
         block: () -> T,
+        onError: (() -> Unit)? = null,
         onDone: (() -> Unit)? = null,
         apply: (PocketUiState, T) -> PocketUiState,
     ) {
@@ -660,6 +668,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 throw cancelled
             } catch (error: PocketException) {
+                onError?.invoke()
                 val loggedIn = repo.loggedIn()
                 _state.update { current ->
                     current.copy(
@@ -671,6 +680,7 @@ class PocketViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             } catch (error: Exception) {
+                onError?.invoke()
                 val loggedIn = repo.loggedIn()
                 _state.update { current ->
                     current.copy(

@@ -322,7 +322,8 @@ internal fun WaterLogin(s: WaterUiState, model: WaterViewModel, showHeading: Boo
                 enabled = !s.busy, modifier = Modifier.weight(1f))
             TextButton(onClick = model::loadCaptcha, enabled = !s.busy && s.validPhone && s.configured,
                 modifier = Modifier.width(112.dp).height(56.dp)) {
-                if (s.captcha != null) Image(s.captcha.asImageBitmap(), "点击刷新图形验证码", Modifier.fillMaxSize())
+                val captchaBitmap = remember(s.captcha) { s.captcha?.asImageBitmap() }
+                if (captchaBitmap != null) Image(captchaBitmap, "点击刷新图形验证码", Modifier.fillMaxSize())
                 else Text("获取图形码", fontSize = 12.sp)
             }
         }

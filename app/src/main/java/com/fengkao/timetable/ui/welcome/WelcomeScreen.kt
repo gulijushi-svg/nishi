@@ -347,7 +347,8 @@ private fun WelcomeProgressBar(step: WelcomeStep) {
                     Box(Modifier.width(width).height(3.dp).clip(CircleShape).background(Hairline))
                 }
             }
-            Box(Modifier.offset(x = (width + 6.dp) * position).width(width).height(3.dp)
+            Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(((width + 6.dp) * position).roundToPx(), 0) }
+                .width(width).height(3.dp)
                 .clip(CircleShape).background(BrandGreen))
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

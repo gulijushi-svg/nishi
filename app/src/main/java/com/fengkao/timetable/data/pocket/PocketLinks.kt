@@ -1,5 +1,6 @@
 package com.fengkao.timetable.data.pocket
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
@@ -24,10 +25,15 @@ object PocketLinks {
 
     /** Bridge permissions apply only to exact, known TLS origins. */
     fun isTrustedWebUrl(raw: String?): Boolean {
-        val uri = runCatching { URI(raw?.trim().orEmpty()) }.getOrNull() ?: return false
-        val host = uri.host?.lowercase() ?: return false
-        if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawUserInfo != null) return false
-        if (uri.rawAuthority?.lowercase() !in setOf(host, "$host:443")) return false
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || '\\' in trimmed || !trimmed.startsWith("https://", ignoreCase = true)) return false
+        val authority = trimmed.substring(8).substringBefore('/').substringBefore('?').substringBefore('#')
+        if (authority.isEmpty() || '@' in authority || authority.endsWith(':') || authority.endsWith('.')) return false
+        val url = trimmed.toHttpUrlOrNull() ?: return false
+        if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || url.port != 443) return false
+        val host = url.host.lowercase()
+        val rawHost = authority.substringBefore(':').lowercase()
+        if (host.endsWith('.') || rawHost.endsWith('.') || rawHost != host) return false
         return "https://$host" in trustedOrigins
     }
 

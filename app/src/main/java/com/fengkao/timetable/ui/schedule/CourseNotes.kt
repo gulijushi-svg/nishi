@@ -324,18 +324,37 @@ fun NoteEditorSheet(
     var kind by remember { mutableStateOf(existing?.kind ?: NoteKind.NOTE) }
     var text by remember { mutableStateOf(existing?.content.orEmpty()) }
     val images = remember { mutableStateListOf<String>().apply { existing?.images?.let { addAll(it) } } }
+    val importedUnsaved = remember { mutableStateListOf<String>() }
     var remindEnabled by remember { mutableStateOf(existing?.remindAt != null) }
     var remindAt by remember { mutableStateOf(existing?.remindAt ?: (System.currentTimeMillis() + 24 * 3600_000L)) }
     var remindText by remember { mutableStateOf(existing?.remindText.orEmpty()) }
     var saving by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<CourseNote?>(null) }
     var denied by remember { mutableStateOf(false) }
+    fun cleanupUnsaved() {
+        val orphan = importedUnsaved.toList()
+        importedUnsaved.clear()
+        if (orphan.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            orphan.forEach { path -> runCatching { File(path).delete() } }
+        }
+    }
+    fun dismissSheet() {
+        cleanupUnsaved()
+        onDismiss()
+    }
     fun persist(note: CourseNote) {
         saving = true
         pending = null
         denied = false
         scope.launch {
             if (onSave(note)) {
+                val kept = note.images.toSet()
+                val removed = importedUnsaved.filter { it !in kept }
+                importedUnsaved.clear()
+                if (removed.isNotEmpty()) {
+                    withContext(Dispatchers.IO) { removed.forEach { runCatching { File(it).delete() } } }
+                }
                 onDismiss()
             } else {
                 saving = false
@@ -396,12 +415,15 @@ fun NoteEditorSheet(
             } ?: return@launch
             // 大图先缩：笔记里只需要看得到内容，原图很占空间
             val compressed = withContext(Dispatchers.IO) { downscaleJpeg(bytes) }
-            onImportImage(compressed)?.let { images += it }
+            onImportImage(compressed)?.let {
+                images += it
+                importedUnsaved += it
+            }
         }
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::dismissSheet,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = SheetColor,
     ) {
@@ -483,12 +505,10 @@ fun NoteEditorSheet(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(images.toList(), key = { it }) { path ->
                     Box(Modifier.size(72.dp)) {
-                        val bitmap = remember(path) {
-                            runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
-                        }
+                        val bitmap = rememberNoteImage(path, maxSide = 256)
                         if (bitmap != null) {
                             Image(
-                                bitmap.asImageBitmap(),
+                                bitmap,
                                 null,
                                 Modifier
                                     .size(72.dp)
@@ -659,6 +679,7 @@ fun NoteEditorSheet(
                                 images = images.toList(),
                                 remindAt = if (remindEnabled) remindAt else null,
                                 remindText = if (remindEnabled) remindText else "",
+                                notifiedAt = if (remindEnabled && existing?.remindAt == remindAt) existing.notifiedAt else null,
                                 done = existing?.done ?: false,
                                 createdAt = existing?.createdAt ?: now,
                                 updatedAt = now,
@@ -749,6 +770,54 @@ private fun quickRemind(which: Int): Long {
     return target.toInstant().toEpochMilli()
 }
 
+/** 异步按目标尺寸采样解码笔记图片，避免主线程卡顿与大图 OOM。 */
+@Composable
+internal fun rememberNoteImage(path: String, maxSide: Int): androidx.compose.ui.graphics.ImageBitmap? {
+    val image by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, path, maxSide) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                var sample = 1
+                while (bounds.outWidth / sample > maxSide * 2 || bounds.outHeight / sample > maxSide * 2) {
+                    sample *= 2
+                }
+                val decoded = BitmapFactory.decodeFile(
+                    path,
+                    BitmapFactory.Options().apply { inSampleSize = sample },
+                ) ?: return@runCatching null
+                decoded.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    return image
+}
+
+private fun rotateByExif(bitmap: android.graphics.Bitmap, bytes: ByteArray): android.graphics.Bitmap {
+    val orientation = runCatching {
+        android.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
+            .getAttributeInt(
+                android.media.ExifInterface.TAG_ORIENTATION,
+                android.media.ExifInterface.ORIENTATION_NORMAL,
+            )
+    }.getOrDefault(android.media.ExifInterface.ORIENTATION_NORMAL)
+    val matrix = android.graphics.Matrix()
+    when (orientation) {
+        android.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        android.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        android.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+        android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+        android.media.ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
+        android.media.ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
+        else -> return bitmap
+    }
+    val rotated = android.graphics.Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    if (rotated !== bitmap) bitmap.recycle()
+    return rotated
+}
+
 /**
  * 把任意尺寸的图片缩到长边 1280 再压成 JPEG。
  *
@@ -767,19 +836,26 @@ private fun downscaleJpeg(bytes: ByteArray, maxSide: Int = 1280, quality: Int = 
         bytes, 0, bytes.size,
         BitmapFactory.Options().apply { inSampleSize = sample }
     ) ?: return bytes
-    val longSide = maxOf(decoded.width, decoded.height)
-    val scaled = if (longSide <= maxSide) decoded else {
+    val oriented = rotateByExif(decoded, bytes)
+    val longSide = maxOf(oriented.width, oriented.height)
+    val scaled = if (longSide <= maxSide) oriented else {
         val ratio = maxSide.toFloat() / longSide
         android.graphics.Bitmap.createScaledBitmap(
-            decoded,
-            (decoded.width * ratio).toInt().coerceAtLeast(1),
-            (decoded.height * ratio).toInt().coerceAtLeast(1),
+            oriented,
+            (oriented.width * ratio).toInt().coerceAtLeast(1),
+            (oriented.height * ratio).toInt().coerceAtLeast(1),
             true,
-        )
+        ).also {
+            if (it !== oriented) oriented.recycle()
+        }
     }
-    val out = java.io.ByteArrayOutputStream()
-    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
-    return out.toByteArray()
+    return try {
+        val out = java.io.ByteArrayOutputStream()
+        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
+        out.toByteArray()
+    } finally {
+        scaled.recycle()
+    }
 }
 
 /** 已删除图片的清理：笔记里不再引用的文件不该一直留着。 */

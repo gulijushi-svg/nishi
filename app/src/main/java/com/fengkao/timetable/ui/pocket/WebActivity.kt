@@ -126,16 +126,26 @@ class WebActivity : ComponentActivity() {
     private fun installBridge(web: WebView, session: PocketWebSession, onClose: () -> Unit) {
         val origins = PocketLinks.trustedOrigins
         WebViewCompat.addWebMessageListener(web, "pocketNative", origins) { view, message, origin, isMainFrame, _ ->
+            val currentSession = repository.webSession()
             if (!isMainFrame || !PocketLinks.isTrustedWebUrl(origin.toString()) ||
-                !PocketLinks.isTrustedWebUrl(view.url) || session.token != repository.webSession().token
+                !PocketLinks.isTrustedWebUrl(view.url) ||
+                session.token != currentSession.token ||
+                (session.uid.isNotBlank() && session.uid != currentSession.uid)
             ) return@addWebMessageListener
             val body = message.data?.let { runCatching { JSONObject(it) }.getOrNull() }
                 ?: return@addWebMessageListener
             when (body.optString("action")) {
                 "closeWeb" -> onClose()
                 "jsLogout" -> {
-                    if (session.token.isNotEmpty() && repository.webSession().token == session.token) {
-                        repository.logout()
+                    if (session.token.isNotEmpty() && currentSession.token == session.token) {
+                        Thread {
+                            repository.logout()
+                            runCatching {
+                                android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                                android.webkit.CookieManager.getInstance().flush()
+                            }
+                        }.start()
+                        runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
                     }
                     onClose()
                 }
@@ -196,8 +206,10 @@ class WebActivity : ComponentActivity() {
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
                 WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         }
-        val webView = remember {
-            WebView(this).apply {
+        val canLoad = url.isNotBlank() && bridgeSupported
+        val webView = remember(canLoad, url) {
+            if (!canLoad) null
+            else WebView(this).apply {
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
@@ -222,7 +234,11 @@ class WebActivity : ComponentActivity() {
                         fileCallback?.onReceiveValue(null)
                         fileCallback = callback
                         try {
-                            chooseFiles.launch(params.createIntent())
+                            val chooser = params.createIntent()
+                            if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                                chooser.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            }
+                            chooseFiles.launch(chooser)
                         } catch (_: ActivityNotFoundException) {
                             fileCallback = null
                             callback.onReceiveValue(null)
@@ -246,10 +262,8 @@ class WebActivity : ComponentActivity() {
                 setDownloadListener { target, agent, disposition, mimeType, _ ->
                     downloads?.save(target, agent, URLUtil.guessFileName(target, disposition, mimeType), mimeType)
                 }
-                if (url.isNotBlank() && bridgeSupported) {
-                    installBridge(this, session, onClose)
-                    loadUrl(url)
-                }
+                installBridge(this, session, onClose)
+                loadUrl(url)
             }
         }
 
@@ -257,13 +271,20 @@ class WebActivity : ComponentActivity() {
             onDispose {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = null
-                webView.stopLoading()
-                webView.destroy()
+                webView?.apply {
+                    stopLoading()
+                    runCatching { WebViewCompat.removeWebMessageListener(this, "pocketNative") }
+                    webChromeClient = null
+                    webViewClient = WebViewClient()
+                    setDownloadListener(null)
+                    (parent as? android.view.ViewGroup)?.removeView(this)
+                    destroy()
+                }
             }
         }
 
         BackHandler {
-            if (webView.canGoBack()) webView.goBack() else onClose()
+            if (webView?.canGoBack() == true) webView.goBack() else onClose()
         }
 
         Column(
@@ -281,7 +302,7 @@ class WebActivity : ComponentActivity() {
                     .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { if (webView.canGoBack()) webView.goBack() else onClose() }) {
+                IconButton(onClick = { if (webView?.canGoBack() == true) webView.goBack() else onClose() }) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = InkDark)
                 }
                 Text(
@@ -293,7 +314,7 @@ class WebActivity : ComponentActivity() {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (url.isNotBlank() && bridgeSupported) {
+                if (webView != null) {
                     IconButton(onClick = { webView.reload() }) {
                         Icon(Icons.Outlined.Refresh, "刷新", tint = ThemeInkMid)
                     }
@@ -310,7 +331,7 @@ class WebActivity : ComponentActivity() {
             } else {
                 HorizontalDivider(thickness = 0.5.dp, color = Hairline)
             }
-            if (url.isBlank() || !bridgeSupported) {
+            if (webView == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val message = if (url.isBlank()) "仅支持在内置页面打开 PU 口袋官方链接"
                         else "请更新 Android System WebView 后重试"

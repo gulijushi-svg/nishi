@@ -122,12 +122,20 @@ internal fun PeriodEditorDialog(
                         error = "时间格式应为 HH:mm，如 08:00"
                         return@TextButton
                     }
+                    val startH = sm.groupValues[1].toInt()
+                    val startM = sm.groupValues[2].toInt()
+                    val endH = em.groupValues[1].toInt()
+                    val endM = em.groupValues[2].toInt()
+                    if (endH * 60 + endM <= startH * 60 + startM) {
+                        error = "第${p.period}节的下课时间必须晚于上课时间"
+                        return@TextButton
+                    }
                     parsed += PeriodTime(
                         period = p.period,
-                        startHour = sm.groupValues[1].toInt(),
-                        startMinute = sm.groupValues[2].toInt(),
-                        endHour = em.groupValues[1].toInt(),
-                        endMinute = em.groupValues[2].toInt(),
+                        startHour = startH,
+                        startMinute = startM,
+                        endHour = endH,
+                        endMinute = endM,
                     )
                 }
                 onSave(parsed)

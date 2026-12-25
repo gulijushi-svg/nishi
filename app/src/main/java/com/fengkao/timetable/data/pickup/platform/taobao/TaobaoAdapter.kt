@@ -16,17 +16,21 @@ import com.fengkao.timetable.data.pickup.model.WaybillNumbers
 import com.fengkao.timetable.data.pickup.platform.api.CapturedRequest
 import com.fengkao.timetable.data.pickup.platform.api.LoginMode
 import com.fengkao.timetable.data.pickup.platform.api.PlatformAdapter
+import com.fengkao.timetable.data.net.SharedHttp
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
-import java.text.SimpleDateFormat
-import java.util.Locale
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -49,7 +53,7 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
     override val platform = Platform.TAOBAO
     override val loginMode = LoginMode.PHONE_CODE
 
-    private val http = (client?.newBuilder() ?: OkHttpClient.Builder())
+    private val http = (client?.newBuilder() ?: SharedHttp.base.newBuilder())
         .addNetworkInterceptor { chain ->
             if (!platform.acceptsLoginUrl(chain.request().url)) throw IOException("淘宝登录地址无效")
             chain.proceed(chain.request())
@@ -156,6 +160,7 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
     }
 
     /** 登录成功的手机号（selectAccount 时补 extra.mobile 用） */
+    @Volatile
     private var pendingPhone: String = ""
 
     /** 凭据组装：全量 Cookie 存 token；extra 落 unb/_m_h5_tk/tracknick/mobile（§3.3 字段表） */
@@ -378,9 +383,9 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
         } ?: emptyList<JsonElement>()
     }
 
-    /** "2026-09-27 16:45:14" → epoch 毫秒（本地时区）；解析失败返回 null */
+    /** "2026-09-27 16:45:14" → epoch 毫秒（上海时区）；解析失败返回 null */
     private fun String.parseTime(): Long? = try {
-        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).parse(this)?.time
+        LocalDateTime.parse(trim(), TB_TIME_FMT).atZone(SHANGHAI_ZONE).toInstant().toEpochMilli()
     } catch (_: Exception) {
         null
     }
@@ -415,9 +420,14 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
 
         val searchHit = try {
             val ts = System.currentTimeMillis()
-            val data = """{"searchValue":"$expressId","stationType":"XN","source":"DEFAULT",""" +
-                """"traceId":"$ts-${randomTrace()}","stationCode":"POINT_0",""" +
-                """"searchKey":"ST_${ts}_POINT_0_${(0..999).random()}"}"""
+            val data = buildJsonObject {
+                put("searchValue", expressId)
+                put("stationType", "XN")
+                put("source", "DEFAULT")
+                put("traceId", "$ts-${randomTrace()}")
+                put("stationCode", "POINT_0")
+                put("searchKey", "ST_${ts}_POINT_0_${(0..999).random()}")
+            }.toString()
             val json = mtop.request(cred, API_MULTI_ONE_SEARCH, "1.0", data)
             matchSearch(json, expressId)
         } catch (e: PlatformError.ParseFailed) {
@@ -482,8 +492,13 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
         val stationId = raw.str("stationId") ?: return null
         val cpCode = raw.str("upCpCode") ?: return null
         val stationType = raw.str("stationType") ?: "YZ"
-        val data = """{"stationId":"$stationId","stationType":"$stationType","mailNo":"$no",""" +
-            """"cpCode":"$cpCode","bizVersion":"3.6"}"""
+        val data = buildJsonObject {
+            put("stationId", stationId)
+            put("stationType", stationType)
+            put("mailNo", no)
+            put("cpCode", cpCode)
+            put("bizVersion", "3.6")
+        }.toString()
         val json = mtop.request(cred, API_LOGIC_DETAIL, "1.0", data)
         CainiaoIdentity.checkAccess(json)
         val inner = (json["data"] as? JsonObject)?.get("data") as? JsonObject ?: return null
@@ -550,5 +565,8 @@ class TaobaoAdapter internal constructor(client: OkHttpClient? = null) : Platfor
 
         /** §5.3 checkAlive 候选：服务器时间戳（同页面实测 SUCCESS） */
         private const val API_ALIVE_PROBE = "mtop.cainiao.pickup.search.getTimeStamp"
+
+        private val SHANGHAI_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
+        private val TB_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     }
 }

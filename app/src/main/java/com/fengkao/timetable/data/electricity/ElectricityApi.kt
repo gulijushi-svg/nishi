@@ -163,6 +163,7 @@ class ElectricityApi(
         return when (val body = envelope.opt("body")) {
             is String -> body
             is JSONObject -> body.toString()
+            null -> clear
             else -> clear
         }
     }

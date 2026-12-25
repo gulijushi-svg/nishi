@@ -55,10 +55,17 @@ class ScheduleWebImportActivity : ComponentActivity() {
         val container = (application as TimetableApp).container
         setContent {
             TimetableTheme {
-                WebImportScreen(container) {
-                    setResult(Activity.RESULT_OK, Intent())
-                    finish()
-                }
+                WebImportScreen(
+                    container = container,
+                    onCancel = {
+                        setResult(Activity.RESULT_CANCELED)
+                        finish()
+                    },
+                    onImported = {
+                        setResult(Activity.RESULT_OK, Intent())
+                        finish()
+                    },
+                )
             }
         }
     }
@@ -76,7 +83,8 @@ internal class NishiBridge(private val callback: (String) -> Unit) {
 @Composable
 private fun WebImportScreen(
     container: com.fengkao.timetable.AppContainer,
-    onDone: () -> Unit,
+    onCancel: () -> Unit,
+    onImported: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -150,6 +158,8 @@ private fun WebImportScreen(
             settings.useWideViewPort = true
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             installOriginBridge("NishiBridge", HOST, bridge, bridge::onResult)
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -186,6 +196,7 @@ private fun WebImportScreen(
                     request: android.webkit.WebResourceRequest?,
                     errorResponse: android.webkit.WebResourceError?,
                 ) {
+                    if (request?.isForMainFrame != true) return
                     loading = false
                     error = "网页加载失败，请检查网络或学校教务地址"
                 }
@@ -197,14 +208,14 @@ private fun WebImportScreen(
         onDispose { webView.destroy() }
     }
     BackHandler {
-        if (webView.canGoBack()) webView.goBack() else onDone()
+        if (webView.canGoBack()) webView.goBack() else onCancel()
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onDone) {
+                    IconButton(onClick = onCancel) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回")
                     }
                 },
@@ -267,7 +278,7 @@ private fun WebImportScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = onDone) { Text("完成") }
+                TextButton(onClick = onImported) { Text("完成") }
             },
             containerColor = CardWhite,
         )

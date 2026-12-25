@@ -5,7 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import java.time.ZoneId
+import com.fengkao.timetable.data.TermCalculator
 
 /** 只有临近上课或正在上课需要分钟级更新。拒绝精确闹钟权限时仍保留系统的非精确刷新。 */
 internal object WidgetAlarm {
@@ -19,7 +19,10 @@ internal object WidgetAlarm {
         am.cancel(pi)
 
         val refresh = snap.refreshAt() ?: return
-        val target = refresh.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val target = maxOf(
+            refresh.atZone(TermCalculator.campusZone).toInstant().toEpochMilli(),
+            System.currentTimeMillis() + 5_000L,
+        )
         try {
             val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
             if (exactAllowed) {

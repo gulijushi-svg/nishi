@@ -125,6 +125,10 @@ class TimetableApp : Application() {
             runCatching {
                 ElectricityNotifier.ensureChannel(this@TimetableApp)
                 val s = container.settings.first()
+                withContext(Dispatchers.Main) {
+                    com.fengkao.timetable.ui.theme.ThemePreference.mode =
+                        com.fengkao.timetable.ui.theme.ThemeMode.of(s.themeMode)
+                }
                 if (s.electricityAccount.isNotBlank() || s.account.isNotBlank() ||
                     container.electricityStore.loadWatchedRooms().isNotEmpty()
                 ) ElectricityAlertScheduler.ensure(this@TimetableApp)
@@ -190,6 +194,7 @@ class SyncWorker(
                     outcome.snapshot?.let { container.grades.save(it) }
                     container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())
                     container.backgroundSyncError.value = null
+                    com.fengkao.timetable.widget.WidgetUpdater.requestUpdateAll(app)
                     Result.success()
                 }
             }

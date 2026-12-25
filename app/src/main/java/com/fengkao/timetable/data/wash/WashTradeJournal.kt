@@ -16,11 +16,25 @@ internal data class PendingWashTrade(
 
     fun resolvedBy(rows: List<WashOrderItem>): Boolean {
         val found = rows.filter(::matches)
-        return found.isNotEmpty() && found.all { it.orderStatus in 1..3 }
+        return found.isNotEmpty() && found.all { it.orderStatus in TERMINAL_STATUSES }
     }
 
-    fun canConfirmMissing(rows: List<WashOrderItem>): Boolean =
-        references.isEmpty() && rows.all { it.orderStatus in 1..3 }
+    fun resolvedBy(detail: WashOrderDetail): Boolean =
+        matches(WashOrderItem(id = detail.id, orderNo = detail.orderNo)) &&
+            detail.orderStatus in TERMINAL_STATUSES &&
+            (detail.lineItems.isNullOrEmpty() || detail.lineItems.any { it.goodsId == device })
+
+    fun canConfirmMissing(
+        rows: List<WashOrderItem>,
+        outcome: WashReconcileOutcome = WashReconcileOutcome.UNMATCHED,
+    ): Boolean =
+        references.isEmpty() &&
+            outcome != WashReconcileOutcome.MATCHED_PENDING &&
+            rows.all { it.orderStatus in TERMINAL_STATUSES }
+
+    companion object {
+        private val TERMINAL_STATUSES = 1..4
+    }
 }
 
 /** Synchronous durable writes form a boundary around the first chargeable operation.

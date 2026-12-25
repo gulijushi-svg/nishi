@@ -5,12 +5,18 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 internal fun writeAtomically(target: File, text: String) {
-    target.parentFile?.mkdirs()
-    val tmp = File(target.parentFile, "${target.name}.tmp")
-    tmp.writeText(text)
+    val parent = target.parentFile
+    parent?.mkdirs()
+    val tmp = File.createTempFile("${target.name}.", ".tmp", parent)
     try {
-        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        tmp.writeText(text)
+        try {
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    } catch (e: Exception) {
+        tmp.delete()
+        throw e
     }
 }

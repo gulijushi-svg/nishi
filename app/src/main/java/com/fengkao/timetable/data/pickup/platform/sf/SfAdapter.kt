@@ -75,7 +75,7 @@ class SfAdapter constructor(
 
     private val json = Json.Default
 
-    private val http = OkHttpClient.Builder()
+    private val http = com.fengkao.timetable.data.net.SharedHttp.base.newBuilder()
         .followRedirects(false) // 携带账号信息的接口请求不向跳转目标重发
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -252,7 +252,15 @@ class SfAdapter constructor(
         val store = o.optStr("storeName").orEmpty()
         val pickUpCode = o.optStr("pickUpCode")
         val fengchao = "".plus(o.optStr("waitingPickType").orEmpty()) == "1"
-        val id = listOf(store, pickUpCode ?: "", o.optStr("waitingPickType").orEmpty())
+        val contactKey = listOfNotNull(o.optStr("originateContacts"), o.optStr("destinationContacts"))
+            .joinToString(",")
+        val tieBreaker = if (pickUpCode.isNullOrBlank()) {
+            contactKey.ifBlank { o.toString().hashCode().toString() }
+        } else {
+            ""
+        }
+        val id = listOf(store, pickUpCode ?: "", o.optStr("waitingPickType").orEmpty(), tieBreaker)
+            .filter { it.isNotEmpty() }
             .joinToString("|").ifBlank { "campus" }
         return ExpressItem(
             id = id,
@@ -395,11 +403,15 @@ class SfAdapter constructor(
                     "expressBrandCode" to EXPRESS_BRAND_CODE,
                 ),
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             return null
         }
         val data = try {
             requireData(env)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             return null
         }
@@ -421,7 +433,7 @@ class SfAdapter constructor(
     }
 
     /** 在未文档化响应内递归寻找首个「轨迹形」数组（元素同时命中时间与描述候选键） */
-    private fun findTracks(el: JsonElement?): List<JsonObject> = when (el) {
+    internal fun findTracks(el: JsonElement?): List<JsonObject> = when (el) {
         is JsonArray -> {
             val objs = el.mapNotNull { it as? JsonObject }
             if (objs.any { o ->
@@ -430,10 +442,10 @@ class SfAdapter constructor(
             ) {
                 objs
             } else {
-                el.firstNotNullOfOrNull { findTracks(it) }.orEmpty()
+                el.firstNotNullOfOrNull { findTracks(it).takeIf(List<*>::isNotEmpty) }.orEmpty()
             }
         }
-        is JsonObject -> el.values.firstNotNullOfOrNull { findTracks(it) }.orEmpty()
+        is JsonObject -> el.values.firstNotNullOfOrNull { findTracks(it).takeIf(List<*>::isNotEmpty) }.orEmpty()
         else -> emptyList()
     }
 

@@ -41,11 +41,11 @@ class PddQrClient constructor(
     private val antiContent: PddAntiContent,
 ) {
 
-    /** 本次验证会话的 AES key/iv（页面 EY.a/EY.v 对应物），vcPreCk 时生成 */
-    private var sessionKey: Pair<ByteArray, ByteArray>? = null
+    /** 按 verify_auth_token 隔离验证会话的 AES key/iv，避免并发验证串会话 */
+    private val sessionKeys = java.util.concurrent.ConcurrentHashMap<String, Pair<ByteArray, ByteArray>>()
 
     private val http: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.fengkao.timetable.data.net.SharedHttp.base.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(false)
@@ -165,7 +165,7 @@ class PddQrClient constructor(
      */
     suspend fun vcPreCk(vat: String): PreCk {
         val ac = anti()
-        val (key, iv) = randomKeyIv().also { sessionKey = it }
+        val (key, iv) = randomKeyIv().also { sessionKeys[vat] = it }
         val params = JSONObject()
             .put("anti_content", ac)
             .put("sdk_type", 1)
@@ -191,7 +191,7 @@ class PddQrClient constructor(
      */
     suspend fun obtainCaptcha(vat: String, salt: String): Int {
         val ac = anti()
-        val (key, iv) = sessionKey ?: fail("会话密钥缺失，须先 vcPreCk")
+        val (key, iv) = sessionKeys[vat] ?: fail("会话密钥缺失，须先 vcPreCk")
         val params = JSONObject()
             .put("anti_content", ac)
             .put("verify_auth_token", vat)
@@ -210,7 +210,7 @@ class PddQrClient constructor(
     /** 提交短信验证码（Text 类型）。返回 true = 服务端受理通过 */
     suspend fun userVerify(vat: String, salt: String, code: String): Boolean {
         val ac = anti()
-        val (key, iv) = sessionKey ?: fail("会话密钥缺失，须先 vcPreCk")
+        val (key, iv) = sessionKeys[vat] ?: fail("会话密钥缺失，须先 vcPreCk")
         val params = JSONObject()
             .put("anti_content", ac)
             .put("verify_auth_token", vat)
@@ -232,7 +232,7 @@ class PddQrClient constructor(
      */
     suspend fun challengeCaptcha(vat: String, salt: String): QuizQuestion? {
         val ac = anti()
-        val (key, iv) = sessionKey ?: fail("会话密钥缺失，须先 vcPreCk")
+        val (key, iv) = sessionKeys[vat] ?: fail("会话密钥缺失，须先 vcPreCk")
         val params = JSONObject()
             .put("anti_content", ac)
             .put("verify_auth_token", vat)
@@ -298,6 +298,8 @@ class PddQrClient constructor(
         return try {
             withContext(Dispatchers.IO) {
                 http.newCall(request).execute().use { resp ->
+                    if (resp.code == 429) throw PlatformError.RateLimited(Platform.PDD)
+                    if (resp.code in 500..599) throw PlatformError.NetworkError(Platform.PDD, IOException("HTTP ${resp.code}"))
                     Resp(resp.headers("Set-Cookie"), resp.body?.string().orEmpty())
                 }
             }
@@ -308,6 +310,8 @@ class PddQrClient constructor(
 
     private suspend fun anti(): String = try {
         antiContent.generate()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: Exception) {
         throw PlatformError.ParseFailed(Platform.PDD, "anti-content 生成失败：${e.message}")
     }
@@ -318,12 +322,21 @@ class PddQrClient constructor(
         null
     }
 
-    private fun parseCookieMap(setCookies: List<String>): Map<String, String> =
-        setCookies.mapNotNull { raw ->
-            val first = raw.substringBefore(';').trim()
+    private fun parseCookieMap(setCookies: List<String>): Map<String, String> = buildMap {
+        for (raw in setCookies) {
+            val parts = raw.split(';')
+            val first = parts.firstOrNull()?.trim() ?: continue
             val idx = first.indexOf('=')
-            if (idx <= 0) null else first.substring(0, idx).trim() to first.substring(idx + 1).trim()
-        }.toMap()
+            if (idx <= 0) continue
+            val name = first.substring(0, idx).trim()
+            val value = first.substring(idx + 1).trim()
+            if (com.fengkao.timetable.data.pickup.platform.taobao.isSetCookieExpired(parts, value)) {
+                remove(name)
+            } else if (name.isNotEmpty()) {
+                put(name, value)
+            }
+        }
+    }
 
     private fun fail(msg: String): Nothing = throw PlatformError.ParseFailed(Platform.PDD, msg)
 

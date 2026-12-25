@@ -3,7 +3,9 @@ package com.fengkao.timetable.data.local
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -17,9 +19,17 @@ object Crypto {
     private const val KEY_ALIAS = "timetable_master_key"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
-    private fun secretKey(): SecretKey {
+    @Volatile
+    private var cachedKey: SecretKey? = null
+
+    @Synchronized
+    private fun secretKey(forceReload: Boolean = false): SecretKey {
+        if (!forceReload) cachedKey?.let { return it }
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let {
+            cachedKey = it.secretKey
+            return it.secretKey
+        }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
             KeyGenParameterSpec.Builder(
@@ -31,21 +41,32 @@ object Crypto {
                 .setKeySize(256)
                 .build()
         )
-        return generator.generateKey()
+        return generator.generateKey().also { cachedKey = it }
     }
 
-    fun encrypt(plain: String): String {
+    private fun <T> withKeyRetry(block: (SecretKey) -> T): T = try {
+        block(secretKey())
+    } catch (e: InvalidKeyException) {
+        block(secretKey(forceReload = true))
+    } catch (e: UnrecoverableKeyException) {
+        block(secretKey(forceReload = true))
+    }
+
+    fun encrypt(plain: String): String = withKeyRetry { key ->
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         val iv = cipher.iv
         val cipherText = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(iv + cipherText, Base64.NO_WRAP)
+        Base64.encodeToString(iv + cipherText, Base64.NO_WRAP)
     }
 
     fun decrypt(encoded: String): String {
         val data = Base64.decode(encoded, Base64.NO_WRAP)
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, data, 0, 12))
-        return String(cipher.doFinal(data, 12, data.size - 12), Charsets.UTF_8)
+        require(data.size > 12) { "Invalid ciphertext" }
+        return withKeyRetry { key ->
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data, 0, 12))
+            String(cipher.doFinal(data, 12, data.size - 12), Charsets.UTF_8)
+        }
     }
 }

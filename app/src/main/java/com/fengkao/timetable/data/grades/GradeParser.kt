@@ -76,7 +76,7 @@ object GradeParser {
             ) ?: return null
         return GradeSnapshot(
             xnm = xnm,
-            term = termOf(term.toString()),
+            term = term.coerceIn(1, 3),
             fetchedAt = System.currentTimeMillis(),
             records = table.records.distinct(),
         ).withFallbackGradePoints()
@@ -259,16 +259,19 @@ object GradeParser {
         return null
     }
 
-    private fun termOf(raw: String): Int = when (cleanText(raw)) {
+    private fun termOf(raw: String): Int = when (val cleaned = cleanText(raw)) {
         "3", "1" -> 1
         "12", "2" -> 2
-        "16", "3" -> 3
-        else -> cleanText(raw).toIntOrNull()?.let { if (it > 2) 1 else it } ?: 1
+        "16" -> 3
+        else -> cleaned.toIntOrNull()?.takeIf { it in 1..3 } ?: 1
     }
 
+    private val whitespaceRegex = Regex("\\s+")
+    private val headerStripRegex = Regex("[\\s:：()（）\\[\\]【】*]")
+
     private fun numberOrNull(value: String): Double? {
-        val text = cleanText(value).replace(Regex("\\s+"), "")
-        if (text in setOf("", "-", "--", "—", "null", "none", "NaN".lowercase())) return null
+        val text = cleanText(value).replace(whitespaceRegex, "")
+        if (text in setOf("", "-", "--", "—", "null", "none", "nan")) return null
         return text.removeSuffix("%").removeSuffix("分")
             .toDoubleOrNull()
             ?.takeIf { it.isFinite() }
@@ -297,11 +300,11 @@ object GradeParser {
     private fun cleanText(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFKC)
         .replace("\u200B", "")
         .replace("\uFEFF", "")
-        .replace(Regex("\\s+"), " ")
+        .replace(whitespaceRegex, " ")
         .trim()
 
     private fun compactHeader(value: String): String = cleanText(value)
-        .replace(Regex("[\\s:：()（）\\[\\]【】*]"), "")
+        .replace(headerStripRegex, "")
         .lowercase()
 
     private enum class GradeColumn {

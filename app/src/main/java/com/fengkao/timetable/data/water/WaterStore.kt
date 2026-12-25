@@ -16,13 +16,32 @@ class WaterStore internal constructor(
         context.getSharedPreferences("water_account", Context.MODE_PRIVATE),
     )
 
+    @Volatile private var cachedRawToken: String? = null
+    @Volatile private var cachedToken: String? = null
+
     fun token(): String {
-        val stored = prefs.getString("token", null) ?: return ""
+        val stored = prefs.getString("token", null) ?: run {
+            cachedRawToken = null
+            cachedToken = null
+            return ""
+        }
         if (stored.isBlank()) {
+            cachedRawToken = null
+            cachedToken = null
             prefs.edit().remove("token").apply()
             return ""
         }
-        return runCatching { decrypt(stored) }.getOrElse {
+        if (stored == cachedRawToken) {
+            cachedToken?.let { return it }
+        }
+        return runCatching {
+            decrypt(stored).also {
+                cachedRawToken = stored
+                cachedToken = it
+            }
+        }.getOrElse {
+            cachedRawToken = null
+            cachedToken = null
             prefs.edit().remove("token").putBoolean(KEY_CREDENTIAL_INVALIDATED, true).apply()
             ""
         }
@@ -42,14 +61,24 @@ class WaterStore internal constructor(
             .remove(KEY_CREDENTIAL_INVALIDATED)
         if (phone != phone()) editor.remove("devices").remove("selected")
         check(editor.commit()) { "登录信息保存失败，请重试" }
+        cachedRawToken = encrypted
+        cachedToken = token
     }
     fun markControlAttempt() {
         check(prefs.edit().putLong("last_control_attempt", System.currentTimeMillis()).commit()) { "启动状态保存失败" }
     }
-    fun controlCooldownRemaining(): Long =
-        (10_000 - (System.currentTimeMillis() - prefs.getLong("last_control_attempt", 0L))).coerceIn(0, 10_000)
+    fun controlCooldownRemaining(): Long {
+        val last = prefs.getLong("last_control_attempt", 0L)
+        if (last <= 0L) return 0L
+        val elapsed = System.currentTimeMillis() - last
+        return if (elapsed !in 0 until 10_000L) 0L else 10_000L - elapsed
+    }
     fun phone(): String = prefs.getString("phone", "").orEmpty()
-    fun expire() { prefs.edit().remove("token").remove(KEY_CREDENTIAL_INVALIDATED).apply() }
+    fun expire() {
+        cachedRawToken = null
+        cachedToken = null
+        prefs.edit().remove("token").remove(KEY_CREDENTIAL_INVALIDATED).apply()
+    }
     fun selectedId(): String = prefs.getString("selected", "").orEmpty()
     fun saveDevices(devices: List<WaterDevice>, selected: String) {
         val array = JSONArray()
