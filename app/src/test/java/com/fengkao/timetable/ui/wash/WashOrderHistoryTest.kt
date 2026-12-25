@@ -7,6 +7,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
@@ -52,25 +54,46 @@ class WashOrderHistoryTest {
         }
     }
 
-    @Test fun paidTradeWithPendingJournalStaysOnHistoryUntilOrderReconciliation() = runBlocking {
+    @Test fun paidTradeWithPendingJournalStaysOnHistoryUntilOrderReconciliation() = runTest {
         val pending = initial.copy(
             pendingOrder = "待核对订单 · O1",
             pendingHasReference = true,
         )
         val state = MutableStateFlow(pending)
+        val deferred = CompletableDeferred<WashOrderPage>()
+        val pages = mutableListOf<Int>()
+        val errors = mutableListOf<Exception>()
         val history = WashOrderHistory(
             this, state, { "current" },
-            { WashOrderPage(items = listOf(WashOrderItem(id = "unrelated", orderStatus = 2))) },
-            { throw it },
+            { page ->
+                pages += page
+                deferred.await()
+            },
+            { errors += it },
         )
 
         history.afterPayment("9000", "支付已受理，订单核对中")
-        yield()
+        advanceUntilIdle()
 
-        assertTrue(state.value.paymentBlocked)
+        assertEquals(listOf(1), pages)
         assertTrue(state.value.showOrders)
+        assertTrue(state.value.paymentBlocked)
         assertEquals("支付已受理，订单核对中", state.value.message)
-        assertEquals(listOf(WashOrderItem(id = "unrelated", orderStatus = 2)), state.value.orders)
+        assertFalse(state.value.error)
+        assertEquals(initial.orders, state.value.orders)
+
+        val reconciled = listOf(WashOrderItem(id = "unrelated", orderStatus = 2))
+        deferred.complete(WashOrderPage(items = reconciled))
+        advanceUntilIdle()
+
+        assertEquals(reconciled, state.value.orders)
+        assertFalse(state.value.ordersOutdated)
+        assertFalse(state.value.ordersLoading)
+        assertEquals(pending.pendingOrder, state.value.pendingOrder)
+        assertTrue(state.value.paymentBlocked)
+
+        history.cancel()
+        assertTrue(errors.isEmpty())
     }
 
     @Test fun stalePaginationCannotAppendToTheNewFirstPageOrExpireTheSession() = runBlocking {

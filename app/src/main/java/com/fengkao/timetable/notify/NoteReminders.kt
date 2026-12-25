@@ -37,7 +37,6 @@ object NoteReminders {
     private const val RC_ALARM = 7301
     private const val NOTIFY_ID = 7302
     private const val RC_NOTIFY = 7303
-    private const val RETRY_DELAY_MS = 15 * 60_000L
 
     /** 取消旧闹钟，按最近一条未确认提醒重排。已到点但暂不可通知的提醒会定期重试。 */
     fun reschedule(context: Context, notes: List<CourseNote>? = null) {
@@ -47,9 +46,13 @@ object NoteReminders {
         am.cancel(pi)
         val list = notes ?: runCatching { CourseNoteStore(app).all() }.getOrNull() ?: return
         val now = System.currentTimeMillis()
-        val target = nextReminderAt(list, now, RETRY_DELAY_MS) ?: return
+        val notificationsAvailable = canNotify(app)
+        val retryDelayMillis = reminderRetryDelayMillis(notificationsAvailable)
+        val target = nextReminderAt(list, now, retryDelayMillis) ?: return
         runCatching {
-            val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+            // 通知被拦截时改用非精确闹钟：不会烧精确闹钟配额，也允许系统合并后台唤醒
+            val exact = notificationsAvailable &&
+                (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms())
             if (exact) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pi)
             } else {
@@ -165,7 +168,7 @@ class NoteReminderReceiver : BroadcastReceiver() {
                 val notes = runCatching { store.all() }.getOrNull() ?: return@launch
                 if (action != ACTION_TICK) {
                     // 开机 / 改时间 / 换时区：系统会清掉已排的闹钟，整体重排一遍
-                    NoteReminders.reschedule(app, notes)
+                    NoteReminders.reschedule(app)
                     return@launch
                 }
                 val now = System.currentTimeMillis()
@@ -176,19 +179,15 @@ class NoteReminderReceiver : BroadcastReceiver() {
                         !n.done && n.notifiedAt == null && at != null && at <= now + 60_000L
                     }
                     .sortedByDescending { it.remindAt ?: 0L }
-                val updated = if (due.isNotEmpty()) {
+                if (due.isNotEmpty()) {
                     val posted = NoteReminders.notifyDue(app, due)
-                    val dueIds = due.mapTo(HashSet()) { it.id }
-                    val acknowledged = reminderIdsToAcknowledge(dueIds, posted)
+                    val acknowledged = acknowledgedReminderTimes(due, posted)
                     if (acknowledged.isNotEmpty()) {
-                        runCatching { store.markNotified(acknowledged, now) }.getOrDefault(notes)
-                    } else {
-                        notes
+                        runCatching { store.markNotified(acknowledged, now) }
                     }
-                } else {
-                    notes
                 }
-                NoteReminders.reschedule(app, updated)
+                // 重读最新磁盘状态重排，避免落盘失败回退到旧快照而覆盖刚排入的闹钟
+                runCatching { NoteReminders.reschedule(app) }
             } finally {
                 pending?.finish()
             }

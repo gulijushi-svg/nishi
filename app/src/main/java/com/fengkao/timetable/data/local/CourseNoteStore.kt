@@ -48,12 +48,13 @@ class CourseNoteStore(private val directory: File) {
         if (index >= 0) current[index] = current[index].copy(done = done, updatedAt = System.currentTimeMillis())
     }
 
-    /** Persist a notification batch in one atomic file replacement. */
-    fun markNotified(ids: Set<String>, at: Long): List<CourseNote> = mutate { current ->
-        if (ids.isEmpty()) return@mutate
+    /** Persist a notification batch in one atomic file replacement, only for unchanged remindAt. */
+    fun markNotified(expectedRemindAt: Map<String, Long>, at: Long): List<CourseNote> = mutate { current ->
+        if (expectedRemindAt.isEmpty()) return@mutate
         current.indices.forEach { index ->
             val note = current[index]
-            if (note.id in ids && !note.done && note.remindAt != null && note.notifiedAt == null) {
+            val expected = expectedRemindAt[note.id]
+            if (expected != null && note.remindAt == expected && !note.done && note.notifiedAt == null) {
                 current[index] = note.copy(notifiedAt = at)
             }
         }

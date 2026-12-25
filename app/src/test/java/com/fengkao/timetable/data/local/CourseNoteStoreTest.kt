@@ -81,4 +81,81 @@ class CourseNoteStoreTest {
         assertFalse(draft.exists())
         assertTrue(store.all().isEmpty())
     }
+
+    @Test fun markNotifiedMarksMatchingBatchWithoutBumpingUpdatedAt() {
+        val store = CourseNoteStore(folder.root)
+        val first = CourseNote("1", "数学", remindAt = 100L, updatedAt = 11L)
+        val second = CourseNote("2", "物理", remindAt = 200L, updatedAt = 22L)
+        val other = CourseNote("3", "英语", remindAt = 300L, updatedAt = 33L)
+        store.upsert(first)
+        store.upsert(second)
+        store.upsert(other)
+
+        val result = store.markNotified(mapOf("1" to 100L, "2" to 200L, "missing" to 50L), at = 999L)
+
+        assertEquals(999L, result.single { it.id == "1" }.notifiedAt)
+        assertEquals(11L, result.single { it.id == "1" }.updatedAt)
+        assertEquals(999L, result.single { it.id == "2" }.notifiedAt)
+        assertEquals(22L, result.single { it.id == "2" }.updatedAt)
+        assertEquals(null, result.single { it.id == "3" }.notifiedAt)
+        assertEquals(result, CourseNoteStore(folder.root).all())
+    }
+
+    @Test fun markNotifiedSkipsDoneNotifiedChangedOrClearedReminders() {
+        val store = CourseNoteStore(folder.root)
+        store.upsert(CourseNote("done", "数学", remindAt = 100L, done = true, updatedAt = 1L))
+        store.upsert(CourseNote("notified", "数学", remindAt = 100L, notifiedAt = 50L, updatedAt = 2L))
+        store.upsert(CourseNote("rescheduled", "数学", remindAt = 400L, updatedAt = 3L))
+        store.upsert(CourseNote("cleared", "数学", remindAt = null, updatedAt = 4L))
+        store.upsert(CourseNote("pending", "数学", remindAt = 100L, updatedAt = 5L))
+
+        val expected = mapOf(
+            "done" to 100L,
+            "notified" to 100L,
+            "rescheduled" to 100L,
+            "cleared" to 100L,
+            "pending" to 100L,
+        )
+        val result = store.markNotified(expected, at = 888L)
+
+        assertEquals(100L, result.single { it.id == "done" }.remindAt)
+        assertEquals(null, result.single { it.id == "done" }.notifiedAt)
+        assertEquals(1L, result.single { it.id == "done" }.updatedAt)
+        assertEquals(50L, result.single { it.id == "notified" }.notifiedAt)
+        assertEquals(2L, result.single { it.id == "notified" }.updatedAt)
+        assertEquals(null, result.single { it.id == "rescheduled" }.notifiedAt)
+        assertEquals(3L, result.single { it.id == "rescheduled" }.updatedAt)
+        assertEquals(null, result.single { it.id == "cleared" }.notifiedAt)
+        assertEquals(4L, result.single { it.id == "cleared" }.updatedAt)
+        assertEquals(888L, result.single { it.id == "pending" }.notifiedAt)
+        assertEquals(5L, result.single { it.id == "pending" }.updatedAt)
+    }
+
+    @Test fun markNotifiedAfterInterleavedUserRescheduleDoesNotAcknowledgeNewReminder() {
+        val store = CourseNoteStore(folder.root)
+        val original = CourseNote("n1", "数学", remindAt = 1_000L, updatedAt = 10L)
+        store.upsert(original)
+
+        // receiver 读出快照后，用户在 UI 把提醒改期到未来（notifiedAt 重置为 null）
+        val snapshot = store.all()
+        val expectedFromSnapshot = mapOf("n1" to requireNotNull(snapshot.single().remindAt))
+        store.upsert(original.copy(remindAt = 5_000L, notifiedAt = null, updatedAt = 20L))
+
+        val afterMark = store.markNotified(expectedFromSnapshot, at = 2_000L).single()
+        assertEquals(5_000L, afterMark.remindAt)
+        assertEquals(null, afterMark.notifiedAt)
+        assertEquals(20L, afterMark.updatedAt)
+        assertEquals(listOf(afterMark), CourseNoteStore(folder.root).all())
+
+        // 用户在发送期间取消提醒（remindAt 改为 null）同样不能被误标
+        store.upsert(afterMark.copy(remindAt = null, updatedAt = 30L))
+        val afterClear = store.markNotified(expectedFromSnapshot, at = 2_500L).single()
+        assertEquals(null, afterClear.remindAt)
+        assertEquals(null, afterClear.notifiedAt)
+        assertEquals(30L, afterClear.updatedAt)
+        assertEquals(listOf(afterClear), CourseNoteStore(folder.root).all())
+
+        // 空 map 不改动任何笔记
+        assertEquals(listOf(afterClear), store.markNotified(emptyMap(), at = 3_000L))
+    }
 }
