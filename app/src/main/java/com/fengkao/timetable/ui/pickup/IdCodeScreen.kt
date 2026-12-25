@@ -134,6 +134,7 @@ fun IdCodeScreen(
     onOpenAccounts: ((Platform) -> Unit)? = null,
     onUseNotification: (() -> Unit)? = null,
 ) {
+    val initialState = remember(vm) { vm.snapshotWithoutSeconds() }
     val state by remember(vm) {
         kotlinx.coroutines.flow.flow {
             var prev: IdCodeUiState? = null
@@ -145,7 +146,7 @@ fun IdCodeScreen(
                 }
             }
         }
-    }.collectAsState(initial = vm.state.value.copy(seconds = null))
+    }.collectAsState(initial = initialState)
     val context = LocalContext.current
     val accounts by vm.loginStates.collectAsState()
     var showChoice by remember { mutableStateOf(false) }
@@ -786,7 +787,7 @@ private fun IdentityCountdownBadge(
                 }
             }
         }
-    }.collectAsState(initial = stateFlow.value.seconds)
+    }.collectAsState(initial = null)
     val countdownLabel = formatIdentityCountdown(countdown)
     if (countdownLabel.isNotEmpty()) {
         Spacer(Modifier.width(8.dp))
