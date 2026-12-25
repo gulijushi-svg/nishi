@@ -5,7 +5,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -91,10 +90,9 @@ class WashPendingReconcileTest {
         assertEquals(order, journal.load())
 
         // 会话失效必须向上抛给外层统一登出处理，不能被当成普通网络失败吞掉
-        assertThrows(WashSessionExpired::class.java) {
-            kotlinx.coroutines.runBlocking {
-                reconcilePendingWashTrade(order, emptyList()) { throw WashSessionExpired() }
-            }
-        }
+        val thrown = runCatching {
+            reconcilePendingWashTrade(order, emptyList()) { throw WashSessionExpired() }
+        }.exceptionOrNull()
+        assertTrue(thrown is WashSessionExpired)
     }
 }

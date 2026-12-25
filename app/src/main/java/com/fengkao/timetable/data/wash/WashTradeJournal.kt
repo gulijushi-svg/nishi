@@ -62,13 +62,14 @@ internal class WashTradeJournal(
         reservation.copy(references = references).also(::persist)
     }
 
-    fun release(pending: PendingWashTrade) = synchronized(lock) {
-        // 幂等：磁盘上的待核对记录已不存在（例如上次释放已落盘但内存未同步）时视为成功，允许后续重试自愈；
-        // 但若槽位被另一笔不同的待核对单占用，仍严格拒绝误删。
-        val current = load()
-        if (current == null) return
-        check(current == pending)
-        write(null)
+    fun release(pending: PendingWashTrade) {
+        synchronized(lock) {
+            // 幂等：磁盘上的待核对记录已不存在（例如上次释放已落盘但内存未同步）时视为成功，允许后续重试自愈；
+            // 但若槽位被另一笔不同的待核对单占用，仍严格拒绝误删。
+            val current = load() ?: return
+            check(current == pending)
+            write(null)
+        }
     }
 
     private fun persist(record: PendingWashTrade) {

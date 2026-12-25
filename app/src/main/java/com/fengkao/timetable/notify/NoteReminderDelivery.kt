@@ -37,7 +37,11 @@ internal fun nextReminderTarget(
         .mapNotNull { it.remindAt }
         .toList()
     val futureTarget = remindTimes.filter { it > now }.minOrNull()
-    val retryTarget = if (remindTimes.any { it <= now }) now + retryDelayMillis else null
+    val retryTarget = if (remindTimes.any { it <= now }) {
+        now.coerceAtMost(Long.MAX_VALUE - retryDelayMillis) + retryDelayMillis
+    } else {
+        null
+    }
     return when {
         futureTarget == null && retryTarget == null -> null
         futureTarget == null -> retryTarget?.let { ReminderScheduleTarget(it, isRetry = true) }
@@ -72,11 +76,8 @@ internal fun dueReminders(notes: List<CourseNote>, now: Long): List<CourseNote> 
     }.sortedBy { it.remindAt ?: Long.MAX_VALUE }
 
 /**
- * 通知渠道是否可用。
- * importance == 0 对应 NotificationManager.IMPORTANCE_NONE。
- * 渠道为 null 时：若从未创建过（新建提醒前的合法状态）允许通知；若曾创建后被用户在系统设置删除，则视为不可用。
+ * 当前通知渠道是否可直接投递：渠道必须已存在（null 表示未创建或已被用户删除），
+ * 且 importance 不等于 0（NotificationManager.IMPORTANCE_NONE）。
  */
-internal fun isChannelNotifiable(channelImportance: Int?, createdOnce: Boolean): Boolean {
-    if (channelImportance == null) return !createdOnce
-    return channelImportance != 0
-}
+internal fun isChannelNotifiable(channelImportance: Int?): Boolean =
+    channelImportance != null && channelImportance != 0

@@ -340,6 +340,8 @@ fun NoteEditorSheet(
         }
     }
     fun dismissSheet() {
+        // 保存进行中禁止关闭弹窗：避免协程被取消导致已入库笔记引用的图片被 cleanupUnsaved 当草稿误删。
+        if (saving) return
         cleanupUnsaved()
         onDismiss()
     }
@@ -423,8 +425,11 @@ fun NoteEditorSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = ::dismissSheet,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        onDismissRequest = { dismissSheet() },
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { !saving },
+        ),
         containerColor = SheetColor,
     ) {
         Column(

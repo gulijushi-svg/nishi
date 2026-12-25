@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -148,6 +149,8 @@ fun MainViewModel.collectMainPageState(observeWeek: Boolean = true): MainUiState
     return flow.collectAsStateWithLifecycle(initialValue = initial).value
 }
 
+private const val NOTES_READ_ERROR = "笔记无法读取，已保留原文件"
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val container get() = (getApplication() as TimetableApp).container
@@ -211,10 +214,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         notesMutex.withLock {
             val notes = withContext(Dispatchers.IO) { runCatching { container.notes.all() }.getOrNull() }
             if (notes == null) {
-                _state.update { it.copy(courseNotesLoaded = true, syncMessage = "笔记无法读取，已保留原文件") }
+                _state.update { state ->
+                    // 不覆盖课表同步等其他业务写入的消息，只在自己的笔记错误文案上幂等更新。
+                    val msg = state.syncMessage
+                    state.copy(
+                        courseNotesLoaded = true,
+                        syncMessage = if (msg.isNullOrBlank() || msg == NOTES_READ_ERROR) NOTES_READ_ERROR else msg,
+                    )
+                }
                 return@withLock
             }
-            _state.update { it.copy(courseNotes = notes, courseNotesLoaded = true) }
+            _state.update { state ->
+                state.copy(
+                    courseNotes = notes,
+                    courseNotesLoaded = true,
+                    syncMessage = state.syncMessage.takeUnless { it == NOTES_READ_ERROR },
+                )
+            }
         }
     }
 
@@ -233,9 +249,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun updateNotes(change: () -> List<CourseNote>): Boolean {
         return try {
             notesMutex.withLock {
-                val notes = withContext(Dispatchers.IO) {
+                // 等待锁时仍可被取消；一旦进入临界区，磁盘写入、闹钟重排与内存更新作为一个不可中断单元完成。
+                val notes = withContext(NonCancellable + Dispatchers.IO) {
                     val result = change()
-                    // reschedule 在闹钟锁内重读最新磁盘状态，避免过期 result 取消刚排入的新提醒。
                     com.fengkao.timetable.notify.NoteReminders.reschedule(getApplication())
                     result
                 }

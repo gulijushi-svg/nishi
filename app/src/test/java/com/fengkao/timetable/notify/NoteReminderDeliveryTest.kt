@@ -141,10 +141,11 @@ class NoteReminderDeliveryTest {
     }
 
     @Test fun deletedOrDisabledChannelIsNotNotifiable() {
-        assertTrue(isChannelNotifiable(channelImportance = null, createdOnce = false))
-        assertFalse(isChannelNotifiable(channelImportance = null, createdOnce = true))
-        assertFalse(isChannelNotifiable(channelImportance = 0, createdOnce = true))
-        assertFalse(isChannelNotifiable(channelImportance = 0, createdOnce = false))
-        assertTrue(isChannelNotifiable(channelImportance = 4, createdOnce = true))
+        // 渠道当前不存在（未创建或已被用户删除）时不可投递
+        assertFalse(isChannelNotifiable(channelImportance = null))
+        // IMPORTANCE_NONE (0)
+        assertFalse(isChannelNotifiable(channelImportance = 0))
+        // IMPORTANCE_HIGH (4)
+        assertTrue(isChannelNotifiable(channelImportance = 4))
     }
 }

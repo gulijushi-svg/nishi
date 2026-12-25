@@ -171,6 +171,31 @@ class WashOrderHistoryTest {
         history.cancel()
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun sessionExpiryInsideOnVerifiedPageResetsStateWithoutBeingOverwrittenByFinally() = runTest {
+        val state = MutableStateFlow(initial.copy(pendingOrder = "待核对订单 · O1"))
+        lateinit var history: WashOrderHistory
+        val resetState = WashUiState(phone = "13800000000", message = "洗衣账户登录已失效，请重新登录", error = true)
+        history = WashOrderHistory(
+            this, state, { "current" },
+            { WashOrderPage(items = latest) },
+            { e ->
+                if (e is WashSessionExpired) {
+                    // 模拟 WashViewModel.handleSessionOrError：内部 cancel history 自身并整体重置 state
+                    history.cancel()
+                    state.value = resetState
+                }
+            },
+            onVerifiedPage = { throw WashSessionExpired() },
+        )
+
+        history.afterPayment("9000", "支付成功")
+        advanceUntilIdle()
+
+        assertEquals(resetState, state.value)
+        history.cancel()
+    }
+
     @Test fun stalePaginationCannotAppendToTheNewFirstPageOrExpireTheSession() = runBlocking {
         for (fail in listOf(false, true)) {
             val state = MutableStateFlow(initial)

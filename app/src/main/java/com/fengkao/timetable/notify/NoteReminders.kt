@@ -25,7 +25,7 @@ import kotlinx.coroutines.launch
  * 课程笔记的提醒闹钟。
  *
  * 精确提醒优先使用 AlarmManager 精确闹钟；每次整批重排一次唤醒（最早未来提醒与最早逾期重试点取较早者）。
- * 到点且投递成功后才标记已通知；投递失败或未通知权限开启时按退避策略重试，通知被拦截时用非精确闹钟合并唤醒。
+ * 到点且投递成功后才标记已通知；投递失败或通知权限未开启时按退避策略重试，通知被拦截时用非精确闹钟合并唤醒。
  */
 object NoteReminders {
 
@@ -40,6 +40,7 @@ object NoteReminders {
     private const val KEY_CHANNEL_CREATED_ONCE = "channel_created_once"
 
     private val scheduleLock = Any()
+    private val deliveryLock = Any()
 
     /**
      * 取消旧闹钟并重排下一次唤醒。在进程锁内重读最新磁盘状态并原子替换闹钟，
@@ -56,23 +57,67 @@ object NoteReminders {
             val pi = alarmIntent(app)
             runCatching {
                 am.cancel(pi)
-                if (target == null) return
-                val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
-                val exact = shouldScheduleExactAlarm(target.isRetry, notificationsAvailable, exactAllowed)
-                if (exact) {
-                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.triggerAtMillis, pi)
-                } else {
-                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.triggerAtMillis, pi)
+                if (target != null) {
+                    val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+                    val exact = shouldScheduleExactAlarm(target.isRetry, notificationsAvailable, exactAllowed)
+                    if (exact) {
+                        try {
+                            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.triggerAtMillis, pi)
+                        } catch (_: SecurityException) {
+                            // 检查权限后权限被瞬时撤销时退回非精确闹钟，避免取消旧闹钟后断链。
+                            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.triggerAtMillis, pi)
+                        }
+                    } else {
+                        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.triggerAtMillis, pi)
+                    }
                 }
             }
         }
     }
 
+    /**
+     * 立即检查并投递所有已到点且未通知的笔记（投递成功后才标记），随后按最新磁盘状态重排闹钟。
+     * 供闹钟 Receiver 以及回到前台/恢复通知权限时调用；所有异常内部兜底，绝不影响调用方稳定性。
+     */
+    fun deliverDueAndReschedule(context: Context) {
+        val app = context.applicationContext
+        synchronized(deliveryLock) {
+            runCatching {
+                val store = CourseNoteStore(app)
+                val notes = runCatching { store.all() }.getOrNull()
+                if (notes != null) {
+                    val now = System.currentTimeMillis()
+                    val due = dueReminders(notes, now)
+                    if (due.isNotEmpty()) {
+                        val posted = runCatching { notifyDue(app, due) }.getOrDefault(false)
+                        val acknowledged = acknowledgedReminderTimes(due, posted)
+                        if (acknowledged.isNotEmpty()) {
+                            runCatching { store.markNotified(acknowledged, now) }
+                        }
+                    }
+                }
+            }
+            // 锁顺序固定为 deliveryLock -> scheduleLock（无反向获取），即使投递/落盘失败也排好后续退避。
+            runCatching { reschedule(app) }
+        }
+    }
+
     fun cancel(context: Context) {
         val app = context.applicationContext
-        val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        am.cancel(alarmIntent(app))
-        NotificationManagerCompat.from(app).cancel(NOTIFY_ID)
+        synchronized(scheduleLock) {
+            (app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.cancel(alarmIntent(app))
+            NotificationManagerCompat.from(app).cancel(NOTIFY_ID)
+        }
+    }
+
+    /** 在排程锁内同时清空笔记并取消闹钟，防止退出登录清理与并发重排交错后残留旧账号闹钟。 */
+    fun clearNotesAndCancel(context: Context) {
+        val app = context.applicationContext
+        synchronized(scheduleLock) {
+            runCatching { CourseNoteStore(app).clear() }
+            (app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.cancel(alarmIntent(app))
+            NotificationManagerCompat.from(app).cancel(NOTIFY_ID)
+        }
     }
 
     /** 显式创建/确认通知渠道（用户在 App 内保存提醒等主动操作可调用，渠道曾被删除时也会重建）。 */
@@ -102,8 +147,18 @@ object NoteReminders {
     }
 
     private fun wasChannelCreated(context: Context): Boolean = runCatching {
-        context.getSharedPreferences(CHANNEL_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_CHANNEL_CREATED_ONCE, false)
+        val prefs = context.getSharedPreferences(CHANNEL_PREFS, Context.MODE_PRIVATE)
+        if (prefs.contains(KEY_CHANNEL_CREATED_ONCE)) {
+            prefs.getBoolean(KEY_CHANNEL_CREATED_ONCE, false)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(CHANNEL_ID) != null
+        ) {
+            // 兼容升级前已创建渠道但未写入标记的版本：首次读取时自动回填一次，避免之后删渠道被误当从未创建。
+            prefs.edit().putBoolean(KEY_CHANNEL_CREATED_ONCE, true).apply()
+            true
+        } else {
+            false
+        }
     }.getOrDefault(false)
 
     fun canNotify(context: Context): Boolean {
@@ -116,8 +171,10 @@ object NoteReminders {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+            // 顺带触发一次历史版本渠道标记回填
+            wasChannelCreated(context)
             val importance = manager.getNotificationChannel(CHANNEL_ID)?.importance
-            return isChannelNotifiable(importance, wasChannelCreated(context))
+            return isChannelNotifiable(importance)
         }
         return true
     }
@@ -147,7 +204,7 @@ object NoteReminders {
             append(due.take(3).joinToString("\n") { note ->
                 "· ${note.course}：${note.content.ifBlank { note.kind.label }.replace('\n', ' ')}"
             })
-            if (due.size > 3) append("\n…共 ${due.size} 条到点提醒，点击查看全部")
+            if (due.size > 3) append("\n…共 ${due.size} 条到点提醒，其余可在笔记列表查看")
         }
         val intent = Intent(context, MainActivity::class.java).apply {
             action = ACTION_OPEN_NOTES
@@ -204,21 +261,8 @@ class NoteReminderReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val store = CourseNoteStore(app)
-                val notes = runCatching { store.all() }.getOrNull()
-                if (notes != null) {
-                    val now = System.currentTimeMillis()
-                    val due = dueReminders(notes, now)
-                    if (due.isNotEmpty()) {
-                        val posted = NoteReminders.notifyDue(app, due)
-                        val acknowledged = acknowledgedReminderTimes(due, posted)
-                        if (acknowledged.isNotEmpty()) {
-                            runCatching { store.markNotified(acknowledged, now) }
-                        }
-                    }
-                }
-                // 重读最新磁盘状态重排（顺带兜住瞬时读盘失败与一次性闹钟链断裂）；非 TICK 广播同样不吞掉到点补发。
-                runCatching { NoteReminders.reschedule(app) }
+                // 所有广播动作统一先补发已到点未通知项再重排（开机清闹钟、改时间后均可立即收敛）。
+                NoteReminders.deliverDueAndReschedule(app)
             } finally {
                 pending?.finish()
             }
