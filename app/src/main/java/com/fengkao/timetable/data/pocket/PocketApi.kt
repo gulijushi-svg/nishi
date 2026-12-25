@@ -20,7 +20,7 @@ class PocketApi(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
     private val echo: () -> String = { UUID.randomUUID().toString() },
     private val iv: () -> ByteArray = {
-        ByteArray(16).also { bytes -> java.security.SecureRandom().nextBytes(bytes) }
+        ByteArray(16).also { bytes -> SHARED_RANDOM.nextBytes(bytes) }
     },
 ) {
     private val submitClient = client.newBuilder()
@@ -210,9 +210,13 @@ class PocketApi(
 
     fun tribe(session: PocketSession, id: Long): PocketTribeDetail {
         val info = call(post(session, "apis/tribe/info", JSONObject().put("tribeID", id)))
-        val join = runCatching {
+        val join = try {
             call(post(session, "apis/tribe/joinInfo", JSONObject().put("tribeId", id)))
-        }.getOrNull()
+        } catch (expired: PocketAuthException) {
+            throw expired
+        } catch (_: Exception) {
+            null
+        }
         return parseTribeDetail(info, join)
     }
 
@@ -230,7 +234,7 @@ class PocketApi(
     }
 
     fun exitTribe(session: PocketSession, id: Long) {
-        ensureOk(call(Request.Builder().url(lut("apis/tribe/exit/$id")).headers(lutHeaders(session)).get().build()))
+        ensureOk(call(Request.Builder().url(lut("apis/tribe/exit/$id")).headers(lutHeaders(session)).get().build(), allowRetry = false))
     }
 
     fun messages(session: PocketSession, page: Int, limit: Int = 20): PocketFeed {
@@ -241,9 +245,16 @@ class PocketApi(
 
     fun stats(session: PocketSession): PocketStats {
         val info = parseStats(call(post(session, "apis/user/pc-info", JSONObject())))
-        val signIn = runCatching { todoCount(session, "signInTodo") }.getOrDefault(0)
-        val signOut = runCatching { todoCount(session, "signOutTodo") }.getOrDefault(0)
-        val evaluate = runCatching { todoCount(session, "evaluate") }.getOrDefault(0)
+        fun safeTodo(name: String): Int = try {
+            todoCount(session, name)
+        } catch (expired: PocketAuthException) {
+            throw expired
+        } catch (_: Exception) {
+            0
+        }
+        val signIn = safeTodo("signInTodo")
+        val signOut = safeTodo("signOutTodo")
+        val evaluate = safeTodo("evaluate")
         return info.copy(signIn = signIn, signOut = signOut, evaluate = evaluate)
     }
 
@@ -253,7 +264,9 @@ class PocketApi(
     fun entries(session: PocketSession): List<PocketEntry> {
         if (session.oauthToken.isBlank()) return withoutCampusLife(pocketShortcuts())
         return try {
-            val url = "$legacyBase/api/article/allEntry?oauth_token=${session.oauthToken}&oauth_token_secret=${session.oauthSecret}"
+            val token = java.net.URLEncoder.encode(session.oauthToken, "UTF-8")
+            val secret = java.net.URLEncoder.encode(session.oauthSecret, "UTF-8")
+            val url = "$legacyBase/api/article/allEntry?oauth_token=$token&oauth_token_secret=$secret"
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", PocketIdentity.USER_AGENT)
@@ -322,8 +335,8 @@ class PocketApi(
 
     private fun lut(path: String): String = lutBase.trimEnd('/') + "/" + path.trimStart('/')
 
-    private fun call(request: Request): String = try {
-        val transport = if (request.method == "POST") submitClient else client
+    private fun call(request: Request, allowRetry: Boolean = request.method != "POST"): String = try {
+        val transport = if (allowRetry) client else submitClient
         transport.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (response.code == 401) throw PocketAuthException()
@@ -340,5 +353,9 @@ class PocketApi(
         throw error
     } catch (_: IOException) {
         throw PocketException("网络不可用，请稍后再试", transient = true)
+    }
+
+    private companion object {
+        val SHARED_RANDOM = java.security.SecureRandom()
     }
 }

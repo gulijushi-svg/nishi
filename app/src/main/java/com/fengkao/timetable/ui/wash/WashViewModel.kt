@@ -15,18 +15,23 @@ import com.fengkao.timetable.data.wash.supportsWashAddons
 import com.fengkao.timetable.data.wash.washCampusTimeMillis
 import com.fengkao.timetable.data.wash.WashGoodsDetail
 import com.fengkao.timetable.data.wash.WashOrderItem
+import com.fengkao.timetable.data.wash.WashReconcileOutcome
 import com.fengkao.timetable.data.wash.WashRepository
 import com.fengkao.timetable.data.wash.WashSessionExpired
 import com.fengkao.timetable.data.wash.WashSku
 import com.fengkao.timetable.data.wash.WashStore
 import com.fengkao.timetable.data.wash.enabledWashTier
 import com.fengkao.timetable.data.wash.isTimedWashCategory
+import com.fengkao.timetable.data.wash.reconcilePendingWashTrade
 import com.fengkao.timetable.data.wash.washDeviceIsTimed
 import com.fengkao.timetable.data.wash.washPaidMessage
 import com.fengkao.timetable.data.wash.washPrimaryTradeItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
+import java.lang.ref.WeakReference
 
 data class WashRunningTime(
     val finishAtMillis: Long,
@@ -56,6 +62,7 @@ data class WashUiState(
     val ordersLoading: Boolean = false,
     val ordersOutdated: Boolean = false,
     val pendingOrder: String? = null,
+    val pendingHasReference: Boolean = false,
     val journalUnavailable: Boolean = false,
     val allowOrderConfirmation: Boolean = false,
     val orderPage: Int = 1,
@@ -74,10 +81,12 @@ data class WashUiState(
     val error: Boolean = false,
 ) {
     val paymentBlocked: Boolean get() = pendingOrder != null || journalUnavailable
-    val validPhone: Boolean get() = phone.matches(Regex("^1\\d{10}$"))
+    val validPhone: Boolean get() = phone.matches(PHONE_REGEX)
     val canSubmitCode: Boolean
         get() = validPhone && code.length >= 4 && smsSentTo == phone && !busy
 }
+
+private val PHONE_REGEX = Regex("^1\\d{10}$")
 
 /**
  * 洗衣服务的页面状态机：短信登录、最近设备、扫码、确认价格与支付宝支付、
@@ -111,6 +120,10 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
     )
     private var smsJob: Job? = null
     private var detailJob: Job? = null
+    private var scanJob: Job? = null
+    private var devicesJob: Job? = null
+    private var lastReconcileOutcome: WashReconcileOutcome = WashReconcileOutcome.UNMATCHED
+    private var lastPaymentReceipt: String? = null
 
     fun phone(value: String) {
         _state.update {
@@ -135,13 +148,14 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun showPending(record: PendingWashTrade?) {
         pending = record
+        lastReconcileOutcome = WashReconcileOutcome.UNMATCHED
         _state.update {
             it.copy(
                 pendingOrder = record?.let { order ->
                     val number = order.references.firstOrNull() ?: "编号未返回"
                     "待核对订单 · $number · 设备 ${order.device}"
                 },
-                showOrders = record != null || it.showOrders,
+                pendingHasReference = record?.references?.isNotEmpty() == true,
                 journalUnavailable = false,
                 allowOrderConfirmation = false,
             )
@@ -153,10 +167,17 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
             showPending(store.journal().load())
         } catch (_: Exception) {
             pending = null
-            _state.update { it.copy(
-                journalUnavailable = true, showOrders = true, allowOrderConfirmation = false,
-                error = true, message = "无法安全读取待核对订单，已暂停下单。请核对官方订单后重新进入洗衣页。",
-            ) }
+            lastReconcileOutcome = WashReconcileOutcome.UNMATCHED
+            _state.update {
+                it.copy(
+                    pendingOrder = null,
+                    pendingHasReference = false,
+                    journalUnavailable = true,
+                    allowOrderConfirmation = false,
+                    error = true,
+                    message = "无法安全读取待核对订单，已暂停下单。请核对官方订单后重新进入洗衣页。",
+                )
+            }
         }
         return _state.value.paymentBlocked
     }
@@ -166,41 +187,73 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         if (_state.value.payingSkuId != null) return
         val account = repository.token()
         val journal = store.journal()
-        val matched = rows.any(order::matches)
-        val resolved = when {
-            matched -> order.resolvedBy(rows)
-            order.references.isNotEmpty() -> {
-                val detail = try {
-                    withContext(Dispatchers.IO) { repository.orderDetail(order.references.first()) }
-                } catch (e: CancellationException) { throw e }
-                catch (e: WashSessionExpired) { throw e }
-                catch (_: Exception) { null }
-                detail != null && order.matches(WashOrderItem(id = detail.id, orderNo = detail.orderNo)) &&
-                    detail.orderStatus in 1..3 && (detail.lineItems.isNullOrEmpty() ||
-                    detail.lineItems.any { it.goodsId == order.device })
-            }
-            else -> false
+        val outcome = reconcilePendingWashTrade(order, rows) { reference ->
+            withContext(Dispatchers.IO) { repository.orderDetail(reference) }
         }
         if (account != repository.token() || order != pending) return
-        if (resolved) {
+        lastReconcileOutcome = outcome
+        if (outcome == WashReconcileOutcome.RESOLVED) {
+            val receipt = lastPaymentReceipt
+            lastPaymentReceipt = null
             withContext(Dispatchers.IO) { journal.release(order) }
             if (account == repository.token() && order == pending) {
                 showPending(null)
-                _state.update { it.copy(message = "订单状态已核对，请以历史订单为准", error = false) }
+                _state.update {
+                    it.copy(
+                        message = receipt ?: "订单状态已核对，请以历史订单为准",
+                        error = false,
+                    )
+                }
+                refreshDevices(showLoading = false)
             }
         } else {
-            _state.update { it.copy(allowOrderConfirmation = order.canConfirmMissing(rows)) }
+            _state.update { it.copy(allowOrderConfirmation = order.canConfirmMissing(rows, outcome)) }
         }
     }
 
     fun confirmNoOrder() {
-        val order = pending ?: return
         val s = _state.value
-        if (!s.allowOrderConfirmation || s.ordersLoading || s.ordersOutdated ||
-            !order.canConfirmMissing(s.orders) || !repository.isLoggedIn()) return
-        runCatching { store.journal().release(order) }
-            .onSuccess { showPending(null); _state.update { it.copy(message = "已按你的核对结果解除提醒", error = false) } }
-            .onFailure { message("无法更新待核对记录，请刷新订单后重试") }
+        if (s.ordersLoading || s.ordersOutdated || !repository.isLoggedIn()) return
+        if (s.journalUnavailable) {
+            if (s.orders.any { it.orderStatus !in 1..4 }) return
+            val account = repository.token()
+            viewModelScope.launch {
+                runCatching { withContext(Dispatchers.IO) { store.clearPendingForCurrentPhone() } }
+                    .onSuccess {
+                        if (account == repository.token()) {
+                            pending = null
+                            lastReconcileOutcome = WashReconcileOutcome.UNMATCHED
+                            _state.update {
+                                it.copy(
+                                    pendingOrder = null,
+                                    pendingHasReference = false,
+                                    journalUnavailable = false,
+                                    allowOrderConfirmation = false,
+                                    message = "已按你的核对结果解除提醒",
+                                    error = false,
+                                )
+                            }
+                            refreshDevices(showLoading = false)
+                        }
+                    }
+                    .onFailure { message("无法更新待核对记录，请刷新订单后重试") }
+            }
+            return
+        }
+        val order = pending ?: return
+        if (!s.allowOrderConfirmation || !order.canConfirmMissing(s.orders, lastReconcileOutcome)) return
+        val account = repository.token()
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { store.journal().release(order) } }
+                .onSuccess {
+                    if (account == repository.token() && order == pending) {
+                        showPending(null)
+                        _state.update { it.copy(message = "已按你的核对结果解除提醒", error = false) }
+                        refreshDevices(showLoading = false)
+                    }
+                }
+                .onFailure { message("无法更新待核对记录，请刷新订单后重试") }
+        }
     }
 
     fun enter() {
@@ -209,7 +262,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         // Demo 构建会注入 loggedIn=true 的虚构状态，不能在这里被清掉。
         if (!repository.isLoggedIn()) return
         if (!demoMode && restorePending()) {
-            if (!_state.value.journalUnavailable) refreshOrders()
+            refreshOrders()
             return
         }
         if (_state.value.showOrders) {
@@ -285,6 +338,8 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                 if (restorePending()) refreshOrders() else loadDevicesAndRunning()
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: WashSessionExpired) {
+                handleSessionOrError(e)
             } catch (e: Exception) {
                 _state.update { it.copy(busy = false, message = e.friendlyMessage(), error = true) }
             }
@@ -294,19 +349,23 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
     fun logout() {
         if (_state.value.payingSkuId != null) return message("请先完成当前支付")
         detailJob?.cancel()
+        scanJob?.cancel()
+        devicesJob?.cancel()
         smsJob?.cancel()
         history.cancel()
         repository.logout()
         pending = null
+        lastPaymentReceipt = null
+        lastReconcileOutcome = WashReconcileOutcome.UNMATCHED
         _state.value = WashUiState(phone = "")
     }
 
     fun refreshDevices(showLoading: Boolean = true) {
         if (!repository.isLoggedIn()) return
-        if (_state.value.busy || _state.value.loadingDevices) return
+        if (_state.value.busy || devicesJob?.isActive == true) return
         val account = repository.token()
         _state.update { it.copy(loadingDevices = showLoading, message = null, error = false) }
-        viewModelScope.launch {
+        devicesJob = viewModelScope.launch {
             try {
                 loadDevicesAndRunning()
             } catch (e: CancellationException) {
@@ -325,15 +384,17 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         val account = repository.token()
         val devices = withContext(Dispatchers.IO) { repository.latestUsed() }
         if (account.isBlank() || account != repository.token()) return
-        val running = if (devices.isEmpty()) emptyMap() else withContext(Dispatchers.IO) { loadRunningTimes() }
-        if (account != repository.token()) return
         _state.update {
             it.copy(
                 loggedIn = true,
                 devices = devices,
-                running = running,
+                running = if (devices.isEmpty()) emptyMap() else it.running,
             )
         }
+        if (devices.isEmpty()) return
+        val running = withContext(Dispatchers.IO) { loadRunningTimes() }
+        if (account != repository.token()) return
+        _state.update { it.copy(running = running) }
     }
 
     private suspend fun loadRunningTimes(): Map<Int, WashRunningTime> {
@@ -345,38 +406,55 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: IOException) {
             return result
         }
-        messages.asSequence()
+        val now = System.currentTimeMillis()
+        val orderNos = messages.asSequence()
+            .filter { row ->
+                val finishAt = washCampusTimeMillis(row.order?.finishTime)
+                finishAt == null || finishAt > now
+            }
             .mapNotNull { it.order?.orderNo?.takeIf(String::isNotBlank) }
             .distinct()
             .take(8)
-            .forEach { orderNo ->
-                val detail = try {
-                    repository.orderDetail(orderNo)
-                } catch (e: WashSessionExpired) {
-                    throw e
-                } catch (_: IOException) {
-                    return@forEach
+            .toList()
+        if (orderNos.isEmpty()) return result
+        val details = coroutineScope {
+            orderNos.map { orderNo ->
+                async {
+                    try {
+                        repository.orderDetail(orderNo)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: WashSessionExpired) {
+                        throw e
+                    } catch (_: IOException) {
+                        null
+                    }
                 }
-                val finishAt = washCampusTimeMillis(detail.completeTime)
-                    ?.takeIf { it > System.currentTimeMillis() }
-                    ?: return@forEach
-                val goodsId = detail.lineItems?.firstOrNull()?.goodsId ?: return@forEach
-                if (goodsId <= 0 || (result[goodsId]?.finishAtMillis ?: 0L) >= finishAt) return@forEach
-                val createAt = washCampusTimeMillis(detail.createTime) ?: finishAt
-                result[goodsId] = WashRunningTime(
-                    finishAtMillis = finishAt,
-                    totalSeconds = ((finishAt - createAt) / 1000L).coerceAtLeast(1L),
-                )
-            }
+            }.awaitAll()
+        }
+        for (detail in details) {
+            if (detail == null) continue
+            val finishAt = washCampusTimeMillis(detail.completeTime)
+                ?.takeIf { it > now }
+                ?: continue
+            val goodsId = detail.lineItems?.firstOrNull()?.goodsId ?: continue
+            if (goodsId <= 0 || (result[goodsId]?.finishAtMillis ?: 0L) >= finishAt) continue
+            val createAt = washCampusTimeMillis(detail.createTime) ?: finishAt
+            result[goodsId] = WashRunningTime(
+                finishAtMillis = finishAt,
+                totalSeconds = ((finishAt - createAt) / 1000L).coerceAtLeast(1L),
+            )
+        }
         return result
     }
 
     fun selectService(showOrders: Boolean) {
-        if (!showOrders && _state.value.paymentBlocked) return message("请先核对历史订单，勿重复下单")
         if (_state.value.showOrders == showOrders) return
         _state.update { it.copy(showOrders = showOrders, message = null, error = false) }
         if (showOrders && (_state.value.orders.isEmpty() || _state.value.ordersOutdated)) {
             refreshOrders(reset = true)
+        } else if (!showOrders && _state.value.devices.isEmpty()) {
+            refreshDevices(showLoading = true)
         }
     }
 
@@ -390,6 +468,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         if (_state.value.paymentBlocked) return message("请先核对历史订单，勿重复下单")
         if (goodsId <= 0 || !repository.isLoggedIn() || _state.value.payingSkuId != null) return
         detailJob?.cancel()
+        val account = repository.token()
         _state.update {
             it.copy(
                 detailLoading = true,
@@ -407,14 +486,10 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         }
         detailJob = viewModelScope.launch {
             try {
-                val detail = withContext(Dispatchers.IO) { repository.goodsDetails(goodsId) }
-                if (detail.goodsId != goodsId) throw IOException("设备编号不一致，请核对机身后重新选择")
-                val skus = withContext(Dispatchers.IO) { repository.goodsSkus(goodsId) }
-                val timed = washDeviceIsTimed(detail.categoryCode, skus)
-                val addons = if (timed) {
-                    emptyList()
-                } else {
-                    withContext(Dispatchers.IO) {
+                val (detail, skus, rawAddons) = coroutineScope {
+                    val detailDef = async(Dispatchers.IO) { repository.goodsDetails(goodsId) }
+                    val skusDef = async(Dispatchers.IO) { repository.goodsSkus(goodsId) }
+                    val addonsDef = async(Dispatchers.IO) {
                         try {
                             repository.fetchAddons(goodsId)
                         } catch (e: CancellationException) {
@@ -425,7 +500,12 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                             emptyList()
                         }
                     }
+                    Triple(detailDef.await(), skusDef.await(), addonsDef.await())
                 }
+                if (account != repository.token()) return@launch
+                if (detail.goodsId != goodsId) throw IOException("设备编号不一致，请核对机身后重新选择")
+                val timed = washDeviceIsTimed(detail.categoryCode, skus)
+                val addons = if (timed) emptyList() else rawAddons
                 val addonGroups = addons.groupBy { it.name }
                 val port = if (timed) defaultWashPort(skus) else null
                 _state.update {
@@ -444,6 +524,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (account != repository.token()) return@launch
                 _state.update { it.copy(detailLoading = false) }
                 handleSessionOrError(e)
             }
@@ -514,6 +595,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
     fun scanResult(raw: String) = openInput(raw, manual = false)
 
     fun openInput(raw: String, manual: Boolean) {
+        if (_state.value.paymentBlocked) return message("请先核对历史订单，勿重复下单")
         if (_state.value.busy || _state.value.payingSkuId != null) return
         val input = parseWashDeviceInput(raw, manual)
             ?: return message("未识别到设备，请检查编号或二维码中的 NQT")
@@ -525,17 +607,21 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
             is WashDeviceInput.Device -> return openDevice(input.id)
             is WashDeviceInput.Scan -> input.nqt
         }
+        val account = repository.token()
+        scanJob?.cancel()
         _state.update { it.copy(busy = true, message = null, error = false) }
-        viewModelScope.launch {
+        scanJob = viewModelScope.launch {
             try {
                 val id = withContext(Dispatchers.IO) { repository.goodsScan(nqt).id }
                     ?.toIntOrNull()?.takeIf { it > 0 }
                     ?: throw IOException("无效设备二维码")
+                if (account != repository.token()) return@launch
                 _state.update { it.copy(busy = false) }
                 openDevice(id)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (account != repository.token()) return@launch
                 _state.update { it.copy(busy = false) }
                 handleSessionOrError(e)
             }
@@ -551,7 +637,7 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         if (detail.goodsId != deviceId || current.detailLoading || sku !in current.skus || sku.skuId <= 0 || sku.isAddon) {
             return message("设备或套餐已变化，请重新选择")
         }
-        if (activity == null) return message("当前页面无法发起支付")
+        if (activity == null || activity.isFinishing || activity.isDestroyed) return message("当前页面无法发起支付")
         if (_state.value.busy || _state.value.payingSkuId != null) return
         val timed = sku.timeTiers.isNotEmpty() || isTimedWashCategory(detail.categoryCode)
         if (timed) {
@@ -559,6 +645,8 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
             if (minutes == null || enabledWashTier(sku, minutes) == null) return message("请选择能用的时长")
         }
         val account = repository.token()
+        val activityRef = WeakReference(activity)
+        lastPaymentReceipt = null
         _state.update { it.copy(payingSkuId = sku.skuId, message = null, error = false) }
         viewModelScope.launch {
             try {
@@ -618,10 +706,15 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                 val reservation = withContext(Dispatchers.IO) { journal.reserve(deviceId) }
                 if (account != repository.token()) return@launch
                 showPending(reservation)
-                val recorded = withContext(Dispatchers.IO) {
-                    val trade = repository.createTrade(promotions, items)
-                    journal.attach(reservation, trade)
+                val trade = try {
+                    withContext(Dispatchers.IO) { repository.createTrade(promotions, items) }
+                } catch (rejected: WashApiException) {
+                    // Explicit server rejection means no trade was created; release so user is not locked out.
+                    runCatching { withContext(Dispatchers.IO) { journal.release(reservation) } }
+                    if (account == repository.token() && pending == reservation) showPending(null)
+                    throw rejected
                 }
+                val recorded = withContext(Dispatchers.IO) { journal.attach(reservation, trade) }
                 if (account != repository.token()) return@launch
                 showPending(recorded)
                 val orderId = recorded.references.first()
@@ -629,20 +722,33 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                 if (account != repository.token()) return@launch
                 val param = prepay.prepayParam?.takeIf { it.isNotBlank() }
                     ?: throw IOException("支付参数为空")
-                val result = withContext(Dispatchers.IO) { PayTask(activity).payV2(param, true) }
+                val targetActivity = activityRef.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+                    ?: throw IOException("页面已关闭，请先核对历史订单")
+                val result = withContext(Dispatchers.IO) { PayTask(targetActivity).payV2(param, true) }
                 if (account != repository.token()) return@launch
                 val status = result["resultStatus"]
                     ?: runCatching { JSONObject(result["result"].orEmpty()).optString("resultStatus") }.getOrNull()
                 val receipt = washPaidMessage(detail.categoryCode, sku.name, if (timed) minutes else null)
+                if (status == "9000") lastPaymentReceipt = receipt
                 finishPayment(status, receipt)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (account != repository.token()) return@launch
-                if (e is WashSessionExpired) handleSessionOrError(e)
-                else {
-                    restorePending()
-                    finishPayment(null, null)
+                when (e) {
+                    is WashSessionExpired -> handleSessionOrError(e)
+                    is WashApiException -> {
+                        if (!_state.value.paymentBlocked) {
+                            _state.update { it.copy(message = e.friendlyMessage(), error = true) }
+                        } else {
+                            restorePending()
+                            finishPayment(null, null)
+                        }
+                    }
+                    else -> {
+                        restorePending()
+                        finishPayment(null, null)
+                    }
                 }
             } finally {
                 if (account == repository.token()) _state.update { it.copy(payingSkuId = null) }
@@ -660,8 +766,12 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
     private fun handleSessionOrError(e: Exception) {
         if (e is WashSessionExpired) {
             detailJob?.cancel()
+            scanJob?.cancel()
+            devicesJob?.cancel()
             history.cancel()
             pending = null
+            lastPaymentReceipt = null
+            lastReconcileOutcome = WashReconcileOutcome.UNMATCHED
             repository.logout()
             _state.value = WashUiState(
                 phone = _state.value.phone,

@@ -363,7 +363,7 @@ private fun TopBar(
 @Composable
 private fun LoginPage(model: PocketViewModel, state: PocketUiState, openingShared: Boolean = false) {
     var account by rememberSaveable { mutableStateOf(state.account) }
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
 

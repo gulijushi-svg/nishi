@@ -19,6 +19,7 @@ class WashApiException(message: String) : IOException(message)
  */
 class WashRepository(context: Context) {
     private val store = WashStore(context)
+    private val gson = Gson()
     private val api: WashApiService
 
     init {
@@ -33,7 +34,7 @@ class WashRepository(context: Context) {
         api = Retrofit.Builder()
             .baseUrl(BASE_URL)
             .client(client)
-            .addConverterFactory(GsonConverterFactory.create(Gson()))
+            .addConverterFactory(GsonConverterFactory.create(gson))
             .build()
             .create(WashApiService::class.java)
     }
@@ -74,7 +75,7 @@ class WashRepository(context: Context) {
 
     suspend fun createTrade(promotions: List<Map<String, String>>, items: List<Map<String, String>>): WashCreateTrade =
         must(
-            call { api.createTrade(Gson().toJson(promotions), Gson().toJson(items), token()) },
+            call { api.createTrade(gson.toJson(promotions), gson.toJson(items), token()) },
             "创建订单失败",
         )
 
@@ -124,9 +125,12 @@ class WashRepository(context: Context) {
         if (response.code == 2) throw WashSessionExpired()
         if (response.code != 0) {
             val message = response.msg?.takeIf { it.isNotBlank() } ?: "操作失败"
-            if (message.contains("登录") || message.contains("token", true) ||
-                message.contains("认证") || message.contains("过期")
-            ) throw WashSessionExpired()
+            val looksAuthError = token().isNotBlank() &&
+                !message.contains("验证码") &&
+                !message.contains("优惠券") &&
+                (message.contains("登录") || message.contains("token", true) ||
+                    message.contains("认证") || message.contains("过期"))
+            if (looksAuthError) throw WashSessionExpired()
             throw WashApiException(message)
         }
         return response.data

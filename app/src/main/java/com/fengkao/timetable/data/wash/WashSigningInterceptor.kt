@@ -26,7 +26,11 @@ internal class WashSigningInterceptor(
         val request = chain.request()
         val path = request.url.encodedPath
         val timestamp = System.currentTimeMillis().toString()
-        val token = tokenProvider()
+        val isAuthFree = path.endsWith("/sendSmsCode") || path.endsWith("/userReg")
+        val formToken = (request.body as? okhttp3.FormBody)?.let { body ->
+            (0 until body.size).firstOrNull { body.name(it) == "token" }?.let { body.value(it) }
+        }
+        val token = if (isAuthFree) "" else formToken ?: tokenProvider()
         val sign = washSignature(path, token, timestamp)
         return chain.proceed(
             request.newBuilder()

@@ -77,7 +77,7 @@ internal class PocketWebDownloads(
         if (uri?.scheme != "content" || transfer == null) return
         activity.lifecycleScope.launch {
             try {
-                receive(transfer, uri)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { receive(transfer, uri) }
                 notify("文件已保存")
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -125,7 +125,10 @@ internal class PocketWebDownloads(
     private companion object {
         const val STATE_URL = "pocketDownloadUrl"
         const val STATE_AGENT = "pocketDownloadUserAgent"
-        val client = OkHttpClient.Builder()
+        val client = com.fengkao.timetable.data.net.SharedHttp.base.newBuilder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
             .followSslRedirects(false)
             .addNetworkInterceptor { chain ->
                 val request = chain.request()

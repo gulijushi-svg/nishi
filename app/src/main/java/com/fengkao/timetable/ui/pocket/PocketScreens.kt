@@ -747,7 +747,15 @@ fun SignPage(route: String, state: PocketUiState, model: PocketViewModel, onDone
             onValueChange = { address = it },
             label = { Text("地点") },
             trailingIcon = {
-                IconButton(onClick = { locate(overwrite = true) }, enabled = !locating) {
+                IconButton(
+                    onClick = {
+                        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        if (fine || coarse) locate(overwrite = true)
+                        else permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                    },
+                    enabled = !locating,
+                ) {
                     if (locating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Icon(Icons.Outlined.MyLocation, "重新定位", tint = Brand)
                 }
@@ -756,6 +764,7 @@ fun SignPage(route: String, state: PocketUiState, model: PocketViewModel, onDone
         )
         Text(hint, color = InkGray, fontSize = 12.sp, lineHeight = 18.sp)
         state.message?.let { PocketNote(it, state.error, model::dismissMessage) }
+        val signPending = "activity:$id" in state.pendingWrites
         // 手动填写地点后即使定位仍在进行也可立即提交，避免室内定位慢卡死按钮
         Button(
             onClick = {
@@ -766,7 +775,7 @@ fun SignPage(route: String, state: PocketUiState, model: PocketViewModel, onDone
                     onSuccess = onDone,
                 )
             },
-            enabled = !state.busy && address.isNotBlank(),
+            enabled = !state.busy && !signPending && address.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (state.busy) {
