@@ -64,6 +64,13 @@ class MainActivity : ComponentActivity() {
         // 打开 App 即回写桌面 Widget（数据可能因同步/设置变化而过期）。
         // 服务组件读取加密存储，放到后台线程，避免影响首帧。
         WidgetUpdater.requestUpdateAll(this)
+        // 回前台时在后台线程立即补发到点提醒并重排（重开通知权限后无需再等退避周期即可恢复提醒）。
+        val appContext = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { com.fengkao.timetable.notify.NoteReminders.deliverDueAndReschedule(appContext) }
+        }
+        // 同步后台 receiver 落盘的 notifiedAt 等最新笔记状态到内存。
+        viewModel.loadCourseNotes()
         if (widgetRefresh?.isActive != true) {
             val app = applicationContext
             widgetRefresh = lifecycleScope.launch(Dispatchers.IO) {

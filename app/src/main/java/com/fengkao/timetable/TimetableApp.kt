@@ -82,12 +82,12 @@ class AppContainer(context: Context) {
             backgroundSyncError.value = null
             gradeRepository.clearSession()
             xuexitong.logout()
-            notes.clear()
+            // 在闹钟排程锁内一并清空笔记并取消闹钟，避免并发重排在登出清理后又排入旧闹钟。
+            NoteReminders.clearNotesAndCancel(appContext)
             changes.clear()
             cache.clear()
             grades.clear()
             electricityStore.purge()
-            NoteReminders.cancel(appContext)
             val notifications = NotificationManagerCompat.from(appContext)
             notifications.cancel(ElectricityNotifier.NOTIFICATION_ID)
             notifications.cancel(com.fengkao.timetable.data.xuexitong.XuexitongNotifier.NOTIFICATION_ID)
