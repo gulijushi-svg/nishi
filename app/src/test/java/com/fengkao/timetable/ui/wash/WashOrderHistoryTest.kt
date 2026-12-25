@@ -52,6 +52,27 @@ class WashOrderHistoryTest {
         }
     }
 
+    @Test fun paidTradeWithPendingJournalStaysOnHistoryUntilOrderReconciliation() = runBlocking {
+        val pending = initial.copy(
+            pendingOrder = "待核对订单 · O1",
+            pendingHasReference = true,
+        )
+        val state = MutableStateFlow(pending)
+        val history = WashOrderHistory(
+            this, state, { "current" },
+            { WashOrderPage(items = listOf(WashOrderItem(id = "unrelated", orderStatus = 2))) },
+            { throw it },
+        )
+
+        history.afterPayment("9000", "支付已受理，订单核对中")
+        yield()
+
+        assertTrue(state.value.paymentBlocked)
+        assertTrue(state.value.showOrders)
+        assertEquals("支付已受理，订单核对中", state.value.message)
+        assertEquals(listOf(WashOrderItem(id = "unrelated", orderStatus = 2)), state.value.orders)
+    }
+
     @Test fun stalePaginationCannotAppendToTheNewFirstPageOrExpireTheSession() = runBlocking {
         for (fail in listOf(false, true)) {
             val state = MutableStateFlow(initial)

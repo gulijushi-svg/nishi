@@ -37,8 +37,9 @@ object NoteReminders {
     private const val RC_ALARM = 7301
     private const val NOTIFY_ID = 7302
     private const val RC_NOTIFY = 7303
+    private const val RETRY_DELAY_MS = 15 * 60_000L
 
-    /** 取消旧闹钟，按「未完成 + 未到点」的最近一条重排。 */
+    /** 取消旧闹钟，按最近一条未确认提醒重排。已到点但暂不可通知的提醒会定期重试。 */
     fun reschedule(context: Context, notes: List<CourseNote>? = null) {
         val app = context.applicationContext
         val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
@@ -46,10 +47,7 @@ object NoteReminders {
         am.cancel(pi)
         val list = notes ?: runCatching { CourseNoteStore(app).all() }.getOrNull() ?: return
         val now = System.currentTimeMillis()
-        val next = list
-            .filter { !it.done && it.notifiedAt == null && it.remindAt != null && it.remindAt > now }
-            .minByOrNull { it.remindAt ?: Long.MAX_VALUE } ?: return
-        val target = next.remindAt ?: return
+        val target = nextReminderAt(list, now, RETRY_DELAY_MS) ?: return
         runCatching {
             val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
             if (exact) {
@@ -94,9 +92,9 @@ object NoteReminders {
     }
 
     /** 到点发通知：单条给足正文，多条合并成一句。 */
-    fun notifyDue(context: Context, due: List<CourseNote>) {
+    fun notifyDue(context: Context, due: List<CourseNote>): Boolean {
         ensureChannel(context)
-        if (due.isEmpty() || !canNotify(context)) return
+        if (due.isEmpty() || !canNotify(context)) return false
         val first = due.first()
         val title = if (due.size == 1) {
             "${first.course} · ${first.kind.label}提醒"
@@ -133,8 +131,11 @@ object NoteReminders {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
-        ) return
-        runCatching { NotificationManagerCompat.from(context).notify(NOTIFY_ID, notification) }
+        ) return false
+        return runCatching {
+            NotificationManagerCompat.from(context).notify(NOTIFY_ID, notification)
+            true
+        }.getOrDefault(false)
     }
 
     private fun alarmIntent(context: Context): PendingIntent =
@@ -147,7 +148,7 @@ object NoteReminders {
         )
 }
 
-/** 闹钟到点：先标记并发送该提醒的笔记，再把下一条排上。 */
+/** 闹钟到点：发送成功后标记提醒，再把下一条或失败重试排上。 */
 class NoteReminderReceiver : BroadcastReceiver() {
 
     companion object {
@@ -176,15 +177,14 @@ class NoteReminderReceiver : BroadcastReceiver() {
                     }
                     .sortedByDescending { it.remindAt ?: 0L }
                 val updated = if (due.isNotEmpty()) {
+                    val posted = NoteReminders.notifyDue(app, due)
                     val dueIds = due.mapTo(HashSet()) { it.id }
-                    var latest: List<CourseNote> = notes
-                    due.forEach { note ->
-                        runCatching {
-                            latest = store.upsert(note.copy(notifiedAt = now))
-                        }
+                    val acknowledged = reminderIdsToAcknowledge(dueIds, posted)
+                    if (acknowledged.isNotEmpty()) {
+                        runCatching { store.markNotified(acknowledged, now) }.getOrDefault(notes)
+                    } else {
+                        notes
                     }
-                    NoteReminders.notifyDue(app, due)
-                    latest.filter { it.id !in dueIds || it.notifiedAt != null }
                 } else {
                     notes
                 }
