@@ -86,8 +86,9 @@ import com.fengkao.timetable.data.pickup.model.ExpressItem
 import com.fengkao.timetable.data.pickup.sms.SmsCodeExtractor
 import com.fengkao.timetable.data.pickup.model.ExpressStatus
 import com.fengkao.timetable.data.pickup.model.TrackPoint
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -1107,8 +1108,8 @@ private fun ParcelStatus(status: ExpressStatus) {
     )
 }
 
-private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-private fun fmtTime(ms: Long): String = timeFmt.format(Date(ms))
+private val timeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.CHINA)
+private fun fmtTime(ms: Long): String = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(timeFmt)
 /**
  * 详情弹窗内容：商品图/平台色图标 + 商品名 + 单号（点击复制）+ 状态 +
  * 收寄信息 + 轨迹时间线；加载中骨架屏，结果 120ms 淡入。

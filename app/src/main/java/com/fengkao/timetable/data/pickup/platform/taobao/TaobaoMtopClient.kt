@@ -53,7 +53,8 @@ internal class TaobaoMtopClient(client: OkHttpClient) {
         val cacheKey = cred.capturedAt
         var retriedToken = false
         while (true) {
-            val cachedTk: String? = tkCache[cacheKey]?.first
+            val cached = tkCache[cacheKey]
+            val cachedTk: String? = cached?.first
             // token 优先取内存缓存的新 _m_h5_tk，其次回退 Credential.token 里的旧值（两段式刷新来源）
             val token: String = MtH5Signer.extractToken(
                 cachedTk ?: TaobaoCookieStore.parse(cred.token)["_m_h5_tk"],
@@ -70,15 +71,16 @@ internal class TaobaoMtopClient(client: OkHttpClient) {
                 append("&needLogin=true&type=originaljson&dataType=json&data=").append(encode(data))
             }
 
-            val resp = taobaoGet(http, url, cookieHeader(cred, tkCache[cacheKey]), referer)
+            val resp = taobaoGet(http, url, cookieHeader(cred, cached), referer)
             if (resp.code == 429) throw PlatformError.RateLimited(Platform.TAOBAO)
             if (resp.code !in 200..299) {
                 throw PlatformError.NetworkError(Platform.TAOBAO, IOException("mtop 网关 HTTP ${resp.code}"))
             }
 
             // §7：token 空/过期时网关 Set-Cookie 下发新 _m_h5_tk，先落缓存再判定 ret
-            val newTk = setCookieValue(resp.setCookies, "_m_h5_tk")
-            val newTkEnc = setCookieValue(resp.setCookies, "_m_h5_tk_enc")
+            val newTk = extractSetCookieValue(resp.setCookies, "_m_h5_tk")
+            val hasNewEnc = hasSetCookie(resp.setCookies, "_m_h5_tk_enc")
+            val newTkEnc = if (hasNewEnc) extractSetCookieValue(resp.setCookies, "_m_h5_tk_enc") else cached?.second
             if (newTk != null) tkCache[cacheKey] = newTk to newTkEnc
 
             val json = try {
@@ -122,11 +124,11 @@ internal class TaobaoMtopClient(client: OkHttpClient) {
 
     private fun encode(raw: String): String = URLEncoder.encode(raw, "UTF-8")
 
-    /** 从 Set-Cookie 头列表中取指定 cookie 的值（只看首对 k=v） */
-    private fun setCookieValue(lines: List<String>, name: String): String? =
-        lines.firstNotNullOfOrNull { line ->
+    private fun hasSetCookie(lines: List<String>, name: String): Boolean =
+        lines.any { line ->
             val pair = line.substringBefore(';').trim()
-            if (pair.startsWith("$name=")) pair.substringAfter('=', "").takeIf { it.isNotEmpty() } else null
+            val eq = pair.indexOf('=')
+            eq > 0 && pair.substring(0, eq).trim() == name
         }
 
     internal companion object {
@@ -138,5 +140,19 @@ internal class TaobaoMtopClient(client: OkHttpClient) {
 
         /** 菜鸟出库码接口与上游 ParcelHelper / CampusHub-User / pipi-deliveries 对齐的 Referer */
         const val H5_REFERER = "https://h5.m.taobao.com/"
+
+        /** 从 Set-Cookie 列表取最后一个同名 cookie 值，跳过 deleted/空/已过期指令。 */
+        internal fun extractSetCookieValue(lines: List<String>, name: String, nowMs: Long = System.currentTimeMillis()): String? {
+            var result: String? = null
+            for (line in lines) {
+                val parts = line.split(';')
+                val pair = parts.firstOrNull()?.trim() ?: continue
+                val eq = pair.indexOf('=')
+                if (eq <= 0 || pair.substring(0, eq).trim() != name) continue
+                val value = pair.substring(eq + 1).trim()
+                result = if (isSetCookieExpired(parts, value, nowMs)) null else value
+            }
+            return result
+        }
     }
 }

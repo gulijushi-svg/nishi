@@ -134,9 +134,19 @@ fun IdCodeScreen(
     onOpenAccounts: ((Platform) -> Unit)? = null,
     onUseNotification: (() -> Unit)? = null,
 ) {
-    val state by vm.state.collectAsState()
+    val state by remember(vm) {
+        kotlinx.coroutines.flow.flow {
+            var prev: IdCodeUiState? = null
+            vm.state.collect { raw ->
+                val stripped = raw.copy(seconds = null)
+                if (stripped != prev) {
+                    prev = stripped
+                    emit(stripped)
+                }
+            }
+        }
+    }.collectAsState(initial = vm.state.value.copy(seconds = null))
     val context = LocalContext.current
-    val countdown = state.seconds
     val accounts by vm.loginStates.collectAsState()
     var showChoice by remember { mutableStateOf(false) }
     var fullscreen by remember(state.entry, state.code != null) { mutableStateOf(false) }
@@ -392,20 +402,7 @@ fun IdCodeScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val countdownLabel = formatIdentityCountdown(countdown)
-                            if (countdownLabel.isNotEmpty()) {
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    countdownLabel,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (dark) Color(0xFFB8D2FB) else Color(0xFF005FB8),
-                                    modifier = Modifier
-                                        .background(if (dark) Color(0xFF393F4D) else Color(0xFFEAF3FF), RoundedCornerShape(13.dp))
-                                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
-                            }
+                            IdentityCountdownBadge(vm.state, dark)
                         }
                         Box(
                             Modifier
@@ -772,6 +769,38 @@ private fun DemoIdentityNotice() {
             .background(Color(0xFFFFF1DC), RoundedCornerShape(6.dp))
             .padding(horizontal = 8.dp, vertical = 2.dp),
     )
+}
+
+@Composable
+private fun IdentityCountdownBadge(
+    stateFlow: kotlinx.coroutines.flow.StateFlow<IdCodeUiState>,
+    dark: Boolean,
+) {
+    val countdown by remember(stateFlow) {
+        kotlinx.coroutines.flow.flow {
+            var prev: Long? = Long.MIN_VALUE
+            stateFlow.collect { raw ->
+                if (raw.seconds != prev) {
+                    prev = raw.seconds
+                    emit(raw.seconds)
+                }
+            }
+        }
+    }.collectAsState(initial = stateFlow.value.seconds)
+    val countdownLabel = formatIdentityCountdown(countdown)
+    if (countdownLabel.isNotEmpty()) {
+        Spacer(Modifier.width(8.dp))
+        Text(
+            countdownLabel,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (dark) Color(0xFFB8D2FB) else Color(0xFF005FB8),
+            modifier = Modifier
+                .background(if (dark) Color(0xFF393F4D) else Color(0xFFEAF3FF), RoundedCornerShape(13.dp))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
 }
 
 internal fun android.content.Context.findActivity(): android.app.Activity? {

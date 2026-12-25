@@ -87,8 +87,9 @@ internal suspend fun taobaoGetNoRedirect(
     cookie: String,
     referer: String,
     ua: String = TB_UA,
+    alreadyNoRedirect: Boolean = false,
 ): TaobaoHttpResponse {
-    val noRedirect = http.newBuilder().followRedirects(false).build()
+    val noRedirect = if (alreadyNoRedirect) http else http.newBuilder().followRedirects(false).build()
     return requestAndRead(
         noRedirect,
         Request.Builder()
@@ -101,9 +102,28 @@ internal suspend fun taobaoGetNoRedirect(
     )
 }
 
+internal fun isSetCookieExpired(parts: List<String>, value: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+    if (value.isEmpty() || value.equals("deleted", ignoreCase = true)) return true
+    return parts.drop(1).any { rawAttr ->
+        val attr = rawAttr.trim()
+        when {
+            attr.startsWith("Max-Age=", ignoreCase = true) ->
+                (attr.substringAfter('=').trim().toLongOrNull() ?: 1L) <= 0L
+            attr.startsWith("Expires=", ignoreCase = true) -> {
+                val exp = attr.substringAfter('=').trim()
+                exp.contains("1970") || runCatching {
+                    java.time.ZonedDateTime.parse(exp, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+                        .toInstant().toEpochMilli() <= nowMs
+                }.getOrDefault(false)
+            }
+            else -> false
+        }
+    }
+}
+
 /**
  * 扁平 Cookie 存储 —— 逐行移植自 taobao/js/protocol_login.js 的 JAR：
- * 只取 Set-Cookie 首个分号前的键值对，值为 deleted/空 时删除；
+ * 只取 Set-Cookie 首个分号前的键值对，值为 deleted/空/过期 时删除；
  * 不区分域/路径（与实测脚本一致：登录链路 Cookie 全落 .taobao.com 主域）。
  */
 internal class TaobaoCookieStore(initial: Map<String, String> = emptyMap()) {
@@ -113,12 +133,13 @@ internal class TaobaoCookieStore(initial: Map<String, String> = emptyMap()) {
     /** 解析 Set-Cookie 头列表（OkHttp response.headers("Set-Cookie") 产物） */
     fun store(setCookieHeaders: List<String>) {
         for (line in setCookieHeaders) {
-            val pair = line.substringBefore(';').trim()
+            val parts = line.split(';')
+            val pair = parts.firstOrNull()?.trim() ?: continue
             val eq = pair.indexOf('=')
             if (eq <= 0) continue
             val name = pair.substring(0, eq).trim()
-            val value = pair.substring(eq + 1)
-            if (value == "deleted" || value.isEmpty()) map.remove(name) else map[name] = value
+            val value = pair.substring(eq + 1).trim()
+            if (isSetCookieExpired(parts, value)) map.remove(name) else map[name] = value
         }
     }
 

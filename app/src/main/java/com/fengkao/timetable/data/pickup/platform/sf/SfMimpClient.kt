@@ -84,20 +84,28 @@ internal class SfMimpClient(
         }
         resp.use { r ->
             if (!r.isSuccessful) throw PlatformError.NetworkError(Platform.SF, IOException("HTTP ${r.code}"))
-            val text = r.body?.string().orEmpty()
+            val text = try {
+                r.body?.string().orEmpty()
+            } catch (e: IOException) {
+                throw PlatformError.NetworkError(Platform.SF, e)
+            }
             val env = parseJson(text)
             mimpBizCheck(env, "登录失败")
             val setCookies = r.headers("Set-Cookie")
             // 逐条收 Set-Cookie（首段 kv），过滤掉已失效/空值项后与浏览器 Cookie 形态对齐
             val cookies = linkedMapOf<String, String>()
             for (sc in setCookies) {
-                if (isExpiredSetCookie(sc)) continue
-                val kv = sc.substringBefore(';')
+                val parts = sc.split(';')
+                val kv = parts.firstOrNull()?.trim() ?: continue
                 val eq = kv.indexOf('=')
                 if (eq > 0) {
                     val k = kv.substring(0, eq).trim()
                     val v = kv.substring(eq + 1).trim()
-                    if (k.isNotBlank() && v.isNotBlank()) cookies[k] = v
+                    if (com.fengkao.timetable.data.pickup.platform.taobao.isSetCookieExpired(parts, v)) {
+                        cookies.remove(k)
+                    } else if (k.isNotBlank()) {
+                        cookies[k] = v
+                    }
                 }
             }
             val hasSession = cookies.keys.any {
@@ -237,7 +245,11 @@ internal class SfMimpClient(
             if (r.code == 401 || loginRedirect) throw PlatformError.NeedRelogin(Platform.SF)
             if (!r.isSuccessful) throw PlatformError.NetworkError(Platform.SF, IOException("HTTP ${r.code}"))
             val setCookies = r.headers("Set-Cookie")
-            val bodyText = r.body?.string().orEmpty()
+            val bodyText = try {
+                r.body?.string().orEmpty()
+            } catch (e: IOException) {
+                throw PlatformError.NetworkError(Platform.SF, e)
+            }
             val redirectedToLogin = r.request.url.encodedPath.contains("login", ignoreCase = true)
             if (redirectedToLogin || bodyText.trimStart().startsWith("<")) {
                 throw PlatformError.NeedRelogin(Platform.SF)
@@ -249,21 +261,6 @@ internal class SfMimpClient(
             }
             return env
         }
-    }
-
-    /** 判断服务端是否下发了立即删除 Cookie 的指令（Max-Age<=0 或 Expires=1970） */
-    private fun isExpiredSetCookie(sc: String): Boolean {
-        val parts = sc.split(";").map { it.trim() }
-        for (attr in parts.drop(1)) {
-            if (attr.startsWith("Max-Age=", ignoreCase = true)) {
-                val maxAge = attr.substringAfter('=').trim().toLongOrNull()
-                if (maxAge != null && maxAge <= 0L) return true
-            }
-            if (attr.startsWith("Expires=", ignoreCase = true) && attr.contains("1970")) {
-                return true
-            }
-        }
-        return false
     }
 
     private fun mergeSetCookies(existingHeader: String, setCookies: List<String>): String? {
@@ -279,14 +276,15 @@ internal class SfMimpClient(
         }
         var changed = false
         for (sc in setCookies) {
-            // 跳过 Max-Age=0 / Expires=1970 等删 Cookie 指令，避免污染现有会话
-            if (isExpiredSetCookie(sc)) continue
-            val kv = sc.substringBefore(';')
+            val parts = sc.split(';')
+            val kv = parts.firstOrNull()?.trim() ?: continue
             val eq = kv.indexOf('=')
             if (eq <= 0) continue
             val k = kv.substring(0, eq).trim()
             val v = kv.substring(eq + 1).trim()
-            if (k.isNotBlank() && v.isNotBlank() && map[k] != v) {
+            if (k.isBlank()) continue
+            if (com.fengkao.timetable.data.pickup.platform.taobao.isSetCookieExpired(parts, v)) continue
+            if (map[k] != v) {
                 map[k] = v
                 changed = true
             }
@@ -297,8 +295,14 @@ internal class SfMimpClient(
 
     private fun parseJson(text: String): JsonObject {
         if (text.isBlank()) throw PlatformError.ParseFailed(Platform.SF, "空响应体")
-        return json.parseToJsonElement(text) as? JsonObject
-            ?: throw PlatformError.ParseFailed(Platform.SF, "响应非 JSON 对象")
+        return try {
+            json.parseToJsonElement(text) as? JsonObject
+                ?: throw PlatformError.ParseFailed(Platform.SF, "响应非 JSON 对象")
+        } catch (e: PlatformError) {
+            throw e
+        } catch (_: Exception) {
+            throw PlatformError.ParseFailed(Platform.SF, "响应非 JSON")
+        }
     }
 
     companion object {
@@ -329,7 +333,7 @@ internal class SfMimpClient(
             "401", "10001", "10002", "100111", "NOT_LOGIN", "USER_NOT_LOGIN", "SESSION_EXPIRED", "S0001",
         )
         private val AUTH_EXPIRED_KEYWORDS = listOf(
-            "登录", "失效", "超时", "未认证", "会话", "session", "login", "token",
+            "登录", "失效", "登录超时", "会话超时", "未认证", "会话", "session", "login", "token",
         )
     }
 }

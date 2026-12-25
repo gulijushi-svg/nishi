@@ -409,6 +409,7 @@ class PickupAccountViewModel constructor(
                         onPddQrSuccess(auth.credential)
                     }
                     is com.fengkao.timetable.data.pickup.platform.pdd.PddQrClient.AuthResult.NeedVerify -> {
+                        pddVat = auth.verifyAuthToken
                         _state.value = _state.value.copy(
                             busy = false, pddQrOpen = false, pddVerifyUrl = pddVerifyPageUrl(),
                         )
@@ -425,13 +426,15 @@ class PickupAccountViewModel constructor(
     /** 非 Text 验证页通过后（WebView Cookie 出现 PDDAccessToken）的落库回调 */
     fun onPddWebViewCredential(cred: Credential) {
         if (_state.value.pddVerifyUrl == null || _state.value.busy) return
+        pddQrJob?.cancel()
+        _state.value = _state.value.copy(busy = true)
         pddQrJob = viewModelScope.launch {
             try {
                 onPddQrSuccess(cred)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _state.value = _state.value.copy(pddVerifyUrl = null, message = "无法保存登录信息，请重试")
+                _state.value = _state.value.copy(busy = false, pddVerifyUrl = null, message = "无法保存登录信息，请重试")
             }
         }
     }
@@ -614,7 +617,10 @@ class PickupAccountViewModel constructor(
                 } else {
                     adapter.completeRiskCheck(webviewCookieHeader)
                 }
-                if (stationAccount != before) return@launch
+                if (stationAccount != before) {
+                    _state.value = _state.value.copy(busy = false, tbChecking = false)
+                    return@launch
+                }
                 saveTaobao(cred, candidate.takeIf { fullLogin })
                 verified = true
             } catch (e: CancellationException) {
@@ -800,10 +806,9 @@ class PickupAccountViewModel constructor(
 
     /** HS256 JWT payload exp 解码；非 JWT 返回 null */
     private fun decodeJwtExp(token: String): Long? = try {
-        val payload = token.split(".")[1]
-        val json = String(java.util.Base64.getUrlDecoder().decode(padBase64(payload)))
-        val m = Regex("\"exp\"\\s*:\\s*(\\d+)").find(json) ?: return null
-        m.groupValues[1].toLong()
+        val payload = token.split(".").getOrNull(1) ?: return null
+        val json = String(java.util.Base64.getUrlDecoder().decode(padBase64(payload)), Charsets.UTF_8)
+        org.json.JSONObject(json).optLong("exp", 0L).takeIf { it > 0L }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {

@@ -576,6 +576,9 @@ class ExpressViewModel constructor(
      */
     fun markPicked(item: ExpressItem) {
         val no = item.trackingNo ?: item.id
+        val state = _ui.value
+        val active = (state.stations + state.inTransit).any { g -> g.items.any { (it.trackingNo ?: it.id) == no } }
+        if (!active) return
         recordPickup(no)
         if (_ui.value.lastSearchedNo == no) clearSearch()
         store.messages().filter { it.trackingNo == no }.forEach { store.markPicked(it.id) }
@@ -583,7 +586,7 @@ class ExpressViewModel constructor(
         _ui.value = _ui.value.copy(
             stations = removeFromGroups(_ui.value.stations, no),
             inTransit = removeFromGroups(_ui.value.inTransit, no),
-            picked = addToGroups(_ui.value.picked, marked),
+            picked = addToGroups(removeFromGroups(_ui.value.picked, no), marked),
         )
         loadSmsPickups()
     }
