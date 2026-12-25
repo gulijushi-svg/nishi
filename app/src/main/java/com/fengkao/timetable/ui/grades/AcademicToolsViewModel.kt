@@ -32,11 +32,13 @@ data class AcademicToolsState(
     val selected: List<SelectedCourse> = emptyList(),
     val blocks: List<BlockCourse> = emptyList(),
     val overview: AcademicOverview? = null,
-    val loading: String? = null,
+    val loadingTasks: Set<String> = emptySet(),
     val message: String? = null,
     val error: Boolean = false,
     val pdfPath: String? = null,
-)
+) {
+    val loading: String? get() = loadingTasks.firstOrNull()
+}
 
 class AcademicToolsViewModel(app: Application) : AndroidViewModel(app) {
     private val container get() = (getApplication() as TimetableApp).container
@@ -76,30 +78,53 @@ class AcademicToolsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun exportGrades() {
-        val snapshot = container.grades.load() ?: run {
-            fail("还没有成绩，无法导出")
-            return
+        val label = "导出成绩单"
+        if (label in _state.value.loadingTasks) return
+        _state.update { it.copy(loadingTasks = it.loadingTasks + label, message = null, error = false) }
+        viewModelScope.launchAcademic {
+            try {
+                val snapshot = withContext(Dispatchers.IO) { container.grades.load() }
+                if (snapshot == null) {
+                    fail(label, "还没有成绩，无法导出")
+                    return@launchAcademic
+                }
+                val path = withContext(Dispatchers.IO) {
+                    AcademicPdfExporter.grades(getApplication(), snapshot)
+                }
+                val where = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "下载/泥石 目录" else "Android/data/${getApplication<Application>().packageName}/files/Download/泥石"
+                _state.update { it.copy(pdfPath = path, message = "成绩单 PDF 已保存到 $where") }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(label, e.message ?: "导出成绩单失败")
+            } finally {
+                _state.update { it.copy(loadingTasks = it.loadingTasks - label) }
+            }
         }
-        export("成绩单", "导出成绩单失败") { AcademicPdfExporter.grades(getApplication(), snapshot) }
     }
 
     private fun export(label: String, failMessage: String, write: () -> String) {
-        if (_state.value.loading != null) return
-        _state.update { it.copy(loading = "导出$label", message = null, error = false) }
+        val key = "导出$label"
+        if (key in _state.value.loadingTasks) return
+        _state.update { it.copy(loadingTasks = it.loadingTasks + key, message = null, error = false) }
         viewModelScope.launchAcademic {
-            val path = runCatching { withContext(Dispatchers.IO) { write() } }.getOrElse {
-                if (it is kotlinx.coroutines.CancellationException) throw it
-                fail(it.message ?: failMessage)
-                return@launchAcademic
+            try {
+                val path = withContext(Dispatchers.IO) { write() }
+                // Android 9 及以下写入的是 App 专属目录（Android/data/.../Download/泥石），不是公共“下载”目录，提示要说实话。
+                val where = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "下载/泥石 目录" else "Android/data/${getApplication<Application>().packageName}/files/Download/泥石"
+                _state.update { it.copy(pdfPath = path, message = "$label PDF 已保存到 $where") }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(key, e.message ?: failMessage)
+            } finally {
+                _state.update { it.copy(loadingTasks = it.loadingTasks - key) }
             }
-            // Android 9 及以下写入的是 App 专属目录（Android/data/.../Download/泥石），不是公共“下载”目录，提示要说实话。
-            val where = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "下载/泥石 目录" else "Android/data/${getApplication<Application>().packageName}/files/Download/泥石"
-            _state.update { it.copy(loading = null, pdfPath = path, message = "$label PDF 已保存到 $where") }
         }
     }
 
-    private fun fail(message: String) {
-        _state.update { it.copy(loading = null, message = message, error = true) }
+    private fun fail(label: String, message: String) {
+        _state.update { it.copy(loadingTasks = it.loadingTasks - label, message = message, error = true) }
     }
 
     private fun <T> request(
@@ -107,30 +132,33 @@ class AcademicToolsViewModel(app: Application) : AndroidViewModel(app) {
         block: suspend () -> GradeRepository.ApiResult<T>,
         onOk: (T) -> Unit,
     ) {
-        if (_state.value.loading != null) return
-        _state.update { it.copy(loading = label, message = null, error = false) }
+        if (label in _state.value.loadingTasks) return
+        _state.update { it.copy(loadingTasks = it.loadingTasks + label, message = null, error = false) }
         viewModelScope.launchAcademic {
-            if (!repository.hasSession()) {
-                val settings = container.settings.first()
-                val password = runCatching { Crypto.decrypt(settings.passwordEnc) }.getOrNull().orEmpty()
-                when (val restored = repository.ensureSession(settings.account, password)) {
-                    is GradeRepository.ApiResult.Err -> {
-                        fail(restored.message)
-                        return@launchAcademic
+            try {
+                if (!repository.hasSession()) {
+                    val settings = container.settings.first()
+                    val password = withContext(Dispatchers.IO) {
+                        runCatching { Crypto.decrypt(settings.passwordEnc) }.getOrNull().orEmpty()
                     }
-                    is GradeRepository.ApiResult.Ok -> Unit
+                    when (val restored = repository.ensureSession(settings.account, password)) {
+                        is GradeRepository.ApiResult.Err -> {
+                            fail(label, restored.message)
+                            return@launchAcademic
+                        }
+                        is GradeRepository.ApiResult.Ok -> Unit
+                    }
                 }
-            }
-            when (val result = runCatching { block() }.getOrElse {
-                if (it is kotlinx.coroutines.CancellationException) throw it
-                fail(if (label == "选课") "选课结果未确认，请先查看已选课程" else "读取失败")
-                return@launchAcademic
-            }) {
-                is GradeRepository.ApiResult.Ok -> {
-                    onOk(result.value)
-                    _state.update { it.copy(loading = null) }
+                when (val result = block()) {
+                    is GradeRepository.ApiResult.Ok -> onOk(result.value)
+                    is GradeRepository.ApiResult.Err -> fail(label, result.message)
                 }
-                is GradeRepository.ApiResult.Err -> fail(result.message)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                fail(label, if (label == "选课") "选课结果未确认，请先查看已选课程" else "读取失败")
+            } finally {
+                _state.update { it.copy(loadingTasks = it.loadingTasks - label) }
             }
         }
     }

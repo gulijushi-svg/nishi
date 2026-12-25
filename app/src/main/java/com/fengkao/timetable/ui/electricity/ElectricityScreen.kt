@@ -141,7 +141,7 @@ fun ElectricityScreen(model: ElectricityViewModel, modifier: Modifier = Modifier
                     }
                 }
             }
-            items(state.rooms, key = { it.roomName }) { room ->
+            items(state.rooms, key = { it.roomVerify.ifBlank { it.roomName } }) { room ->
                 ElectricityRoomCard(room, state.threshold) { unbindTarget = room }
             }
             item {

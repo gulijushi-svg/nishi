@@ -60,6 +60,7 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
     val state = _state.asStateFlow()
 
     private var lastAutoRefreshAt = 0L
+    private var refreshing = false
 
     init {
         if (repository.hasSession() && repository.notifyEnabled()) {
@@ -100,6 +101,37 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun syncStateAsync(message: String? = null, error: Boolean = false) {
+        viewModelScope.launchAcademic {
+            val next = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                snapshot(message, error)
+            }
+            _state.update { old ->
+                next.copy(
+                    busy = old.busy,
+                    loginAccount = old.loginAccount,
+                    loginPassword = old.loginPassword,
+                )
+            }
+        }
+    }
+
+    private fun mutateState(message: String? = null, action: () -> Unit) {
+        viewModelScope.launchAcademic {
+            val next = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                action()
+                snapshot(message)
+            }
+            _state.update { old ->
+                next.copy(
+                    busy = old.busy,
+                    loginAccount = old.loginAccount,
+                    loginPassword = old.loginPassword,
+                )
+            }
+        }
+    }
+
     fun account(value: String) {
         _state.update { it.copy(loginAccount = value.trim(), message = null, error = false) }
     }
@@ -114,9 +146,9 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
 
     /** 进入首页时调用：缓存够新就不打网络，避免每次启动都登录/抓取。 */
     fun enter() {
-        if (!repository.hasSession() || _state.value.busy) return
+        if (!repository.hasSession() || _state.value.busy || refreshing) return
         // 后台 Worker 可能已经抓取过；先回读本地缓存，再决定是否需要联网。
-        syncState()
+        syncStateAsync()
         val now = System.currentTimeMillis()
         val stale = now - repository.lastFetchAt() > 10 * 60_000L
         if (stale && now - lastAutoRefreshAt > 60_000L) {
@@ -144,7 +176,10 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
                     is XuexitongRefresh.Failure -> "已连接，通知暂未取到：${result.message}"
                     XuexitongRefresh.NotConfigured -> "学习通已连接"
                 }
-                syncState(message = message, error = result is XuexitongRefresh.NeedLogin)
+                val next = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    snapshot(message = message, error = result is XuexitongRefresh.NeedLogin)
+                }
+                _state.update { old -> next.copy(busy = old.busy, loginAccount = old.loginAccount, loginPassword = "") }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -158,7 +193,8 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refresh(silent: Boolean = false) {
-        if (_state.value.busy) return
+        if (_state.value.busy || refreshing) return
+        refreshing = true
         _state.update { it.copy(busy = !silent, message = if (silent) it.message else null, error = false) }
         viewModelScope.launchAcademic {
             try {
@@ -167,70 +203,57 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
                         if (!result.firstBaseline && result.newUnread.isNotEmpty()) {
                             XuexitongNotifier.notifyNew(getApplication(), result.newUnread)
                         }
-                        syncState(if (silent) null else "已刷新")
+                        syncStateAsync(if (silent) null else "已刷新")
                     }
-                    is XuexitongRefresh.NeedLogin -> syncState(result.message, error = true)
-                    is XuexitongRefresh.Failure -> syncState(result.message, error = true)
-                    XuexitongRefresh.NotConfigured -> syncState("请先登录学习通", error = true)
+                    is XuexitongRefresh.NeedLogin -> syncStateAsync(result.message, error = true)
+                    is XuexitongRefresh.Failure -> syncStateAsync(result.message, error = true)
+                    XuexitongRefresh.NotConfigured -> syncStateAsync("请先登录学习通", error = true)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                syncState(e.message ?: "学习通通知抓取失败", error = true)
+                syncStateAsync(e.message ?: "学习通通知抓取失败", error = true)
             } finally {
-                _state.update { it.copy(busy = false) }
+                refreshing = false
+                if (!silent) _state.update { it.copy(busy = false) }
             }
         }
     }
 
-    fun markRead(id: String) {
-        repository.markRead(id)
-        syncState()
-    }
+    fun markRead(id: String) = mutateState { repository.markRead(id) }
 
-    fun markAllRead() {
-        repository.markAllRead()
-        syncState("已全部标记为已读")
-    }
+    fun markAllRead() = mutateState("已全部标记为已读") { repository.markAllRead() }
 
-    fun archive(id: String) {
-        repository.archive(id)
-        syncState()
-    }
+    fun archive(id: String) = mutateState { repository.archive(id) }
 
-    fun unarchive(id: String) {
-        repository.unarchive(id)
-        syncState()
-    }
+    fun unarchive(id: String) = mutateState { repository.unarchive(id) }
 
     /**
      * 「归档已读」：把已经读过的一批一次性收起来，留下真正待看的。
      * 这是用户最常用的那个动作——已读的留着只会把新通知顶下去。
      */
-    fun archiveRead() {
-        repository.archiveAllRead()
-        syncState()
-    }
+    fun archiveRead() = mutateState { repository.archiveAllRead() }
 
-    fun setTaskDone(key: String, done: Boolean) {
-        repository.setTaskDone(key, done)
-        syncState()
-    }
+    fun setTaskDone(key: String, done: Boolean) = mutateState { repository.setTaskDone(key, done) }
 
-    fun setNotifyEnabled(value: Boolean) {
+    fun setNotifyEnabled(value: Boolean) = mutateState {
         repository.setNotifyEnabled(value)
         if (value && repository.hasSession()) {
             XuexitongNoticeScheduler.ensure(getApplication())
         } else {
             XuexitongNoticeScheduler.cancel(getApplication())
         }
-        syncState()
     }
 
     fun notifyPermissionDenied() {
-        repository.setNotifyEnabled(false)
-        XuexitongNoticeScheduler.cancel(getApplication())
-        syncState("未授予通知权限，已关闭后台提醒；可在系统设置中开启", error = true)
+        viewModelScope.launchAcademic {
+            val next = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                repository.setNotifyEnabled(false)
+                XuexitongNoticeScheduler.cancel(getApplication())
+                snapshot("未授予通知权限，已关闭后台提醒；可在系统设置中开启", error = true)
+            }
+            _state.update { old -> next.copy(busy = old.busy, loginAccount = old.loginAccount, loginPassword = old.loginPassword) }
+        }
     }
 
     fun logout() {

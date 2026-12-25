@@ -97,7 +97,7 @@ fun ScheduleGrid(
     // 只由设置决定：勾选“显示周六 / 周日”就恒显示 7 列（即使当周末没课），
     // 避免列数随周次忽宽忽窄、也避免开关看起来“失灵”。
     val shownDays = if (showWeekend) 1..7 else 1..5
-    val maxPeriod = maxOf(8, weekCourses.maxOfOrNull { it.endPeriod } ?: 8)
+    val maxPeriod = maxOf(8, periodTimes.size, weekCourses.maxOfOrNull { it.endPeriod } ?: 8)
     val coursesByDay = remember(weekCourses, showWeekend) {
         shownDays.associateWith { day -> weekCourses.filter { it.dayOfWeek == day } }
     }
@@ -304,6 +304,7 @@ fun ScheduleGrid(
             }
 
             // 手势层：整个网格一块画布，按坐标换算成「周几 + 第几节」
+            val currentDraft = androidx.compose.runtime.rememberUpdatedState(draft)
             if (draft != null) {
                 val density = LocalDensity.current
                 val leftPx = with(density) { LeftColumnWidth.toPx() }
@@ -311,7 +312,7 @@ fun ScheduleGrid(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(draft, rowPx, leftPx) {
+                        .pointerInput(rowPx, leftPx, showWeekend, maxPeriod) {
                             fun hit(pos: Offset): Pair<Int, Int>? {
                                 val x = pos.x - leftPx
                                 if (x < 0f) return null
@@ -324,23 +325,24 @@ fun ScheduleGrid(
                             }
 
                             awaitEachGesture {
+                                val activeDraft = currentDraft.value ?: return@awaitEachGesture
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val at = hit(down.position) ?: return@awaitEachGesture
                                 // 命中的是不是已有草稿块？靠几何判断，不额外铺热区
                                 val y = down.position.y
-                                val draftHit = draft.slots.indexOfFirst { s ->
+                                val draftHit = activeDraft.slots.indexOfFirst { s ->
                                     s.day == at.first &&
                                         y >= ((s.start - 1) * rowPx) && y < (s.end * rowPx)
                                 }
                                 val mode = when {
                                     draftHit < 0 -> ArrangeDragMode.NEW
-                                    y - (draft.slots[draftHit].start - 1) * rowPx < rowPx * 0.45f ->
+                                    y - (activeDraft.slots[draftHit].start - 1) * rowPx < rowPx * 0.45f ->
                                         ArrangeDragMode.TOP
-                                    (draft.slots[draftHit].end * rowPx) - y < rowPx * 0.45f ->
+                                    (activeDraft.slots[draftHit].end * rowPx) - y < rowPx * 0.45f ->
                                         ArrangeDragMode.BOTTOM
                                     else -> ArrangeDragMode.MOVE
                                 }
-                                draft.onGesture(
+                                activeDraft.onGesture(
                                     GridGesture.Down(
                                         at.first,
                                         at.second,
@@ -353,16 +355,16 @@ fun ScheduleGrid(
                                     change.consume()
                                     hit(change.position)?.let {
                                         moved = true
-                                        draft.onGesture(GridGesture.Drag(it.first, it.second))
+                                        (currentDraft.value ?: activeDraft).onGesture(GridGesture.Drag(it.first, it.second))
                                     }
                                 }
                                 if (!moved) {
                                     // 只是点了一下空白格：按一下的范围当两节连堂
-                                    draft.onGesture(
+                                    (currentDraft.value ?: activeDraft).onGesture(
                                         GridGesture.Drag(at.first, (at.second + 1).coerceAtMost(maxPeriod))
                                     )
                                 }
-                                draft.onGesture(GridGesture.Up)
+                                (currentDraft.value ?: activeDraft).onGesture(GridGesture.Up)
                             }
                         }
                 )

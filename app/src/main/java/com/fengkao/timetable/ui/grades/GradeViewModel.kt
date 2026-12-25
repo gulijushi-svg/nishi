@@ -67,7 +67,9 @@ class GradeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launchAcademic {
             try {
                 val s = settings.first()
-                val password = runCatching { Crypto.decrypt(s.passwordEnc) }.getOrNull().orEmpty()
+                val password = withContext(Dispatchers.IO) {
+                    runCatching { Crypto.decrypt(s.passwordEnc) }.getOrNull().orEmpty()
+                }
                 val canRelogin = s.account.isNotBlank() && password.isNotBlank()
                 if (!repository.hasSession() && academicSession.cookieHeader().isNullOrBlank() && canRelogin) {
                     repository.ensureSession(s.account, password)

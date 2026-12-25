@@ -128,16 +128,25 @@ val CoursePalettes = listOf(
  */
 fun paletteMapForCourses(courses: List<com.fengkao.timetable.data.model.CourseBlock>): Map<String, CoursePalette> {
     val byName = courses.groupBy { it.name }
-    val result = linkedMapOf<String, CoursePalette>()
-    byName.keys.sorted().forEach { name ->
-        val weeks = byName[name]!!.fold(emptySet<Int>()) { a, b -> a + b.weeks }
-        val used = mutableSetOf<Int>()
-        result.forEach { (other, pal) ->
-            val otherWeeks = byName[other]!!.fold(emptySet<Int>()) { a, b -> a + b.weeks }
-            if (otherWeeks.intersect(weeks).isNotEmpty()) used += CoursePalettes.indexOf(pal)
+    val sortedNames = byName.keys.sorted()
+    val weeksByName = byName.mapValues { (_, list) ->
+        buildSet {
+            for (course in list) addAll(course.weeks)
         }
-        val fallback = ((byName.keys.sorted().indexOf(name) % CoursePalettes.size) + CoursePalettes.size) % CoursePalettes.size
-        val idx = (0 until CoursePalettes.size).firstOrNull { it !in used } ?: fallback
+    }
+    val assignedIndex = linkedMapOf<String, Int>()
+    val result = linkedMapOf<String, CoursePalette>()
+    val paletteCount = CoursePalettes.size
+    sortedNames.forEachIndexed { order, name ->
+        val weeks = weeksByName[name].orEmpty()
+        val used = BooleanArray(paletteCount)
+        assignedIndex.forEach { (other, idx) ->
+            val otherWeeks = weeksByName[other].orEmpty()
+            if (otherWeeks.any { it in weeks }) used[idx] = true
+        }
+        val fallback = ((order % paletteCount) + paletteCount) % paletteCount
+        val idx = (0 until paletteCount).firstOrNull { !used[it] } ?: fallback
+        assignedIndex[name] = idx
         result[name] = CoursePalettes[idx]
     }
     return result

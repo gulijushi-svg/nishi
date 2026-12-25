@@ -225,15 +225,17 @@ fun ScheduleScreen(
     val today = TermCalculator.today()
     val onCourseClick = remember { { course: CourseBlock -> if (arrange == null) detailCourse = course } }
 
-    // 桌面 Widget 深链：点击 Widget 课程 → 打开对应课程详情
-    LaunchedEffect(state.widgetCourseKey) {
+    // 桌面 Widget 深链：点击 Widget 课程 → 打开对应课程详情（嵌入日程页时由 AgendaScreen 统一消费，避免叠两层弹窗）
+    LaunchedEffect(embedded, state.widgetCourseKey) {
+        if (embedded) return@LaunchedEffect
         val key = state.widgetCourseKey ?: return@LaunchedEffect
         viewModel.consumeWidgetCourseKey()
         courses.firstOrNull { it.stableKey == key }?.let { detailCourse = it }
     }
 
     // 笔记提醒通知深链：点通知 → 打开对应课程详情，看笔记
-    LaunchedEffect(state.noteCourseRequested) {
+    LaunchedEffect(embedded, state.noteCourseRequested) {
+        if (embedded) return@LaunchedEffect
         val name = state.noteCourseRequested ?: return@LaunchedEffect
         viewModel.consumeNoteCourseRequest()
         courses.firstOrNull { it.name == name }?.let { detailCourse = it }
@@ -247,9 +249,10 @@ fun ScheduleScreen(
     // 卡片内容的折射源（与底栏完全同机制）
     val scheduleBackdrop = rememberLayerBackdrop()
 
-    // 一级信息：正在上 / 下一节课状态（每 30 秒刷新）
-    val nowClock by produceState(initialValue = LocalTime.now(com.fengkao.timetable.data.TermCalculator.campusZone), active) {
-        if (!active) return@produceState
+    // 一级信息：正在上 / 下一节课状态（每 30 秒刷新；嵌入模式不渲染智能卡，无需空跑定时器）
+    val tickActive = active && !embedded
+    val nowClock by produceState(initialValue = LocalTime.now(com.fengkao.timetable.data.TermCalculator.campusZone), tickActive) {
+        if (!tickActive) return@produceState
         value = LocalTime.now(com.fengkao.timetable.data.TermCalculator.campusZone)
         while (true) {
             kotlinx.coroutines.delay(30_000)
@@ -257,8 +260,8 @@ fun ScheduleScreen(
         }
     }
     // 待办倒计时也要跟着走：「还剩 3 小时」不能停在打开页面的那一刻
-    val nowMillis by produceState(initialValue = System.currentTimeMillis(), active) {
-        if (!active) return@produceState
+    val nowMillis by produceState(initialValue = System.currentTimeMillis(), tickActive) {
+        if (!tickActive) return@produceState
         value = System.currentTimeMillis()
         while (true) {
             kotlinx.coroutines.delay(60_000)
@@ -1002,7 +1005,7 @@ private fun SearchResultRow(
 
 // ---------------------------------------------------------------- 动态课程状态
 
-private data class CourseStatus(
+internal data class CourseStatus(
     val title: String,
     val name: String,
     val timeText: String,
@@ -1019,7 +1022,7 @@ private fun durationText(minutes: Long): String =
     if (minutes < 60) "${minutes}分钟"
     else "${minutes / 60}小时" + (if (minutes % 60 > 0) "${minutes % 60}分钟" else "")
 
-private fun computeCourseStatus(
+internal fun computeCourseStatus(
     courses: List<CourseBlock>,
     hidden: Set<String>,
     today: LocalDate,
@@ -1065,10 +1068,11 @@ private fun computeCourseStatus(
         }
         for (c in list) {
             val st = startOf(c.startPeriod) ?: continue
+            val en = endOf(c.endPeriod) ?: continue
             if (now.isBefore(st)) {
                 val mins = java.time.Duration.between(now, st).toMinutes()
                 return CourseStatus(
-                    "下一节课 · ${durationText(mins)}后", c.name, "$st–${endOf(c.endPeriod)}", c.place,
+                    "下一节课 · ${durationText(mins)}后", c.name, "$st–$en", c.place,
                     teacher = c.teacher,
                     dayPeriod = dayPeriodOf(today, c),
                     autoFocus = mins <= 30,
@@ -1078,13 +1082,15 @@ private fun computeCourseStatus(
     }
     for (d in 1..7L) {
         val day = today.plusDays(d)
+        if (day.isBefore(termStart)) continue
         val week = TermCalculator.weekOf(termStart, day)
         if (week < 1 || week > termWeeks) continue
         val first = dayCourses(day, week).firstOrNull() ?: continue
         val st = startOf(first.startPeriod) ?: continue
+        val en = endOf(first.endPeriod) ?: continue
         val dayLabel = if (d == 1L) "明天" else "周${"一二三四五六日"[day.dayOfWeek.value - 1]}"
         return CourseStatus(
-            "下一节课 · $dayLabel $st", first.name, "$st–${endOf(first.endPeriod)}", first.place,
+            "下一节课 · $dayLabel $st", first.name, "$st–$en", first.place,
             teacher = first.teacher,
             dayPeriod = dayPeriodOf(day, first),
         )
@@ -1105,10 +1111,10 @@ private fun buildArrangeState(
     termWeeks: Int,
     termStart: LocalDate,
 ): ArrangeState {
-    val known = change != null && change.applicable
-    val day = if (known) change?.toDate?.dayOfWeek?.value else null
-    val start = if (known) change?.toStartPeriod else null
-    val end = if (known) change?.toEndPeriod else null
+    val applicable = change?.takeIf { it.applicable }
+    val day = applicable?.toDate?.dayOfWeek?.value
+    val start = applicable?.toStartPeriod
+    val end = applicable?.toEndPeriod
     val slot = if (day != null && start != null) {
         ArrangeSlot(day, start, (end ?: start).coerceAtLeast(start))
     } else {
@@ -1116,15 +1122,14 @@ private fun buildArrangeState(
         val todayDay = TermCalculator.today().dayOfWeek.value
         firstFreeSlot(courses, todayDay)
     }
-    val week = if (known) {
-        TermCalculator.weekOf(termStart, change?.toDate ?: TermCalculator.today())
-            .coerceIn(1, termWeeks)
-    } else null
+    val week = applicable?.toDate?.let {
+        TermCalculator.weekOf(termStart, it).coerceIn(1, termWeeks)
+    }
     return ArrangeState(
         courses = courses,
         termWeeks = termWeeks,
         prefillName = change?.courseName.orEmpty(),
-        prefillPlace = if (known) change?.place.orEmpty() else "",
+        prefillPlace = applicable?.place.orEmpty(),
         prefillSlots = listOf(slot),
         prefillWeek = week,
     )

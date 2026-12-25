@@ -226,12 +226,16 @@ private fun HomeDashboard(
         }
     }
 
+    LaunchedEffect(xuexitong.loggedIn, xuexitong.sessionExpired) {
+        if (xuexitong.loggedIn && !xuexitong.sessionExpired) showXuexitongLogin = false
+    }
+
     LaunchedEffect(active) {
         if (active) {
             waterModel.enter()
             washModel.enter()
             xuexitongModel.enter()
-            if (state.loggedIn && tools.exams.isEmpty()) toolsModel.loadExams()
+            if (state.loggedIn && !tools.examsLoaded) toolsModel.loadExams()
         }
     }
 
@@ -433,7 +437,7 @@ private fun HomeDashboard(
                 showXuexitongLogin = true
             },
             onOpenChaoxing = { XuexitongLauncher.open(context) },
-            now = System.currentTimeMillis(),
+            now = remember(now) { now.atZone(TermCalculator.campusZone).toInstant().toEpochMilli() },
             onApplyChange = { change ->
                 AgendaNavigation.pendingChange = change
                 AgendaNavigation.open(change.toDate ?: today, "WEEK")
