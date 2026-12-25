@@ -29,6 +29,7 @@ import com.fengkao.timetable.data.wash.washPrimaryTradeItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -194,9 +195,10 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
         lastReconcileOutcome = outcome
         if (outcome == WashReconcileOutcome.RESOLVED) {
             val receipt = lastPaymentReceipt
-            lastPaymentReceipt = null
-            withContext(Dispatchers.IO) { journal.release(order) }
+            // 释放磁盘 journal 必须完整执行；若中途被取消，恢复内存锁前先确认磁盘已清（release 幂等可自愈重试）。
+            withContext(NonCancellable + Dispatchers.IO) { journal.release(order) }
             if (account == repository.token() && order == pending) {
+                lastPaymentReceipt = null
                 showPending(null)
                 _state.update {
                     it.copy(

@@ -55,7 +55,7 @@ class WashOrderHistoryTest {
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    @Test fun paidTradeWithPendingJournalStaysOnHistoryUntilOrderReconciliation() = runTest {
+    @Test fun afterPaymentKeepsCachedOrdersAndDelegatesVerificationUntilFetchReturns() = runTest {
         val pending = initial.copy(
             pendingOrder = "待核对订单 · O1",
             pendingHasReference = true,
@@ -63,6 +63,7 @@ class WashOrderHistoryTest {
         val state = MutableStateFlow(pending)
         val deferred = CompletableDeferred<WashOrderPage>()
         val pages = mutableListOf<Int>()
+        val verifiedPages = mutableListOf<List<WashOrderItem>>()
         val errors = mutableListOf<Exception>()
         val history = WashOrderHistory(
             this, state, { "current" },
@@ -71,30 +72,103 @@ class WashOrderHistoryTest {
                 deferred.await()
             },
             { errors += it },
+            onVerifiedPage = { verifiedPages += it },
         )
 
         history.afterPayment("9000", "支付已受理，订单核对中")
         advanceUntilIdle()
 
         assertEquals(listOf(1), pages)
+        assertTrue(state.value.ordersLoading)
+        assertTrue(state.value.ordersOutdated)
+        assertTrue(verifiedPages.isEmpty())
         assertTrue(state.value.showOrders)
         assertTrue(state.value.paymentBlocked)
         assertEquals("支付已受理，订单核对中", state.value.message)
         assertFalse(state.value.error)
         assertEquals(initial.orders, state.value.orders)
 
-        val reconciled = listOf(WashOrderItem(id = "unrelated", orderStatus = 2))
-        deferred.complete(WashOrderPage(items = reconciled))
+        val fetched = listOf(WashOrderItem(id = "unrelated", orderStatus = 2))
+        deferred.complete(WashOrderPage(items = fetched))
         advanceUntilIdle()
 
-        assertEquals(reconciled, state.value.orders)
+        assertEquals(listOf(fetched), verifiedPages)
+        assertEquals(fetched, state.value.orders)
         assertFalse(state.value.ordersOutdated)
         assertFalse(state.value.ordersLoading)
+        assertEquals(1, state.value.orderPage)
         assertEquals(pending.pendingOrder, state.value.pendingOrder)
         assertTrue(state.value.paymentBlocked)
+        assertTrue(errors.isEmpty())
 
         history.cancel()
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun tokenChangeMidFlightDoesNotLeaveOrdersLoadingStuck() = runTest {
+        var account = "old"
+        val state = MutableStateFlow(initial)
+        val firstDeferred = CompletableDeferred<WashOrderPage>()
+        val pages = mutableListOf<Int>()
+        val errors = mutableListOf<Exception>()
+        var calls = 0
+        val history = WashOrderHistory(
+            this, state, { account },
+            { page ->
+                calls++
+                pages += page
+                if (calls == 1) firstDeferred.await()
+                else WashOrderPage(items = latest)
+            },
+            { errors += it },
+        )
+
+        history.refresh(reset = true)
+        advanceUntilIdle()
+        assertTrue(state.value.ordersLoading)
+        assertEquals(listOf(1), pages)
+
+        // token 在请求中途变化（未经 logout 替换 state）
+        account = "new"
+        firstDeferred.complete(WashOrderPage(items = listOf(WashOrderItem(id = "old-page"))))
+        advanceUntilIdle()
+
+        assertFalse(state.value.ordersLoading)
+        assertEquals(initial.orders, state.value.orders)
+
+        // 之后的新刷新不再被 ordersLoading=true 卡死
+        history.refresh(reset = true)
+        advanceUntilIdle()
+        assertEquals(listOf(1, 1), pages)
+        assertEquals(latest, state.value.orders)
+        assertFalse(state.value.ordersLoading)
         assertTrue(errors.isEmpty())
+        history.cancel()
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun onVerifiedPageFailureIsReportedInsteadOfSilentlySwallowed() = runTest {
+        val state = MutableStateFlow(
+            initial.copy(pendingOrder = "待核对订单 · O1", pendingHasReference = true),
+        )
+        val errors = mutableListOf<Exception>()
+        val failure = IOException("journal write failed")
+        val history = WashOrderHistory(
+            this, state, { "current" },
+            { WashOrderPage(items = latest) },
+            { errors += it },
+            onVerifiedPage = { throw failure },
+        )
+
+        history.afterPayment("9000", "支付成功回执")
+        advanceUntilIdle()
+
+        assertEquals(listOf(failure), errors)
+        assertTrue(state.value.ordersOutdated)
+        assertFalse(state.value.ordersLoading)
+        assertTrue(state.value.paymentBlocked)
+        assertEquals(initial.orders, state.value.orders)
+        history.cancel()
     }
 
     @Test fun stalePaginationCannotAppendToTheNewFirstPageOrExpireTheSession() = runBlocking {

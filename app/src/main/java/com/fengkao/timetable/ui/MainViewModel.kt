@@ -40,6 +40,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
@@ -153,6 +155,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(MainUiState())
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
+    /** 串行化笔记「改文件 → 重排闹钟 → 更新内存状态」，避免并发写操作把旧结果写回内存。 */
+    private val notesMutex = Mutex()
+
     private val today: LocalDate get() = TermCalculator.today()
     private var manualTermSelection = false
 
@@ -203,12 +208,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadCourseNotes() = viewModelScope.launchAcademic {
-        val notes = withContext(Dispatchers.IO) { runCatching { container.notes.all() }.getOrNull() }
-        if (notes == null) {
-            _state.update { it.copy(courseNotesLoaded = true, syncMessage = "笔记无法读取，已保留原文件") }
-            return@launchAcademic
+        notesMutex.withLock {
+            val notes = withContext(Dispatchers.IO) { runCatching { container.notes.all() }.getOrNull() }
+            if (notes == null) {
+                _state.update { it.copy(courseNotesLoaded = true, syncMessage = "笔记无法读取，已保留原文件") }
+                return@withLock
+            }
+            _state.update { it.copy(courseNotes = notes, courseNotesLoaded = true) }
         }
-        _state.update { it.copy(courseNotes = notes, courseNotesLoaded = true) }
     }
 
     suspend fun saveCourseNote(note: CourseNote): Boolean = academicTasks.run {
@@ -225,12 +232,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun updateNotes(change: () -> List<CourseNote>): Boolean {
         return try {
-            val notes = withContext(Dispatchers.IO) {
-                val result = change()
-                com.fengkao.timetable.notify.NoteReminders.reschedule(getApplication(), result)
-                result
+            notesMutex.withLock {
+                val notes = withContext(Dispatchers.IO) {
+                    val result = change()
+                    // reschedule 在闹钟锁内重读最新磁盘状态，避免过期 result 取消刚排入的新提醒。
+                    com.fengkao.timetable.notify.NoteReminders.reschedule(getApplication())
+                    result
+                }
+                _state.update { it.copy(courseNotes = notes, courseNotesLoaded = true) }
             }
-            _state.update { it.copy(courseNotes = notes, courseNotesLoaded = true) }
             true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
