@@ -53,7 +53,7 @@ object NoteReminders {
             val list = runCatching { CourseNoteStore(app).all() }.getOrNull() ?: return
             val now = System.currentTimeMillis()
             val notificationsAvailable = runCatching { canNotify(app) }.getOrDefault(false)
-            val target = nextReminderTarget(list, now, reminderRetryDelayMillis(notificationsAvailable))
+            val target = selectScheduledTarget(list, now, notificationsAvailable)
             val pi = alarmIntent(app)
             runCatching {
                 am.cancel(pi)
@@ -102,21 +102,18 @@ object NoteReminders {
         }
     }
 
-    fun cancel(context: Context) {
-        val app = context.applicationContext
-        synchronized(scheduleLock) {
-            (app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.cancel(alarmIntent(app))
-            NotificationManagerCompat.from(app).cancel(NOTIFY_ID)
-        }
-    }
-
-    /** 在排程锁内同时清空笔记并取消闹钟，防止退出登录清理与并发重排交错后残留旧账号闹钟。 */
+    /**
+     * 清空笔记并取消闹钟与已发通知。按固定锁序 deliveryLock -> scheduleLock 与投递/重排互斥，
+     * 防止退出登录清理与并发投递/重排交错后残留旧通知或旧闹钟。
+     */
     fun clearNotesAndCancel(context: Context) {
         val app = context.applicationContext
-        synchronized(scheduleLock) {
-            runCatching { CourseNoteStore(app).clear() }
-            (app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.cancel(alarmIntent(app))
-            NotificationManagerCompat.from(app).cancel(NOTIFY_ID)
+        synchronized(deliveryLock) {
+            synchronized(scheduleLock) {
+                runCatching { CourseNoteStore(app).clear() }
+                (app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.cancel(alarmIntent(app))
+                NotificationManagerCompat.from(app).cancel(NOTIFY_ID)
+            }
         }
     }
 

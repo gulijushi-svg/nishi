@@ -140,6 +140,48 @@ class NoteReminderDeliveryTest {
         assertEquals(t + 60_000L, nextReminderAt(listOf(b), now = t + 500L, retryDelayMillis = 900_000L))
     }
 
+    @Test fun selectScheduledTargetPreservesFutureExactSlotWhenNotificationsBlocked() {
+        val now = 100_000_000L
+        val overdue = CourseNote("o", "历史", remindAt = now - 3_600_000L)
+        val farFuture = CourseNote("f", "英语", remindAt = now + 3 * 3_600_000L)
+
+        // 通知可用时：存在逾期项，若重试点早于远未来提醒则先排 15 分钟精确重试（此时可以投递）
+        val availableTarget = selectScheduledTarget(listOf(overdue, farFuture), now, notificationsAvailable = true)
+        assertEquals(ReminderScheduleTarget(now + 15 * 60_000L, isRetry = true), availableTarget)
+
+        // 通知被拦截时：重试点本身投不出去，不应抢占远未来提醒的精确闹钟位
+        val blockedTarget = selectScheduledTarget(listOf(overdue, farFuture), now, notificationsAvailable = false)
+        assertEquals(ReminderScheduleTarget(farFuture.remindAt!!, isRetry = false), blockedTarget)
+        assertTrue(
+            shouldScheduleExactAlarm(
+                isRetry = blockedTarget!!.isRetry,
+                notificationsAvailable = false,
+                exactAlarmsAllowed = true,
+            ),
+        )
+
+        // 没有未来提醒时仍排 60 分钟非精确退避重试，保留恢复投递能力
+        val retryOnly = selectScheduledTarget(listOf(overdue), now, notificationsAvailable = false)
+        assertEquals(ReminderScheduleTarget(now + 60 * 60_000L, isRetry = true), retryOnly)
+        assertFalse(shouldScheduleExactAlarm(retryOnly!!.isRetry, notificationsAvailable = false, exactAlarmsAllowed = true))
+    }
+
+    @Test fun nextReminderTargetHandlesTieAndLongOverflowSafely() {
+        val now = 1_000_000L
+        val overdue = CourseNote("o", "数学", remindAt = now - 1L)
+        val tieFuture = CourseNote("t", "英语", remindAt = now + 15 * 60_000L)
+        // futureTarget == retryTarget 时取未来提醒分支 isRetry=false，保留精确排程
+        assertEquals(
+            ReminderScheduleTarget(now + 15 * 60_000L, isRetry = false),
+            nextReminderTarget(listOf(overdue, tieFuture), now, 15 * 60_000L),
+        )
+
+        // Long 边界不溢出成负数导致立即触发
+        val nearMax = Long.MAX_VALUE - 100L
+        val saturated = nextReminderTarget(listOf(overdue.copy(remindAt = nearMax - 1L)), nearMax, 15 * 60_000L)
+        assertEquals(ReminderScheduleTarget(Long.MAX_VALUE, isRetry = true), saturated)
+    }
+
     @Test fun deletedOrDisabledChannelIsNotNotifiable() {
         // 渠道当前不存在（未创建或已被用户删除）时不可投递
         assertFalse(isChannelNotifiable(channelImportance = null))

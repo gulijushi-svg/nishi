@@ -55,6 +55,27 @@ internal fun nextReminderAt(notes: List<CourseNote>, now: Long, retryDelayMillis
     nextReminderTarget(notes, now, retryDelayMillis)?.triggerAtMillis
 
 /**
+ * 结合当前通知可用性选择实际排入 AlarmManager 的目标。
+ * 通知被拦截时纯重试本身无法投递：若仍有未来提醒，优先为其保留精确闹钟位，
+ * 避免非精确的 60 分钟重试替代它并被 Doze 延迟越过未来时刻（未来提醒触发时本就会顺带投递逾期项）。
+ */
+internal fun selectScheduledTarget(
+    notes: List<CourseNote>,
+    now: Long,
+    notificationsAvailable: Boolean,
+): ReminderScheduleTarget? {
+    val target = nextReminderTarget(notes, now, reminderRetryDelayMillis(notificationsAvailable)) ?: return null
+    if (!notificationsAvailable && target.isRetry) {
+        val earliestFuture = notes.asSequence()
+            .filter { !it.done && it.notifiedAt == null && it.remindAt != null && it.remindAt > now }
+            .mapNotNull { it.remindAt }
+            .minOrNull()
+        if (earliestFuture != null) return ReminderScheduleTarget(earliestFuture, isRetry = false)
+    }
+    return target
+}
+
+/**
  * 是否使用精确闹钟：
  * - 未来提醒本身只要系统允许精确闹钟就保持精确，即使当前通知权限被关（用户稍后重开通知即可准时收到）。
  * - 纯逾期重试在通知可用时保持精确以快速兜底；通知被拦截时退化为非精确闹钟以合并唤醒、省配额。
