@@ -190,6 +190,7 @@ class SyncWorker(
                     outcome.snapshot?.let { container.grades.save(it) }
                     container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())
                     container.backgroundSyncError.value = null
+                    com.fengkao.timetable.widget.WidgetUpdater.requestUpdateAll(app)
                     Result.success()
                 }
             }

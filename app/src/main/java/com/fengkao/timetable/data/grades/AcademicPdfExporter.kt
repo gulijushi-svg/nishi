@@ -82,10 +82,18 @@ object AcademicPdfExporter {
                 }
                 val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     ?: error("无法创建下载文件")
-                context.contentResolver.openOutputStream(uri)?.use { doc.writeTo(it) }
+                try {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: throw java.io.IOException("无法打开下载文件输出流")
+                    stream.use { doc.writeTo(it) }
+                } catch (e: Exception) {
+                    runCatching { context.contentResolver.delete(uri, null, null) }
+                    throw e
+                }
                 uri.toString()
             } else {
-                val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "泥石").apply { mkdirs() }
+                val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+                val dir = File(base, "泥石").apply { mkdirs() }
                 val file = File(dir, name)
                 FileOutputStream(file).use { doc.writeTo(it) }
                 file.absolutePath

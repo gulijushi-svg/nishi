@@ -254,21 +254,26 @@ class XuexitongApi(
         }
     }
 
+    private val weekRangeRegex = Regex("""^(\d+)\s*-\s*(\d+)$""")
+    private val weekDigitsRegex = Regex("""\d+""")
+
     private fun parseWeeks(raw: String): Set<Int> {
         if (raw.isBlank()) return emptySet()
         val out = sortedSetOf<Int>()
         raw.split(',', '，', ';', '；').forEach { part ->
             val text = part.trim()
-            val range = Regex("""^(\d+)\s*-\s*(\d+)$""").find(text)
+            val range = weekRangeRegex.find(text)
             if (range != null) {
-                val start = range.groupValues[1].toIntOrNull() ?: return@forEach
-                val end = range.groupValues[2].toIntOrNull() ?: return@forEach
+                val start = range.groupValues[1].toIntOrNull()?.coerceIn(1, 30) ?: return@forEach
+                val end = range.groupValues[2].toIntOrNull()?.coerceIn(1, 30) ?: return@forEach
                 if (start <= end) out += start..end
             } else {
-                Regex("""\d+""").findAll(text).forEach { out += it.value.toInt() }
+                weekDigitsRegex.findAll(text).forEach { match ->
+                    match.value.toIntOrNull()?.takeIf { it in 1..30 }?.let { out += it }
+                }
             }
         }
-        return out.filter { it > 0 }.toSet()
+        return out
     }
 
     private fun intValue(item: JSONObject, key: String): Int = when (val value = item.opt(key)) {

@@ -17,6 +17,9 @@ import com.fengkao.timetable.MainActivity
 import com.fengkao.timetable.R
 import com.fengkao.timetable.data.local.CourseNoteStore
 import com.fengkao.timetable.data.model.CourseNote
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * 课程笔记的提醒闹钟。
@@ -44,7 +47,7 @@ object NoteReminders {
         val list = notes ?: runCatching { CourseNoteStore(app).all() }.getOrNull() ?: return
         val now = System.currentTimeMillis()
         val next = list
-            .filter { !it.done && it.remindAt != null && it.remindAt > now }
+            .filter { !it.done && it.notifiedAt == null && it.remindAt != null && it.remindAt > now }
             .minByOrNull { it.remindAt ?: Long.MAX_VALUE } ?: return
         val target = next.remindAt ?: return
         runCatching {
@@ -92,8 +95,8 @@ object NoteReminders {
 
     /** 到点发通知：单条给足正文，多条合并成一句。 */
     fun notifyDue(context: Context, due: List<CourseNote>) {
-        if (due.isEmpty() || !canNotify(context)) return
         ensureChannel(context)
+        if (due.isEmpty() || !canNotify(context)) return
         val first = due.first()
         val title = if (due.size == 1) {
             "${first.course} · ${first.kind.label}提醒"
@@ -144,7 +147,7 @@ object NoteReminders {
         )
 }
 
-/** 闹钟到点：先发现在该提醒的笔记，再把下一条排上。 */
+/** 闹钟到点：先标记并发送该提醒的笔记，再把下一条排上。 */
 class NoteReminderReceiver : BroadcastReceiver() {
 
     companion object {
@@ -153,17 +156,42 @@ class NoteReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
-        val store = CourseNoteStore(app)
-        val notes = runCatching { store.all() }.getOrNull() ?: return
-        if (intent.action != ACTION_TICK) {
-            // 开机 / 改时间 / 换时区：系统会清掉已排的闹钟，整体重排一遍
-            NoteReminders.reschedule(app, notes)
-            return
+        val action = intent.action
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val store = CourseNoteStore(app)
+                val notes = runCatching { store.all() }.getOrNull() ?: return@launch
+                if (action != ACTION_TICK) {
+                    // 开机 / 改时间 / 换时区：系统会清掉已排的闹钟，整体重排一遍
+                    NoteReminders.reschedule(app, notes)
+                    return@launch
+                }
+                val now = System.currentTimeMillis()
+                // 给 60 秒余量：手机可能延迟唤醒，稍有偏差的也不能漏掉；已通知的不再重复轰炸。
+                val due = notes
+                    .filter { n ->
+                        val at = n.remindAt
+                        !n.done && n.notifiedAt == null && at != null && at <= now + 60_000L
+                    }
+                    .sortedByDescending { it.remindAt ?: 0L }
+                val updated = if (due.isNotEmpty()) {
+                    val dueIds = due.mapTo(HashSet()) { it.id }
+                    var latest: List<CourseNote> = notes
+                    due.forEach { note ->
+                        runCatching {
+                            latest = store.upsert(note.copy(notifiedAt = now))
+                        }
+                    }
+                    NoteReminders.notifyDue(app, due)
+                    latest.filter { it.id !in dueIds || it.notifiedAt != null }
+                } else {
+                    notes
+                }
+                NoteReminders.reschedule(app, updated)
+            } finally {
+                pending?.finish()
+            }
         }
-        val now = System.currentTimeMillis()
-        // 给 60 秒余量：手机可能延迟唤醒，稍有偏差的也不能漏掉。
-        val due = notes.filter { !it.done && it.remindAt != null && (it.remindAt ?: 0L) <= now + 60_000L }
-        if (due.isNotEmpty()) NoteReminders.notifyDue(app, due)
-        NoteReminders.reschedule(app, notes)
     }
 }

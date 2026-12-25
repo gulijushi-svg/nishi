@@ -10,7 +10,6 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.fengkao.timetable.R
-import com.fengkao.timetable.notify.NoteReminders
 import com.fengkao.timetable.ui.electricity.ElectricityActivity
 import java.util.Locale
 
@@ -35,10 +34,22 @@ object ElectricityNotifier {
         manager.createNotificationChannel(channel)
     }
 
+    fun canNotify(context: Context): Boolean {
+        ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return false
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     @SuppressLint("MissingPermission")
     fun notifyLow(context: Context, rooms: List<ElectricityRoom>): Boolean {
-        if (rooms.isEmpty() || !NoteReminders.canNotify(context)) return false
-        ensureChannel(context)
+        if (rooms.isEmpty() || !canNotify(context)) return false
         val lines = rooms.take(5).map { room ->
             "· ${room.roomName}：剩余 ${formatBalance(room.remainingKwh)} 度电"
         }.toMutableList()

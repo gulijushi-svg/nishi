@@ -42,6 +42,8 @@ data class BlockCourse(
     val place: String,
     val time: String,
     val kklxdm: String,
+    val njdmId: String = "",
+    val zyhId: String = "",
 )
 
 data class AcademicOverview(

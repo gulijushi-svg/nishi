@@ -6,8 +6,12 @@ import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.data.TermSpec
 import com.fengkao.timetable.data.model.CachedSchedule
 import com.fengkao.timetable.data.schedule.WebScheduleParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.FormBody
@@ -16,6 +20,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -25,6 +30,8 @@ import java.security.spec.RSAPublicKeySpec
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * 郑州师范学院教务直连登录 + 成绩查询。
@@ -99,7 +106,7 @@ class GradeRepository(
                     .header("Accept", HTML_ACCEPT)
                     .get()
                     .build()
-            ).execute().use { resp ->
+            ).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) return "教务系统暂时无法访问（HTTP ${resp.code}）"
                 resp.body?.string().orEmpty()
             }
@@ -117,7 +124,7 @@ class GradeRepository(
                         .header("X-Requested-With", "XMLHttpRequest")
                         .get()
                         .build()
-                ).execute().use { it.body?.string().orEmpty() }
+                ).awaitResponse().use { it.body?.string().orEmpty() }
                 val key = runCatching { JSONObject(keyJson) }.getOrNull()
                     ?: return "获取教务公钥失败"
                 encryptPassword(
@@ -145,7 +152,7 @@ class GradeRepository(
                     .header("Referer", loginUrlStr)
                     .post(formBuilder.build())
                     .build()
-            ).execute().use { resp ->
+            ).awaitResponse().use { resp ->
                 resp.body?.string().orEmpty() to resp.request.url.toString()
             }
             val tip = Regex("""<p[^>]*id=["']tips["'][^>]*>(.*?)</p>""", RegexOption.DOT_MATCHES_ALL)
@@ -178,6 +185,8 @@ class GradeRepository(
             sessionReady = true
             sessionStore?.saveCookieHeader(header)
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: IOException) {
             "连接教务系统失败，请检查网络后重试"
         } catch (e: Exception) {
@@ -197,26 +206,27 @@ class GradeRepository(
         password: String,
         includeSchedule: Boolean = false,
         reuseSession: Boolean = false,
+        term: TermSpec = TermCalculator.autoTerm(),
     ): Outcome = withContext(Dispatchers.IO) {
         if (reuseSession && includeSchedule && ensureCookieInJar()) {
-            val reused = fetchWithCurrentSession(includeSchedule = true, expectedStudentId = account.trim())
+            val reused = fetchWithCurrentSession(includeSchedule = true, expectedStudentId = account.trim(), term = term)
             // 会话失效、空课表或无法核对学号时，按保存的账号密码重新登录。
             if (reused is Outcome.Success) return@withContext reused
         }
         val loginErr = loginSessionOnly(account, password)
         if (loginErr != null) return@withContext Outcome.Failure(loginErr)
-        fetchWithCurrentSession(includeSchedule)
+        fetchWithCurrentSession(includeSchedule, term = term)
     }
 
     private suspend fun fetchWithCurrentSession(
         includeSchedule: Boolean,
         expectedStudentId: String? = null,
+        term: TermSpec = TermCalculator.autoTerm(),
     ): Outcome {
         // 验证学号和读取成绩要使用同一份会话，避免期间 WebView 登录替换共享 Cookie。
         val reusedCookies = expectedStudentId?.let { cookieJar.copyForHost(targetHost) }
         val scheduleClient = reusedCookies?.let { client.newBuilder().cookieJar(it).build() } ?: client
         return try {
-            val term = TermCalculator.autoTerm()
             val xqm = xqmOf(term.term)
             var schedule: CachedSchedule? = null
             if (includeSchedule) {
@@ -232,7 +242,7 @@ class GradeRepository(
                         .header("X-Requested-With", "XMLHttpRequest")
                         .post(scheduleForm)
                         .build()
-                ).execute().use { resp ->
+                ).awaitResponse().use { resp ->
                     if (isSessionExpiredCode(resp.code) || isLoginRedirect(resp.request.url)) {
                         invalidateSession()
                         return Outcome.Failure(SESSION_EXPIRED_MESSAGE)
@@ -264,6 +274,8 @@ class GradeRepository(
                 return Outcome.Failure("当前学期暂无成绩，或成绩尚未公布")
             }
             Outcome.Success(snapshot = snapshot, schedule = schedule)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Outcome.Failure("登录或读取成绩失败")
         }
@@ -295,7 +307,19 @@ class GradeRepository(
     private fun sessionError(): ApiResult.Err =
         if (sessionReady) ApiResult.Err("读取失败") else ApiResult.Err("请先在“我的 → 校园服务账户 → 教务系统账户”登录教务系统")
 
-    private fun getPage(url: String): String = client.newCall(
+    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isActive) cont.resume(response) else response.close()
+            }
+        })
+    }
+
+    private suspend fun getPage(url: String): String = client.newCall(
         Request.Builder()
             .url(url)
             .header("User-Agent", BROWSER_USER_AGENT)
@@ -303,7 +327,7 @@ class GradeRepository(
             .header("Referer", baseUrl + "xtgl/index_initMenu.html")
             .get()
             .build()
-    ).execute().use { resp ->
+    ).awaitResponse().use { resp ->
         if (isSessionExpiredCode(resp.code) || isLoginRedirect(resp.request.url)) throw SessionExpiredException()
         if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
         resp.body?.string().orEmpty()
@@ -312,13 +336,13 @@ class GradeRepository(
     private val singleWrite = client.newBuilder()
         .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
 
-    private fun post(url: String, form: FormBody, transport: OkHttpClient = client): String = transport.newCall(
+    private suspend fun post(url: String, form: FormBody, transport: OkHttpClient = client): String = transport.newCall(
         Request.Builder()
             .url(url)
             .apply { xhrHeaders.forEach { (k, v) -> header(k, v) } }
             .post(form)
             .build()
-    ).execute().use { resp ->
+    ).awaitResponse().use { resp ->
         if (isSessionExpiredCode(resp.code) || isLoginRedirect(resp.request.url)) throw SessionExpiredException()
         if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
         resp.body?.string().orEmpty()
@@ -352,6 +376,8 @@ class GradeRepository(
                     .add("time", "0")
                     .build(),
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SessionExpiredException) {
             invalidateSession()
             return@withContext ApiResult.Err("教务会话已失效，请重新登录")
@@ -397,6 +423,8 @@ class GradeRepository(
                     .add("time", "0")
                     .build(),
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SessionExpiredException) {
             invalidateSession()
             return@withContext ApiResult.Err("教务会话已失效，请重新登录")
@@ -436,6 +464,8 @@ class GradeRepository(
                     .add("xkxqm", xqm)
                     .build(),
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SessionExpiredException) {
             invalidateSession()
             return@withContext ApiResult.Err("教务会话已失效，请重新登录")
@@ -482,7 +512,7 @@ class GradeRepository(
                         .map { it.groupValues[1] }.toList()
                     if (quoted.size >= 2) quoted[0] to quoted[1] else null
                 }.toList()
-            if (tabs.size < 3) return@withContext ApiResult.Err("没有找到选课板块，可能当前不在选课时间")
+            if (block !in 1..tabs.size) return@withContext ApiResult.Err("没有找到选课板块，可能当前不在选课时间")
             val kklxdm = tabs[block - 1].first
             val xkkzId = tabs[block - 1].second
             val display = post(
@@ -493,11 +523,13 @@ class GradeRepository(
             val term = TermCalculator.autoTerm()
             val xqm = xqmOf(term.term)
             fun field(key: String) = hidden[key].orEmpty()
+            val njdmId = field("njdm_id")
+            val zyhId = field("zyh_id")
             val kchBody = post(
                 baseUrl + "xsxk/zzxkyzb_cxZzxkYzbPartDisplay.html?gnmkdm=N253512",
                 FormBody.Builder()
                     .add("bklx_id", field("bklx_id")).add("xqh_id", field("xqh_id"))
-                    .add("zyfx_id", field("zyfx_id")).add("njdm_id", field("njdm_id"))
+                    .add("zyfx_id", field("zyfx_id")).add("njdm_id", njdmId)
                     .add("bh_id", field("bh_id")).add("xbm", field("xbm"))
                     .add("xslbdm", field("xslbdm")).add("ccdm", field("ccdm"))
                     .add("xsbj", field("xsbj")).add("xkxnm", term.xnm.toString())
@@ -507,32 +539,47 @@ class GradeRepository(
             )
             val kchJson = JSONObject(kchBody).optJSONArray("tmpList") ?: JSONArray()
             if (kchJson.length() == 0) return@withContext ApiResult.Ok(emptyList())
-            val first = kchJson.getJSONObject(0)
-            val bkkBody = post(
-                baseUrl + "xsxk/zzxkyzb_cxJxbWithKchZzxkYzb.html?gnmkdm=N253512",
-                FormBody.Builder()
-                    .add("bklx_id", field("bklx_id")).add("xkxnm", term.xnm.toString())
-                    .add("xkxqm", xqm).add("xkkz_id", xkkzId)
-                    .add("xqh_id", field("xqh_id")).add("zyfx_id", field("zyfx_id"))
-                    .add("njdm_id", field("njdm_id")).add("bh_id", field("bh_id"))
-                    .add("xbm", field("xbm")).add("xslbdm", field("xslbdm"))
-                    .add("ccdm", field("ccdm")).add("xsbj", field("xsbj"))
-                    .add("kklxdm", kklxdm).add("kch_id", first.optString("kch_id"))
-                    .add("kkbk", field("kkbk")).add("rwlx", field("rwlx"))
-                    .add("zyh_id", field("zyh_id")).build(),
-            )
-            val bkkJson = JSONArray(bkkBody)
-            ApiResult.Ok((0 until minOf(kchJson.length(), bkkJson.length())).map { i ->
-                val a = kchJson.getJSONObject(i)
-                val b = bkkJson.getJSONObject(i)
-                BlockCourse(
-                    courseId = a.optString("kch_id"), classId = b.optString("jxb_id"),
-                    doId = b.optString("do_jxb_id"), title = a.optString("kcmc"),
-                    teacher = a.optString("jsxx"), credit = a.optString("xf"),
-                    capacity = b.optString("jxbrl"), selected = b.optString("yxzrs"),
-                    place = b.optString("jxdd"), time = b.optString("sksj"), kklxdm = kklxdm,
+            val results = mutableListOf<BlockCourse>()
+            for (i in 0 until kchJson.length()) {
+                val courseObj = kchJson.getJSONObject(i)
+                val kchId = courseObj.optString("kch_id")
+                if (kchId.isBlank()) continue
+                val bkkBody = post(
+                    baseUrl + "xsxk/zzxkyzb_cxJxbWithKchZzxkYzb.html?gnmkdm=N253512",
+                    FormBody.Builder()
+                        .add("bklx_id", field("bklx_id")).add("xkxnm", term.xnm.toString())
+                        .add("xkxqm", xqm).add("xkkz_id", xkkzId)
+                        .add("xqh_id", field("xqh_id")).add("zyfx_id", field("zyfx_id"))
+                        .add("njdm_id", njdmId).add("bh_id", field("bh_id"))
+                        .add("xbm", field("xbm")).add("xslbdm", field("xslbdm"))
+                        .add("ccdm", field("ccdm")).add("xsbj", field("xsbj"))
+                        .add("kklxdm", kklxdm).add("kch_id", kchId)
+                        .add("kkbk", field("kkbk")).add("rwlx", field("rwlx"))
+                        .add("zyh_id", zyhId).build(),
                 )
-            })
+                val bkkJson = JSONArray(bkkBody)
+                for (j in 0 until bkkJson.length()) {
+                    val b = bkkJson.getJSONObject(j)
+                    results += BlockCourse(
+                        courseId = kchId,
+                        classId = b.optString("jxb_id"),
+                        doId = b.optString("do_jxb_id"),
+                        title = courseObj.optString("kcmc"),
+                        teacher = b.optString("jsxx").ifBlank { courseObj.optString("jsxx") },
+                        credit = courseObj.optString("xf"),
+                        capacity = b.optString("jxbrl"),
+                        selected = b.optString("yxzrs"),
+                        place = b.optString("jxdd"),
+                        time = b.optString("sksj"),
+                        kklxdm = kklxdm,
+                        njdmId = njdmId,
+                        zyhId = zyhId,
+                    )
+                }
+            }
+            ApiResult.Ok(results)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SessionExpiredException) {
             invalidateSession()
             ApiResult.Err("教务会话已失效，请重新登录")
@@ -546,16 +593,20 @@ class GradeRepository(
         if (!ensureCookieInJar()) return@withContext sessionError()
         val term = TermCalculator.autoTerm()
         val xqm = xqmOf(term.term)
+        val njdmId = course.njdmId.ifBlank { studentId.take(4) }
+        val zyhId = course.zyhId.ifBlank { studentId.drop(2).take(4) }
         val body = try {
             post(
                 baseUrl + "xsxk/zzxkyzb_xkBcZyZzxkYzb.html?gnmkdm=N253512",
                 FormBody.Builder()
                     .add("jxb_ids", course.doId).add("kch_id", course.courseId)
                     .add("qz", "0").add("xkxnm", term.xnm.toString()).add("xkxqm", xqm)
-                    .add("njdm_id", studentId.take(2)).add("zyh_id", studentId.drop(2).take(4))
+                    .add("njdm_id", njdmId).add("zyh_id", zyhId)
                     .add("kklxdm", course.kklxdm).build(),
                 transport = singleWrite,
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SessionExpiredException) {
             invalidateSession()
             return@withContext ApiResult.Err("教务会话已失效，请重新登录")
@@ -589,6 +640,8 @@ class GradeRepository(
         if (!ensureCookieInJar()) return@withContext sessionError()
         val body = try {
             getPage(baseUrl + "xsxy/xsxyqk_cxXsxyqkIndex.html?gnmkdm=N105515&layout=default")
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SessionExpiredException) {
             invalidateSession()
             return@withContext ApiResult.Err("教务会话已失效，请重新登录")
@@ -599,8 +652,7 @@ class GradeRepository(
             invalidateSession()
             return@withContext ApiResult.Err("教务会话已失效，请重新登录")
         }
-        val text = body.replace(Regex("<[^>]+>"), " ").replace("&nbsp;", " ").replace(Regex("\\s+"), " ")
-        val nums = Regex("""\d+(?:\.\d+)?""").findAll(text).mapNotNull { it.value.toDoubleOrNull() }.toList()
+        val text = runCatching { Jsoup.parse(body).body().text() }.getOrDefault("").replace(Regex("\\s+"), " ").trim()
         val gpa = Regex("""(?:GPA|平均学分绩点)[^0-9]{0,20}(\d+(?:\.\d+)?)""").find(text)
             ?.groupValues?.getOrNull(1)?.toDoubleOrNull()
         val required = Regex("""要求学分[^0-9]{0,10}(\d+(?:\.\d+)?)""").find(text)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
@@ -609,7 +661,7 @@ class GradeRepository(
         val failed = Regex("""未通过\s*(\d+)\s*门""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
         ApiResult.Ok(
             AcademicOverview(
-                gpa = gpa ?: nums.getOrNull(0),
+                gpa = gpa,
                 requiredCredits = required,
                 earnedCredits = earned,
                 passedCourses = passed,
@@ -664,6 +716,8 @@ class GradeRepository(
             } else {
                 Outcome.Failure("成绩页面结构暂未适配，请使用教务网页登录读取")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SessionExpiredException) {
             invalidateSession()
             Outcome.Failure("教务登录状态已失效，请重新登录")
@@ -682,7 +736,7 @@ class GradeRepository(
         ).orEmpty()
     }
 
-    private fun queryGradeEndpoint(
+    private suspend fun queryGradeEndpoint(
         endpoint: GradeEndpoint,
         term: TermSpec,
         xqm: String,
@@ -708,7 +762,7 @@ class GradeRepository(
                 .header("X-Requested-With", "XMLHttpRequest")
                 .post(form)
                 .build()
-        ).execute().use { response ->
+        ).awaitResponse().use { response ->
             if (isSessionExpiredCode(response.code) || isLoginRedirect(response.request.url)) {
                 throw SessionExpiredException()
             }
@@ -721,7 +775,7 @@ class GradeRepository(
         parseGradePayload(body, term, xqm, endpoint.pageUrl)?.let { return it }
         // 某些学校成绩入口需要先 GET 页面拿 HTML 表格再解析
         val pageBody = runCatching { sharedGetPage(endpoint.pageUrl, cookie) }.getOrElse { err ->
-            if (err is SessionExpiredException) throw err
+            if (err is CancellationException || err is SessionExpiredException) throw err
             return null
         }
         if (loginPage(pageBody)) throw SessionExpiredException()
@@ -768,10 +822,12 @@ class GradeRepository(
 
     private data class GradeEndpoint(val pageUrl: String, val queryUrl: String)
 
-    private fun discoverGradeEndpoints(cookie: String): List<GradeEndpoint> {
+    private suspend fun discoverGradeEndpoints(cookie: String): List<GradeEndpoint> {
         val candidates = LinkedHashMap<String, GradeEndpoint>()
         val menu = try {
             sharedGetPage(baseUrl + "xtgl/index_initMenu.html", cookie)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: SessionExpiredException) {
             throw e
         } catch (_: Exception) {
@@ -856,7 +912,7 @@ class GradeRepository(
         toGradeEndpoint(baseUrl + "cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005", "N305005"),
     )
 
-    private fun sharedGetPage(url: String, cookie: String): String = sharedClient.newCall(
+    private suspend fun sharedGetPage(url: String, cookie: String): String = sharedClient.newCall(
         Request.Builder()
             .url(url)
             .header("Cookie", cookie)
@@ -864,7 +920,7 @@ class GradeRepository(
             .header("Accept", HTML_ACCEPT)
             .get()
             .build()
-    ).execute().use { response ->
+    ).awaitResponse().use { response ->
         if (isSessionExpiredCode(response.code) || isLoginRedirect(response.request.url)) {
             throw SessionExpiredException()
         }
@@ -895,6 +951,8 @@ class GradeRepository(
         if (cookie.isBlank()) return@withContext null
         val body = try {
             sharedGetPage(baseUrl + "xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801", cookie)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SessionExpiredException) {
             invalidateSession()
             return@withContext null

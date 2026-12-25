@@ -67,19 +67,24 @@ open class AcademicSessionStore internal constructor(
         writeEncrypted(encrypted)
     }
 
-    suspend fun captureFromWebView(url: String = DEFAULT_JWGLXT_URL) = withContext(Dispatchers.Main) {
-        val cm = CookieManager.getInstance()
-        runCatching { cm.flush() }
-        val merged = listOf(
-            DEFAULT_BASE_URL,
-            DEFAULT_JWGLXT_URL,
-            url,
-        ).distinct()
-            .mapNotNull { target -> runCatching { cm.getCookie(target) }.getOrNull() }
-            .filter { it.isNotBlank() }
-            .joinToString("; ")
-        if (merged.isNotBlank()) {
-            saveCookieHeader(merged)
+    suspend fun captureFromWebView(url: String = DEFAULT_JWGLXT_URL) {
+        val (cm, merged) = withContext(Dispatchers.Main) {
+            val manager = CookieManager.getInstance()
+            val joined = listOf(
+                DEFAULT_BASE_URL,
+                DEFAULT_JWGLXT_URL,
+                url,
+            ).distinct()
+                .mapNotNull { target -> runCatching { manager.getCookie(target) }.getOrNull() }
+                .filter { it.isNotBlank() }
+                .joinToString("; ")
+            manager to joined
+        }
+        withContext(Dispatchers.IO) {
+            runCatching { cm.flush() }
+            if (merged.isNotBlank()) {
+                saveCookieHeader(merged)
+            }
         }
     }
 
