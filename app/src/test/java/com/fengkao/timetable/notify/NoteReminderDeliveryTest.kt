@@ -13,7 +13,8 @@ class NoteReminderDeliveryTest {
         val notes = listOf(due, later)
         assertEquals(emptyMap<String, Long>(), acknowledgedReminderTimes(listOf(due), posted = false))
         val retryDelay = reminderRetryDelayMillis(notificationsAvailable = true)
-        assertEquals(200L + 15 * 60_000L, nextReminderAt(notes, 200L, retryDelay))
+        assertEquals(200L + 15 * 60_000L, nextReminderAt(listOf(due), 200L, retryDelay))
+        assertEquals(500L, nextReminderAt(notes, 200L, retryDelay))
     }
 
     @Test fun successfulNotificationAcknowledgesOnlyTheDueBatch() {

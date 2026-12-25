@@ -54,6 +54,7 @@ class WashOrderHistoryTest {
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test fun paidTradeWithPendingJournalStaysOnHistoryUntilOrderReconciliation() = runTest {
         val pending = initial.copy(
             pendingOrder = "待核对订单 · O1",
