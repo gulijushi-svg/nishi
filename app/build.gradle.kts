@@ -29,8 +29,8 @@ android {
         applicationId = "com.fengkao.timetable"
         minSdk = 26
         targetSdk = 36
-        versionCode = 57
-        versionName = "1.3.4"
+        versionCode = 58
+        versionName = "1.3.5"
         buildConfigField("String", "WATER_API_GATEWAY", waterConfig("API_GATEWAY"))
         buildConfigField("String", "WATER_API_CID", waterConfig("API_CID"))
         manifestPlaceholders["appName"] = "泥石"
