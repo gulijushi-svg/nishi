@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -30,7 +31,7 @@ function dirExists(dirPath) {
 }
 
 function quoteWindowsArg(value) {
-  if (!/[\s"&|<>^()%!;=,]/.test(value)) return value;
+  if (!/[\s"&|<>^()%!;]/.test(value)) return value;
   return `"${value.replaceAll('"', '\\"')}"`;
 }
 
@@ -86,6 +87,7 @@ function findJava() {
   }
 
   let javaHome = process.env.JAVA_HOME || null;
+  let javaExecutable = javaCommand;
   if (!javaHome) {
     const locator = process.platform === 'win32' ? 'where' : 'which';
     const located = spawnSync(locator, ['java'], { encoding: 'utf8', windowsHide: true });
@@ -98,11 +100,12 @@ function findJava() {
         } catch {
           // Keep the reported path.
         }
+        javaExecutable = resolved;
         javaHome = path.dirname(path.dirname(resolved));
       }
     }
   }
-  return { javaHome, major, firstLine: text.trim().split(/\r?\n/)[0] };
+  return { javaHome, javaExecutable, major, firstLine: text.trim().split(/\r?\n/)[0] };
 }
 
 function sdkLooksReady(sdkDir) {
@@ -115,16 +118,15 @@ function sdkLooksReady(sdkDir) {
   );
 }
 
-function findSdkManager(sdkDir) {
-  const binary = process.platform === 'win32' ? 'sdkmanager.bat' : 'sdkmanager';
-  const candidates = [path.join(sdkDir, 'cmdline-tools', 'latest', 'bin', binary)];
+function findSdkManagerDir(sdkDir) {
+  const candidates = [path.join(sdkDir, 'cmdline-tools', 'latest')];
   const cmdlineToolsDir = path.join(sdkDir, 'cmdline-tools');
   if (dirExists(cmdlineToolsDir)) {
     for (const entry of fs.readdirSync(cmdlineToolsDir)) {
-      candidates.push(path.join(cmdlineToolsDir, entry, 'bin', binary));
+      if (entry !== 'latest') candidates.push(path.join(cmdlineToolsDir, entry));
     }
   }
-  return candidates.find(fileExists) ?? null;
+  return candidates.find((dir) => fileExists(path.join(dir, 'lib', 'sdkmanager-classpath.jar'))) ?? null;
 }
 
 async function downloadFile(url, destination) {
@@ -135,19 +137,18 @@ async function downloadFile(url, destination) {
   }
   const total = Number(response.headers.get('content-length') || 0);
   const stream = fs.createWriteStream(destination);
-  const reader = response.body.getReader();
   let received = 0;
   let lastReport = Date.now();
+  let streamError = null;
+  stream.on('error', (error) => {
+    streamError = error;
+  });
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      received += value.byteLength;
-      if (!stream.write(Buffer.from(value))) {
-        await new Promise((resolve, reject) => {
-          stream.once('drain', resolve);
-          stream.once('error', reject);
-        });
+    for await (const chunk of response.body) {
+      if (streamError) throw streamError;
+      received += chunk.byteLength;
+      if (!stream.write(Buffer.from(chunk))) {
+        await once(stream, 'drain');
       }
       if (Date.now() - lastReport > 5000) {
         const suffix = total ? ` / ${(total / 1048576).toFixed(1)} MiB` : '';
@@ -155,14 +156,21 @@ async function downloadFile(url, destination) {
         lastReport = Date.now();
       }
     }
-    if (total && received !== total) {
-      throw new Error(`Download was incomplete: got ${received} of ${total} bytes.`);
+    if (received === 0) {
+      throw new Error('Download returned no bytes.');
     }
-  } finally {
+    if (total && received !== total) {
+      log(`note: downloaded ${received} bytes while Content-Length reported ${total}; verifying archive contents`);
+    }
     await new Promise((resolve, reject) => {
-      stream.once('error', reject);
-      stream.end(() => resolve());
+      stream.end(() => {
+        if (streamError) reject(streamError);
+        else resolve();
+      });
     });
+  } catch (error) {
+    stream.destroy();
+    throw error;
   }
   log(`downloaded ${(received / 1048576).toFixed(1)} MiB`);
 }
@@ -228,9 +236,17 @@ async function installCommandLineTools(sdkDir) {
   }
 }
 
-function runSdkManager(sdkManager, sdkDir, args, env) {
-  const fullArgs = [`--sdk_root=${sdkDir}`, ...args];
-  const result = runTool(sdkManager, fullArgs, {
+function runSdkManager(javaExecutable, sdkManagerDir, sdkDir, args, env) {
+  const classpath = path.join(sdkManagerDir, 'lib', 'sdkmanager-classpath.jar');
+  const fullArgs = [
+    `-Dcom.android.sdklib.toolsdir=${sdkManagerDir}`,
+    '-classpath',
+    classpath,
+    'com.android.sdklib.tool.sdkmanager.SdkManagerCli',
+    `--sdk_root=${sdkDir}`,
+    ...args
+  ];
+  const result = runTool(javaExecutable, fullArgs, {
     env,
     input: 'y\n'.repeat(64),
     timeout: 20 * 60 * 1000
@@ -240,7 +256,7 @@ function runSdkManager(sdkManager, sdkDir, args, env) {
   }
 }
 
-async function ensureAndroidSdk(javaHome) {
+async function ensureAndroidSdk(java) {
   const sharedSdk = path.join(toolsRoot(), 'android-sdk');
   const envSdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || '';
   const candidates = [];
@@ -258,27 +274,28 @@ async function ensureAndroidSdk(javaHome) {
   const sdkDir = writableEnvSdk ? path.resolve(envSdk) : sharedSdk;
   fs.mkdirSync(sdkDir, { recursive: true });
 
-  let sdkManager = findSdkManager(sdkDir);
-  if (!sdkManager) {
+  let sdkManagerDir = findSdkManagerDir(sdkDir);
+  if (!sdkManagerDir) {
     log(`installing Android command-line tools into ${sdkDir}`);
     await installCommandLineTools(sdkDir);
-    sdkManager = findSdkManager(sdkDir);
+    sdkManagerDir = findSdkManagerDir(sdkDir);
   }
-  if (!sdkManager) {
-    throw new Error(`Android sdkmanager was not found under ${sdkDir} after installation.`);
+  if (!sdkManagerDir) {
+    throw new Error(`Android command-line tools were not found under ${sdkDir} after installation.`);
   }
 
   const env = { ...process.env };
-  if (javaHome) {
-    env.JAVA_HOME = javaHome;
-    env.PATH = `${path.join(javaHome, 'bin')}${path.delimiter}${env.PATH || ''}`;
+  if (java.javaHome) {
+    env.JAVA_HOME = java.javaHome;
+    env.PATH = `${path.join(java.javaHome, 'bin')}${path.delimiter}${env.PATH || ''}`;
   }
 
   log('accepting Android SDK licenses');
-  runSdkManager(sdkManager, sdkDir, ['--licenses'], env);
+  runSdkManager(java.javaExecutable, sdkManagerDir, sdkDir, ['--licenses'], env);
   log(`installing Android SDK packages (${ANDROID_PLATFORM}, build-tools ${ANDROID_BUILD_TOOLS}, platform-tools)`);
   runSdkManager(
-    sdkManager,
+    java.javaExecutable,
+    sdkManagerDir,
     sdkDir,
     ['platform-tools', `platforms;${ANDROID_PLATFORM}`, `build-tools;${ANDROID_BUILD_TOOLS}`],
     env
@@ -324,7 +341,7 @@ function warmGradleDependencies(repoRoot, sdkDir, javaHome) {
   const result = runTool(
     gradlew,
     ['--no-daemon', '--console=plain', ':app:dependencies', '--configuration', 'debugUnitTestRuntimeClasspath'],
-    { cwd: repoRoot, env, stdio: 'inherit', timeout: 30 * 60 * 1000 }
+    { cwd: repoRoot, env, timeout: 30 * 60 * 1000 }
   );
   if (result.error || result.status !== 0) {
     throw new Error(`Gradle dependency warm-up failed: ${describeFailure(result)}`);
@@ -344,7 +361,7 @@ async function main() {
   const java = findJava();
   log(`using Java ${java.major}${java.javaHome ? ` at ${java.javaHome}` : ''}`);
 
-  const sdkDir = await ensureAndroidSdk(java.javaHome);
+  const sdkDir = await ensureAndroidSdk(java);
   writeLocalProperties(repoRoot, sdkDir);
   warmGradleDependencies(repoRoot, sdkDir, java.javaHome);
 
