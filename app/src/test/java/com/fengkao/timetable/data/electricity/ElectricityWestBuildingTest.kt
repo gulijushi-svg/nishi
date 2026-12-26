@@ -33,6 +33,28 @@ class ElectricityWestBuildingTest {
     }
 
     @Test
+    fun `matches apartment aliases and bare building numbers returned by the service`() {
+        for (query in listOf("西区二号楼", "怡馨2号楼", "怡罄公寓2", "西校区2#", "2")) {
+            assertTrue(query, ElectricityBuildingSearch.matches(query, "西校区", "怡罄公寓2"))
+            assertFalse(query, ElectricityBuildingSearch.matches(query, "西校区", "怡罄公寓1"))
+        }
+        assertTrue(ElectricityBuildingSearch.matches("怡馨一号楼", "西校区", "怡罄公寓1"))
+        assertTrue(ElectricityBuildingSearch.matches("惠馨1号楼", "东校区", "惠罄公寓1"))
+        assertTrue(ElectricityBuildingSearch.matches("静馨十号楼", "东校区", "静馨公寓10"))
+        assertFalse(ElectricityBuildingSearch.matches("西区一号楼", "东校区", "惠罄公寓1"))
+        assertFalse(ElectricityBuildingSearch.matches("西区三号楼", "西校区", "怡罄公寓2"))
+    }
+
+    @Test
+    fun `building numbers must match complete digit sequences`() {
+        for (query in listOf("1", "1号楼", "静馨1", "东区一号楼")) {
+            assertFalse(query, ElectricityBuildingSearch.matches(query, "东校区", "静馨公寓10"))
+        }
+        assertFalse(ElectricityBuildingSearch.matches("3#", "西校区", "13#"))
+        assertFalse(ElectricityBuildingSearch.matches("三号楼", "西校区", "十三号楼"))
+    }
+
+    @Test
     fun `parseAreas handles decimal ids, alternative array keys, and roomverify`() {
         val zonesRaw = """{"result":"0","zonelist":[{"zoneid":"1.0","zonename":"东校区"},{"zoneid":2,"zonename":"怡馨公寓"}]}"""
         val zones = ElectricityBindingParser.parseAreas(zonesRaw)

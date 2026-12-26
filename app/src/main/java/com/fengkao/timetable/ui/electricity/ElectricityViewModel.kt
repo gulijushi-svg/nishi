@@ -99,15 +99,12 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
                         "没有查到当前教务账号绑定的房间",
                         clearRooms = true,
                     )
-                    ElectricityResult.Unavailable -> updateFailure(
-                        null,
-                        clearRooms = false,
-                    )
+                    ElectricityResult.Unavailable -> updateFailure()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                updateFailure(null, clearRooms = false)
+                updateFailure()
             }
         }
     }
@@ -192,7 +189,10 @@ class ElectricityViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun updateFailure(message: String?, clearRooms: Boolean) {
+    private fun updateFailure(
+        message: String = "暂时无法从完美校园获取电费，请稍后重试",
+        clearRooms: Boolean = false,
+    ) {
         _state.update {
             it.copy(
                 rooms = if (clearRooms) emptyList() else it.rooms,

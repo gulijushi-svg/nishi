@@ -194,13 +194,16 @@ object ElectricityBuildingSearch {
     private val tensOnesRegex = Regex("([二三四五六七八九])十([一二三四五六七八九])")
     private val tensRegex = Regex("([二三四五六七八九])十")
     private val teenRegex = Regex("十([一二三四五六七八九])")
-    private val tokenRegex = Regex("\\d+#?|[^\\s]+")
+    private val tokenRegex = Regex("\\d+|[^\\d#\\s]+")
+    private val numberRegex = Regex("\\d+")
     private val bldg3Regex = Regex("(^|\\D)3(#|$)")
 
     fun normalize(text: String): String {
         if (text.isBlank()) return ""
         var s = replaceChineseNumbers(text.lowercase())
         s = s.replace("校区", "区")
+            .replace("怡罄", "怡馨")
+            .replace("惠罄", "惠馨")
             .replace("学生公寓", "")
             .replace("公寓楼", "")
             .replace("宿舍楼", "")
@@ -229,27 +232,21 @@ object ElectricityBuildingSearch {
         val q = normalize(query)
         if (q.isEmpty()) return true
         val combined = normalize("$zoneName $buildName")
-        if (combined.contains(q)) return true
-        // 郑州师范学院西校区宿舍常登记为「怡馨公寓1-3号楼」或「西苑」，支持用「西区三号楼」直接搜出
+        // 只为接口返回的楼栋补充检索别名，保留其原名和编号。
         val expanded = buildString {
             append(combined)
-            if (zoneName.contains("怡馨") || buildName.contains("怡馨") ||
-                zoneName.contains("西") || buildName.contains("西")
-            ) {
+            if (combined.contains("怡馨") || combined.contains("西")) {
                 append("西区怡馨")
             }
-            if (zoneName.contains("尚德") || buildName.contains("尚德") ||
-                zoneName.contains("东") || buildName.contains("东")
-            ) {
+            if (combined.contains("尚德") || combined.contains("东")) {
                 append("东区尚德")
             }
         }
-        if (expanded.contains(q)) return true
-        // 拆分关键词（如「西区」+「3#」）全部命中即匹配；数字令牌要求前一位非数字，避免 3# 误匹配 13#
+        // 接口可能省略「号楼」。楼号按完整数字比较，避免 1 命中 10 或 3# 命中 13#。
         val tokens = extractTokens(q)
         return tokens.isNotEmpty() && tokens.all { token ->
             if (token.first().isDigit()) {
-                Regex("(?<!\\d)${Regex.escape(token)}").containsMatchIn(expanded)
+                numberRegex.findAll(combined).any { it.value == token }
             } else {
                 expanded.contains(token)
             }
@@ -274,13 +271,11 @@ object ElectricityBuildingSearch {
 
     fun aliasHint(zoneName: String, buildName: String): String? {
         val norm = normalize("$zoneName $buildName")
-        val isWest = zoneName.contains("西") || buildName.contains("西") ||
-            zoneName.contains("怡馨") || buildName.contains("怡馨")
+        val isWest = norm.contains("西") || norm.contains("怡馨")
         val isBldg3 = bldg3Regex.containsMatchIn(norm)
         return when {
             isWest && isBldg3 -> "西区三号楼 · 1-3层男 / 4-6层女"
-            (zoneName.contains("怡馨") || buildName.contains("怡馨")) && !zoneName.contains("西") && !buildName.contains("西") ->
-                "西校区"
+            norm.contains("怡馨") && !norm.contains("西") -> "西校区"
             else -> null
         }
     }

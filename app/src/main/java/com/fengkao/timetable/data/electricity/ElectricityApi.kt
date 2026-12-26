@@ -117,7 +117,7 @@ class ElectricityApi(
             .put("command", command)
             .toString()
         val form = FormBody.Builder()
-            .add("encryptData", encrypt(plainEnvelope, key))
+            .add(ENCRYPTED_DATA_FIELD, encrypt(plainEnvelope, key))
             .add("randomStr", randomStr)
             .add("timestamp", timestamp)
             .add("method", method)
@@ -145,7 +145,9 @@ class ElectricityApi(
         } catch (_: Exception) {
             return raw
         }
-        val encrypted = root.optString("encryptData")
+        // 完美校园现使用 jmData，兼容仍返回 encryptData 的旧响应。
+        val encrypted = (root.opt(ENCRYPTED_DATA_FIELD) as? String)
+            ?.takeIf { it.isNotBlank() } ?: root.optString("encryptData")
         if (encrypted.isBlank()) return raw
         val timestamp = root.optString("timestamp")
         val randomStr = root.optString("randomStr")
@@ -201,6 +203,7 @@ class ElectricityApi(
 
     private companion object {
         const val SERVLET_PATH = "/smartWaterAndElectricityService/SWAEEncryptServlet"
+        const val ENCRYPTED_DATA_FIELD = "jmData"
         const val FALLBACK_QUERY_ACCOUNT = "00000000"
         const val WANXIAO_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 " +
