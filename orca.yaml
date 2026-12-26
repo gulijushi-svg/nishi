@@ -1,0 +1,31 @@
+# Orca per-workspace environment.
+#
+# This recipe runs only on the local desktop host (Windows in this checkout):
+# it clones the requested commit into an isolated per-workspace directory,
+# starts a private local Orca runtime for that workspace, and removes both on
+# destroy. No cloud provider or paid snapshot is required.
+scripts:
+  setup: node scripts/orca-vm/setup.mjs
+
+environmentRecipes:
+  - id: local-orca-workspace
+    name: Local Orca Workspace
+    description: Disposable local Orca runtime plus an isolated checkout and Android SDK setup.
+    create: '.\scripts\orca-vm\create.cmd'
+    destroy: '.\scripts\orca-vm\destroy.cmd'
+    timeoutSeconds:
+      create: 1200
+      destroy: 180
+    passEnv:
+      - ORCA_CLI_COMMAND
+      - ORCA_APP_EXECUTABLE
+      - ORCA_VM_STATE_ROOT
+      - ORCA_VM_TOOLS_ROOT
+      - GH_TOKEN
+      - GITHUB_TOKEN
+      - HTTP_PROXY
+      - HTTPS_PROXY
+      - NO_PROXY
+      - ALL_PROXY
+      - SSL_CERT_FILE
+      - CURL_CA_BUNDLE
