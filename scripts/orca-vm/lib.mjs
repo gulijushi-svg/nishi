@@ -145,12 +145,20 @@ export function stopProcessesForMarker(marker) {
       '$marker = $env:ORCA_VM_PROCESS_MARKER',
       'if (-not $marker) { exit 0 }',
       "$names = @('Orca.exe', 'orca.exe', 'node.exe', 'orca-runtime.exe', 'orca-sidecar.exe', 'orca-terminal-host.exe')",
-      'Get-CimInstance Win32_Process | Where-Object {',
-      '  $names -contains $_.Name -and',
-      '  $_.ProcessId -ne $PID -and',
-      '  $_.CommandLine -and',
-      '  $_.CommandLine.Contains($marker)',
-      '} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }'
+      '$processes = @(Get-CimInstance Win32_Process)',
+      '$byId = @{}',
+      'foreach ($p in $processes) { $byId[[int]$p.ProcessId] = [int]$p.ParentProcessId }',
+      '$protected = New-Object System.Collections.Generic.HashSet[int]',
+      '$cursor = [int]$PID',
+      'while ($cursor -gt 0 -and $protected.Add($cursor)) {',
+      '  if (-not $byId.ContainsKey($cursor)) { break }',
+      '  $cursor = [int]$byId[$cursor]',
+      '}',
+      'foreach ($p in $processes) {',
+      '  if ($names -contains $p.Name -and -not $protected.Contains([int]$p.ProcessId) -and $p.CommandLine -and $p.CommandLine.Contains($marker)) {',
+      '    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue',
+      '  }',
+      '}'
     ].join('\n');
     spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
       env: { ...process.env, ORCA_VM_PROCESS_MARKER: marker },
@@ -160,16 +168,28 @@ export function stopProcessesForMarker(marker) {
     });
     return;
   }
-  const listing = spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8', windowsHide: true });
+  const listing = spawnSync('ps', ['-eo', 'pid=,ppid=,args='], { encoding: 'utf8', windowsHide: true });
   if (listing.status !== 0) return;
-  const pids = [];
+  const rows = [];
+  const parentById = new Map();
   for (const line of (listing.stdout || '').split(/\r?\n/)) {
-    const match = line.match(/^\s*(\d+)\s+(.*)$/);
+    const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
     if (!match) continue;
     const pid = Number(match[1]);
-    if (pid === process.pid || pid === process.ppid) continue;
-    if (match[2].includes(marker)) pids.push(pid);
+    const ppid = Number(match[2]);
+    rows.push({ pid, args: match[3] });
+    parentById.set(pid, ppid);
   }
+  const protectedPids = new Set();
+  let cursor = process.pid;
+  while (cursor > 0 && !protectedPids.has(cursor)) {
+    protectedPids.add(cursor);
+    if (!parentById.has(cursor)) break;
+    cursor = parentById.get(cursor);
+  }
+  const pids = rows
+    .filter((row) => !protectedPids.has(row.pid) && row.args.includes(marker))
+    .map((row) => row.pid);
   for (const pid of pids) {
     try {
       process.kill(pid, 'SIGTERM');
