@@ -1583,23 +1583,12 @@ input::placeholder, textarea::placeholder { color: var(--ink-muted); font-size: 
 .notice-task-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--hairline); font-size: 12.5px; color: var(--ink-mid); font-variant-numeric: tabular-nums; }
 .notice-task-foot span.urgent { color: var(--warn); font-weight: 500; }
 
-/* 表面分离度：深色补一层极细内描边避免卡片融进底色；浅色学习工具格补齐细线边界 */
+/* 表面分离度：纯靠明度面块分层（用块不用框，避免卡片内描边/阴影叠加），深色次级工具格用更亮一档的 recess 填充 */
 :root { --card-elev: #162135; }
-[data-theme="dark"] .card,
-[data-theme="dark"] .group-card,
-[data-theme="dark"] .elec-meter-card,
-[data-theme="dark"] .ledger-card,
-[data-theme="dark"] .study-tools-strip,
-[data-theme="dark"] .palette-atelier,
-[data-theme="dark"] .pickup-summary-bar,
-[data-theme="dark"] .home-group-card {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.065);
-}
-.study-tool-cap { box-shadow: inset 0 0 0 1px var(--hairline-strong); }
-[data-theme="dark"] .study-tool-cap { box-shadow: inset 0 0 0 1px var(--hairline); }
+[data-theme="dark"] .study-tool-cap { background: var(--recess); }
 @media (min-width: 960px) {
-  .study-tools-strip { box-shadow: inset 0 0 0 1px var(--hairline-strong); }
-  .study-tool-cap { box-shadow: none; }
+  [data-theme="dark"] .study-tool-cap { background: transparent; }
+  [data-theme="dark"] .study-tool-cap:hover { background: var(--recess); }
 }
 
 @media (prefers-reduced-motion: reduce) {
