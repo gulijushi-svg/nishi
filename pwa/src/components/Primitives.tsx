@@ -42,7 +42,7 @@ export function Segmented<T extends string>({
           onClick={() => onChange(opt.value)}
         >
           <span>{opt.label}</span>
-          {opt.count !== undefined && opt.count > 0 && <span class="seg-count">{opt.count}</span>}
+          {opt.count !== undefined && <span class="seg-count">{opt.count}</span>}
         </button>
       ))}
     </div>

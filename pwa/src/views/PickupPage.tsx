@@ -3,7 +3,7 @@ import { encode as encodeQr } from 'uqr'
 import {
   Barcode, Check, ChevronLeft, ClipboardPaste, Copy, ExternalLink, KeyRound,
   Loader2, LogOut, MapPin, Maximize2, Package, Plus, QrCode, RefreshCw,
-  Search, ShieldCheck, Sparkles, Trash2, Truck, UserCheck, X,
+  Search, ShieldCheck, ShoppingBag, Sparkles, Store, Trash2, Truck, UserCheck, X,
 } from 'lucide-preact'
 import { api, isAccountSummary } from '../api'
 import { buildSfIdentityCode, encodeCode128Modules, extractSfStaticSeg, extractWaybill, parsePickupSms } from '../../pickup.js'
@@ -14,7 +14,6 @@ import type { usePickupParcels } from '../usePickupParcels'
 import '../styles/pickup.css'
 
 const SF_SEG_KEY = 'nishi.pwa.sfStaticSeg'
-const SAMPLE_SMS = '【菜鸟驿站】您的中通快递包裹已到达郑州师范东校区菜鸟驿站，请凭取件码 12-3-4088 尽快领取，运单号 ZTO773018492019。'
 
 interface TaobaoAccountChoice {
   uniqId: string
@@ -447,52 +446,49 @@ export function PickupPage({
 
   return (
     <div class="sub-view pickup-page">
-      {/* 顶幅湖畔天光摘要头 */}
-      <header class="pickup-horizon">
-        <div class="pickup-horizon-inner">
-          <div class="pickup-top-bar">
-            <button type="button" class="icon-circle" onClick={onBack} aria-label="返回">
-              <ChevronLeft size={22} />
-            </button>
-            <h1>快递取件</h1>
-            <button type="button" class={`pickup-acct-pill ${tbConnected ? 'on' : ''}`} onClick={() => setAcctOpen(true)}>
-              <i />{tbConnected ? (accounts.pickup?.taobao?.nick || maskPhone(accounts.pickup?.taobao?.mobile) || '已连菜鸟') : '绑定账号'}
-            </button>
-          </div>
-
-          <div class="pickup-hero-summary">
-            <div>
-              <span class="pickup-hero-label">校园驿站待取</span>
-              <div class="pickup-hero-num">
-                <strong>{pending.length}</strong>
-                <span>件包裹</span>
-              </div>
-            </div>
-            <div class="pickup-hero-actions">
-              {tbConnected && (
-                <button type="button" class="sky-btn" onClick={syncTaobaoPackages} disabled={syncing}>
-                  <RefreshCw size={14} class={syncing ? 'spin' : ''} />同步驿站
-                </button>
-              )}
-              <button type="button" class="sky-btn accent-fill" onClick={() => setManualOpen(true)}>
-                <Plus size={15} />添码
-              </button>
-            </div>
-          </div>
-
-          {stationSummary.length > 0 && (
-            <div class="pickup-station-chips">
-              {stationSummary.map(([st, cnt]) => (
-                <span key={st} class="pickup-st-chip">
-                  <MapPin size={11} />{st} · {cnt}
-                </span>
-              ))}
-            </div>
-          )}
+      {/* 原生数据优先页头（去掉重复校景图，把空间还给包裹票根与身份码） */}
+      <header class="sub-header pickup-header">
+        <button type="button" class="icon-circle" onClick={onBack} aria-label="返回">
+          <ChevronLeft size={23} strokeWidth={2.2} />
+        </button>
+        <h1>快递取件</h1>
+        <div class="sub-right">
+          <button type="button" class={`pickup-acct-pill ${tbConnected ? 'on' : ''}`} onClick={() => setAcctOpen(true)}>
+            <i />{tbConnected ? (accounts.pickup?.taobao?.nick || maskPhone(accounts.pickup?.taobao?.mobile) || '已连菜鸟') : '绑定账号'}
+          </button>
         </div>
       </header>
 
-      <div class="horizon-sheet pickup-sheet">
+      <div class="sub-pad pickup-sheet">
+        {/* 有包裹或已连账号时才展示紧凑票据摘要条，未绑定空态零冗余占位 */}
+        {(pending.length > 0 || tbConnected) && (
+          <section class="pickup-summary-bar">
+            <div>
+              <span class="pickup-hero-label">待取包裹</span>
+              <div class="pickup-hero-num">
+                <strong>{pending.length}</strong>
+                <span>件</span>
+              </div>
+            </div>
+            <div class="pickup-summary-right">
+              {stationSummary.length > 0 && (
+                <div class="pickup-station-chips">
+                  {stationSummary.map(([st, cnt]) => (
+                    <span key={st} class="pickup-st-chip">
+                      <MapPin size={11} />{st} · {cnt}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {tbConnected && (
+                <button type="button" class="btn soft sm" onClick={syncTaobaoPackages} disabled={syncing}>
+                  <RefreshCw size={14} class={syncing ? 'spin' : ''} />同步驿站
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
         {/* 主切换：包裹 / 身份码 */}
         <Segmented
           value={section}
@@ -505,7 +501,7 @@ export function PickupPage({
 
         {section === 'packages' ? (
           <>
-            {/* 一体化智能录入/查单胶囊 */}
+            {/* 一体化智能录入/查单胶囊（去除开发味示例芯片，只留真实高频操作） */}
             <form class="pickup-omni" onSubmit={handleQuickSubmit}>
               <div class="pickup-omni-row">
                 <Search size={16} color="var(--ink-muted)" style={{ flexShrink: 0 }} />
@@ -536,10 +532,6 @@ export function PickupPage({
               <div class="pickup-quick-bar">
                 <button type="button" onClick={pasteFromClipboard}><ClipboardPaste size={13} />粘贴短信</button>
                 <button type="button" onClick={() => setManualOpen(true)}><Plus size={13} />手动添码</button>
-                <button type="button" onClick={() => onOpenScanner(code => setQuickInput(code))}><QrCode size={13} />扫码</button>
-                {!parcels.length && (
-                  <button type="button" onClick={() => setQuickInput(SAMPLE_SMS)}><Sparkles size={13} />示例</button>
-                )}
               </div>
             </form>
 
@@ -550,15 +542,17 @@ export function PickupPage({
               </div>
             )}
 
-            {/* 待取件 / 已签收 二级筛选 */}
-            <div class="pickup-subtabs">
-              <button type="button" class={statusTab === '待取件' ? 'active' : ''} onClick={() => setStatusTab('待取件')}>
-                待取件 <em>{pending.length}</em>
-              </button>
-              <button type="button" class={statusTab === '已签收' ? 'active' : ''} onClick={() => setStatusTab('已签收')}>
-                已签收 <em>{done.length}</em>
-              </button>
-            </div>
+            {/* 有记录时才展示 待取件 / 已签收 二级筛选，避免空态重复堆叠 0 件 */}
+            {parcels.length > 0 && (
+              <div class="pickup-subtabs">
+                <button type="button" class={statusTab === '待取件' ? 'active' : ''} onClick={() => setStatusTab('待取件')}>
+                  待取件 <em>{pending.length}</em>
+                </button>
+                <button type="button" class={statusTab === '已签收' ? 'active' : ''} onClick={() => setStatusTab('已签收')}>
+                  已签收 <em>{done.length}</em>
+                </button>
+              </div>
+            )}
 
             {visible.length ? (
               <div class="parcel-list">
@@ -589,7 +583,7 @@ export function PickupPage({
                               class={`ticket-pass-toggle ${expanded ? 'open' : ''}`}
                               onClick={() => setExpandedKey(expanded ? null : key)}
                             >
-                              <Barcode size={14} />{expanded ? '收起' : '亮码'}
+                              <Barcode size={14} />{expanded ? '收起' : '条码预览'}
                             </button>
                           )}
                         </div>
@@ -643,9 +637,32 @@ export function PickupPage({
                             <Truck size={13} />轨迹
                           </button>
                         )}
-                        <button type="button" class="ticket-act primary" onClick={() => onToggleParcel(p)}>
-                          <Check size={14} />{p.status === '待取件' ? '已取出' : '恢复待取'}
-                        </button>
+                        {p.status === '待取件' ? (
+                          <>
+                            <button type="button" class="ticket-act ticket-mark" onClick={() => onToggleParcel(p)}>
+                              <Check size={13} />标记已取
+                            </button>
+                            {p.code && (
+                              <button
+                                type="button"
+                                class="ticket-act primary"
+                                onClick={() => setBrightPass({
+                                  title: p.station || p.carrier,
+                                  subtitle: p.trackingNo ? `运单 ${p.trackingNo}` : '请对准驿站高拍仪或扫码枪',
+                                  code: p.code!,
+                                  type: codeFormat,
+                                })}
+                              >
+                                <QrCode size={14} />亮码取件
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span class="ticket-done-state">已取出</span>
+                            <button type="button" class="ticket-act" onClick={() => onToggleParcel(p)}>恢复待取</button>
+                          </>
+                        )}
                         <button type="button" class="ticket-del" onClick={() => onDeleteParcel(p)} aria-label="删除包裹">
                           <Trash2 size={14} />
                         </button>
@@ -664,31 +681,28 @@ export function PickupPage({
                     ? (tbConnected ? '点击右上角「同步驿站」拉取最新包裹，或直接粘贴取件短信离线存码。' : '绑定淘宝账号即可自动同步菜鸟驿站取件码与身份码，也可直接粘贴短信离线存码。')
                     : '取出包裹后点击卡片上的「已取出」，记录会归档到这里。'}
                 </p>
-                {statusTab === '待取件' && (
+                {statusTab === '待取件' && !tbConnected && (
                   <div class="pickup-empty-acts">
-                    {!tbConnected && (
-                      <button type="button" class="btn primary sm" onClick={() => setAcctOpen(true)}>
-                        <UserCheck size={14} />绑定淘宝 / 菜鸟
-                      </button>
-                    )}
-                    <button type="button" class="btn soft sm" onClick={() => setManualOpen(true)}>
-                      <Plus size={14} />手动添码
+                    <button type="button" class="btn primary sm" onClick={() => setAcctOpen(true)}>
+                      <UserCheck size={14} />连接淘宝 / 菜鸟
                     </button>
                   </div>
                 )}
               </div>
             )}
 
-            <div class="section-label"><span>官方驿站直达</span><small>需跳转官方查件时使用</small></div>
+            <div class="section-label"><span>官方驿站直达</span></div>
             <div class="pickup-links">
-              {[
-                ['菜鸟驿站', 'https://www.cainiao.com/'],
-                ['淘宝物流', 'https://m.taobao.com/'],
-                ['拼多多', 'https://mobile.yangkeduo.com/'],
-                ['顺丰速运', 'https://www.sf-express.com/'],
-              ].map(([name, href]) => (
+              {([
+                ['菜鸟驿站', 'https://www.cainiao.com/', Store],
+                ['淘宝物流', 'https://m.taobao.com/', ShoppingBag],
+                ['拼多多', 'https://mobile.yangkeduo.com/', Package],
+                ['顺丰速运', 'https://www.sf-express.com/', Truck],
+              ] as const).map(([name, href, LinkIcon]) => (
                 <a key={name} href={href} target="_blank" rel="noopener noreferrer" class="pickup-link-chip">
-                  <span>{name}</span><ExternalLink size={12} />
+                  <LinkIcon size={15} strokeWidth={1.8} class="pl-ico" aria-hidden="true" />
+                  <span>{name}</span>
+                  <ExternalLink size={11} />
                 </a>
               ))}
             </div>

@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import { encode as encodeQr } from 'uqr'
 import {
-  Bell, Calendar, Check, ChevronLeft, ChevronRight, Compass, ExternalLink,
+  Bell, Calendar, Check, ChevronLeft, ChevronRight, Compass, ExternalLink, Eye, EyeOff,
   Loader2, LocateFixed, LogOut, MapPin, MessageSquare, QrCode, RefreshCw,
   ScanLine, Search, Star, Users, X,
 } from 'lucide-preact'
 import { api } from '../api'
 import { parsePocketQr } from '../directClients'
 import { BottomSheet } from '../components/BottomSheet'
-import { Segmented, maskPhone } from '../components/Primitives'
+import { Segmented, SubHeader, maskPhone } from '../components/Primitives'
 import type { AccountsSummary } from '../types'
 import '../styles/pocket.css'
 
@@ -83,6 +83,7 @@ export function PocketPage({
   // 登录态
   const [acct, setAcct] = useState(accounts.teaching.account || '')
   const [pwd, setPwd] = useState('')
+  const [showPwd, setShowPwd] = useState(false)
   const [challenge, setChallenge] = useState<{ phone: string } | null>(null)
   const [smsCode, setSmsCode] = useState('')
   const [busy, setBusy] = useState(false)
@@ -384,56 +385,45 @@ export function PocketPage({
 
   return (
     <div class="sub-view pocket-page">
-      <header class="pocket-horizon">
-        <div class="pocket-horizon-inner">
-          <div class="pocket-top-bar">
-            <button type="button" class="icon-circle" onClick={onBack} aria-label="返回">
-              <ChevronLeft size={22} />
+      <SubHeader
+        title="PU 口袋"
+        onBack={onBack}
+        right={connected && (
+          <div class="pocket-top-acts">
+            <button type="button" class="icon-circle" onClick={() => setQrOpen(true)} aria-label="我的 PU 身份码" title="我的 PU 身份码">
+              <QrCode size={17} />
             </button>
-            <h1>PU 口袋 · 第二课堂</h1>
-            <div class="pocket-top-acts">
-              {connected && (
-                <>
-                  <button type="button" class="pocket-sky-ico" onClick={() => setQrOpen(true)} aria-label="我的 PU 身份码" title="我的 PU 身份码">
-                    <QrCode size={17} />
-                  </button>
-                  <button type="button" class="pocket-sky-ico" onClick={() => onOpenScanner(handleScanQr)} aria-label="扫一扫" title="扫活动码 / 签到码">
-                    <ScanLine size={17} />
-                  </button>
-                  <button type="button" class="pocket-sky-ico" onClick={logout} aria-label="退出 PU 口袋" title="退出登录">
-                    <LogOut size={16} />
-                  </button>
-                </>
-              )}
-            </div>
+            <button type="button" class="icon-circle" onClick={() => onOpenScanner(handleScanQr)} aria-label="扫一扫" title="扫活动码 / 签到码">
+              <ScanLine size={17} />
+            </button>
+            <button type="button" class="icon-circle" onClick={logout} aria-label="退出 PU 口袋" title="退出登录">
+              <LogOut size={16} />
+            </button>
           </div>
+        )}
+      />
 
-          {connected ? (
-            <>
-              <div class="pocket-kpis">
-                <div><span>二课学分</span><strong>{stats.credit}</strong></div>
-                <div><span>诚信值</span><strong>{stats.integrity}</strong></div>
-                <div><span>PU 豆</span><strong>{stats.beans}</strong></div>
-              </div>
-              <div class="pocket-todo-chips">
-                <button type="button" class={stats.signInTodo ? 'hot' : ''} onClick={() => { setSection('activities'); setKind('待签到') }}>
-                  待签到 <em>{stats.signInTodo}</em>
-                </button>
-                <button type="button" class={stats.signOutTodo ? 'hot' : ''} onClick={() => { setSection('activities'); setKind('待签退') }}>
-                  待签退 <em>{stats.signOutTodo}</em>
-                </button>
-                <button type="button" class={stats.evaluateTodo ? 'hot' : ''} onClick={() => { setSection('activities'); setKind('待评价') }}>
-                  待评价 <em>{stats.evaluateTodo}</em>
-                </button>
-              </div>
-            </>
-          ) : (
-            <p class="pocket-guest-sub">郑州师范学院第二课堂 · 活动报名、日历、签到、部落与消息一站打通</p>
-          )}
-        </div>
-      </header>
-
-      <div class="horizon-sheet pocket-sheet">
+      <div class="sub-pad pocket-sheet">
+        {connected && (
+          <section class="pocket-summary-card">
+            <div class="pocket-kpis">
+              <div class="kpi-cell lead"><span>二课学分</span><strong>{stats.credit}</strong></div>
+              <div class="kpi-cell"><span>诚信值</span><strong>{stats.integrity}</strong></div>
+              <div class="kpi-cell"><span>PU 豆</span><strong>{stats.beans}</strong></div>
+            </div>
+            <div class="pocket-todo-chips">
+              <button type="button" class={stats.signInTodo ? 'hot' : ''} onClick={() => { setSection('activities'); setKind('待签到') }}>
+                待签到 <em>{stats.signInTodo}</em>
+              </button>
+              <button type="button" class={stats.signOutTodo ? 'hot' : ''} onClick={() => { setSection('activities'); setKind('待签退') }}>
+                待签退 <em>{stats.signOutTodo}</em>
+              </button>
+              <button type="button" class={stats.evaluateTodo ? 'hot' : ''} onClick={() => { setSection('activities'); setKind('待评价') }}>
+                待评价 <em>{stats.evaluateTodo}</em>
+              </button>
+            </div>
+          </section>
+        )}
         {!connected ? (
           challenge ? (
             <form class="card service-form" onSubmit={verifySms} noValidate>
@@ -454,10 +444,18 @@ export function PocketPage({
             <form class="card service-form" onSubmit={login} noValidate>
               <div class="service-heading">
                 <span class="squircle lg tint-blue"><Compass size={24} /></span>
-                <div><strong>登录 PU 口袋</strong><p>手机浏览器直连官方接口，会话仅保存在当前设备本地</p></div>
+                <div><strong>登录 PU 口袋</strong><p>浏览器直连官方接口，会话仅保存在本机</p></div>
               </div>
               <div class="field"><label>学号 / 手机号</label><input value={acct} onInput={e => setAcct((e.target as HTMLInputElement).value)} placeholder="PU 口袋学号或手机号" /></div>
-              <div class="field"><label>密码</label><input type="password" value={pwd} onInput={e => setPwd((e.target as HTMLInputElement).value)} placeholder="请输入密码" /></div>
+              <div class="field">
+                <label>密码</label>
+                <div class="pwd-field">
+                  <input type={showPwd ? 'text' : 'password'} value={pwd} onInput={e => setPwd((e.target as HTMLInputElement).value)} placeholder="请输入密码" />
+                  <button type="button" class="icon-circle" onClick={() => setShowPwd(v => !v)} aria-label={showPwd ? '隐藏密码' : '显示密码'}>
+                    {showPwd ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+              </div>
               <button type="submit" class="btn primary full" disabled={busy}>
                 {busy ? <><Loader2 size={17} class="spin" />正在登录…</> : '登录 PU 口袋'}
               </button>

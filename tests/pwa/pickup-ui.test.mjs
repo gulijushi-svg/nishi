@@ -133,6 +133,25 @@ test('single-account login fetches packages immediately and never persists them'
   assert.deepEqual(ui.saved().parcels, [manual])
 })
 
+test('pending ticket primary action opens fullscreen pickup pass while marking taken is secondary', async t => {
+  const ui = await mount(t, { parcels: [manual] })
+  await ui.wait(() => ui.codes().includes(manual.code), 'manual parcel visible')
+  const primary = ui.$('.parcel-ticket .ticket-act.primary')
+  assert.match(primary.textContent, /亮码/)
+  assert.match(ui.$('.parcel-ticket .ticket-mark').textContent, /标记已取/)
+  await ui.click(() => ui.$('.parcel-ticket .ticket-act.primary'))
+  await ui.wait(() => ui.$('.bright-pass-overlay'), 'fullscreen pass opened')
+  assert.equal(ui.$('.bright-pass-val').textContent, manual.code)
+  await ui.click(() => ui.$('.bright-pass-close'))
+  await ui.wait(() => !ui.$('.bright-pass-overlay'), 'fullscreen pass closed')
+  await ui.click(() => ui.$('.parcel-ticket .ticket-mark'))
+  await ui.wait(() => !ui.codes().includes(manual.code), 'marked parcel leaves pending list')
+  await ui.click('已签收')
+  await ui.wait(() => ui.$('.parcel-ticket .ticket-done-state'), 'done tab state label')
+  assert.equal(ui.$('.parcel-ticket .ticket-done-state')?.textContent, '已取出')
+  await ui.wait(() => ui.saved().parcels?.[0]?.status === '已签收', 'persisted taken status')
+})
+
 test('malformed responses and verification errors keep the login sheet open without syncing', async t => {
   const replies = [
     { needsAccountSelect: true, accounts: [] },
@@ -186,7 +205,7 @@ test('restored login, waybill search, backup export and profile logout preserve 
   await ui.click('查询')
   await ui.wait(() => ui.codes().includes(result.code), 'waybill result')
   assert.deepEqual(ui.codes(), [result.code, remote.code, manual.code])
-  await ui.click(() => ui.$('.parcel-ticket:last-child .ticket-act.primary'))
+  await ui.click(() => ui.$('.parcel-ticket:last-child .ticket-mark'))
   assert.deepEqual(ui.codes(), [result.code, remote.code])
   await ui.navigate('home')
   assert.match(ui.buttons('快递取件').textContent, /2 件待取/)
@@ -266,7 +285,7 @@ test('login on the identity tab loads both services and ignores an older identit
 test('a logout in another tab dismisses the open pickup code and clears the home count', async t => {
   const ui = await mount(t, { initial: '账号甲' })
   await ui.wait(() => ui.codes().includes(remote.code), 'synced parcels')
-  await ui.click('亮码')
+  await ui.click('条码预览')
   await ui.click('二维码')
   await ui.click('全屏亮码')
   assert.ok(ui.$('.bright-pass-code .pickup-qr-svg'))

@@ -53,7 +53,7 @@ export function WelcomeView({
       <section class="welcome-panel">
         <div class="welcome-inner">
           <header class="welcome-brand">
-            <BrandLogo label="泥石" />
+            <span class="welcome-mark-wrap"><BrandLogo label="泥石" /></span>
             <div>
               <h1>欢迎使用<span>泥石</span></h1>
               <p class="welcome-sub" role="status">{offline ? '已离线，可体验演示或导入课表' : '使用郑州师范学院教务账号登录'}</p>
@@ -84,8 +84,8 @@ export function WelcomeView({
           </form>
           <div class="welcome-div">其他方式</div>
           <div class="welcome-alternatives">
-            <button type="button" disabled={busy} onClick={onEnterDemo}><Play size={17} />体验演示</button>
-            <button type="button" disabled={busy} onClick={onOpenImport}><FileUp size={18} />离线导入</button>
+            <button type="button" disabled={busy} onClick={onEnterDemo}><Play size={16} strokeWidth={1.9} />体验演示</button>
+            <button type="button" disabled={busy} onClick={onOpenImport}><FileUp size={16} strokeWidth={1.9} />离线导入</button>
           </div>
           <footer class="welcome-foot">
             <p><ShieldCheck size={15} />密码仅用于教务认证，泥石不会保存密码</p>

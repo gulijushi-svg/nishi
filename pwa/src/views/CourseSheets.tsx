@@ -172,10 +172,12 @@ export function NoteFormSheetContent({
   initial,
   courseNames,
   onSave,
+  onDelete,
 }: {
   initial?: Partial<CourseNote>
   courseNames: string[]
   onSave: (note: CourseNote) => void
+  onDelete?: () => void
 }) {
   const [kind, setKind] = useState<CourseNote['kind']>(initial?.kind || '作业')
   const [course, setCourse] = useState(initial?.course || '')
@@ -220,6 +222,11 @@ export function NoteFormSheetContent({
         <textarea rows={3} value={content} onInput={e => setContent((e.target as HTMLTextAreaElement).value)} placeholder="记录作业要求、课堂重点或复习考点…" />
       </div>
       <button type="submit" class="btn primary full">保存记录</button>
+      {onDelete && (
+        <button type="button" class="btn danger full" style={{ marginTop: 10 }} onClick={onDelete}>
+          <Trash2 size={15} />删除该条记录
+        </button>
+      )}
     </form>
   )
 }

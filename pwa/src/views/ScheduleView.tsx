@@ -18,23 +18,43 @@ const courseWords = typeof Intl.Segmenter === 'function'
   ? new Intl.Segmenter('zh-CN', { granularity: 'word' })
   : null
 
-function WeekCourseName({ name }: { name: string }) {
-  const match = name.match(/^([\u4e00-\u9fff]{4,8})(（.）)?$/u)
-  if (!courseWords || !match) return <strong>{name}</strong>
-  const words = Array.from(courseWords.segment(match[1]), item => item.segment)
-  if (match[2]) words.push(match[2])
-  if (words.length > 4 || words.some(w => w.length < 2 || w.length > 3)) return <strong>{name}</strong>
-  return <strong class="word-wrap">{words.map((word, i) => i ? [<wbr />, word] : word)}</strong>
+function WeekCourseName({ name, tight }: { name: string; tight: boolean }) {
+  const display = tight ? name.replace(/（/g, '(').replace(/）/g, ')') : name
+  const match = display.match(/^([\u4e00-\u9fff]{4,9})(\(.{1,2}\))?$/u)
+  if (!courseWords || !match) return <strong>{display}</strong>
+  const rawWords = Array.from(courseWords.segment(match[1]), item => item.segment)
+  // 把单字虚词并回相邻词组，保证 <wbr> 断点全部落在 >=2 字的语义块边界，绝不拆词或留孤字
+  const words: string[] = []
+  for (const word of rawWords) {
+    if (words.length && (word.length < 2 || words[words.length - 1].length < 2)) words[words.length - 1] += word
+    else words.push(word)
+  }
+  if (words[0]?.length === 1 && words.length > 1) { words[1] = words[0] + words[1]; words.shift() }
+  // 窄列安全块长：超过 3 字的整词按 2 字节奏细分（如 线性代数 -> 线性/代数），保证任何块都能完整放下
+  const chunks: string[] = []
+  for (const word of words) {
+    let rest = word
+    while (rest.length > 3) { chunks.push(rest.slice(0, 2)); rest = rest.slice(2) }
+    chunks.push(rest)
+  }
+  if (chunks.some(w => w.length < 2 || w.length > 3)) return <strong>{display}</strong>
+  const tokens = match[2] ? [...chunks, match[2]] : chunks
+  return <strong class="word-wrap">{tokens.map((word, i) => i ? [<wbr key={`${i}-${word}`} />, word] : word)}</strong>
 }
 
 function compactPlace(place: string, tight: boolean, single: boolean) {
   const text = place.trim().replace(/\s+/g, ' ')
   const room = text.match(/[A-Z]?[-－]?\d{2,4}[A-Z]?(?=室?$)/i)?.[0]
+  if (tight) {
+    if (room) return room
+    if (text.includes('报告厅')) return '报告厅'
+    if (text.includes('田径场')) return '田径场'
+    const short = text.replace(/楼\s*/g, '').replace(/\s+/g, '').trim()
+    return short.slice(0, 3)
+  }
   if (single && room) return room
-  if (!tight) return text
-  const short = text.replace(/楼\s*/g, ' ').trim()
-  if (room && short.length > 9) return room
-  return short.replace(/([a-z0-9])-(?=\d)/ig, '$1‑')
+  // 5 天 / 常规列宽：楼栋与房号分段自然折行，房号连字符不断开，报告厅不挤单字
+  return text.replace(/楼(?=\S)/, '楼 ').replace(/校区(?=\S)/, '校区 ').replace(/图书馆报告厅/, '图书馆 报告厅').replace(/([A-Za-z])-(?=\d)/g, '$1‑')
 }
 
 function nowLineOffset(periods: { start: string; end: string }[], now: Date): number | null {
@@ -131,82 +151,87 @@ export function ScheduleView({
   const changePeriod = (delta: number) => isMonth ? shiftMonth(delta) : onWeekChange(week + delta)
   const showToday = isMonth ? selectedDay !== today : !isCurrent && week !== currentWeek(state, today)
 
-  const modeToolbar = (
-    <div class="sched-toolbar">
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <Segmented
-          value={mode}
-          onChange={value => {
-            if (value === 'month' && weekOf(state.termStart, selectedDay) !== week) {
-              selectDate(isCurrent ? today : weekStart)
-            }
-            setMode(value)
-          }}
-          options={[
-            { value: 'week', label: '周课表' },
-            { value: 'agenda', label: '日程' },
-            { value: 'month', label: '月历' },
-          ]}
-        />
-      </div>
-      {mode === 'week' && (
-        <button type="button" class="day-toggle" aria-label={state.showWeekend ? '隐藏周末，切换到 5 天' : '显示周末，切换到 7 天'} onClick={onToggleWeekend}>
-          {state.showWeekend ? '7 天' : '5 天'}
-        </button>
-      )}
-    </div>
+  const modeSegmented = (
+    <Segmented
+      value={mode}
+      onChange={value => {
+        if (value === 'month' && weekOf(state.termStart, selectedDay) !== week) {
+          selectDate(isCurrent ? today : weekStart)
+        }
+        setMode(value)
+      }}
+      options={[
+        { value: 'week', label: '周课表' },
+        { value: 'agenda', label: '日程' },
+        { value: 'month', label: '月历' },
+      ]}
+    />
   )
+
+  const dayToggleBtn = mode === 'week' ? (
+    <div class="day-seg" role="group" aria-label="显示天数">
+      <button type="button" class={!state.showWeekend ? 'on' : ''} aria-pressed={!state.showWeekend} onClick={() => { if (state.showWeekend) onToggleWeekend() }}>5 天</button>
+      <button type="button" class={state.showWeekend ? 'on' : ''} aria-pressed={state.showWeekend} onClick={() => { if (!state.showWeekend) onToggleWeekend() }}>7 天</button>
+    </div>
+  ) : null
 
   return (
     <div class="tab-view schedule">
-      {/* 移动端：钟楼尖顶湖畔天光顶幅 */}
-      <header class="tab-horizon sched-horizon mobile-only">
+      {/* 移动端：原生毛玻璃数据顶栏（翻周控件紧凑成组，课表收进左右对称安全边距） */}
+      <header class="sched-mobile-head">
         <div class="sched-top-bar">
           <div class="wk-nav">
             <h1 aria-live="polite">{isMonth ? `${monthCursor.month} 月` : `第 ${week} 周`}</h1>
-            <button type="button" class="icon-circle" disabled={!isMonth && week <= 1}
-              onClick={() => changePeriod(-1)} aria-label={isMonth ? '上个月' : '上一周'}><ChevronLeft size={18} /></button>
-            <button type="button" class="icon-circle" disabled={!isMonth && week >= state.weekCount}
-              onClick={() => changePeriod(1)} aria-label={isMonth ? '下个月' : '下一周'}><ChevronRight size={18} /></button>
+            <div class="wk-stepper">
+              <button type="button" class="icon-circle" disabled={!isMonth && week <= 1}
+                onClick={() => changePeriod(-1)} aria-label={isMonth ? '上个月' : '上一周'}><ChevronLeft size={16} /></button>
+              <button type="button" class="icon-circle" disabled={!isMonth && week >= state.weekCount}
+                onClick={() => changePeriod(1)} aria-label={isMonth ? '下个月' : '下一周'}><ChevronRight size={16} /></button>
+            </div>
             <span class="wk-range">
               {isMonth ? `${monthCursor.year} 年` : `${prettyShort(weekStart)} – ${prettyShort(weekEnd)}`}
-              {showToday && <button type="button" class="sky-reset" onClick={() => selectDate(today)}>{isMonth ? '今天' : '本周'}</button>}
+              {showToday && <button type="button" class="today-chip" onClick={() => selectDate(today)}>{isMonth ? '今天' : '本周'}</button>}
             </span>
           </div>
           <div class="sched-actions">
             <button type="button" class="icon-circle" onClick={sync} disabled={syncing} aria-label="同步教务课表"><RefreshCw size={16} class={syncing ? 'spin' : ''} /></button>
             <button type="button" class="icon-circle" onClick={onOpenTerm} aria-label="学期与作息"><SlidersHorizontal size={16} /></button>
-            <button type="button" class="icon-circle add-sky" onClick={() => onAddAt(weekday(isMonth ? selectedDay : today), 1)} aria-label="添加课程"><Plus size={18} /></button>
+            <button type="button" class="icon-circle add-primary" onClick={() => onAddAt(weekday(isMonth ? selectedDay : today), 1)} aria-label="添加课程"><Plus size={18} /></button>
           </div>
+        </div>
+        <div class="sched-toolbar">
+          <div style={{ flex: 1, minWidth: 0 }}>{modeSegmented}</div>
+          {dayToggleBtn}
         </div>
       </header>
 
-      <div class="horizon-sheet sheet-tight">
-        {/* 桌面端：单行三段顶栏 */}
+      <div class="page-native-body tight">
+        {/* 桌面端：单行三段顶栏（7天切换归入右侧工具群组，中栏纯粹对齐） */}
         <div class="sched-desktop-bar">
           <div class="wk-nav">
             <h1>{isMonth ? `${monthCursor.month} 月` : `第 ${week} 周`}</h1>
-            <button type="button" class="icon-circle" disabled={!isMonth && week <= 1}
-              onClick={() => changePeriod(-1)} aria-label={isMonth ? '上个月' : '上一周'}><ChevronLeft size={18} /></button>
-            <button type="button" class="icon-circle" disabled={!isMonth && week >= state.weekCount}
-              onClick={() => changePeriod(1)} aria-label={isMonth ? '下个月' : '下一周'}><ChevronRight size={18} /></button>
+            <div class="wk-stepper">
+              <button type="button" class="icon-circle" disabled={!isMonth && week <= 1}
+                onClick={() => changePeriod(-1)} aria-label={isMonth ? '上个月' : '上一周'}><ChevronLeft size={16} /></button>
+              <button type="button" class="icon-circle" disabled={!isMonth && week >= state.weekCount}
+                onClick={() => changePeriod(1)} aria-label={isMonth ? '下个月' : '下一周'}><ChevronRight size={16} /></button>
+            </div>
             <span class="wk-range">
               {isMonth ? `${monthCursor.year} 年` : `${prettyShort(weekStart)} – ${prettyShort(weekEnd)}`}
               {showToday && <button type="button" class="btn-text" onClick={() => selectDate(today)}>{isMonth ? '今天' : '本周'}</button>}
             </span>
           </div>
-          {modeToolbar}
+          <div class="sched-toolbar">{modeSegmented}</div>
           <div class="sched-actions">
+            {dayToggleBtn}
             <button type="button" class="icon-circle" onClick={sync} disabled={syncing} aria-label="同步教务课表"><RefreshCw size={17} class={syncing ? 'spin' : ''} /></button>
             <button type="button" class="icon-circle" onClick={onOpenTerm} aria-label="学期与作息"><SlidersHorizontal size={17} /></button>
             <button type="button" class="icon-circle add-desk" onClick={() => onAddAt(weekday(isMonth ? selectedDay : today), 1)} aria-label="添加课程"><Plus size={18} /></button>
           </div>
         </div>
 
-        <div class="sched-mobile-toolbar">{modeToolbar}</div>
-
         {mode === 'week' && (
-          <div class="wk-wrap" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={() => { swipeStart.current = null }}>
+          <div class={`wk-wrap ${state.showWeekend ? 'tight-days' : ''}`} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={() => { swipeStart.current = null }}>
             <div class="wk-head" style={{ gridTemplateColumns: `var(--gutter) repeat(${dayCount}, minmax(0, 1fr))` }}>
               <div class="wk-corner">
                 <strong>{+weekStart.slice(5, 7)}</strong>
@@ -274,12 +299,13 @@ export function ScheduleView({
                             '--card-fill': pal.bg,
                             '--card-text': pal.title,
                             '--card-accent': pal.dot,
+                            '--card-dark-accent': pal.darkDot || pal.dot,
                             '--card-dark-bg': pal.darkBg || '#1c2c46',
                             '--card-dark-text': pal.darkTitle || '#dbeafe',
                           }}
                           onClick={() => clash ? setConflict(items) : onSelectCourse(c, state.courses.indexOf(c))}
                         >
-                          <WeekCourseName name={c.name} />
+                          <WeekCourseName name={c.name} tight={state.showWeekend} />
                           {clash ? <span>冲突 ×{items.length}</span> : c.place && (
                             <span>{compactPlace(c.place, state.showWeekend, startPeriod === endPeriod)}</span>
                           )}

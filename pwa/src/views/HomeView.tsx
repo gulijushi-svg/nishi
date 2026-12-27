@@ -1,8 +1,7 @@
-import { BrandLogo } from '../components/BrandLogo'
 import { useMemo, useState } from 'preact/hooks'
 import {
   ArrowRight, Bell, CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp,
-  Clock3, Compass, DoorOpen, Droplets, FlaskConical, GraduationCap, MapPin, Megaphone, Package,
+  Clock3, Compass, DoorOpen, Droplets, FlaskConical, GraduationCap, KeyRound, MapPin, Megaphone, Package,
   Plus, Sun, Trophy, WashingMachine, Zap,
 } from 'lucide-preact'
 import { addDays, coursesOn, dateKey, nextCourse, weekOf, weekday } from '../../calendar.js'
@@ -20,10 +19,10 @@ const readKey = 'nishi.pwa.readAnnouncement'
 
 function compactDeviceLabel(raw: string): string {
   const s = String(raw || '').trim()
-  if (!s || s.length <= 6) return s
-  const m = /^([^从第东南西北（(]{2,6}(?:[一二三四五六七八九十\d]+[楼层]|大厅|宿舍))/.exec(s)
+  if (!s || s.length <= 5) return s
+  const m = /^([^从第东南西北（(]{2,5}(?:[一二三四五六七八九十\d]+[楼层]|大厅|宿舍))/.exec(s)
   if (m) return m[1]
-  return `${s.slice(0, 5)}…`
+  return `${s.slice(0, 4)}…`
 }
 
 type HomeProps = {
@@ -52,80 +51,126 @@ function LiveUtilities({ state, accounts, waterSummary, washSummary, onOpenSub }
   const parcels = state.parcels.filter(p => p.status === '待取件')
   const tasks = state.notices.tasks.filter(t => !state.doneTaskKeys.includes(t.key))
 
-  const rawLinks = [
+  // 固定高频生活 4 项作为移动端完整可见首排（零裁切、零肌肉记忆漂移，且始终挂载快递取件）
+  const primaryLinks = [
     {
       id: 'electricity' as const, Icon: Zap, name: '宿舍电费', tone: 'amber',
-      val: room ? `${room.remainingKwh.toFixed(1)} 度` : '查询余电', title: '',
-      live: Boolean(room), low, priority: low ? 10 : room ? 6 : 2,
-    },
-    {
-      id: 'grades' as const, Icon: Trophy, name: '学业成绩', tone: 'indigo',
-      val: gradeSum.gpa !== null ? `GPA ${gradeSum.gpa.toFixed(2)}` : '绩点学分', title: '',
-      live: gradeSum.gpa !== null, low: false, priority: gradeSum.gpa !== null ? 7 : 1,
+      val: room ? `${room.remainingKwh.toFixed(1)} 度` : '查余电', title: '',
+      live: Boolean(room), low,
     },
     {
       id: 'pickup' as const, Icon: Package, name: '快递取件', tone: 'amber',
-      val: parcels.length ? `${parcels.length} 件待取` : (accounts.pickup?.taobao?.connected ? '菜鸟已连' : '取件 · 亮码'), title: '',
-      live: parcels.length > 0 || Boolean(accounts.pickup?.taobao?.connected), low: false, priority: parcels.length > 0 ? 9 : 3,
+      val: parcels.length ? `${parcels.length} 件待取` : (accounts.pickup?.taobao?.connected ? '菜鸟已连' : '取件亮码'), title: '',
+      live: parcels.length > 0 || Boolean(accounts.pickup?.taobao?.connected), low: false,
     },
     {
       id: 'water' as const, Icon: Droplets, name: '校园喝水', tone: 'blue',
-      val: waterSummary.activeSec ? fmtMin(waterSummary.activeSec) : compactDeviceLabel(waterSummary.deviceName) || (accounts.water.connected ? '选择设备' : '扫码接水'),
+      val: waterSummary.activeSec ? fmtMin(waterSummary.activeSec) : compactDeviceLabel(waterSummary.deviceName) || (accounts.water.connected ? '选设备' : '扫码接水'),
       title: waterSummary.deviceName,
-      live: Boolean(waterSummary.activeSec), low: false, priority: waterSummary.activeSec ? 11 : 2,
+      live: Boolean(waterSummary.activeSec), low: false,
     },
     {
       id: 'wash' as const, Icon: WashingMachine, name: '自助洗衣', tone: 'indigo',
       val: washSummary.freeCount !== null ? `${washSummary.freeCount} 台空闲` : '扫码洗衣', title: '',
-      live: washSummary.freeCount !== null && washSummary.freeCount > 0, low: false, priority: washSummary.freeCount ? 8 : 2,
+      live: washSummary.freeCount !== null && washSummary.freeCount > 0, low: false,
     },
+  ]
+
+  const connectedCount = [
+    accounts.teaching.connected,
+    accounts.xuexitong.connected,
+    accounts.water.connected,
+    accounts.wash.connected,
+    accounts.pocket.connected,
+    Boolean(accounts.pickup?.taobao?.connected),
+  ].filter(Boolean).length
+
+  const extraGridLinks = [
     {
-      id: 'classroom' as const, Icon: DoorOpen, name: '空教室', tone: 'teal',
-      val: '自习室查询', title: '', live: false, low: false, priority: 4,
-    },
-    {
-      id: 'notices' as const, Icon: GraduationCap, name: '学习通', tone: 'teal',
-      val: tasks.length ? `${tasks.length} 项待办` : state.notices.changes.length ? `${state.notices.changes.length} 条调课` : '作业通知', title: '',
-      live: tasks.length > 0 || state.notices.changes.length > 0, low: false, priority: tasks.length > 0 ? 8 : 1,
+      id: 'grades' as const, Icon: Trophy, name: '学业成绩', tone: 'indigo',
+      val: gradeSum.gpa !== null ? `GPA ${gradeSum.gpa.toFixed(2)}` : '绩点学分', title: '',
+      live: gradeSum.gpa !== null, low: false,
     },
     {
       id: 'exams' as const, Icon: CalendarClock, name: '考试安排', tone: 'rose',
       val: state.exams.length ? `${state.exams.length} 场考试` : '考场座位', title: '',
-      live: state.exams.length > 0, low: false, priority: state.exams.length > 0 ? 7 : 1,
+      live: state.exams.length > 0, low: false,
     },
     {
-      id: 'pocket' as const, Icon: Compass, name: 'PU 口袋', tone: 'blue',
-      val: accounts.pocket.connected ? '活动签到' : '第二课堂', title: '',
-      live: accounts.pocket.connected, low: false, priority: 0,
+      id: 'notices' as const, Icon: GraduationCap, name: '学习通', tone: 'teal',
+      val: tasks.length ? `${tasks.length} 项待办` : state.notices.changes.length ? `${state.notices.changes.length} 条调课` : '作业通知', title: '',
+      live: tasks.length > 0 || state.notices.changes.length > 0, low: false,
+    },
+    {
+      id: 'classroom' as const, Icon: DoorOpen, name: '空教室', tone: 'teal',
+      val: '自习查询', title: '', live: false, low: false,
     },
   ]
-  const links = [...rawLinks].sort((a, b) => b.priority - a.priority)
+
+  const pocketLink = {
+    id: 'pocket' as const, Icon: Compass, name: 'PU 口袋', tone: 'blue',
+    val: accounts.pocket.connected ? '活动签到' : '第二课堂', title: '',
+    live: accounts.pocket.connected, low: false,
+  }
+
+  const accountLink = {
+    id: 'accounts' as const, Icon: KeyRound, name: '服务账户', tone: 'indigo',
+    val: `已连 ${connectedCount}/6`, title: '',
+    live: connectedCount > 0, low: false,
+  }
+
+  type UtilLink = {
+    id: Exclude<SubRoute, null>
+    Icon: typeof Zap
+    name: string
+    tone: string
+    val: string
+    title: string
+    live: boolean
+    low: boolean
+  }
+
+  const renderTile = (
+    { id, Icon, name, tone, val, title, live, low: isLow }: UtilLink,
+    extraCls = '',
+  ) => (
+    <button
+      key={id}
+      type="button"
+      title={title || undefined}
+      onClick={() => onOpenSub(id)}
+      class={`util-cap ${live ? 'is-live' : ''} ${isLow ? 'is-low' : ''} ${extraCls}`}
+    >
+      <span class="util-cap-head">
+        <span class={`util-ico tone-${tone}`}><Icon size={17} strokeWidth={1.9} /></span>
+        <span class="util-cap-name">{name}</span>
+      </span>
+      <span class="util-cap-val">{val}</span>
+    </button>
+  )
 
   return (
     <section class="util-section">
       <div class="util-head">
-        <h2>校园服务</h2>
-        <div class="util-head-actions">
-          <button type="button" class="util-toggle" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
-            {expanded ? <>收起<ChevronUp size={14} /></> : <>全部 ({links.length})<ChevronDown size={14} /></>}
-          </button>
-          <button type="button" class="ledger-link" onClick={() => onOpenSub('accounts')}>
-            账户<ChevronRight size={14} />
-          </button>
-        </div>
+        <h2>常用服务</h2>
+        <button type="button" class="util-toggle" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
+          {expanded ? <>收起<ChevronUp size={14} /></> : <>全部服务<ChevronDown size={14} /></>}
+        </button>
       </div>
-      <div class={`util-rail-wrap ${expanded ? 'is-expanded' : ''}`}>
-        <div class={`util-rail ${expanded ? 'expanded' : ''}`}>
-          {links.map(({ id, Icon, name, tone, val, title, live, low: isLow }) => (
-            <button key={id} type="button" title={title || undefined} onClick={() => onOpenSub(id)} class={`util-cap ${live ? 'is-live' : ''} ${isLow ? 'is-low' : ''}`}>
-              <span class="util-cap-top">
-                <span class={`util-ico tone-${tone}`}><Icon size={14} strokeWidth={2} /></span>
-                <span class="util-cap-name">{name}</span>
-                {(live || isLow) && <i class="util-live-dot" />}
-              </span>
-              <span class="util-cap-val">{val}</span>
-            </button>
-          ))}
+
+      {/* 单份 DOM：移动端首排 4 项高频瓷贴 + 展开后 6 项同构 3×2 服务矩阵；桌面端自动排成一体化 3×3 列表格 */}
+      <div class="util-group">
+        <div class="util-primary-row">
+          {primaryLinks.map(item => renderTile(item))}
+        </div>
+        <div class={`fold-wrap ${expanded ? 'open' : ''}`}>
+          <div class="fold-inner">
+            <div class="util-extra-grid">
+              {extraGridLinks.map(item => renderTile(item))}
+              {renderTile(pocketLink)}
+              {renderTile(accountLink, 'mobile-only-tile')}
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -152,7 +197,11 @@ export function HomeView(props: HomeProps) {
   const end = (c: CourseBlock) => state.periods[c.endPeriod - 1]?.end
   const dateLabel = (d: string) => d === today ? '今天' : d === addDays(today, 1) ? '明天' : pretty(d)
 
-  // 钟楼天光轴滑扫预演状态
+  // 已下课记录折叠状态 + 短勾选反馈状态
+  const [showPast, setShowPast] = useState(false)
+  const [checkingId, setCheckingId] = useState<string | null>(null)
+
+  // 天光轴滑扫预演状态
   const [scrubMin, setScrubMin] = useState<number | null>(null)
   const preview = useMemo(() => {
     if (scrubMin === null) return null
@@ -160,13 +209,13 @@ export function HomeView(props: HomeProps) {
   }, [scrubMin, todayCourses, state.periods])
 
   const dayRatio = clampDayRatio(scrubMin ?? nowMinutes)
-  // 随天光比例温和调节校景亮度（清晨微亮 -> 正午清晰 -> 黄昏与晚间渐沉）
-  const dayBrightness = Number((1.02 - Math.abs(dayRatio - 0.36) * 0.42).toFixed(2))
+  const dayBrightness = Number((1.02 - Math.abs(dayRatio - 0.36) * 0.40).toFixed(2))
 
   const [read, setRead] = useState(() => {
     try { return localStorage.getItem(readKey) } catch { return null }
   })
   const annKey = announcement && `${announcement.id}:${announcement.createdAt}`
+  const hasUnreadAnn = Boolean(announcement && read !== annKey)
   const readAnnouncement = () => {
     if (!announcement || !annKey) return
     setRead(annKey)
@@ -194,7 +243,7 @@ export function HomeView(props: HomeProps) {
     ...pendingXxt.map(t => {
       const d = extractDueDay(t.deadline)
       const hm = /\d{1,2}:\d{2}/.exec(t.deadline || '')?.[0] || ''
-      const dueText = d ? (d < today ? '已逾期' : d === today ? `今天 ${hm}`.trim() : `${dateLabel(d)}${hm ? ` ${hm}` : ''}`) : (t.deadline || t.timeText || '')
+      const dueText = d ? (d < today ? '已逾期' : d === today ? `今天${hm ? ` ${hm}` : '截止'}` : `${dateLabel(d)}${hm ? ` ${hm}` : ''}`) : (t.deadline || t.timeText || '')
       return {
         id: `xxt:${t.key}`,
         src: 'xxt' as const,
@@ -215,212 +264,158 @@ export function HomeView(props: HomeProps) {
       title: n.content,
       meta: n.course || n.kind,
       dueDay: n.due || '9',
-      dueText: n.due ? (n.due < today ? '已逾期' : dateLabel(n.due)) : '',
+      dueText: n.due ? (n.due < today ? '已逾期' : n.due === today ? '今天截止' : dateLabel(n.due)) : '',
       urgent: Boolean(n.due && n.due <= today),
       reminder: 0,
     })),
   ].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.dueDay.localeCompare(b.dueDay))
 
   const clock = `${String(hour).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+  const upcomingCourses = todayCourses.filter(c => clock < (end(c) || ''))
+  const pastCourses = todayCourses.filter(c => clock >= (end(c) || ''))
+  const allTodayEnded = todayCourses.length > 0 && upcomingCourses.length === 0
+  const hasUrgentTodos = pendingAll.some(item => item.urgent)
+  const prioritizeTodos = hasUrgentTodos && upcomingCourses.length === 0
 
   const shownCourse = scrubMin !== null ? (preview?.active || preview?.next || null) : (next?.course || null)
 
-  return (
-    <div class="tab-view home-view">
-      {/* 移动端 Layer 0：全出血湖畔天光画布 */}
-      <header class="home-horizon" style={{ '--day-brightness': String(dayBrightness) }}>
-        <div class="horizon-top">
-          <div class="horizon-id">
-            <span class="horizon-logo-ring"><BrandLogo label="泥石" /></span>
-            <div class="horizon-brand-meta">
-              <strong>{greet}{studentName && `，${studentName.slice(0, 1)}同学`}</strong>
-              <span>{pretty(today)} 周{DAYS[weekday(today) - 1]} · {weekText}</span>
-            </div>
-          </div>
-          <div class="horizon-tools">
-            {state.demo && (
-              <button type="button" class="sky-chip" onClick={onOpenDemoSheet}>
-                <FlaskConical size={13} />演示
-              </button>
-            )}
-            {announcement && (
-              <button type="button" class="sky-icon-btn" onClick={readAnnouncement} aria-label={`公告：${announcement.title}`}>
-                <Bell size={16} />{read !== annKey && <i />}
-              </button>
-            )}
-          </div>
-        </div>
+  const completeTodo = (item: UnifiedTodo) => {
+    const commit = () => {
+      setCheckingId(null)
+      if (item.src === 'xxt') props.onToggleTaskDone(item.key)
+      else props.onToggleNote(item.idx)
+    }
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reduced) {
+      commit()
+      return
+    }
+    setCheckingId(item.id)
+    window.setTimeout(commit, 180)
+  }
 
-        <button
-          type="button"
-          class="sky-telemetry"
-          onClick={() => shownCourse ? onSelectCourse(shownCourse) : onOpenSchedule(today)}
-        >
-          {scrubMin !== null ? (
-            <>
-              <span class="sky-kicker preview">
-                <i />{preview?.active ? `预演 ${fmtMinutes(scrubMin)} · 上课中` : preview?.next ? `预演 ${fmtMinutes(scrubMin)} · 空档` : `预演 ${fmtMinutes(scrubMin)} · 今日已结课`}
-              </span>
-              <div class="sky-time-row">
-                <span class="sky-clock">{preview?.active ? start(preview.active) : fmtMinutes(scrubMin)}</span>
-                {preview?.active?.place && <span class="sky-room-badge"><MapPin size={12} />{preview.active.place}</span>}
-              </div>
-              <strong class="sky-course-name">
-                {preview?.active ? preview.active.name : preview?.next ? `下节 · ${preview.next.name}` : '此时段无课程安排'}
-              </strong>
-              <span class="sky-sub">
-                {preview?.active
-                  ? `${start(preview.active)}–${end(preview.active)} · 第 ${preview.active.startPeriod}–${preview.active.endPeriod} 节`
-                  : preview?.next
-                    ? `将在 ${start(preview.next)} 开始 · ${preview.next.place || '查看课表'}`
-                    : '松开或点「回到此刻」恢复实时状态'}
-              </span>
-            </>
-          ) : (
-            <>
-              <span class="sky-kicker">
-                <i />
-                {active ? '正在上课 · 距离下课'
-                  : next ? (next.minutes < 60 ? `${next.minutes} 分钟后上课` : `下一节 · ${dateLabel(next.date)} 周${DAYS[weekday(next.date) - 1]}`)
-                  : '今日课程安排'}
-              </span>
-              <div class="sky-time-row">
-                <span class="sky-clock">{active && next ? `${next.minutes} 分` : next ? start(next.course) : clock}</span>
-                {next?.course.place && <span class="sky-room-badge"><MapPin size={12} />{next.course.place}</span>}
-              </div>
-              <strong class="sky-course-name" title={next?.course.name}>
-                {next?.course.name || (state.courses.length ? '接下来没有课' : '还没有课表')}
-              </strong>
-              <span class="sky-sub">
-                {next ? (
-                  <><Clock3 size={13} />{start(next.course)} – {end(next.course)} · 第 {next.course.startPeriod}–{next.course.endPeriod} 节</>
-                ) : (
-                  <>{state.courses.length ? '查看本学期课表' : '同步或添加课程'}<ArrowRight size={13} /></>
-                )}
-              </span>
-            </>
-          )}
+  const renderCourseRow = (course: CourseBlock, key: string, opts?: { isPast?: boolean; isLive?: boolean; isPreview?: boolean }) => {
+    const pal = colors.get(course.name)
+    return (
+      <button
+        type="button"
+        class={`today-row ${opts?.isPast ? 'is-past' : ''} ${opts?.isLive ? 'is-active' : ''} ${opts?.isPreview ? 'is-preview' : ''}`}
+        style={{ '--row-dot': pal?.dot, '--row-dark-dot': pal?.darkDot || pal?.dot }}
+        key={key}
+        onClick={() => onSelectCourse(course)}
+      >
+        <span class="today-time">{start(course)}<small>{end(course)}</small></span>
+        <span class="today-copy">
+          <strong>{course.name}</strong>
+          <small>{[course.place, course.teacher].filter(Boolean).join(' · ') || `第 ${course.startPeriod}–${course.endPeriod} 节`}</small>
+        </span>
+        {opts?.isPast ? <span class="today-state">已下课</span>
+          : opts?.isLive ? <span class="today-state live">上课中</span>
+          : <ChevronRight size={15} color="var(--ink-muted)" />}
+      </button>
+    )
+  }
+
+  const todaySection = (
+    <section class="ledger-section today-sec" key="today-sec">
+      <div class="ledger-head">
+        <h2>今日行程 <span>{todayCourses.length} 课</span></h2>
+        <button type="button" class="ledger-link" onClick={() => onOpenSchedule(today)}>
+          周课表<ChevronRight size={14} />
         </button>
+      </div>
 
-        <SunArc
-          courses={todayCourses}
-          periods={state.periods}
-          nowMinutes={nowMinutes}
-          scrubMinutes={scrubMin}
-          onScrub={setScrubMin}
-          onReset={() => setScrubMin(null)}
-        />
-      </header>
+      {todayCourses.length > 0 ? (
+        <div class="ledger-card">
+          {upcomingCourses.map((course, idx) => {
+            const s = start(course)
+            const e = end(course)
+            const isLive = clock >= s && clock < e
+            return renderCourseRow(course, `up-${idx}`, { isLive })
+          })}
 
-      {/* Layer 1：连续上升建筑纸页（零白卡盒，细线账本 + 实时数据胶囊） */}
-      <div class="horizon-sheet home-sheet-body">
-        <div class="desktop-home-bar">
-          <div>
-            <h1>{greet}{studentName && `，${studentName.slice(0, 1)}同学`}</h1>
-            <p>今日 {todayCourses.length} 节课 · {pendingAll.length ? `${pendingAll.length} 项待办` : '暂无待办'}</p>
-          </div>
-          <div class="desktop-home-tools">
-            {state.demo && (
-              <button type="button" class="btn soft sm" onClick={onOpenDemoSheet}>
-                <FlaskConical size={14} />演示模式
+          {pastCourses.length > 0 && (
+            <div class={`past-fold ${upcomingCourses.length > 0 ? 'has-above' : ''}`}>
+              <button
+                type="button"
+                class="past-fold-btn"
+                aria-expanded={showPast}
+                onClick={() => setShowPast(v => !v)}
+              >
+                <span>
+                  {allTodayEnded
+                    ? `今日 ${pastCourses.length} 节课已全部结束`
+                    : `已下课 · ${pastCourses.length} 节`}
+                </span>
+                <em>
+                  {showPast ? '收起' : '展开'}
+                  {showPast ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </em>
               </button>
-            )}
-            {announcement && (
-              <button type="button" class="icon-circle" onClick={readAnnouncement} aria-label={`公告：${announcement.title}`}>
-                <Bell size={18} />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {announcement && (announcement.level === 'warn' || (read !== annKey && announcement.id !== 'welcome-pwa-v2')) && (
-          <button type="button" class={`home-ann-bar ${announcement.level}`} onClick={readAnnouncement}>
-            <Megaphone size={16} /><span>{announcement.title}</span><ChevronRight size={15} />
-          </button>
-        )}
-
-        <LiveUtilities {...props} />
-
-        <div class="home-ledger-grid">
-          <section class="ledger-section today-sec">
-            <div class="ledger-head">
-              <h2>今日行程 <span>{todayCourses.length} 课</span></h2>
-              <button type="button" class="ledger-link" onClick={() => onOpenSchedule(today)}>
-                周课表<ChevronRight size={14} />
-              </button>
-            </div>
-            {todayCourses.map((course, index) => {
-              const s = start(course)
-              const e = end(course)
-              const isPast = clock >= e
-              const isLive = clock >= s && clock < e
-              return (
-                <button
-                  type="button"
-                  class={`today-row ${isPast ? 'is-past' : ''} ${isLive ? 'is-active' : ''}`}
-                  style={{ '--row-dot': colors.get(course.name)?.dot }}
-                  key={index}
-                  onClick={() => onSelectCourse(course)}
-                >
-                  <span class="today-time">{s}<small>{e}</small></span>
-                  <span class="today-copy">
-                    <strong>{course.name}</strong>
-                    <small>{[course.place, course.teacher].filter(Boolean).join(' · ') || `第 ${course.startPeriod}–${course.endPeriod} 节`}</small>
-                  </span>
-                  {isPast ? <span class="today-state">已下课</span>
-                    : isLive ? <span class="today-state live">上课中</span>
-                    : <ChevronRight size={15} color="var(--ink-muted)" />}
-                </button>
-              )
-            })}
-            {!todayCourses.length && (
-              <div class="home-free-wrap">
-                <div class="home-calm-card">
-                  <span class="calm-ico"><Sun size={18} /></span>
-                  <div class="calm-copy">
-                    <strong>{state.courses.length ? '今天没有课程安排' : '还没有导入本学期课表'}</strong>
-                    <small>{state.courses.length ? (tomorrowCourses.length ? `明天周${DAYS[weekday(tomorrow) - 1]}有 ${tomorrowCourses.length} 节课，已为你提前预览` : '享受轻松自由的一天') : '前往周课表登录教务一键同步'}</small>
+              <div class={`fold-wrap ${showPast ? 'open' : ''}`} aria-hidden={!showPast}>
+                <div class="fold-inner">
+                  <div class="past-fold-list">
+                    {pastCourses.map((course, idx) => renderCourseRow(course, `past-${idx}`, { isPast: true }))}
                   </div>
                 </div>
-                {tomorrowCourses.length > 0 && (
-                  <div class="tomorrow-preview">
-                    <div class="tomorrow-label">明日预告 · 周{DAYS[weekday(tomorrow) - 1]}</div>
-                    {tomorrowCourses.slice(0, 3).map((course, index) => (
-                      <button
-                        type="button"
-                        class="today-row is-preview"
-                        style={{ '--row-dot': colors.get(course.name)?.dot }}
-                        key={`tmr-${index}`}
-                        onClick={() => onSelectCourse(course)}
-                      >
-                        <span class="today-time">{start(course)}<small>{end(course)}</small></span>
-                        <span class="today-copy">
-                          <strong>{course.name}</strong>
-                          <small>{[course.place, course.teacher].filter(Boolean).join(' · ') || `第 ${course.startPeriod}–${course.endPeriod} 节`}</small>
-                        </span>
-                        <ChevronRight size={15} color="var(--ink-muted)" />
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
-            )}
-          </section>
-
-          <section class="ledger-section todo-sec">
-            <div class="ledger-head">
-              <h2>近期待办 <span>{pendingAll.length}</span></h2>
-              <button type="button" class="ledger-link" onClick={pendingXxt.length && !pendingNotes.length ? () => props.onOpenSub('notices') : props.onStudy}>
-                {pendingXxt.length && !pendingNotes.length ? '学习通' : '全部记录'}<ChevronRight size={14} />
-              </button>
             </div>
-            {pendingAll.slice(0, 5).map(item => (
-              <div class="home-todo" key={item.id}>
+          )}
+
+          {allTodayEnded && tomorrowCourses.length > 0 && (
+            <div class="tomorrow-inline">
+              <div class="tomorrow-label">明日预告 · 周{DAYS[weekday(tomorrow) - 1]}</div>
+              <div class="tomorrow-inline-list">
+                {tomorrowCourses.slice(0, 3).map((course, idx) => renderCourseRow(course, `tmr-after-${idx}`, { isPreview: true }))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div class="home-free-wrap">
+          <div class="home-calm-card">
+            <span class="calm-ico"><Sun size={18} /></span>
+            <div class="calm-copy">
+              <strong>{state.courses.length ? '今天没有课程安排' : '还没有导入本学期课表'}</strong>
+              <small>{state.courses.length ? (tomorrowCourses.length ? `明天周${DAYS[weekday(tomorrow) - 1]}有 ${tomorrowCourses.length} 节课，已为你提前预览` : '享受轻松自由的一天') : '前往周课表登录教务一键同步'}</small>
+            </div>
+          </div>
+          {tomorrowCourses.length > 0 && (
+            <div class="tomorrow-preview">
+              <div class="tomorrow-label">明日预告 · 周{DAYS[weekday(tomorrow) - 1]}</div>
+              <div class="ledger-card">
+                {tomorrowCourses.slice(0, 3).map((course, idx) => renderCourseRow(course, `tmr-${idx}`, { isPreview: true }))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  )
+
+  const todoSection = (
+    <section class={`ledger-section todo-sec ${prioritizeTodos ? 'is-priority' : ''}`} key="todo-sec">
+      <div class="ledger-head">
+        <h2>
+          {prioritizeTodos ? '今日待办' : '近期待办'}
+          <span>{pendingAll.length}</span>
+        </h2>
+        <button type="button" class="ledger-link" onClick={pendingXxt.length && !pendingNotes.length ? () => props.onOpenSub('notices') : props.onStudy}>
+          {pendingXxt.length && !pendingNotes.length ? '学习通' : '全部记录'}<ChevronRight size={14} />
+        </button>
+      </div>
+
+      {pendingAll.length > 0 ? (
+        <div class="ledger-card">
+          {pendingAll.slice(0, 5).map(item => {
+            const checked = checkingId === item.id
+            return (
+              <div class={`home-todo ${checked ? 'is-checking' : ''}`} key={item.id}>
                 <button
                   type="button"
-                  class="note-check"
+                  class={`note-check ${checked ? 'done' : ''}`}
                   aria-label={`完成：${item.title}`}
-                  onClick={() => item.src === 'xxt' ? props.onToggleTaskDone(item.key) : props.onToggleNote(item.idx)}
+                  onClick={() => completeTodo(item)}
                 >
                   <Check size={14} strokeWidth={2.6} />
                 </button>
@@ -438,25 +433,146 @@ export function HomeView(props: HomeProps) {
                 </button>
                 {item.dueText && <span class={`due-tag ${item.urgent ? 'urgent' : ''}`}>{item.dueText}</span>}
               </div>
-            ))}
-            {pendingAll.length > 5 && (
-              <button type="button" class="todo-more-btn" onClick={() => props.onOpenSub('notices')}>
-                还有 {pendingAll.length - 5} 项待办，查看全部<ChevronRight size={14} />
+            )
+          })}
+          {pendingAll.length > 5 && (
+            <button type="button" class="todo-more-btn" onClick={() => props.onOpenSub('notices')}>
+              还有 {pendingAll.length - 5} 项待办，查看全部<ChevronRight size={14} />
+            </button>
+          )}
+        </div>
+      ) : (
+        <div class="home-calm-card compact">
+          <span class="calm-ico ok"><Check size={16} /></span>
+          <div class="calm-copy">
+            <strong>暂无待办事项</strong>
+            <small>作业、考点或备忘随时记一笔</small>
+          </div>
+          <button type="button" class="calm-cta" onClick={props.onAddNote}>
+            <Plus size={14} />记一条
+          </button>
+        </div>
+      )}
+    </section>
+  )
+
+  return (
+    <div class="tab-view home-view">
+      {/* 移动端 Layer 0：专属郑州师范湖畔水彩天光画布（精简高度，下一节课与教室作主角） */}
+      <header class="home-horizon" style={{ '--day-brightness': String(dayBrightness) }}>
+        <div class="horizon-top">
+          <div class="horizon-brand-meta">
+            <strong>{greet}{studentName && `，${studentName.slice(0, 1)}同学`}</strong>
+            <span>{pretty(today)} 周{DAYS[weekday(today) - 1]} · {weekText}</span>
+          </div>
+          <div class="horizon-tools">
+            {state.demo && (
+              <button type="button" class="sky-chip" onClick={onOpenDemoSheet}>
+                <FlaskConical size={13} />演示
               </button>
             )}
-            {!pendingAll.length && (
-              <div class="home-calm-card compact">
-                <span class="calm-ico ok"><Check size={16} /></span>
-                <div class="calm-copy">
-                  <strong>暂无待办事项</strong>
-                  <small>作业、考点或备忘随时记一笔</small>
-                </div>
-                <button type="button" class="calm-cta" onClick={props.onAddNote}>
-                  <Plus size={14} />记一条
-                </button>
-              </div>
+            {announcement && (
+              <button type="button" class="sky-icon-btn" onClick={readAnnouncement} aria-label={`公告：${announcement.title}`}>
+                <Bell size={16} />{hasUnreadAnn && <i />}
+              </button>
             )}
-          </section>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="sky-telemetry"
+          onClick={() => shownCourse ? onSelectCourse(shownCourse) : onOpenSchedule(today)}
+        >
+          {scrubMin !== null ? (
+            <>
+              <span class="sky-kicker preview">
+                <i />{preview?.active ? `预演 ${fmtMinutes(scrubMin)} · 上课中` : preview?.next ? `预演 ${fmtMinutes(scrubMin)} · 空档` : `预演 ${fmtMinutes(scrubMin)} · 今日已结课`}
+              </span>
+              <strong class="sky-course-name">
+                {preview?.active ? preview.active.name : preview?.next ? `下节 · ${preview.next.name}` : '此时段无课程安排'}
+              </strong>
+              <div class="sky-time-row">
+                <span class="sky-clock">{preview?.active ? start(preview.active) : fmtMinutes(scrubMin)}</span>
+                {preview?.active?.place && <span class="sky-room-badge"><MapPin size={12} />{preview.active.place}</span>}
+              </div>
+              <span class="sky-sub">
+                {preview?.active
+                  ? `第 ${preview.active.startPeriod}–${preview.active.endPeriod} 节 · ${end(preview.active)} 下课`
+                  : preview?.next
+                    ? `${start(preview.next)} 上课 · ${preview.next.place || '查看课表'}`
+                    : '松开或点「回到此刻」恢复实时状态'}
+              </span>
+            </>
+          ) : (
+            <>
+              <span class="sky-kicker">
+                <i />
+                {active ? '正在上课 · 距离下课'
+                  : next ? (next.minutes < 60 ? `${next.minutes} 分钟后上课` : `下一节 · ${dateLabel(next.date)} 周${DAYS[weekday(next.date) - 1]}`)
+                  : '今日课程安排'}
+              </span>
+              <strong class="sky-course-name" title={next?.course.name}>
+                {next?.course.name || (state.courses.length ? '接下来没有课' : '还没有课表')}
+              </strong>
+              <div class="sky-time-row">
+                <span class="sky-clock">{active && next ? `${next.minutes} 分` : next ? start(next.course) : clock}</span>
+                {next?.course.place && <span class="sky-room-badge"><MapPin size={12} />{next.course.place}</span>}
+              </div>
+              <span class="sky-sub">
+                {next ? (
+                  <><Clock3 size={12.5} />第 {next.course.startPeriod}–{next.course.endPeriod} 节 · {end(next.course)} 下课</>
+                ) : (
+                  <>{state.courses.length ? '查看本学期课表' : '同步或添加课程'}<ArrowRight size={13} /></>
+                )}
+              </span>
+            </>
+          )}
+        </button>
+
+        {todayCourses.length > 0 && (
+          <SunArc
+            courses={todayCourses}
+            periods={state.periods}
+            nowMinutes={nowMinutes}
+            scrubMinutes={scrubMin}
+            allEnded={allTodayEnded}
+            onScrub={setScrubMin}
+            onReset={() => setScrubMin(null)}
+          />
+        )}
+      </header>
+
+      {/* Layer 1：连续上升建筑纸页 */}
+      <div class="horizon-sheet home-sheet-body">
+        <div class="desktop-home-bar">
+          <div>
+            <h1>{greet}{studentName && `，${studentName.slice(0, 1)}同学`}</h1>
+          </div>
+          <div class="desktop-home-tools">
+            {state.demo && (
+              <button type="button" class="btn soft sm" onClick={onOpenDemoSheet}>
+                <FlaskConical size={14} />演示模式
+              </button>
+            )}
+            {announcement && (
+              <button type="button" class="icon-circle bell-desk" onClick={readAnnouncement} aria-label={`公告：${announcement.title}`}>
+                <Bell size={18} />{hasUnreadAnn && <i class="bell-dot" />}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {announcement && (announcement.level === 'warn' || (hasUnreadAnn && announcement.id !== 'welcome-pwa-v2')) && (
+          <button type="button" class={`home-ann-bar ${announcement.level}`} onClick={readAnnouncement}>
+            <Megaphone size={16} /><span>{announcement.title}</span><ChevronRight size={15} />
+          </button>
+        )}
+
+        <LiveUtilities {...props} />
+
+        <div class={`home-ledger-grid ${prioritizeTodos ? 'todos-first' : ''}`}>
+          {prioritizeTodos ? [todoSection, todaySection] : [todaySection, todoSection]}
         </div>
       </div>
     </div>

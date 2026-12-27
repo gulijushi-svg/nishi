@@ -2,7 +2,7 @@ import { BrandLogo } from '../components/BrandLogo'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import {
-  Activity, Bell, Calendar, Check, ChevronLeft, ChevronRight, Compass, Download, Droplets,
+  Activity, Bell, Calendar, Check, ChevronRight, Compass, Download, Droplets,
   GraduationCap, KeyRound, Loader2, LogOut, MessageSquare, Package, Send,
   Smartphone, Trash2, Upload, WashingMachine,
 } from 'lucide-preact'
@@ -51,6 +51,7 @@ export function ProfileTabView({
     accounts.water.connected,
     accounts.wash.connected,
     accounts.pocket.connected,
+    Boolean(accounts.pickup?.taobao?.connected),
   ].filter(Boolean).length
   const palName = PALETTES.find(p => p.id === palette)?.name || '经典深蓝'
   const subTitle = accounts.teaching.connected
@@ -59,22 +60,13 @@ export function ProfileTabView({
 
   return (
     <div class="tab-view profile-view">
-      {/* 移动端：湖畔小黄车天光顶幅 */}
-      <header class="tab-horizon profile-horizon mobile-only">
-        <div class="profile-sky-id">
-          {avatarText ? <div class="avatar-circle">{avatarText}</div> : <BrandLogo label="泥石" />}
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <strong>{displayName}</strong>
-            <small>{subTitle}</small>
-          </div>
-          <button type="button" class="sky-btn" onClick={accounts.teaching.connected ? () => onOpenSub('accounts') : onOpenTeachingLogin}>
-            {accounts.teaching.connected ? '账户' : '登录'}
-          </button>
-        </div>
+      {/* 原生设置页头（不再裁切湖景栏杆，全页分组内嵌卡片） */}
+      <header class="page-native-head">
+        <h1 class="page-native-title">我的</h1>
       </header>
 
-      <div class="horizon-sheet">
-        <div class="profile-desktop-id">
+      <div class="page-native-body">
+        <section class="profile-id-card">
           {avatarText ? <div class="avatar-circle">{avatarText}</div> : <BrandLogo label="泥石" />}
           <div style={{ flex: 1, minWidth: 0 }}>
             <strong>{displayName}</strong>
@@ -83,12 +75,12 @@ export function ProfileTabView({
           <button type="button" class="btn primary sm" onClick={accounts.teaching.connected ? () => onOpenSub('accounts') : onOpenTeachingLogin}>
             {accounts.teaching.connected ? '账户' : '登录'}
           </button>
-        </div>
+        </section>
 
-        {/* 实时湖畔主题工坊（点按直接换色，上方校景天光同步变化） */}
+        {/* 实时主题工坊（5 套主题色板 + 深浅自动切换） */}
         <section class="palette-atelier">
           <div class="palette-atelier-head">
-            <span>主题天光 · {palName}</span>
+            <span>主题外观<em>{palName}</em></span>
             <div class="mode-pills" role="group" aria-label="显示模式">
               {([['light', '浅色'], ['dark', '深色'], ['system', '自动']] as const).map(([m, label]) => (
                 <button key={m} type="button" class={mode === m ? 'on' : ''} aria-pressed={mode === m} onClick={() => onChangeMode(m)}>
@@ -105,7 +97,7 @@ export function ProfileTabView({
               return (
                 <button key={p.id} type="button" class={`palette-chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => onChangePalette(p.id)}>
                   <i style={{ background: `linear-gradient(122deg, ${c1} 0 42%, ${p.swatch} 42% 72%, ${c3} 72% 100%)` }} />
-                  <span>{p.name.slice(0, 2)}</span>
+                  <span>{p.name}</span>
                 </button>
               )
             })}
@@ -117,7 +109,7 @@ export function ProfileTabView({
             <div class="group-label">课程与备份</div>
             <div class="group-card">
               <button type="button" class="group-row" onClick={onOpenTerm}>
-                <span class="row-ico"><Calendar size={18} strokeWidth={1.8} /></span>
+                <span class="row-ico accent"><Calendar size={18} strokeWidth={1.8} /></span>
                 <div class="body"><strong>学期与作息</strong><small>开学 {state.termStart} · 共 {state.weekCount} 周 · 13 节作息</small></div>
                 <ChevronRight size={15} color="var(--ink-muted)" />
               </button>
@@ -138,9 +130,9 @@ export function ProfileTabView({
             <div class="group-label">校园服务与安装</div>
             <div class="group-card">
               <button type="button" class="group-row" onClick={() => onOpenSub('accounts')}>
-                <span class="row-ico"><KeyRound size={18} strokeWidth={1.8} /></span>
+                <span class="row-ico accent"><KeyRound size={18} strokeWidth={1.8} /></span>
                 <div class="body"><strong>服务账户</strong><small>管理教务和校园服务登录</small></div>
-                <span class="row-val accent">{connectedCount}/5</span>
+                <span class="row-val accent">{connectedCount}/6</span>
                 <ChevronRight size={15} color="var(--ink-muted)" />
               </button>
               <button type="button" class="group-row" onClick={onOpenInstall}>
@@ -170,10 +162,12 @@ export function ProfileTabView({
         </div>
 
         <section class="profile-danger">
-          <button type="button" class="group-row" onClick={onClearAll}>
-            <span class="row-ico danger"><Trash2 size={18} strokeWidth={1.8} /></span>
-            <div class="body"><strong>清空本地所有数据</strong><small>清除本机课表、成绩与缓存设置，无法撤销</small></div>
-          </button>
+          <div class="group-card">
+            <button type="button" class="group-row" onClick={onClearAll}>
+              <span class="row-ico danger"><Trash2 size={18} strokeWidth={1.8} /></span>
+              <div class="body"><strong>清空本地所有数据</strong><small>清除本机课表、成绩与缓存设置，无法撤销</small></div>
+            </button>
+          </div>
         </section>
         <p class="profile-foot">泥石 · 非官方校园应用</p>
       </div>
@@ -197,19 +191,14 @@ export function AppearancePage({
   const cur = PALETTES.find(p => p.id === palette) || PALETTES[0]
   return (
     <div class="sub-view">
-      <header class="tab-horizon" style={{ '--horizon-pos': '64% 44%' }}>
-        <div class="grades-top-bar" style={{ marginBottom: 14 }}>
-          <button type="button" class="icon-circle" onClick={onBack} aria-label="返回">
-            <ChevronLeft size={21} strokeWidth={2.2} />
-          </button>
-          <h1>外观与主题</h1>
-          <span style={{ width: 36 }} />
-        </div>
-        <h2 style={{ margin: 0, fontSize: 24, fontWeight: 600, color: '#fff' }}>{cur.name}</h2>
-        <p class="tab-horizon-sub">{cur.desc}</p>
-      </header>
+      <SubHeader title="外观与主题" onBack={onBack} />
 
-      <div class="horizon-sheet">
+      <div class="sub-pad">
+        <div class="appearance-preview">
+          <strong>{cur.name}</strong>
+          <span>{cur.desc}</span>
+        </div>
+
         <div class="group-label" style={{ marginTop: 0 }}>显示模式</div>
         <Segmented
           value={mode}

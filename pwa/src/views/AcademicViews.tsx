@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import {
-  Bell, BookOpen, CalendarClock, Check, CheckCircle2, ChevronLeft, ChevronRight, DoorOpen,
+  Bell, BookOpen, CalendarClock, Check, CheckCircle2, ChevronRight, DoorOpen,
   ExternalLink, FileText, GraduationCap, Loader2, LogOut, Pencil, Plus, RefreshCw, Search,
-  Sparkles, Trash2, Trophy, Upload,
+  Sparkles, Trophy, Upload,
 } from 'lucide-preact'
 import { api } from '../api'
 import { isPassed, numericScore, summarizeGrades } from '../../grades.js'
@@ -22,7 +22,6 @@ export function StudyTabView({
   onAddNote,
   onEditNote,
   onToggleNote,
-  onDeleteNote,
 }: {
   state: AppState
   accounts: AccountsSummary
@@ -30,7 +29,6 @@ export function StudyTabView({
   onAddNote: () => void
   onEditNote: (note: CourseNote, idx: number) => void
   onToggleNote: (idx: number) => void
-  onDeleteNote: (idx: number) => void
 }) {
   const [filter, setFilter] = useState<string>('全部')
   const gradeSum = useMemo(() => summarizeGrades(state.grades), [state.grades])
@@ -49,46 +47,35 @@ export function StudyTabView({
 
   return (
     <div class="tab-view study-view">
-      {/* 移动端：湖畔天光学业顶幅 */}
-      <header class="tab-horizon study-horizon mobile-only">
-        <div class="tab-horizon-bar">
+      {/* 原生数据优先页头（去掉重复校景图，学习指标与待办直达首屏） */}
+      <header class="page-native-head">
+        <div class="page-head-row">
           <div>
-            <h1>学习中心</h1>
-            <p class="tab-horizon-sub">{totalOpen ? `还有 ${totalOpen} 项待办（含学习通 ${openTasks.length} 项）` : state.notes.length ? '待办已清空' : '作业、考点与学业记录'}</p>
-          </div>
-          <button type="button" class="sky-btn" onClick={onAddNote}>
-            <Plus size={15} />记一条
-          </button>
-        </div>
-        <div class="study-horizon-metrics">
-          <div class="study-h-stat">
-            <span>平均绩点</span>
-            <strong>{gradeSum.gpa !== null ? gradeSum.gpa.toFixed(2) : '--'}</strong>
-          </div>
-          <div class="study-h-stat sm">
-            <span>已修学分</span>
-            <strong>{gradeSum.credits.toFixed(1)}</strong>
-          </div>
-          <div class="study-h-stat sm">
-            <span>未完成</span>
-            <strong>{totalOpen}</strong>
-          </div>
-        </div>
-      </header>
-
-      <div class="horizon-sheet">
-        <div class="study-desktop-head">
-          <div>
-            <h1>学习中心</h1>
-            <div class="study-desktop-kpis">
-              <div class="lead"><span>平均绩点</span><strong>{gradeSum.gpa !== null ? gradeSum.gpa.toFixed(2) : '--'}</strong></div>
-              <div><span>已修学分</span><strong>{gradeSum.credits.toFixed(1)}</strong></div>
-              <div><span>未完成待办</span><strong>{totalOpen}</strong></div>
-            </div>
+            <h1 class="page-native-title">学习中心</h1>
+            <p class="page-native-sub">
+              {totalOpen ? `还有 ${totalOpen} 项待办${openTasks.length ? `（含学习通 ${openTasks.length} 项）` : ''}` : state.notes.length ? '待办已清空' : '作业、考点与学业记录'}
+            </p>
           </div>
           <button type="button" class="btn primary sm" onClick={onAddNote}>
             <Plus size={15} />记一条
           </button>
+        </div>
+      </header>
+
+      <div class="page-native-body">
+        <div class="kpi-strip">
+          <div class="kpi-cell lead">
+            <span>平均绩点</span>
+            <strong>{gradeSum.gpa !== null ? gradeSum.gpa.toFixed(2) : '--'}</strong>
+          </div>
+          <div class="kpi-cell">
+            <span>已修学分</span>
+            <strong>{gradeSum.credits.toFixed(1)}</strong>
+          </div>
+          <div class={`kpi-cell ${totalOpen > 0 ? 'warn' : ''}`}>
+            <span>未完成</span>
+            <strong>{totalOpen}</strong>
+          </div>
         </div>
 
         <div class="study-layout">
@@ -99,7 +86,7 @@ export function StudyTabView({
             <div class="study-tools-strip">
               <button type="button" class="study-tool-cap" onClick={() => onOpenSub('grades')}>
                 <span class="stc-left">
-                  <span class="row-ico"><Trophy size={17} strokeWidth={1.8} /></span>
+                  <span class="row-ico accent"><Trophy size={17} strokeWidth={1.8} /></span>
                   <strong>学业成绩</strong>
                 </span>
                 <span class="stc-val accent">{gradeSum.gpa !== null ? gradeSum.gpa.toFixed(2) : '查看'}</span>
@@ -110,7 +97,7 @@ export function StudyTabView({
                   <span class="row-ico"><CalendarClock size={17} strokeWidth={1.8} /></span>
                   <strong>考试安排</strong>
                 </span>
-                <span class="stc-val">{state.exams.length ? `${state.exams.length} 场` : '未公布'}</span>
+                <span class={`stc-val ${state.exams.length ? 'accent' : ''}`}>{state.exams.length ? `${state.exams.length} 场` : '查看'}</span>
               </button>
 
               <button type="button" class="study-tool-cap" onClick={() => onOpenSub('notices')}>
@@ -118,7 +105,7 @@ export function StudyTabView({
                   <span class="row-ico"><Bell size={17} strokeWidth={1.8} /></span>
                   <strong>学习通</strong>
                 </span>
-                <span class="stc-val">{openTasks.length ? `${openTasks.length} 项` : (accounts.xuexitong.connected ? '已连' : '未连')}</span>
+                <span class={`stc-val ${openTasks.length ? 'accent' : ''}`}>{openTasks.length ? `${openTasks.length} 项` : (accounts.xuexitong.connected ? '已连' : '连接')}</span>
               </button>
 
               <button type="button" class="study-tool-cap" onClick={() => onOpenSub('classroom')}>
@@ -150,28 +137,33 @@ export function StudyTabView({
 
             {visibleNotes.length ? (
               <div class="group-card">
-                {visibleNotes.map(({ n, idx }) => (
-                  <div key={idx} class={`group-row study-note ${n.done ? 'done' : ''}`}>
-                    <button type="button" class={`note-check ${n.done ? 'done' : ''}`} onClick={() => onToggleNote(idx)}
-                      aria-pressed={n.done} aria-label={n.done ? '标为未完成' : '标为已完成'}>
-                      <Check size={14} strokeWidth={2.8} />
-                    </button>
-                    <button type="button" class="body" onClick={() => onEditNote(n, idx)}>
-                      <strong>{n.content}</strong>
-                      <span class="note-meta">
-                        <span class={`pill-badge ${n.kind === '作业' ? 'warn' : n.kind === '考点' ? 'danger' : 'accent'}`}>{n.kind}</span>
-                        {n.course && <span class="note-course">{n.course}</span>}
-                        {n.due && <span class={!n.done && n.due <= today ? 'note-due' : ''}>{dueLabel(n.due)}</span>}
-                      </span>
-                    </button>
-                    <button type="button" class="icon-circle del-btn" onClick={() => onDeleteNote(idx)} aria-label="删除">
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
-                ))}
+                {visibleNotes.map(({ n, idx }) => {
+                  const actionable = n.kind !== '笔记'
+                  return (
+                    <div key={idx} class={`group-row study-note ${n.done ? 'done' : ''}`}>
+                      {actionable ? (
+                        <button type="button" class={`note-check ${n.done ? 'done' : ''}`} onClick={() => onToggleNote(idx)}
+                          aria-pressed={n.done} aria-label={n.done ? '标为未完成' : '标为已完成'}>
+                          <Check size={14} strokeWidth={2.8} />
+                        </button>
+                      ) : (
+                        <span class="note-kind-ico" aria-hidden="true"><FileText size={16} strokeWidth={1.8} /></span>
+                      )}
+                      <button type="button" class="body" onClick={() => onEditNote(n, idx)}>
+                        <strong>{n.content}</strong>
+                        <span class="note-meta">
+                          <span class={`pill-badge ${n.kind === '作业' ? 'warn' : n.kind === '考点' ? 'danger' : 'accent'}`}>{n.kind}</span>
+                          {n.course && <span class="note-course">{n.course}</span>}
+                          {n.due && <span class={!n.done && n.due <= today ? 'note-due' : ''}>{dueLabel(n.due)}</span>}
+                        </span>
+                      </button>
+                      <ChevronRight size={15} color="var(--ink-muted)" aria-hidden="true" />
+                    </div>
+                  )
+                })}
               </div>
             ) : (
-              <div class="empty-box">
+              <div class="empty-box card">
                 <FileText size={24} />
                 <span>{filter === '全部' ? '还没有作业或笔记' : `暂无${filter}记录`}</span>
                 <button type="button" class="btn-text" onClick={onAddNote}><Plus size={15} />新增记录</button>
@@ -221,42 +213,42 @@ export function GradesPage({
 
   return (
     <div class="sub-view">
-      <header class="tab-horizon grades-horizon">
-        <div class="grades-top-bar">
-          <button type="button" class="icon-circle" onClick={onBack} aria-label="返回">
-            <ChevronLeft size={21} strokeWidth={2.2} />
-          </button>
-          <h1>学业成绩</h1>
-          <div class="right-acts">
+      <SubHeader
+        title="学业成绩"
+        onBack={onBack}
+        right={
+          <>
             <button type="button" class="icon-circle" onClick={onOpenImport} aria-label="导入 JSON"><Upload size={17} /></button>
             <button type="button" class="icon-circle" onClick={onAddGrade} aria-label="手动录入"><Plus size={19} /></button>
-          </div>
-        </div>
+          </>
+        }
+      />
 
-        <div class="grades-hero-top">
-          <div class="grades-lead">
-            <div class="grades-metric">
+      <div class="sub-pad">
+        <section class="grades-summary">
+          <div class="grades-kpi-grid">
+            <div class="kpi-cell lead">
               <span>平均绩点</span>
               <strong>{sum.gpa !== null ? sum.gpa.toFixed(2) : '--'}</strong>
             </div>
-            <div class="grades-metric secondary">
+            <div class="kpi-cell">
               <span>加权均分</span>
               <strong>{sum.average !== null ? sum.average.toFixed(1) : '--'}</strong>
             </div>
+            <div class="kpi-cell">
+              <span>累计学分</span>
+              <strong>{sum.credits.toFixed(1)}</strong>
+            </div>
           </div>
-          <button type="button" class="sky-btn" onClick={sync} disabled={busy}>
-            {busy ? <Loader2 size={14} class="spin" /> : <RefreshCw size={14} />}
-            {accounts.teaching.connected ? '同步成绩' : '登录同步'}
-          </button>
-        </div>
+          <div class="grades-summary-foot">
+            <span>已通过课程<em>{sum.passed} / {state.grades.length}</em></span>
+            <button type="button" class="btn primary sm" onClick={sync} disabled={busy}>
+              {busy ? <Loader2 size={14} class="spin" /> : <RefreshCw size={14} />}
+              {accounts.teaching.connected ? '同步成绩' : '登录同步'}
+            </button>
+          </div>
+        </section>
 
-        <div class="grades-meta-row">
-          <span>累计学分<em>{sum.credits.toFixed(1)}</em></span>
-          <span>已通过<em>{sum.passed} / {state.grades.length}</em></span>
-        </div>
-      </header>
-
-      <div class="horizon-sheet">
         {state.grades.length > 4 && (
           <div class="search-bar">
             <Search size={16} color="var(--ink-muted)" />
@@ -283,23 +275,27 @@ export function GradesPage({
                   class="group-row grade-row"
                   onClick={() => onEditGrade(g, idx)}
                 >
-                  <span class="body" style={{ textAlign: 'left' }}>
-                    <strong>{g.title}</strong>
-                    <small>
-                      学分 {g.credit}{g.gradePoint !== null ? ` · 绩点 ${g.gradePoint}` : ' · 等级制'}
-                    </small>
-                    <span class={`grade-bar ${pillCls}`} aria-hidden="true">
-                      <i style={{ '--score-pct': pct }} />
+                  <span class="grade-row-top">
+                    <span class="body">
+                      <strong>{g.title}</strong>
+                      <small>
+                        学分 {g.credit}{g.gradePoint !== null ? ` · 绩点 ${g.gradePoint}` : ' · 等级制'}
+                      </small>
+                    </span>
+                    <span class="grade-row-right">
+                      <span class={`score-pill ${pillCls}`}>{g.grade}</span>
+                      <ChevronRight size={15} color="var(--ink-muted)" />
                     </span>
                   </span>
-                  <span class={`score-pill ${pillCls}`}>{g.grade}</span>
-                  <ChevronRight size={15} color="var(--ink-muted)" />
+                  <span class={`grade-bar ${pillCls}`} aria-hidden="true">
+                    <i style={{ '--score-pct': pct }} />
+                  </span>
                 </button>
               )
             })}
           </div>
         ) : (
-          <div class="empty-box">
+          <div class="card empty-box">
             <Trophy size={26} />
             <span>{query ? '没有匹配的课程成绩' : '暂无成绩记录，可同步教务或手动录入'}</span>
           </div>

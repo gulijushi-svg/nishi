@@ -16,6 +16,7 @@ export function HorizonRail({
   state,
   tab,
   sub,
+  isDark,
   onOpenTab,
   onOpenSub,
   onSelectCourse,
@@ -25,6 +26,7 @@ export function HorizonRail({
   state: AppState
   tab: RootTab
   sub: SubRoute
+  isDark: boolean
   onOpenTab: (t: RootTab) => void
   onOpenSub: (s: Exclude<SubRoute, null>) => void
   onSelectCourse: (c: CourseBlock) => void
@@ -43,6 +45,7 @@ export function HorizonRail({
   const end = (c: CourseBlock) => state.periods[c.endPeriod - 1]?.end
   const dateLabel = (d: string) => d === today ? '今天' : d === addDays(today, 1) ? '明天' : pretty(d)
   const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+  const allTodayEnded = todayCourses.length > 0 && todayCourses.every(c => clock >= (end(c) || ''))
 
   const [scrubMin, setScrubMin] = useState<number | null>(null)
   const preview = useMemo(() => {
@@ -51,7 +54,6 @@ export function HorizonRail({
   }, [scrubMin, todayCourses, state.periods])
 
   const shownCourse = scrubMin !== null ? (preview?.active || preview?.next || null) : (next?.course || null)
-  const isDark = typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark'
 
   return (
     <aside class="horizon-rail" data-tab={tab} aria-label="主导航与实时天光">
@@ -79,17 +81,17 @@ export function HorizonRail({
               <span class="sky-kicker preview">
                 <i />{preview?.active ? `预演 ${fmtMinutes(scrubMin)} · 上课中` : preview?.next ? `预演 ${fmtMinutes(scrubMin)} · 空档` : `预演 ${fmtMinutes(scrubMin)} · 已结课`}
               </span>
+              <strong class="sky-course-name">
+                {preview?.active ? preview.active.name : preview?.next ? `下节 · ${preview.next.name}` : '此时段无课'}
+              </strong>
               <div class="sky-time-row">
                 <span class="sky-clock">{preview?.active ? start(preview.active) : fmtMinutes(scrubMin)}</span>
                 {preview?.active?.place && <span class="sky-room-badge"><MapPin size={12} />{preview.active.place}</span>}
               </div>
-              <strong class="sky-course-name">
-                {preview?.active ? preview.active.name : preview?.next ? `下节 · ${preview.next.name}` : '此时段无课'}
-              </strong>
               <span class="sky-sub">
                 {preview?.active
-                  ? `${start(preview.active)}–${end(preview.active)}`
-                  : preview?.next ? `${start(preview.next)} · ${preview.next.place || '查看课表'}` : '点击「回到此刻」恢复'}
+                  ? `第 ${preview.active.startPeriod}–${preview.active.endPeriod} 节 · ${end(preview.active)} 下课`
+                  : preview?.next ? `${start(preview.next)} 上课 · ${preview.next.place || '查看课表'}` : '点击「回到此刻」恢复'}
               </span>
             </>
           ) : (
@@ -100,16 +102,16 @@ export function HorizonRail({
                   : next ? (next.minutes < 60 ? `${next.minutes} 分钟后上课` : `下一节 · ${dateLabel(next.date)} 周${DAYS[weekday(next.date) - 1]}`)
                   : '今日课程安排'}
               </span>
+              <strong class="sky-course-name" title={next?.course.name}>
+                {next?.course.name || (state.courses.length ? '接下来没有课' : '还没有课表')}
+              </strong>
               <div class="sky-time-row">
                 <span class="sky-clock">{active && next ? `${next.minutes} 分` : next ? start(next.course) : clock}</span>
                 {next?.course.place && <span class="sky-room-badge"><MapPin size={12} />{next.course.place}</span>}
               </div>
-              <strong class="sky-course-name" title={next?.course.name}>
-                {next?.course.name || (state.courses.length ? '接下来没有课' : '还没有课表')}
-              </strong>
               <span class="sky-sub">
                 {next ? (
-                  <><Clock3 size={13} />{start(next.course)} – {end(next.course)}</>
+                  <><Clock3 size={13} />第 {next.course.startPeriod}–{next.course.endPeriod} 节 · {end(next.course)} 下课</>
                 ) : (
                   <>{state.courses.length ? '查看周课表' : '同步或添加课程'}<ArrowRight size={13} /></>
                 )}
@@ -118,14 +120,17 @@ export function HorizonRail({
           )}
         </button>
 
-        <SunArc
-          courses={todayCourses}
-          periods={state.periods}
-          nowMinutes={nowMinutes}
-          scrubMinutes={scrubMin}
-          onScrub={setScrubMin}
-          onReset={() => setScrubMin(null)}
-        />
+        {todayCourses.length > 0 && (
+          <SunArc
+            courses={todayCourses}
+            periods={state.periods}
+            nowMinutes={nowMinutes}
+            scrubMinutes={scrubMin}
+            allEnded={allTodayEnded}
+            onScrub={setScrubMin}
+            onReset={() => setScrubMin(null)}
+          />
+        )}
       </div>
 
       <nav class="rail-nav-box" aria-label="页面切换">

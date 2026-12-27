@@ -1,4 +1,4 @@
-import type { ComponentChildren } from 'preact'
+import type { ComponentChildren, CSSProperties } from 'preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { createPortal } from 'preact/compat'
 import { Check, X } from 'lucide-preact'
@@ -15,11 +15,45 @@ export function BottomSheet({
   children: ComponentChildren
 }) {
   const [dragY, setDragY] = useState(0)
+  const [closing, setClosing] = useState(false)
+  const [origin, setOrigin] = useState({ x: 0, y: 40, scale: 1 })
   const startY = useRef<number | null>(null)
+  const closeTimer = useRef<number | null>(null)
 
   const panel = useRef<HTMLDivElement>(null)
   const close = useRef(onClose)
   close.current = onClose
+
+  const requestClose = () => {
+    if (closing) return
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reduced) {
+      close.current()
+      return
+    }
+    setDragY(0)
+    setClosing(true)
+    // 正常情况由 sheet-panel transform transitionend 收尾；4s 兜底仅在 transitionend 未触发时生效
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = null
+      close.current()
+    }, 4000)
+  }
+  const requestCloseRef = useRef(requestClose)
+  requestCloseRef.current = requestClose
+
+  useLayoutEffect(() => {
+    setClosing(false)
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current)
+      closeTimer.current = null
+    }
+  }, [open, title])
+
+  useLayoutEffect(() => () => {
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
+  }, [])
 
   useLayoutEffect(() => {
     if (!open || !panel.current) return
@@ -31,7 +65,7 @@ export function BottomSheet({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
-        close.current()
+        requestCloseRef.current()
       }
       if (e.key !== 'Tab') return
       const focusable = [...root.querySelectorAll<HTMLElement>(
@@ -58,6 +92,21 @@ export function BottomSheet({
 
   useLayoutEffect(() => {
     if (!open || !panel.current) return
+    const active = document.activeElement as HTMLElement | null
+    if (active && active !== document.body && !panel.current.contains(active)) {
+      const r = active.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0) {
+        if (window.innerWidth >= 720) {
+          const dx = Math.max(-36, Math.min(36, (r.left + r.width / 2 - window.innerWidth / 2) * 0.14))
+          const dy = Math.max(-24, Math.min(32, (r.top + r.height / 2 - window.innerHeight / 2) * 0.14))
+          setOrigin({ x: Number(dx.toFixed(1)), y: Number(dy.toFixed(1)), scale: 0.97 })
+        } else {
+          setOrigin({ x: 0, y: 40, scale: 1 })
+        }
+      }
+    } else {
+      setOrigin({ x: 0, y: window.innerWidth >= 720 ? 20 : 40, scale: window.innerWidth >= 720 ? 0.98 : 1 })
+    }
     setDragY(0)
     panel.current.querySelector('.sheet-body')?.scrollTo(0, 0)
     panel.current.focus({ preventScroll: true })
@@ -74,24 +123,40 @@ export function BottomSheet({
     setDragY(Math.max(0, dy))
   }
   const onTouchEnd = () => {
-    if (dragY > 90) onClose()
+    if (dragY > 90) requestClose()
     else setDragY(0)
     startY.current = null
   }
 
   return createPortal(
     <div
-      class="sheet-backdrop"
-      onClick={e => { if (e.target === e.currentTarget) onClose() }}
+      class={`sheet-backdrop ${closing ? 'is-closing' : ''}`}
+      style={closing ? { pointerEvents: 'none' } : undefined}
+      onClick={e => { if (e.target === e.currentTarget) requestClose() }}
     >
       <div
         ref={panel}
         tabIndex={-1}
-        class="sheet-panel"
-        style={dragY > 0 ? { transform: `translateY(${dragY}px)`, transition: 'none' } : undefined}
+        class={`sheet-panel ${closing ? 'is-closing' : ''}`}
+        onTransitionEnd={e => {
+          if (closing && e.target === panel.current && e.propertyName === 'transform') {
+            if (closeTimer.current !== null) {
+              window.clearTimeout(closeTimer.current)
+              closeTimer.current = null
+            }
+            close.current()
+          }
+        }}
+        style={{
+          '--from-x': `${origin.x}px`,
+          '--from-y': `${origin.y}px`,
+          '--from-scale': String(origin.scale),
+          ...(dragY > 0 ? { transform: `translateY(${dragY}px)`, transition: 'none' } : {}),
+        } as CSSProperties}
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        aria-hidden={closing || undefined}
       >
         <div
           class="sheet-handle-area"
@@ -104,7 +169,7 @@ export function BottomSheet({
         </div>
         <div class="sheet-head">
           <h2>{title}</h2>
-          <button type="button" class="icon-circle" onClick={onClose} aria-label="关闭">
+          <button type="button" class="icon-circle" onClick={requestClose} aria-label="关闭">
             <X size={17} />
           </button>
         </div>

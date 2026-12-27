@@ -44,6 +44,7 @@ export function SunArc({
   periods,
   nowMinutes,
   scrubMinutes,
+  allEnded = false,
   onScrub,
   onReset,
 }: {
@@ -51,6 +52,7 @@ export function SunArc({
   periods: { start: string; end: string }[]
   nowMinutes: number
   scrubMinutes: number | null
+  allEnded?: boolean
   onScrub: (minutes: number) => void
   onReset: () => void
 }) {
@@ -68,18 +70,20 @@ export function SunArc({
   return (
     <div class={`sun-arc ${scrubbing ? 'scrubbing' : ''}`}>
       <div class="sun-arc-head">
-        <span>08:10</span>
+        <span>早</span>
         <span class="sun-arc-mid">
           {scrubbing ? (
             <>
               预演 {fmtMinutes(displayMin)}
               <button type="button" class="sun-reset" onClick={onReset}>回到此刻</button>
             </>
+          ) : allEnded ? (
+            '今日课程已结束 · 滑动回顾'
           ) : (
-            `今日天光 · ${fmtMinutes(nowMinutes)}`
+            `今日进度 · ${fmtMinutes(nowMinutes)}`
           )}
         </span>
-        <span>21:05</span>
+        <span>晚</span>
       </div>
       <div class="sun-arc-track-wrap">
         <div class="sun-arc-rail" aria-hidden="true">

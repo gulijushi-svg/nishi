@@ -1,91 +1,110 @@
-/* 宿舍电费页 — 温感天光顶幅 + 20 格线性油量仪 + 连续细线表单 */
+/* 宿舍电费页 — 克制数据仪表盘（对齐学业成绩表面语言）+ 20 格线性油量仪 + 分组查询设置 */
 
-.elec-horizon {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  padding: calc(max(env(safe-area-inset-top, 0px), var(--safe-top-min, 0px)) + 10px) 18px 36px;
-  color: #fff;
-  background-color: #13284d;
-}
-.elec-horizon::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-  background: url('../campus.webp') 62% 54% / cover no-repeat;
-  filter: brightness(0.76) saturate(0.88);
-}
-.elec-horizon::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: linear-gradient(120deg, var(--sky-a) 0%, var(--sky-b) 58%, rgba(10, 20, 38, 0.72) 100%);
-}
-.elec-horizon.is-low::after {
-  background: linear-gradient(125deg, rgba(110, 26, 22, 0.88) 0%, rgba(140, 46, 26, 0.74) 60%, rgba(42, 16, 14, 0.62) 100%);
-}
-.elec-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-.elec-top h1 { margin: 0; font-size: 16.5px; font-weight: 600; color: #fff; }
-.elec-top .icon-circle { color: #fff; background: rgba(8, 18, 38, 0.34); }
-.elec-top a {
+.elec-ext-link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.92);
-  padding: 6px 10px;
+  color: var(--accent);
+  padding: 5px 10px;
   border-radius: 999px;
-  background: rgba(8, 18, 38, 0.36);
+  background: var(--accent-soft);
   white-space: nowrap;
 }
 
-.meter-readout { position: relative; z-index: 1; }
-.meter-room-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.meter-label { font-size: 13px; color: rgba(255, 255, 255, 0.88); font-weight: 500; overflow-wrap: anywhere; }
-.meter-status {
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 500;
-  background: rgba(255, 255, 255, 0.16);
-  color: #fff;
-  white-space: nowrap;
+.elec-meter-card {
+  border-radius: 18px;
+  padding: 18px 18px 16px;
+  margin-bottom: 14px;
+  background: var(--card-elev);
+  color: var(--ink);
 }
+.elec-meter-card.is-low {
+  background: color-mix(in srgb, var(--danger-soft) 68%, var(--card-elev));
+}
+
+.meter-readout { position: relative; }
+.meter-room-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.meter-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-mid);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.meter-label svg { color: var(--accent); flex-shrink: 0; }
+.elec-meter-card.is-low .meter-label svg { color: var(--danger); }
+
 .meter-big {
   margin: 10px 0 4px;
-  font-size: clamp(38px, 11vw, 48px);
+  font-size: clamp(36px, 10vw, 44px);
   font-weight: 500;
   line-height: 1;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
+  color: var(--accent);
 }
-.meter-big span { font-size: 15px; font-weight: 400; color: rgba(255, 255, 255, 0.82); margin-left: 3px; }
-.meter-used { font-size: 12.5px; color: rgba(255, 255, 255, 0.80); font-variant-numeric: tabular-nums; }
+.meter-big.muted {
+  color: var(--ink-muted);
+  opacity: 0.88;
+  letter-spacing: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 400;
+}
+.elec-meter-card.is-low .meter-big { color: var(--danger); }
+.meter-big span { font-size: 14.5px; font-weight: 400; color: var(--ink-muted); margin-left: 4px; }
+.meter-used { font-size: 12.5px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 
-/* 20 格线性油量仪（纯视觉刻度块，不触发 chunkySliders） */
 .fuel-gauge {
   display: grid;
   grid-template-columns: repeat(20, 1fr);
-  gap: 3px;
-  margin: 14px 0 12px;
+  gap: 4px;
+  margin: 16px 0 5px;
 }
 .fuel-seg {
   height: 10px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.18);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink-muted) 17%, transparent);
 }
-.fuel-seg.on { background: rgba(255, 255, 255, 0.90); }
-.elec-horizon.is-low .fuel-seg.on { background: #fca5a5; }
-.fuel-seg.notch { box-shadow: inset 0 -2px 0 #ffd86b; }
+.fuel-seg.on { background: var(--accent-solid); }
+.elec-meter-card.is-low .fuel-seg.on { background: var(--danger); }
+.fuel-seg.notch {
+  outline: 1.5px solid var(--warn);
+  outline-offset: 1px;
+}
+.fuel-scale {
+  position: relative;
+  height: 20px;
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 12px;
+}
+.fuel-scale .fuel-end { position: absolute; top: 0; }
+.fuel-scale .fuel-end:first-child { left: 0; }
+.fuel-scale .fuel-end:last-child { right: 0; }
+.fuel-notch-pos {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-weight: 500;
+  color: var(--warn);
+  white-space: nowrap;
+}
+.fuel-notch-pos::before {
+  content: '';
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  width: 1.5px;
+  height: 4px;
+  transform: translateX(-50%);
+  background: var(--warn);
+  border-radius: 1px;
+}
 
 .meter-foot {
   display: flex;
@@ -93,24 +112,14 @@
   justify-content: space-between;
   gap: 10px;
   padding-top: 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  border-top: 1px solid var(--hairline);
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.82);
+  color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
-.meter-foot button {
-  color: #fff;
-  font-size: 13px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-}
-.meter-empty-copy { font-size: 14px; color: rgba(255, 255, 255, 0.90); margin: 4px 0 0; }
+.meter-empty-copy { font-size: 12.5px; color: var(--ink-mid); margin: 0; line-height: 1.5; }
 
-.elec-section { padding: 4px 0 18px; border-bottom: 1px solid var(--hairline); }
-.elec-section:last-of-type { border-bottom: 0; padding-top: 18px; }
+.meter-form { margin-bottom: 12px; }
 .meter-form .field { margin-bottom: 12px; }
 .meter-form .captcha-row { gap: 10px; }
 .meter-form .captcha-row input { height: 46px; border-radius: 12px; font-variant-numeric: tabular-nums; }
@@ -166,12 +175,12 @@
   height: 18px;
   border-radius: 50%;
   background: var(--accent-solid);
-  border: 2px solid var(--sheet-bg);
+  border: 2px solid var(--card-elev);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
   margin-top: -7px;
 }
 .meter-threshold input::-moz-range-track { height: 4px; border-radius: 999px; background: var(--recess-hover); }
-.meter-threshold input::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--accent-solid); border: 2px solid var(--sheet-bg); }
+.meter-threshold input::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--accent-solid); border: 2px solid var(--card-elev); }
 .meter-binding .btn + .btn, .meter-binding .group-card + .btn { margin-top: 10px; }
 .meter-scale {
   grid-column: 1 / -1;
@@ -184,9 +193,6 @@
   margin-top: -6px;
 }
 
-@media (min-width: 960px) {
-  .elec-horizon { padding: 24px clamp(28px, 3.5vw, 48px) 38px; border-radius: 26px 0 0 0; }
-}
 @media (max-width: 355px) {
   .meter-form .captcha-row { flex-wrap: wrap; }
   .meter-form .captcha-row button { width: 100%; }

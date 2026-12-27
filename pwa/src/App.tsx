@@ -114,8 +114,13 @@ export function App() {
   const [sub, setSub] = useState<SubRoute>(initialRoute.sub)
   const [week, setWeek] = useState<number>(() => currentWeek(state, dateKey()))
 
-  // 外观配色
+  // 外观配色（同步解析深浅色，确保桌面天光栏与欢迎页图标状态实时一致）
   const [appearance, setAppearance] = useState(loadAppearance)
+  const [resolvedDark, setResolvedDark] = useState(() => {
+    if (appearance.mode === 'dark') return true
+    if (appearance.mode === 'light') return false
+    return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches)
+  })
 
   // 服务实时共享态（供首页 Bento 卡片与服务页实时联动）
   const [waterDevices, setWaterDevices] = useState<WaterDevice[]>([])
@@ -150,10 +155,10 @@ export function App() {
   }), [])
 
   // 应用 5 套泥石主题与系统深浅监听
-  useEffect(() => {
-    applyAppearance(appearance.palette, appearance.mode)
+  useLayoutEffect(() => {
+    setResolvedDark(applyAppearance(appearance.palette, appearance.mode))
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)')
-    const onSys = () => applyAppearance(appearance.palette, appearance.mode)
+    const onSys = () => setResolvedDark(applyAppearance(appearance.palette, appearance.mode))
     mq?.addEventListener?.('change', onSys)
     return () => mq?.removeEventListener?.('change', onSys)
   }, [appearance])
@@ -498,6 +503,7 @@ export function App() {
         state={state}
         tab={tab}
         sub={sub}
+        isDark={resolvedDark}
         onOpenTab={openTab}
         onOpenSub={openSub}
         onSelectCourse={course => setModal({ type: 'courseDetail', course, idx: state.courses.indexOf(course) })}
@@ -505,7 +511,7 @@ export function App() {
           setWeek(currentWeek(state, date))
           openTab('schedule')
         }}
-        onToggleTheme={() => setAppearance(a => ({ ...a, mode: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' }))}
+        onToggleTheme={() => setAppearance(a => ({ ...a, mode: resolvedDark ? 'light' : 'dark' }))}
       />
 
       {/* 主内容舞台（移动端全出血竖向叠层；桌面端右侧重叠上升工作台） */}
@@ -575,10 +581,6 @@ export function App() {
             onAddNote={() => setModal({ type: 'noteForm', editIdx: null })}
             onEditNote={(n, idx) => setModal({ type: 'noteForm', initial: n, editIdx: idx })}
             onToggleNote={toggleNote}
-            onDeleteNote={idx => {
-              setState(prev => ({ ...prev, notes: prev.notes.filter((_, i) => i !== idx) }))
-              showToast('已删除记录')
-            }}
           />
         )}
 
@@ -877,6 +879,12 @@ export function App() {
               setModal(null)
               showToast(editIdx !== null ? '记录已更新' : '已保存记录')
             }}
+            onDelete={modal.editIdx !== null ? () => {
+              const delIdx = modal.editIdx!
+              setState(prev => ({ ...prev, notes: prev.notes.filter((_, i) => i !== delIdx) }))
+              setModal(null)
+              showToast('已删除记录')
+            } : undefined}
           />
         )}
 

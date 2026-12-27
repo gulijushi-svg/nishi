@@ -1,8 +1,8 @@
 import { useState } from 'preact/hooks'
-import { AlertCircle, Building2, ChevronLeft, ChevronRight, ExternalLink, Loader2, RefreshCw } from 'lucide-preact'
+import { AlertCircle, Building2, ChevronRight, ExternalLink, Loader2, RefreshCw, Zap } from 'lucide-preact'
 import { api } from '../api'
 import { BottomSheet, SuccessContent } from '../components/BottomSheet'
-import { fmtClock } from '../components/Primitives'
+import { SubHeader, fmtClock } from '../components/Primitives'
 import type { AccountsSummary, AppState, ElectricityRoom } from '../types'
 import '../styles/electricity.css'
 
@@ -122,56 +122,78 @@ export function ElectricityPage({
 
   const gaugeScale = Math.max(100, saved.threshold * 4)
   const notchIdx = Math.min(19, Math.max(0, Math.round((saved.threshold / gaugeScale) * 20) - 1))
+  const notchPct = Math.min(80, Math.max(20, (saved.threshold / gaugeScale) * 100))
+  const scaleLegend = (
+    <div class="fuel-scale" aria-hidden="true">
+      <span class="fuel-end">0</span>
+      <span class="fuel-notch-pos" style={{ left: `${notchPct}%` }}>提醒 {saved.threshold} 度</span>
+      <span class="fuel-end">{gaugeScale} 度</span>
+    </div>
+  )
 
   return (
     <div class="sub-view electricity">
-      <header class={`elec-horizon ${isAnyLow ? 'is-low' : ''}`}>
-        <div class="elec-top">
-          <button type="button" class="icon-circle" onClick={onBack} aria-label="返回">
-            <ChevronLeft size={21} strokeWidth={2.2} />
-          </button>
-          <h1>宿舍电费</h1>
-          <a href={officialPage} target="_blank" rel="noopener noreferrer">
+      <SubHeader
+        title="宿舍电费"
+        onBack={onBack}
+        right={
+          <a href={officialPage} target="_blank" rel="noopener noreferrer" class="elec-ext-link">
             完美校园<ExternalLink size={13} />
           </a>
-        </div>
+        }
+      />
 
-        {rooms.length > 0 ? rooms.map((room, i) => {
-          const low = room.remainingKwh < saved.threshold
-          const filled = Math.min(20, Math.max(1, Math.round((room.remainingKwh / gaugeScale) * 20)))
-          return (
-            <div key={i} class="meter-readout" style={i > 0 ? { marginTop: 18 } : undefined}>
+      <div class="sub-pad">
+        <section class={`elec-meter-card ${isAnyLow ? 'is-low' : ''}`}>
+          {rooms.length > 0 ? rooms.map((room, i) => {
+            const low = room.remainingKwh < saved.threshold
+            const filled = Math.min(20, Math.max(1, Math.round((room.remainingKwh / gaugeScale) * 20)))
+            return (
+              <div key={i} class="meter-readout" style={i > 0 ? { marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--hairline)' } : undefined}>
+                <div class="meter-room-row">
+                  <span class="meter-label">{room.roomName.replaceAll('_', ' · ')}</span>
+                  <span class={`pill-badge ${!room.isPoweredOn || low ? 'danger' : 'ok'}`}>
+                    {!room.isPoweredOn ? '已断电' : low ? '电量偏低' : '正常供电'}
+                  </span>
+                </div>
+                <div class="meter-big" aria-label={`剩余电量 ${room.remainingKwh} 度`}>
+                  {room.remainingKwh.toFixed(2)}<span>度</span>
+                </div>
+                <div class="meter-used">累计已用 {room.usedKwh.toFixed(1)} 度</div>
+                <div class="fuel-gauge" aria-hidden="true">
+                  {Array.from({ length: 20 }, (_, idx) => (
+                    <span key={idx} class={`fuel-seg ${idx < filled ? 'on' : ''} ${idx === notchIdx ? 'notch' : ''}`} />
+                  ))}
+                </div>
+                {scaleLegend}
+                <div class="meter-foot">
+                  <span>{saved.fetchedAt ? '更新于 ' + fmtClock(saved.fetchedAt) : '本地记录'}</span>
+                  <button type="button" class="btn-text" onClick={() => query()} disabled={!!busy}>
+                    {busy === 'query' ? <Loader2 class="spin" size={14} /> : <RefreshCw size={14} />}
+                    刷新电量
+                  </button>
+                </div>
+              </div>
+            )
+          }) : (
+            <div class="meter-readout is-idle">
               <div class="meter-room-row">
-                <span class="meter-label">{room.roomName.replaceAll('_', ' · ')}</span>
-                <span class="meter-status">
-                  {!room.isPoweredOn ? '已断电' : low ? '电量偏低' : '正常供电'}
-                </span>
+                <span class="meter-label"><Zap size={14} />宿舍余电仪表</span>
+                <span class="pill-badge">待查询</span>
               </div>
-              <div class="meter-big" aria-label={`剩余电量 ${room.remainingKwh} 度`}>
-                {room.remainingKwh.toFixed(2)}<span>度</span>
-              </div>
-              <div class="meter-used">累计已用 {room.usedKwh.toFixed(1)} 度</div>
+              <div class="meter-big muted" aria-label="暂无电量读数">--.--<span>度</span></div>
               <div class="fuel-gauge" aria-hidden="true">
                 {Array.from({ length: 20 }, (_, idx) => (
-                  <span key={idx} class={`fuel-seg ${idx < filled ? 'on' : ''} ${idx === notchIdx ? 'notch' : ''}`} />
+                  <span key={idx} class={`fuel-seg ${idx === notchIdx ? 'notch' : ''}`} />
                 ))}
               </div>
-              <div class="meter-foot">
-                <span>{saved.fetchedAt ? '更新于 ' + fmtClock(saved.fetchedAt) : '本地记录'}</span>
-                <button type="button" onClick={() => query()} disabled={!!busy}>
-                  {busy === 'query' ? <Loader2 class="spin" size={14} /> : <RefreshCw size={14} />}
-                  刷新电量
-                </button>
-              </div>
+              {scaleLegend}
+              <p class="meter-empty-copy">输入学号查询实时余电与供电状态</p>
             </div>
-          )
-        }) : (
-          <p class="meter-empty-copy">输入学号查询宿舍余电与供电状态</p>
-        )}
-      </header>
+          )}
+        </section>
 
-      <div class="horizon-sheet">
-        <form class="elec-section meter-form" onSubmit={e => { e.preventDefault(); if (!busy) void query() }}>
+        <form class="card meter-form" onSubmit={e => { e.preventDefault(); if (!busy) void query() }}>
           <div class="field">
             <label for="meter-account">查询学号</label>
             <div class="captcha-row">
@@ -196,7 +218,7 @@ export function ElectricityPage({
           </button>
         </form>
 
-        <div class="elec-section meter-threshold">
+        <div class="card meter-threshold">
           <label for="meter-threshold">低电量提醒</label>
           <span class="pill-badge danger">低于 {saved.threshold} 度标红</span>
           <input id="meter-threshold" type="range" min={5} max={50} step={5} value={saved.threshold}
