@@ -27,19 +27,19 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2026-12-27 21:21 (UTC+8)`
-- **Branch / HEAD** `chore/per-workspace-env` pushed to `origin/chore/per-workspace-env` at `46843be` (code deployed on Azure is `63d5455`; `46843be` adds only the `README.en.md` record of that deployment, and the doc commit recording this push sits on top). Local `main` remains `c0618ab` and was **not** pushed (`origin/main` is unrelated ahead/behind history; merging branches is a separate decision).
-- **Working Tree** Clean for all tracked files. Three unrelated pre-existing files remain untracked under `tools/` (the two NishiLang guides and `zznu_empty_classroom_probe.py`). Probe dumps, `.oil-ui/` and `pwa/dist/` are ignored.
-- **Updated By** Claude Code (Orca session handoff)
+- **Last Updated** `2026-12-27 23:18 (UTC+8)`
+- **Branch / HEAD** `main` — merged `origin/main` (`eda6552`, Android `1.3.5`), local non-NishiLang Wave 1/2 features (empty-classroom data/UI, personalization themes & avatar) and `chore/per-workspace-env` (`5daab4b`, PWA + Orca recipe). Per user instruction (`no nishilang`), NishiLang commits `d68ea95` / `52c29d7` / `c0618ab` were reverted out of `main` before merging so `origin/main` native hardening is never bypassed by unsynced generated parsers. NishiLang (`nishi-spec/`, `tools/nishilang/`) is retained on branch `chore/per-workspace-env` (`origin/chore/per-workspace-env`).
+- **Working Tree** Clean for tracked files on `main` (`local.properties` and `node_modules/` gitignored). On the primary checkout (`chore/per-workspace-env`, `C:/Users/guanj/orca/nishi`), three pre-existing untracked files under `tools/` remain untouched.
+- **Updated By** Claude Code (merge `chore/per-workspace-env` → `main`, NishiLang excluded)
 
 ### Component Status Matrix
 
 | Component | Path | Version / Target | Status | Latest Verified State | Deployment State | Known Gaps |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Android App** | `app/` | `1.3.3` (`versionCode = 56`), `com.fengkao.timetable`, API 26–36 | Stable / Active | Not re-run in this doc turn; CI covers `:app:testDebugUnitTest`, `:app:lintDebug`, `Debug`/`Demo`/`QA`/`Pickup`/`Release` | Tracked on `main` / `chore/per-workspace-env` | `VERSIONING.md`: next release starts at `versionCode = 57` |
+| **Android App** | `app/` | `1.3.5` (`versionCode = 58`), `com.fengkao.timetable`, API 26–36 | Active on `main` (native implementations; NishiLang not on `main`) | `:app:testDebugUnitTest` on merged `main` (`2e6c24e`): **BUILD SUCCESSFUL — 497 tests, 0 failures, 0 errors, 1 skipped** (credential-gated live Xuexitong test). Includes `origin/main` 1.3.4/1.3.5 security & bug fixes + Wave 1/2 empty-classroom data/UI + personalization themes/avatar. Push to `main` triggers hosted Android Build CI. | Merged to `main` and pushed to `origin/main`; not deployed to app stores (no release tag or formal release created) | `VERSIONING.md`: next release must bump `versionCode` above `58`. NishiLang lives only on `chore/per-workspace-env`. |
 | **iOS App** | `ios/` | `1.3.3` (`56`), Swift 5.9, iOS 17+ (`NishiCore` + `NishiApp` + `NishiWidget`) | Stable / Active | Not re-run in this doc turn (macOS/Swift toolchain required) | Tracked; macOS CI builds unsigned & sideload IPAs | Unsigned IPAs require user signing; see `ios/CURSOR_HANDOFF.md` for area ownership |
-| **HarmonyOS App** | `harmony/` | `1.3.2` (`60`), `nishi.harmon.zznu`, ArkTS / ArkUI API 12 | Active | `node harmony/scripts/check.mjs`: **592/592 passed** (2026-12-27) | Tracked | Version behind Android/iOS (`1.3.2` vs `1.3.3`); unsigned HAP cannot install on regular devices directly |
-| **NishiLang (`nishic`)** | `tools/nishilang/`, `nishi-spec/` | Node.js 22.18+, 6 modules / 36 generated files | Stable | `node tools/nishilang/bin/nishic.mjs check --frozen`: **PASS (6 modules, 36 files, 0 written)** (2026-12-27) | Tracked | `pwa/` does not yet consume `nishic`-generated parsers; `GUIDE_BEGINNER.md` & `GUIDE_FROM_C.md` are untracked |
+| **HarmonyOS App** | `harmony/` | `1.3.2` (`60`), `nishi.harmon.zznu`, ArkTS / ArkUI API 12 | Active on `main` (matches `origin/main` native code) | `TZ=Asia/Shanghai node harmony/scripts/check.mjs`: **513/513 passed** on merged `main` (2026-12-27) | Merged to `main`; `harmony/**` unchanged vs `origin/main` so Harmony CI does not re-trigger on push | Version behind Android (`1.3.2` vs `1.3.5`); unsigned HAP cannot install on regular devices directly |
+| **NishiLang (`nishic`)** *(branch `chore/per-workspace-env` only)* | `tools/nishilang/`, `nishi-spec/` | Node.js 22.18+, 6 modules / 36 generated files | **Removed from `main`** (excluded per user request `no nishilang`); retained on `chore/per-workspace-env` | Revert verified: 0 `nishi-spec/`, `tools/nishilang/` or `*/generated/` files tracked on `main`; 0 code references to `NishiRollout` | Present on `origin/chore/per-workspace-env` only; not on `origin/main` | Re-merging NishiLang into `main` later requires re-syncing generated specs with `origin/main` native security/bug fixes first |
 | **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | `v2.0.0` / UI v7 编辑式湖畔天光 + 常用服务拖拽排序 + 喝水安全启动 + 快递顺丰/拼多多全量对齐 + 校园服务冲 10 分细节打磨, Vite 6, Preact 10, Node server | Live and tracked locally | Clean `git archive` of `bfafdbc` (`TZ=UTC`, Windows Node `v24.22.0`) passed `npm ci`, `tsc --noEmit`, **166/166 tests** (0 skipped), `npm run build`, `build:electricity` and `npm audit` (0 vulnerabilities); sole post-archive amend `63d5455` (admin-token startup log redaction in `server/index.mjs`) re-verified with `server.test.mjs` 5/5 and deployed. Real Chromium CDP E2E (in-memory upstream mocks, zero external calls) 7/7 groups passed: water 2.5s `已启动` → silent status refresh → 10s cooldown (0 `mm:ss` timer), offline precheck blocks `/dev/start`, wash `workStatus` 10 free + two-step SKU `确认下单` + Alipay-first sheet, SF inline Geetest → SMS → MIMP login (`staticSeg` ACS barcode) + PDD QR login → parcel merge + local-only mark-picked overrides + `rgb(255,255,255)` bright pass. `shoot.mjs` and `motion_check.mjs` (`✗ = 0`) report 0 lint / 0 issues after screenshot-driven fixes (Profile ID card column flex, Exams duplicate empty note, dark pill contrast, icon-circle & summary-bar card-wall lint, ticket `:active` feedback). Live HTTPS Chromium smoke with real Service Worker reload passed. | Azure serves `63d5455` frontend (`main-DbrxdVHD.js`, `main-CWQca_9F.css`, `theme-BNVJTgNd.js`, `theme-Ch1Xrf6Y.css`), `sw.js` version `v5-my5v707e` (all 12 precache URLs HTTP 200), plus updated `server/` (incl. `sf.mjs`, `pdd.mjs`, `pddAnti.mjs`, `vendor/pdd/`), `pickup.js` and `data.js`. `nishi-pwa` restarted twice (`ActiveEnterTimestamp` `2026-12-27 08:47:44 UTC` → `13:11:07 UTC` → `13:12:14 UTC`), `active`, 83 encrypted `.data/` sessions preserved, previous hashed bundles (`main-40kh1Cl3.js` etc.) retained. Admin token no longer printed to journal. | Real SF Geetest + SMS login and live MIMP/YJY parcel/track pulls not tested with a real phone number; real PDD App QR scan, `54002` secondary verification and live parcel pulls not tested with a real account; physical water machine power-on/checkout on the machine itself and real Alipay laundry payment not tested. PDD full pull takes ~8–15s due to upstream anti-ban delays. Branch pushed to `origin/chore/per-workspace-env` (hosted CI green); not merged into `main`. |
 | **PWA Electricity Cloud Function** | `pwa/deploy/electricity-fc-function.mjs`, `pwa/deploy/build-electricity.mjs` | Tencent SCF Guangzhou, Node.js 24.11, 128 MB | Live and tracked locally | ZIP tests passed (`build:electricity` clean of `ilife798.com`). Live `POST /api/electricity/zones` (`{}`) returned HTTP 200 with 3 campuses (`西校区`, `主分区`, `东校区`) after the `nishi-pwa` restart on 2026-12-27. | Existing `nishi-electricity` SCF function remains in use (not re-uploaded; SCF handler unchanged). Locally rebuilt ZIP only verified by tests. | Uses the default HTTPS Function URL. See section 8 for the proposed migration. |
 | **PWA CI** | `.github/workflows/pwa-check.yml` | Ubuntu and Node.js 24 | Hosted CI green on `chore/per-workspace-env` | Ran all five shell steps against a clean `git archive` locally (166/166 tests), **and** GitHub-hosted run [`52114358168`](https://github.com/gulijushi-svg/nishi/actions/runs/52114358168) (`verify`, `ubuntu-latest`, Node 24) succeeded on `46843be` (`npm ci`, `npx tsc --noEmit`, `npm test`, `npm run build`, `npm run build:electricity` all pass). | Runs on relevant pushes, pull requests and manual dispatch. Read-only checkout, no deployment. | `main` branch has not received this branch's commits via push/PR yet. |
@@ -51,13 +51,13 @@
 
 **Nishi (泥石)** is an unofficial, student-built campus life aggregator for **Zhengzhou Normal University (郑州师范学院, ZZNU)**. It combines academic schedule, grades, exams, empty classroom queries, Chaoxing Xuexitong (学习通) notifications/todos, course notes, campus drinking water (慧生活 798), self-service laundry (企鹅洗衣), dorm electricity (完美校园), PU Pocket (PU 口袋) second-classroom activities, and express parcel tracking / pickup identity codes.
 
-This monorepo houses **four client platforms** plus a **shared cross-platform protocol DSL**:
+This monorepo houses **four client platforms** (plus a cross-platform protocol DSL, `NishiLang`, currently maintained only on branch `chore/per-workspace-env` and not on `main`):
 
 1. **Android (`app/`)** — Kotlin, Jetpack Compose, Material 3, DataStore, WorkManager, AlarmManager, home widgets. Release APK targets `arm64-v8a` only; Debug includes `arm64-v8a` + `x86_64`. Includes offline `demo`, `qa`, and `pickup` build variants.
 2. **iOS (`ios/`)** — Pure SwiftUI + `NishiCore` SwiftPM package + `NishiWidget` WidgetKit extension, generated via XcodeGen (`ios/project.yml`).
 3. **HarmonyOS (`harmony/`)** — Native ArkTS / ArkUI project (must be opened in DevEco Studio at `harmony/`, **not** repo root).
 4. **Web PWA (`pwa/`)** — Modern Vite + Preact + TypeScript + Lucide + jsQR mobile/desktop responsive PWA with 5 native-matched color palettes, offline Service Worker precaching (`sw.js`), a zero-runtime-dependency Node.js same-origin API + static server (`pwa/server/`), an operations dashboard (`/admin`), and a bundled domestic cloud function for dorm electricity.
-5. **NishiLang (`tools/nishilang/` + `nishi-spec/`)** — Zero-dependency AOT DSL and compiler (`nishic`) that generates models, defensive JSON parsers, request builders, and contract tests for Android (Kotlin), iOS (Swift 5.9), and HarmonyOS (ArkTS API 12) from a single spec.
+5. **NishiLang (`tools/nishilang/` + `nishi-spec/`, branch `chore/per-workspace-env` only)** — Zero-dependency AOT DSL and compiler (`nishic`) that generates models, defensive JSON parsers, request builders, and contract tests for Android (Kotlin), iOS (Swift 5.9), and HarmonyOS (ArkTS API 12) from a single spec. **Not present on `main`:** `main` intentionally keeps native hand-written parsers (including `origin/main` 1.3.4/1.3.5 security hardening) rather than generated code that would otherwise shadow them.
 
 ---
 
@@ -78,32 +78,31 @@ nishi/
 │   └── src/
 │       ├── main/java/com/fengkao/timetable/
 │       │   ├── data/                # Campus API clients, repos, local encrypted storage
-│       │   ├── generated/           # GENERATED BY nishic — DO NOT HAND-EDIT
 │       │   ├── notify/              # AlarmManager reminders for course notes
 │       │   ├── ui/                  # Compose screens, themes, navigation
 │       │   └── widget/              # 2x2 and 4x2 home screen widgets
 │       ├── demo/                    # Offline demo variant (no INTERNET permission, synthetic fixtures)
-│       └── test/                    # JVM unit tests, generated contract tests, parity tests
+│       └── test/                    # JVM unit tests (host + JVM suites)
 │
 ├── ios/                             # Native SwiftUI iOS project
 │   ├── project.yml                  # XcodeGen spec (1.3.3 / 56; NishiApp, NishiAppSideload, NishiWidget)
 │   ├── CURSOR_HANDOFF.md            # Historical directory ownership split for parallel iOS work
-│   ├── NishiCore/                   # SwiftPM core package (models, parsers, generated/, tests)
+│   ├── NishiCore/                   # SwiftPM core package (models, parsers, tests)
 │   ├── NishiApp/                    # SwiftUI app shell, design system, features
 │   ├── NishiWidget/                 # WidgetKit extension
 │   └── Vendor/                      # AlipaySDK.xcframework & bundle
 │
 ├── harmony/                         # Native HarmonyOS ArkTS / ArkUI project (open THIS dir in DevEco)
 │   ├── README.md, BUILD.md, PARITY.md
-│   ├── entry/src/main/ets/          # ArkTS source (includes generated/ from nishic)
-│   ├── scripts/check.mjs            # Host-side test runner (592 tests)
-│   └── tests/                       # Host tests & generated/ contract tests
+│   ├── entry/src/main/ets/          # ArkTS source
+│   ├── scripts/check.mjs            # Host-side test runner (513 tests on main)
+│   └── tests/                       # HarmonyOS host tests
 │
-├── nishi-spec/                      # NishiLang source-of-truth specs (*.nishi + *.nishi.test)
+├── nishi-spec/                      # [chore/per-workspace-env branch only — not on main] NishiLang specs
 │   └── classroom | credit | electricity | pickup | pocket | xuexitong
 │
 ├── tools/
-│   ├── nishilang/                   # Zero-dep Node 22.18+ transpiler (`bin/nishic.mjs`) + VS Code grammar
+│   ├── nishilang/                   # [chore/per-workspace-env branch only] NishiLang transpiler (`bin/nishic.mjs`)
 │   ├── zznu_empty_classroom_probe.py    # [UNTRACKED] Local academic empty-classroom API probe script
 │   └── zznu_empty_classroom_out/        # [GITIGNORED] Private raw probe data
 │
@@ -218,7 +217,7 @@ npm run dev                 # Vite dev server on :5173 (proxies /api -> :4173)
 
 [The PWA workflow](.github/workflows/pwa-check.yml) runs the first five commands. The tests import TypeScript directly with Node and bundle the app in memory with esbuild for jsdom. Test fixtures replace every network response in the UI tests. The development-only override for `vite-prerender-plugin@0.5.15` selects a patched `node-html-parser` dependency. Recheck the override when updating the Vite preset.
 
-### NishiLang (`tools/nishilang/`) — Requires Node.js >= 22.18 (zero npm deps)
+### NishiLang (`tools/nishilang/`, branch `chore/per-workspace-env` ONLY — absent on `main`) — Requires Node.js >= 22.18
 
 ```bash
 node tools/nishilang/bin/nishic.mjs check           # Parse, type-check, lower IR, verify in memory
@@ -231,7 +230,7 @@ node tools/nishilang/bin/report.mjs                 # Print spec LOC & assertion
 ### HarmonyOS (`harmony/`)
 
 ```bash
-TZ=Asia/Shanghai node harmony/scripts/check.mjs     # Host test suite (592 tests)
+TZ=Asia/Shanghai node harmony/scripts/check.mjs     # Host test suite (513 tests on main)
 TZ=UTC node harmony/scripts/check.mjs               # Verify timezone stability
 # Optional DevEco SDK ArkTS 1.1 strict check:
 node tools/nishilang/bin/check-arkts.mjs "<DEVECO_SDK_HOME>"
@@ -240,7 +239,7 @@ node tools/nishilang/bin/check-arkts.mjs "<DEVECO_SDK_HOME>"
 ### Android (`app/`) — Requires JDK 17 + Android SDK 36 (Build Tools 36.0.0)
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest                # JVM unit tests + NishiLang parity & contract tests
+.\gradlew.bat :app:testDebugUnitTest                # JVM unit tests
 .\gradlew.bat :app:lintDebug                        # Android Lint
 .\gradlew.bat :app:assembleDebug                    # Debug APK (arm64-v8a + x86_64)
 .\gradlew.bat :app:assembleDemo                     # Offline Demo APK (no network permission)
@@ -263,7 +262,7 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 
 ## 7. Engineering Guardrails & Pitfalls
 
-1. **Never hand-edit `nishic` generated files**: Any file starting with `// Generated by nishic — DO NOT EDIT` across `app/.../generated/`, `ios/NishiCore/.../generated/`, or `harmony/.../generated/` must only be updated by editing `nishi-spec/*.nishi` (and `.nishi.test`) and running `node tools/nishilang/bin/nishic.mjs build` + `check --frozen`.
+1. **Keep NishiLang off `main` unless explicitly requested**: `main` uses native hand-written parsers. NishiLang (`tools/nishilang/`, `nishi-spec/`, generated files, `NishiRollout`) lives only on branch `chore/per-workspace-env`; its generated specs do not contain `origin/main` 1.3.4/1.3.5 security hardening.
 2. **Do not break PWA overseas-IP routing**:
    - Do not route Wash (`userapi.qiekj.com`) or PU Pocket (`apis.pocketuni.net`) back through an overseas server without domestic egress; keep `pwa/src/directClients.ts` and the `connect-src` CSP allowlist in `pwa/index.html` aligned.
    - Do not remove `X-Nishi-Token` / `NISHI_ELEC_TOKEN_SHA256` verification or expose the SCF URL/token to the browser.
@@ -282,8 +281,8 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
    - Local verification is complete. After an authorized push, check the first Ubuntu workflow run. A push also invokes the repository's Gitee mirror. A local commit does not publish either copy.
 2. **Eliminate Tencent Cloud SCF test-domain SLA caveat (`Medium Priority`)**:
    - Currently Azure calls SCF via the default public HTTPS Function URL (no SLA). When scaling to wider campus adoption, replace the Function URL call in Azure (`pwa/server/services.mjs`) with signed Tencent Cloud SCF `Invoke` API requests using a least-privilege CAM sub-account (`scf:Invoke` on `nishi-electricity` only) — avoiding both the default-domain caveat and any need to purchase/ICP-file a mainland domain.
-3. **Share NishiLang specs with the PWA (`Medium Priority`)**:
-   - Explore adding a TypeScript/ESM target to `tools/nishilang/` (or reusing `nishi-spec/*.nishi` contract fixtures) so electricity, classroom, xuexitong, pickup, and pocket parsers cannot drift between native apps and `pwa/`.
+3. **NishiLang on branch `chore/per-workspace-env` (not on `main`)**:
+   - Per user direction (`no nishilang`), NishiLang was reverted out of `main` so `main` runs native hand-written parsers and keeps `origin/main` 1.3.4/1.3.5 security fixes. NishiLang remains on `chore/per-workspace-env`; do not merge its rollout into `main` without explicit user request and re-syncing its specs with native security fixes.
 4. **Reconcile branches & platform versions (`Low–Medium Priority`)**:
    - Merge or clean up `chore/per-workspace-env` vs. `main`; align HarmonyOS (`1.3.2 (60)`) with Android/iOS (`1.3.3 (56)`).
 5. **PWA Feature Parity (`Backlog`)**:
@@ -309,6 +308,27 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2026-12-27 23:18 (UTC+8) — Claude Code (Merge `chore` into `main`, exclude NishiLang, push `main`)
+- **Branch / Base Commit**: `main` @ merge commit `2e6c24e` (clean for tracked files; `local.properties` & `node_modules/` gitignored). Merged into `main` before merge: local `main` (`c0618ab`), `origin/main` (`eda6552`), and `chore/per-workspace-env` (`5daab4b`).
+- **Scope**: Merge `chore/per-workspace-env` into `main` and push to `origin/main` per user request (`把 chore 合到 main 上也推一下`), with explicit user instruction `no nishilang` during conflict resolution. Documentation `README.en.md` updated on `main` in the commit immediately following `2e6c24e`.
+- **Changes**:
+  - Local `main` (`c0618ab`, branched at `410b5b0`) had diverged from `origin/main` (`eda6552`, 16 commits including 1.3.4/1.3.5 hardening, PR #69/#71, Android version `1.3.5 (58)`). Local `main` ahead commits comprised 5 Wave 1/2 feature commits (empty-classroom data/UI, personalization data/UI + merge commits) and 3 NishiLang rollout commits (`d68ea95`, `52c29d7`, `c0618ab`).
+  - A trial merge with NishiLang produced conflicts in `TimetableApp.kt`, `PddAdapter.kt`, `PocketLinks.kt`, `NoticeFormat.kt` because NishiRollout default mode (`NISHI_PRIMARY`) routes production calls to `nishi-spec` generated parsers that did not contain `origin/main` 1.3.4/1.3.5 native security hardening (`isTrustedWebUrl` backslash/trailing-dot origin bypass, PDD error sanitization, etc.).
+  - Per user instruction `no nishilang`, reverted `c0618ab`, `52c29d7`, `d68ea95` on `main` before merging (`bc98762`); verified **0** tracked files matching `nishi-spec/`, `tools/nishilang/`, `*/generated/`, `NishiRollout` and **0** code references to `NishiRollout`/`nishilang` in `app/`, `ios/`, `harmony/` (Android/iOS/Harmony iOS & Harmony files return byte-identical to `origin/main` except nothing — `git diff origin/main..HEAD -- ios/ harmony/` is empty).
+  - Merged `origin/main` into `main` (`b86a05b`) — single conflict in `TimetableApp.kt` resolved by keeping both `NoteReminders.clearNotesAndCancel(appContext)` (1.3.4 alarm-lock fix) and `mediaPhotos.clearAvatar()` (personalization avatar cleanup on sign-out); `notes.clear()` dropped because `clearNotesAndCancel` clears the same `CourseNoteStore` inside the alarm lock. All other `origin/main` native parsers kept intact (`PocketLinks`, `NoticeFormat`, `PddAdapter` etc.).
+  - Merged `chore/per-workspace-env` (`5daab4b`) into `main` (`2e6c24e`) cleanly with `--no-ff` (PWA, PWA CI workflow, `AGENTS.md`, `README.en.md`, Orca per-workspace recipe). This is a **fast-forward** over `origin/main` (`eda6552` is an ancestor), so no force-push was needed.
+  - NishiLang remains available on `chore/per-workspace-env` (`origin/chore/per-workspace-env`, tip `5daab4b`); that branch was not modified or force-pushed.
+- **Verification**:
+  - On merged `main` (`2e6c24e`), local Windows JDK 17 + Android SDK (from `local.properties`): `./gradlew.bat --no-daemon testDebugUnitTest` — **BUILD SUCCESSFUL in 5m 5s (exit 0)**; JUnit XML summary: **67 test classes, 497 tests, 0 failures, 0 errors, 1 skipped** (credential-gated live Xuexitong test).
+  - `TZ=Asia/Shanghai node harmony/scripts/check.mjs` on merged `main`: **513/513 pass** (0 fail, 0 skipped; the 79 tests fewer than the earlier 592 count are NishiLang-generated contract tests that are intentionally absent with NishiLang).
+  - `cd pwa && npm ci && npm test` on merged `main`: **166/166 pass** (0 fail, 0 skipped).
+  - `git merge-base --is-ancestor origin/main HEAD` — PASS (`origin/main` ancestor check confirmed before push).
+  - GitHub-hosted CI triggered by pushing `main`: Android Build & Unit Tests (paths include `app/**`), PWA checks (paths include `pwa/**`), Mirror to Gitee. iOS and Harmony workflows do not trigger because `ios/**` and `harmony/**` are unchanged vs `origin/main` (`ios-build.yml` / `harmony-check.yml` path filters). Results recorded by GitHub Actions after push (see final status reported to user).
+  - **Not run**: iOS Xcode/Swift tests (macOS toolchain not required — `ios/` unchanged vs `origin/main`), Android `lintDebug`/`assembleRelease` locally (covered by hosted `android-build.yml` on `main`), physical device tests.
+- **Deployment Status**: `Pushed to origin/main (fast-forward)` and `origin/chore/per-workspace-env` unchanged at `5daab4b`. Azure production PWA is unchanged (already running `63d5455` runtime build; `main` merge does not deploy to Azure). No Git tag or GitHub Release created (`release.yml` is `workflow_dispatch` only). Gitee mirror updated automatically by `mirror-to-gitee.yml`.
+- **Remaining Issues / Next Steps**:
+  - NishiLang remains only on `chore/per-workspace-env`; if it is ever brought back to `main`, its specs must first be updated to match `origin/main`'s native security fixes and reconciled with the user's `no nishilang` decision.
 
 ### 2026-12-27 21:21 (UTC+8) — Claude Code (Git push + GitHub-hosted CI verification)
 - **Branch / Base Commit**: `chore/per-workspace-env` @ `46843be` (clean for tracked files before this doc-only commit; `origin/chore/per-workspace-env` updated to `46843be` and then to this doc commit so remote CI matches the branch tip)
