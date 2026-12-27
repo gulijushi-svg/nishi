@@ -1,12 +1,6 @@
 // SF Express MIMP H5 + legacy YJY-Auth protocol client ported from Android PR #62
 // (SfMimpClient.kt, SfSigner.kt, SfCrypto.kt, SfAdapter.kt). Pure TS, no @kit.* imports.
 
-import { NishiRollout } from '../../../core/NishiRollout'
-import {
-  PickupCode as NishiPickupCode,
-  buildSfIdentityCode as nishiBuildSfIdentityCode,
-  parseSfPickup as nishiParseSfPickup
-} from '../../../generated/NishiPickup'
 import {
   PickupCredential, PickupCrypto, PickupExpressDetail, PickupExpressItem, PickupHttpReply,
   PickupHttpRequest, PickupIdentityCode, PickupPlatformError, PickupTrackPoint, PickupWire,
@@ -55,12 +49,7 @@ export function sfMimpSignature(ts: number): string {
 }
 
 export function sfBuildLocalIdentityCode(timeSec: number, staticSeg: string): string {
-  return NishiRollout.execute<string>(
-    'pickup',
-    (): string => (Math.floor(timeSec) - SF_EPOCH_OFFSET).toString() + SF_ACS + staticSeg,
-    (): string => nishiBuildSfIdentityCode(Math.floor(timeSec), staticSeg),
-    (a: string, b: string): boolean => a === b
-  )
+  return (Math.floor(timeSec) - SF_EPOCH_OFFSET).toString() + SF_ACS + staticSeg
 }
 
 export function sfYshoufaSignedHeaders(
@@ -177,24 +166,14 @@ function mapSfLegacyExpress(o: Record<string, Object>): PickupExpressItem {
 }
 
 function matchSfPickup(o: Record<string, Object>, requested: string): string {
-  return NishiRollout.execute<string>(
-    'pickup',
-    (): string => {
-      if (isCollected(o) || requested === '') return ''
-      if (o['billCode'] !== undefined) {
-        const no: string = jsonStr(o, 'billCode')
-        if (no === '' || no.toUpperCase() !== requested.toUpperCase()) return ''
-      }
-      const code: string = jsonStr(o, 'pickupCode')
-      if (!usablePickupCode(code) || code.toUpperCase() === requested.toUpperCase()) return ''
-      return code
-    },
-    (): string => {
-      const parsed: NishiPickupCode | undefined = nishiParseSfPickup(JSON.stringify(o), requested)
-      return parsed !== undefined ? parsed.code : ''
-    },
-    (a: string, b: string): boolean => a === b
-  )
+  if (isCollected(o) || requested === '') return ''
+  if (o['billCode'] !== undefined) {
+    const no: string = jsonStr(o, 'billCode')
+    if (no === '' || no.toUpperCase() !== requested.toUpperCase()) return ''
+  }
+  const code: string = jsonStr(o, 'pickupCode')
+  if (!usablePickupCode(code) || code.toUpperCase() === requested.toUpperCase()) return ''
+  return code
 }
 
 function findTracks(el: Object | undefined): Record<string, Object>[] {
