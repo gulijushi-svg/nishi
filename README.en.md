@@ -27,10 +27,10 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2026-12-27 18:55 (UTC+8)`
-- **Branch / HEAD** `chore/per-workspace-env` at `9463b77` for the deployed frontend code (`3fa4c5f` followed by `9463b77`), followed by this documentation commit. The local `main` branch is at `c0618ab`. No Git push was made.
+- **Last Updated** `2026-12-27 19:28 (UTC+8)`
+- **Branch / HEAD** `chore/per-workspace-env` at `400a905` for the deployed frontend code (`3fa4c5f` → `9463b77` → `400a905`), followed by this documentation commit. The local `main` branch is at `c0618ab`. No Git push was made.
 - **Working Tree** Clean for all tracked files. Three unrelated pre-existing files remain untracked under `tools/` (the two NishiLang guides and `zznu_empty_classroom_probe.py`). Probe dumps, `.oil-ui/` and `pwa/dist/` are ignored.
-- **Updated By** Kimi (Orca / DSH)
+- **Updated By** Claude Code (Orca session handoff)
 
 ### Component Status Matrix
 
@@ -40,7 +40,7 @@
 | **iOS App** | `ios/` | `1.3.3` (`56`), Swift 5.9, iOS 17+ (`NishiCore` + `NishiApp` + `NishiWidget`) | Stable / Active | Not re-run in this doc turn (macOS/Swift toolchain required) | Tracked; macOS CI builds unsigned & sideload IPAs | Unsigned IPAs require user signing; see `ios/CURSOR_HANDOFF.md` for area ownership |
 | **HarmonyOS App** | `harmony/` | `1.3.2` (`60`), `nishi.harmon.zznu`, ArkTS / ArkUI API 12 | Active | `node harmony/scripts/check.mjs`: **592/592 passed** (2026-12-27) | Tracked | Version behind Android/iOS (`1.3.2` vs `1.3.3`); unsigned HAP cannot install on regular devices directly |
 | **NishiLang (`nishic`)** | `tools/nishilang/`, `nishi-spec/` | Node.js 22.18+, 6 modules / 36 generated files | Stable | `node tools/nishilang/bin/nishic.mjs check --frozen`: **PASS (6 modules, 36 files, 0 written)** (2026-12-27) | Tracked | `pwa/` does not yet consume `nishic`-generated parsers; `GUIDE_BEGINNER.md` & `GUIDE_FROM_C.md` are untracked |
-| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | `v2.0.0` / UI v7 编辑式湖畔天光 (v6 湖区资产收敛改版), Vite 6, Preact 10, Node server | Live and tracked locally | Clean `git archive` of `9463b77` passed `npm ci`, `tsc --noEmit`, **62/62 tests**, both builds and `npm audit` (0 vulnerabilities). Verified 15/15 public file SHA-256 hashes, SW `v5-my5qdy1g` precache HTTP 200, live `shoot.mjs` 0 lint/issues and live audit CLS 0 / 0 focus issues. Independent visual review progressed 7/10 → 8/10 → **9/10**. | Azure serves `9463b77` frontend (`main-CE4PvINH.js`), `sw.js` version `v5-my5qdy1g`. Backend modules unchanged; `nishi-pwa` never restarted (`ActiveEnterTimestamp` unchanged). Previous main bundles retained for open pages. | Browser checks used synthetic/demo accounts; live checks were read-only except clicking local demo mode. No live Taobao SMS, physical iPhone or scanner test. Local commits not pushed to GitHub. |
+| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | `v2.0.0` / UI v7 编辑式湖畔天光 + 常用服务拖拽自定义排序, Vite 6, Preact 10, Node server | Live and tracked locally | Clean `git archive` of `400a905` passed `npm ci`, `tsc --noEmit`, **70/70 tests** (8 new `home-services` tests), `npm run build`, `build:electricity` and `npm audit` (0 vulnerabilities). Local Chromium E2E (mouse, touch long-press/scroll-cancel, keyboard grab/drop/Esc, reduced-motion, desktop 3×3) 9/9 passed; `shoot.mjs` and `motion_check.mjs` 0 lint / 0 issues. Live HTTPS drag → collapse → SW reload persistence verified. | Azure serves `400a905` frontend (`main-40kh1Cl3.js`, `main-DQUpzd8K.css`), `sw.js` version `v5-my5rg0gc`. Backend modules unchanged; `nishi-pwa` never restarted (`ActiveEnterTimestamp` unchanged). Previous main bundles retained for open pages. | Browser checks used synthetic/demo accounts; live order check wrote only localStorage in an isolated browser profile. No physical iPhone long-press haptics test. Local commits not pushed to GitHub. |
 | **PWA Electricity Cloud Function** | `pwa/deploy/electricity-fc-function.mjs`, `pwa/deploy/build-electricity.mjs` | Tencent SCF Guangzhou, Node.js 24.11, 128 MB | Live and tracked locally | ZIP tests passed. The public zones endpoint returned HTTP 200 and three campuses on 2026-12-27. | Existing `nishi-electricity` function remains in use. No SCF deployment in this update. | Uses the default HTTPS Function URL. See section 8 for the proposed migration. |
 | **PWA CI** | `.github/workflows/pwa-check.yml` | Ubuntu and Node.js 24 | Committed locally | Ran all five shell steps against an archive of the staged Git tree on Windows with `TZ=UTC`. | Runs on relevant pushes, pull requests and manual dispatch. Read-only checkout, no deployment. | No push or GitHub-hosted run in this task. |
 | **Orca Workspace Recipe** | `orca.yaml`, `scripts/orca-vm/` | Local Windows Orca runtime + Android SDK bootstrap | Active | Last commits on `chore/per-workspace-env` (`788d5da`) | Tracked on `chore/per-workspace-env` | Branch not yet merged into `main` |
@@ -115,6 +115,8 @@ nishi/
 │   ├── src/
 │   │   ├── App.tsx, admin.tsx, api.ts, theme.ts, types.ts, washPay.ts
 │   │   ├── usePickupParcels.ts       # In-memory parcel list scoped to the current login
+│   │   ├── homeServices.ts           # Pure home-service order model, validation & localStorage persistence
+│   │   ├── useServiceReorder.ts      # Pointer/touch long-press drag, FLIP, ghost drop & keyboard reorder hook
 │   │   ├── directClients.ts         # Browser-direct CORS clients for Wash & PU Pocket
 │   │   ├── components/              # BrandLogo, BottomSheet, Primitives, QrScanner
 │   │   ├── views/                   # Welcome, Home, Schedule, Academic, Electricity, Pickup, Pocket, Services, Profile
@@ -136,7 +138,7 @@ nishi/
 │   │   └── upstream-relay-server.mjs    # Optional domestic HTTP relay (allowlisted 3 hosts)
 │   └── .data/                       # [GITIGNORED] Runtime encrypted sessions, admin.token, master.key
 │
-├── tests/pwa/                       # 12 Node test files, including 16 Preact DOM scenarios
+├── tests/pwa/                       # 13 Node test files, including 20 Preact DOM scenarios (13 pickup + 3 sheet + 4 home-services)
 ├── docs/                            # Release notes, screenshots, HarmonyOS acceptance evidence
 └── scripts/                         # Release prep & local Orca VM workspace scripts
 ```
@@ -164,6 +166,7 @@ Understanding how each campus upstream is accessed — especially in the **overs
 - **Rate limiting**: Default `180` API requests/min/IP (`NISHI_RATE_LIMIT`), body cap `256 KB` (`4 KB` on SCF function).
 - **Service Worker (`dist/sw.js`)**: Auto-generated at build time by `nishiSwManifestPlugin` in `pwa/vite.config.ts` with version prefix `v5-<timestamp>` and hashed precache list. **Never caches `/api/*` or `/admin`**.
 - **Pickup privacy** Keep synced parcels and waybill results out of persistent `AppState` and exported JSON. On load and restore, `localParcels` filters old remote records. The UI discards outstanding reads and visible account codes after logout or account change. An opaque storage marker updates other tabs. The independent SF configuration stays on this device until unlinked.
+- **Home service order** The 10 services (`electricity`, `pickup`, `water`, `wash`, `grades`, `exams`, `notices`, `classroom`, `pocket`, `accounts`) live in one flat `.util-board` grid in `HomeView.tsx` (`LiveUtilities`). Mobile collapsed view shows items 1–4; expanded view shows all 10 in a 4-column grid; desktop (`>=960px`) shows the first 9 in a 3×3 matrix. Custom order is stored only under localStorage key `nishi.pwa.homeServiceOrder` (default order removes the key; `normalizeServiceOrder` sanitizes unknown/duplicate ids and appends new services). Desktop 3×3 visibility is `nth-child(n+10) { display: none }` — do not render a separate second DOM tree for top services or FLIP/drag references will break.
 - **Hosting** Production uses Azure and Tencent SCF without a personal computer, local tunnel or relay.
 
 ---
@@ -171,8 +174,8 @@ Understanding how each campus upstream is accessed — especially in the **overs
 ## 5. Live Production & Deployment Snapshot (PWA)
 
 - **Public PWA URL**: `https://app.nishiapp.app` (Admin: `https://app.nishiapp.app/admin`)
-- **Live release** On 2026-12-27 the UI v7 static build from clean `git archive` of commit `9463b77` (main script `main-CE4PvINH.js`, main CSS `main-BRp7Anov.css`, Service Worker `v5-my5qdy1g`) was deployed to Azure by atomic `dist/` directory swap. `systemd` unit `nishi-pwa` stayed active throughout (`ActiveEnterTimestamp` unchanged before and after). Earlier hashed main/theme bundles (`main-D4EjlB9l.js`, `main-Bg2tz3b2.js`, etc.) remain in `assets/` so pages opened before the update keep working.
-- **Rollback backups** On Azure: pre-v7 v6.3 snapshot at `/opt/nishi/pwa-backups/pre-pickup-20261227-1720-de2ef71/` (and `pre-v63-20261227-1645`); pre-v7 first-pass snapshot at `/opt/nishi/pwa-backups/pre-v7ui-20261227-105116/`; immediate pre-final snapshot before `9463b77` at `/opt/nishi/pwa-backups/pre-v7ui-20261227-105457/`.
+- **Live release** On 2026-12-27 the home-services drag-to-reorder build from clean `git archive` of commit `400a905` (main script `main-40kh1Cl3.js`, main CSS `main-DQUpzd8K.css`, Service Worker `v5-my5rg0gc`) was deployed to Azure by atomic `dist/` directory swap. `systemd` unit `nishi-pwa` stayed active throughout (`ActiveEnterTimestamp` unchanged: `Sun 2026-12-27 08:47:44 UTC`). Earlier hashed main/theme bundles (`main-CE4PvINH.js`, etc.) remain in `assets/` so pages opened before the update keep working.
+- **Rollback backups** On Azure: pre-reorder snapshot (previously live `9463b77` UI v7) at `/opt/nishi/pwa-backups/pre-reorder-20261227-112435-400a905/`; earlier v7 snapshots at `/opt/nishi/pwa-backups/pre-v7ui-20261227-105116/` and `/opt/nishi/pwa-backups/pre-v7ui-20261227-105457/`; pre-v7 v6.3 snapshot at `/opt/nishi/pwa-backups/pre-pickup-20261227-1720-de2ef71/`.
 - **Runtime scope** The service stayed active during the atomic directory swap. The server does not import the standalone `data.js` on Azure, which predates this update and differs from the repository. The frontend bundles the tracked `pwa/data.js` at build time. Leave `.data/`, secrets and the electricity integration in place.
 - **Domain**: `nishiapp.app` — DNS hosted on Name.com, registered until **`2027-11-27`**.
 - **App Origin Server (Azure)**:
@@ -201,7 +204,7 @@ Understanding how each campus upstream is accessed — especially in the **overs
 cd pwa
 npm ci                      # Install dev/build dependencies (server itself has zero runtime deps)
 npx tsc --noEmit            # TypeScript type check
-npm test                    # Includes 16 Preact DOM scenarios (13 pickup + 3 sheet), API tests and SCF ZIP checks
+npm test                    # Includes Preact DOM scenarios (pickup, sheet, home-services reorder), API tests and SCF ZIP checks
 npm run build               # Build production dist/ + hashed precache dist/sw.js
 npm run build:electricity   # Bundle standalone deploy/out/nishi-electricity.zip (SCF/FC)
 npm start                   # Serve http://127.0.0.1:4173/ and /admin
@@ -300,6 +303,23 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2026-12-27 19:28 (UTC+8) — Claude Code (Orca session handoff)
+- **Branch / Base Commit**: `chore/per-workspace-env` @ `400a905` (clean for tracked files; 3 pre-existing untracked files under `tools/` untouched)
+- **Scope**: Home expandable service drag-to-reorder (`pwa/src/homeServices.ts`, `pwa/src/useServiceReorder.ts`, `pwa/src/views/HomeView.tsx`, `pwa/src/styles/home.css`, `pwa/src/styles/app.css`, `tests/pwa/home-services.test.mjs`, `README.en.md`).
+- **Changes**:
+  - **Unified order model & persistence**: All 10 home services (added `accounts` alongside the existing 9) are defined in `homeServices.ts` with `DEFAULT_HOME_SERVICE_ORDER` matching the previous live default (mobile top 4 = 宿舍电费/快递取件/校园喝水/自助洗衣). `normalizeServiceOrder` drops unknown/duplicate entries and appends missing defaults; custom order persists under `localStorage` key `nishi.pwa.homeServiceOrder` (default removes the key; cross-tab `storage` sync). Works under `prefers-reduced-motion` and storage quota failures.
+  - **Single flat sortable grid**: Replaced the split `.util-primary-row` + `.fold-wrap` DOM structure with one `.util-board` grid so dragged DOM nodes and FLIP references never unmount across row boundaries. Collapsed mobile shows children 1–4 (children 5–10 `display: none`); expanded mobile shows all 10 in a uniform 4-column grid with `长按拖动排序` hint and a `恢复默认` button (shown only when order differs from default). Desktop 3×3 panel renders the first 9 ordered items via `:nth-child(n+10)` and inherits the same custom order; desktop `.util-drag-ghost` matches the horizontal list anatomy.
+  - **Pointer / touch / keyboard interaction (`useServiceReorder.ts`)**: Mouse drag starts after 8px movement; touch requires a 280ms long press (moving >8px before 280ms cancels cleanly so vertical page scrolling is never hijacked; active touch drag blocks touchmove via non-passive listener). A fixed-position `.util-drag-ghost` follows the pointer at `scale(1.06)` (`cubic-bezier(0.22,1,0.36,1)`), source slot stays in grid with `opacity: 0.32`, and siblings FLIP-animate via WAAPI (`offsetLeft`/`offsetTop` layout slots immune to transform drift, 12% slot hysteresis). Hit testing reads the latest `orderRef.current` each move so diagonal multi-row drags stay consistent. Drop animates ghost to landing rect (180ms) and suppresses the trailing synthetic click (260ms) only when pointer moved or order changed — stationary long-press release still opens the service normally. Keyboard: `Space` grab (`aria-pressed`), Arrow keys move by column count, `Enter`/`Space` drop, `Escape` restores snapshot; focus is restored to the grabbed tile after reorder and read via `aria-live` polite status.
+- **Verification**:
+  - Clean `git archive` of `400a905` on Windows Node `v24.22.0` with `TZ=UTC`: `npm ci`, `npx tsc --noEmit`, `npm test` (**70/70** pass, 0 skipped; 8 new tests in `tests/pwa/home-services.test.mjs`: 4 pure-function + 4 jsdom UI tests), `npm run build`, `npm run build:electricity`, `npm audit` (**0 vulnerabilities**) — all PASS.
+  - Local real Chromium E2E (`.oil-ui/service-reorder/e2e.mjs`, `Input.dispatchMouseEvent` & `Input.dispatchTouchEvent` over CDP with `Network.setBypassServiceWorker` so the PWA SW does not intercept test seed routes): 9/9 scenarios PASS — initial 4-tile row, mouse drag to top with mid-flight ghost & localStorage persistence & no accidental route, normal click opens service, reset restores default & clears key, touch swipe cancels long-press, touch 280ms long-press drag reorders and drops without opening, stationary long-press release opens via browser click, keyboard Space+2×ArrowUp+Space, reduced-motion drag, desktop 1440×900 3×3 drag. `oil-ui/scripts/shoot.mjs` on local default / expanded / expanded-dark / desktop-dark reported `lint=[]` and `issues=[]` (fixed a 3.71:1 low-contrast sort hint and keyboard outline clipping `z-index` found during screenshot review). `oil-motion-effect/scripts/motion_check.mjs` mobile (`390×844`) and desktop (`1440×900`) reported `issues: []`.
+  - Live Azure deployment & HTTPS verification: public 15/15 files match clean-archive `dist/` SHA-256 byte-for-byte; `/sw.js` version `v5-my5rg0gc` with all 12 precache URLs HTTP 200; previous `main-CE4PvINH.js` HTTP 200; `POST /api/electricity/zones` HTTP 200 with 3 campuses; anonymous `GET /api/pickup/taobao/packages` returns 401. Headless Chromium against live `https://app.nishiapp.app` (with SW active) passed real mouse drag (`空教室` → slot 0) → collapse (top-4 = `空教室/宿舍电费/快递取件/校园喝水`) → `Page.reload` persistence. Live `shoot.mjs` on demo home (`page-demo.png` & `page-expanded.png`) and desktop reported `lint=[]` and `issues=[]`. `nishi-pwa` `ActiveEnterTimestamp` stayed `Sun 2026-12-27 08:47:44 UTC` (backend never restarted, `.data/` sessions and electricity env untouched).
+  - **Not run**: GitHub-hosted CI (no push performed), physical iPhone/iPad touch long-press and haptics test (vibration call guarded with try/catch), real campus account actions (only read-only public APIs and demo state touched), native Android/iOS/HarmonyOS suites, SCF re-upload (SCF code unchanged; electricity ZIP built only as CI check).
+- **Deployment Status**: `Deployed to https://app.nishiapp.app (Azure static dist atomic swap from clean archive of 400a905)` and committed locally (`400a905`, plus this README commit). Backend and Tencent SCF untouched; service not restarted; no Git push.
+- **Remaining Issues / Next Steps**:
+  - Verify on physical iPhone Safari/PWA that 280ms long press and context-menu suppression feel natural on the user's own device.
+  - Push to GitHub only when authorized and confirm the hosted Ubuntu PWA workflow run.
 
 ### 2026-12-27 18:55 (UTC+8) — Kimi (Orca / DSH)
 - **Branch / Base Commit**: `chore/per-workspace-env` @ `9463b77` (clean for tracked files; 3 pre-existing untracked files under `tools/` untouched)
