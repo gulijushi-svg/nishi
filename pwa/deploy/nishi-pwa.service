@@ -1,0 +1,22 @@
+[Unit]
+Description=Nishi PWA Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/nishi/pwa
+Environment=HOST=127.0.0.1
+Environment=PORT=4173
+Environment=NISHI_DATA_DIR=/opt/nishi/pwa/.data
+Environment=NISHI_SECURE_COOKIE=1
+Environment=NISHI_MAX_SESSIONS=5000
+# 建议显式固定管理员令牌与会话加密密钥（也可省略自动生成到 .data/）：
+# Environment=NISHI_ADMIN_TOKEN=replace-with-strong-random-token
+# Environment=NISHI_SESSION_SECRET=replace-with-32-byte-secret
+ExecStart=/usr/bin/node /opt/nishi/pwa/server/index.mjs
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

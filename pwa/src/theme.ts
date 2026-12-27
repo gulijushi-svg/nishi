@@ -1,0 +1,409 @@
+// 泥石 v6 视觉引擎：5 套原生主题 × 深浅双态，联动全出血湖畔天光（--sky-a/b）、连续纸页（--sheet-bg）与矿物课表色阶。
+import type { CourseBlock } from './types'
+
+export type PaletteId = 'classic' | 'pine' | 'mist' | 'paper' | 'obsidian'
+export type ThemeMode = 'system' | 'dark' | 'light'
+
+export interface PaletteMeta {
+  id: PaletteId
+  name: string
+  desc: string
+  swatch: string
+  light: Record<string, string>
+  dark: Record<string, string>
+}
+
+export const PALETTES: PaletteMeta[] = [
+  {
+    id: 'classic',
+    name: '经典深蓝',
+    desc: '湖光天青与校园深蓝',
+    swatch: '#1f4cd9',
+    dark: {
+      '--bg-top': '#0a1222',
+      '--bg': '#090f1c',
+      '--sheet-bg': '#0f1624',
+      '--surface': '#0f1624',
+      '--surface-solid': '#0f1624',
+      '--recess': '#172236',
+      '--recess-hover': '#1f2e48',
+      '--surface-2': '#172236',
+      '--hairline': 'rgba(255, 255, 255, 0.085)',
+      '--hairline-strong': 'rgba(255, 255, 255, 0.16)',
+      '--rim': 'rgba(255, 255, 255, 0.085)',
+      '--rim-strong': 'rgba(255, 255, 255, 0.16)',
+      '--sheet-rim': 'rgba(255, 255, 255, 0.12)',
+      '--sky-a': 'rgba(11, 22, 46, 0.86)',
+      '--sky-b': 'rgba(15, 31, 64, 0.64)',
+      '--accent': '#7eb0ff',
+      '--accent-solid': '#2f5ef0',
+      '--accent-soft': 'rgba(126, 176, 255, 0.14)',
+      '--dock-active': 'rgba(126, 176, 255, 0.14)',
+      '--ice-a': '#152747',
+      '--ice-b': '#0e1b33',
+      '--ice-ink': '#eef4ff',
+      '--ice-muted': '#a1b8dc',
+      '--ice-btn': '#2f5ef0',
+      '--meta-color': '#0b162e',
+    },
+    light: {
+      '--bg-top': '#163168',
+      '--bg': '#f6f8fc',
+      '--sheet-bg': '#f8fafd',
+      '--surface': '#f8fafd',
+      '--surface-solid': '#ffffff',
+      '--recess': '#edf2fa',
+      '--recess-hover': '#e3ebf8',
+      '--surface-2': '#edf2fa',
+      '--hairline': 'rgba(18, 36, 70, 0.085)',
+      '--hairline-strong': 'rgba(18, 36, 70, 0.16)',
+      '--rim': 'rgba(18, 36, 70, 0.085)',
+      '--rim-strong': 'rgba(18, 36, 70, 0.16)',
+      '--sheet-rim': 'rgba(255, 255, 255, 0.85)',
+      '--sky-a': 'rgba(15, 36, 78, 0.80)',
+      '--sky-b': 'rgba(22, 54, 114, 0.56)',
+      '--accent': '#1f4cd9',
+      '--accent-solid': '#1f4cd9',
+      '--accent-soft': '#e7effd',
+      '--dock-active': '#e7effd',
+      '--ice-a': '#183770',
+      '--ice-b': '#224b94',
+      '--ice-ink': '#f5f9ff',
+      '--ice-muted': '#bdd4f8',
+      '--ice-btn': '#ffffff',
+      '--meta-color': '#163168',
+    },
+  },
+  {
+    id: 'pine',
+    name: '松烟青',
+    desc: '松针墨绿与湖畔苍翠',
+    swatch: '#0f766e',
+    dark: {
+      '--bg-top': '#081818',
+      '--bg': '#081010',
+      '--sheet-bg': '#0e1818',
+      '--surface': '#0e1818',
+      '--surface-solid': '#0e1818',
+      '--recess': '#162626',
+      '--recess-hover': '#1e3333',
+      '--surface-2': '#162626',
+      '--hairline': 'rgba(255, 255, 255, 0.085)',
+      '--hairline-strong': 'rgba(255, 255, 255, 0.16)',
+      '--rim': 'rgba(255, 255, 255, 0.085)',
+      '--rim-strong': 'rgba(255, 255, 255, 0.16)',
+      '--sheet-rim': 'rgba(255, 255, 255, 0.11)',
+      '--sky-a': 'rgba(9, 34, 33, 0.86)',
+      '--sky-b': 'rgba(13, 49, 47, 0.64)',
+      '--accent': '#5eead4',
+      '--accent-solid': '#0f766e',
+      '--accent-soft': 'rgba(94, 234, 212, 0.13)',
+      '--dock-active': 'rgba(94, 234, 212, 0.13)',
+      '--ice-a': '#113331',
+      '--ice-b': '#0b2221',
+      '--ice-ink': '#e8fbf8',
+      '--ice-muted': '#94ccc2',
+      '--ice-btn': '#0f766e',
+      '--meta-color': '#092221',
+    },
+    light: {
+      '--bg-top': '#12423d',
+      '--bg': '#f4f7f5',
+      '--sheet-bg': '#f6f9f7',
+      '--surface': '#f6f9f7',
+      '--surface-solid': '#ffffff',
+      '--recess': '#e8f1ee',
+      '--recess-hover': '#dceae6',
+      '--surface-2': '#e8f1ee',
+      '--hairline': 'rgba(14, 48, 44, 0.085)',
+      '--hairline-strong': 'rgba(14, 48, 44, 0.16)',
+      '--rim': 'rgba(14, 48, 44, 0.085)',
+      '--rim-strong': 'rgba(14, 48, 44, 0.16)',
+      '--sheet-rim': 'rgba(255, 255, 255, 0.85)',
+      '--sky-a': 'rgba(12, 54, 49, 0.82)',
+      '--sky-b': 'rgba(18, 76, 69, 0.56)',
+      '--accent': '#0d6d65',
+      '--accent-solid': '#0d6d65',
+      '--accent-soft': '#e3f3f0',
+      '--dock-active': '#e3f3f0',
+      '--ice-a': '#124a45',
+      '--ice-b': '#19625b',
+      '--ice-ink': '#f2fbf9',
+      '--ice-muted': '#b5e0d8',
+      '--ice-btn': '#ffffff',
+      '--meta-color': '#12423d',
+    },
+  },
+  {
+    id: 'mist',
+    name: '雾靛蓝',
+    desc: '晨雾钟楼与通透靛蓝',
+    swatch: '#4652ca',
+    dark: {
+      '--bg-top': '#0e1126',
+      '--bg': '#0a0c18',
+      '--sheet-bg': '#121526',
+      '--surface': '#121526',
+      '--surface-solid': '#121526',
+      '--recess': '#1c213b',
+      '--recess-hover': '#252c4d',
+      '--surface-2': '#1c213b',
+      '--hairline': 'rgba(255, 255, 255, 0.085)',
+      '--hairline-strong': 'rgba(255, 255, 255, 0.16)',
+      '--rim': 'rgba(255, 255, 255, 0.085)',
+      '--rim-strong': 'rgba(255, 255, 255, 0.16)',
+      '--sheet-rim': 'rgba(255, 255, 255, 0.12)',
+      '--sky-a': 'rgba(20, 24, 58, 0.86)',
+      '--sky-b': 'rgba(30, 36, 82, 0.64)',
+      '--accent': '#a5b4fc',
+      '--accent-solid': '#4f5bd5',
+      '--accent-soft': 'rgba(165, 180, 252, 0.14)',
+      '--dock-active': 'rgba(165, 180, 252, 0.14)',
+      '--ice-a': '#212654',
+      '--ice-b': '#15193b',
+      '--ice-ink': '#f0f2ff',
+      '--ice-muted': '#acb5e5',
+      '--ice-btn': '#4f5bd5',
+      '--meta-color': '#14183a',
+    },
+    light: {
+      '--bg-top': '#2a3270',
+      '--bg': '#f5f6fb',
+      '--sheet-bg': '#f7f8fc',
+      '--surface': '#f7f8fc',
+      '--surface-solid': '#ffffff',
+      '--recess': '#eceffa',
+      '--recess-hover': '#e1e5f7',
+      '--surface-2': '#eceffa',
+      '--hairline': 'rgba(30, 37, 84, 0.085)',
+      '--hairline-strong': 'rgba(30, 37, 84, 0.16)',
+      '--rim': 'rgba(30, 37, 84, 0.085)',
+      '--rim-strong': 'rgba(30, 37, 84, 0.16)',
+      '--sheet-rim': 'rgba(255, 255, 255, 0.85)',
+      '--sky-a': 'rgba(30, 37, 88, 0.82)',
+      '--sky-b': 'rgba(46, 55, 122, 0.56)',
+      '--accent': '#434fc4',
+      '--accent-solid': '#434fc4',
+      '--accent-soft': '#eaecfd',
+      '--dock-active': '#eaecfd',
+      '--ice-a': '#2b3478',
+      '--ice-b': '#3b4699',
+      '--ice-ink': '#f5f6ff',
+      '--ice-muted': '#c4cbf5',
+      '--ice-btn': '#ffffff',
+      '--meta-color': '#2a3270',
+    },
+  },
+  {
+    id: 'paper',
+    name: '纸陶暖',
+    desc: '素宣米白与落日砖红',
+    swatch: '#ad4f31',
+    dark: {
+      '--bg-top': '#18100d',
+      '--bg': '#110c0a',
+      '--sheet-bg': '#1a1411',
+      '--surface': '#1a1411',
+      '--surface-solid': '#1a1411',
+      '--recess': '#271e1a',
+      '--recess-hover': '#342822',
+      '--surface-2': '#271e1a',
+      '--hairline': 'rgba(255, 245, 238, 0.09)',
+      '--hairline-strong': 'rgba(255, 245, 238, 0.16)',
+      '--rim': 'rgba(255, 245, 238, 0.09)',
+      '--rim-strong': 'rgba(255, 245, 238, 0.16)',
+      '--sheet-rim': 'rgba(255, 238, 224, 0.12)',
+      '--sky-a': 'rgba(44, 23, 16, 0.86)',
+      '--sky-b': 'rgba(66, 35, 24, 0.64)',
+      '--accent': '#f2a488',
+      '--accent-solid': '#b55436',
+      '--accent-soft': 'rgba(242, 164, 136, 0.14)',
+      '--dock-active': 'rgba(242, 164, 136, 0.14)',
+      '--ice-a': '#3a2218',
+      '--ice-b': '#261710',
+      '--ice-ink': '#fdf1eb',
+      '--ice-muted': '#d6aa95',
+      '--ice-btn': '#b55436',
+      '--meta-color': '#2c1710',
+    },
+    light: {
+      '--bg-top': '#5e2b1b',
+      '--bg': '#faf6f0',
+      '--sheet-bg': '#fbf8f3',
+      '--surface': '#fbf8f3',
+      '--surface-solid': '#ffffff',
+      '--recess': '#f2eae0',
+      '--recess-hover': '#e9dfd2',
+      '--surface-2': '#f2eae0',
+      '--hairline': 'rgba(72, 39, 24, 0.09)',
+      '--hairline-strong': 'rgba(72, 39, 24, 0.17)',
+      '--rim': 'rgba(72, 39, 24, 0.09)',
+      '--rim-strong': 'rgba(72, 39, 24, 0.17)',
+      '--sheet-rim': 'rgba(255, 255, 255, 0.85)',
+      '--sky-a': 'rgba(66, 30, 19, 0.82)',
+      '--sky-b': 'rgba(98, 46, 29, 0.56)',
+      '--accent': '#9c4327',
+      '--accent-solid': '#ab4d2f',
+      '--accent-soft': '#f7e9e2',
+      '--dock-active': '#f7e9e2',
+      '--ice-a': '#632e1d',
+      '--ice-b': '#833e27',
+      '--ice-ink': '#fdf6f1',
+      '--ice-muted': '#ecc8b7',
+      '--ice-btn': '#ffffff',
+      '--meta-color': '#5e2b1b',
+    },
+  },
+  {
+    id: 'obsidian',
+    name: '曜石青',
+    desc: '深矿黑石与冷冽冰青',
+    swatch: '#166e7e',
+    dark: {
+      '--bg-top': '#080e12',
+      '--bg': '#070a0d',
+      '--sheet-bg': '#0d1217',
+      '--surface': '#0d1217',
+      '--surface-solid': '#0d1217',
+      '--recess': '#151d24',
+      '--recess-hover': '#1e2a33',
+      '--surface-2': '#151d24',
+      '--hairline': 'rgba(255, 255, 255, 0.09)',
+      '--hairline-strong': 'rgba(255, 255, 255, 0.16)',
+      '--rim': 'rgba(255, 255, 255, 0.09)',
+      '--rim-strong': 'rgba(255, 255, 255, 0.16)',
+      '--sheet-rim': 'rgba(255, 255, 255, 0.12)',
+      '--sky-a': 'rgba(8, 22, 29, 0.88)',
+      '--sky-b': 'rgba(13, 36, 46, 0.66)',
+      '--accent': '#5ee1f4',
+      '--accent-solid': '#166e7e',
+      '--accent-soft': 'rgba(94, 225, 244, 0.13)',
+      '--dock-active': 'rgba(94, 225, 244, 0.13)',
+      '--ice-a': '#132730',
+      '--ice-b': '#0d1b22',
+      '--ice-ink': '#edf7fa',
+      '--ice-muted': '#90b2be',
+      '--ice-btn': '#166e7e',
+      '--meta-color': '#08161d',
+    },
+    light: {
+      '--bg-top': '#12313b',
+      '--bg': '#f4f7f8',
+      '--sheet-bg': '#f6f8f9',
+      '--surface': '#f6f8f9',
+      '--surface-solid': '#ffffff',
+      '--recess': '#e8eff1',
+      '--recess-hover': '#dde7ea',
+      '--surface-2': '#e8eff1',
+      '--hairline': 'rgba(16, 38, 46, 0.09)',
+      '--hairline-strong': 'rgba(16, 38, 46, 0.17)',
+      '--rim': 'rgba(16, 38, 46, 0.09)',
+      '--rim-strong': 'rgba(16, 38, 46, 0.17)',
+      '--sheet-rim': 'rgba(255, 255, 255, 0.85)',
+      '--sky-a': 'rgba(13, 38, 46, 0.84)',
+      '--sky-b': 'rgba(20, 58, 70, 0.58)',
+      '--accent': '#126170',
+      '--accent-solid': '#166e7e',
+      '--accent-soft': '#e2f2f5',
+      '--dock-active': '#e2f2f5',
+      '--ice-a': '#143944',
+      '--ice-b': '#1c4f5e',
+      '--ice-ink': '#f2f9fb',
+      '--ice-muted': '#b3d7e0',
+      '--ice-btn': '#ffffff',
+      '--meta-color': '#12313b',
+    },
+  },
+]
+
+const THEME_PREF_KEY = 'nishi.pwa.appearance'
+
+export function loadAppearance(): { palette: PaletteId; mode: ThemeMode } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(THEME_PREF_KEY) || '{}')
+    const palette = PALETTES.some(p => p.id === raw.palette) ? (raw.palette as PaletteId) : 'classic'
+    const mode: ThemeMode = raw.mode === 'light' || raw.mode === 'dark' || raw.mode === 'system' ? raw.mode : 'system'
+    return { palette, mode }
+  } catch {
+    return { palette: 'classic', mode: 'system' }
+  }
+}
+
+export function applyAppearance(palette: PaletteId, mode: ThemeMode): boolean {
+  const sysDark = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+  const dark = mode === 'dark' || (mode === 'system' && sysDark)
+  const spec = PALETTES.find(p => p.id === palette) || PALETTES[0]
+  const vars = dark ? spec.dark : spec.light
+  const root = document.documentElement
+  root.dataset.theme = dark ? 'dark' : 'light'
+  root.dataset.palette = palette
+  for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
+  const meta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null
+  if (meta && vars['--meta-color']) meta.content = vars['--meta-color']
+  try { localStorage.setItem(THEME_PREF_KEY, JSON.stringify({ palette, mode })) } catch { /* ignore */ }
+  return dark
+}
+
+// 12 组矿物低浊度课程色：浅色清透纸洗 + 实色左脊；深色宝石暗洗 + 清亮字色。
+export interface CourseColor {
+  bg: string
+  title: string
+  body: string
+  dot: string
+  darkBg?: string
+  darkTitle?: string
+}
+
+const COURSE_SPECS: { h: number; lightTextL: number; darkH: number; darkS: number; darkL: number }[] = [
+  { h: 215, lightTextL: 31, darkH: 215, darkS: 46, darkL: 20 },
+  { h: 172, lightTextL: 24, darkH: 174, darkS: 42, darkL: 18 },
+  { h: 256, lightTextL: 34, darkH: 255, darkS: 40, darkL: 22 },
+  { h: 16,  lightTextL: 30, darkH: 15,  darkS: 42, darkL: 20 },
+  { h: 146, lightTextL: 24, darkH: 150, darkS: 36, darkL: 18 },
+  { h: 336, lightTextL: 33, darkH: 338, darkS: 40, darkL: 21 },
+  { h: 196, lightTextL: 26, darkH: 198, darkS: 44, darkL: 19 },
+  { h: 282, lightTextL: 34, darkH: 282, darkS: 36, darkL: 21 },
+  { h: 34,  lightTextL: 27, darkH: 28,  darkS: 42, darkL: 20 },
+  { h: 230, lightTextL: 34, darkH: 230, darkS: 42, darkL: 22 },
+  { h: 352, lightTextL: 34, darkH: 352, darkS: 42, darkL: 21 },
+  { h: 160, lightTextL: 25, darkH: 162, darkS: 38, darkL: 18 },
+]
+
+export const COURSE_PALETTES: CourseColor[] = COURSE_SPECS.map(({ h, lightTextL, darkH, darkS, darkL }) => ({
+  bg: `hsl(${h} 48% 93%)`,
+  title: `hsl(${h} 54% ${lightTextL}%)`,
+  body: `hsl(${h} 40% ${lightTextL + 6}%)`,
+  dot: `hsl(${h} 58% 46%)`,
+  darkBg: `hsl(${darkH} ${darkS}% ${darkL}%)`,
+  darkTitle: `hsl(${darkH} 72% 88%)`,
+}))
+
+export function buildCourseColorMap(courses: CourseBlock[]): Map<string, CourseColor> {
+  const byName = new Map<string, Set<number>>()
+  for (const c of courses) {
+    if (!byName.has(c.name)) byName.set(c.name, new Set())
+    const set = byName.get(c.name)!
+    for (const w of c.weeks) set.add(w)
+  }
+  const names = [...byName.keys()].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  const assigned = new Map<string, number>()
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i]
+    const weeks = byName.get(name)!
+    const used = new Set<number>()
+    for (const [other, idx] of assigned.entries()) {
+      const otherWeeks = byName.get(other)!
+      for (const w of weeks) {
+        if (otherWeeks.has(w)) { used.add(idx); break }
+      }
+    }
+    let chosen = i % COURSE_PALETTES.length
+    for (let k = 0; k < COURSE_PALETTES.length; k++) {
+      if (!used.has(k)) { chosen = k; break }
+    }
+    assigned.set(name, chosen)
+  }
+  const out = new Map<string, CourseColor>()
+  for (const [name, idx] of assigned.entries()) out.set(name, COURSE_PALETTES[idx])
+  return out
+}

@@ -1,0 +1,702 @@
+/* 泥石 v6 首页 — 湖畔天光全景画布 + 连续上升建筑纸页（零白卡堆叠、零九宫格图标墙） */
+
+.home-view { display: flex; flex-direction: column; min-height: 100%; }
+
+/* 移动端 Layer 0：全出血湖畔天光画布（桌面端由左侧固定 HorizonRail 承接，隐藏移动顶幅） */
+.home-horizon {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: calc(294px + max(env(safe-area-inset-top, 0px), var(--safe-top-min, 0px)));
+  padding: calc(max(env(safe-area-inset-top, 0px), var(--safe-top-min, 0px)) + 12px) 20px 38px;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background-color: #13284d;
+  --day-brightness: 1;
+  --day-warmth: 0;
+}
+.home-horizon::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: url('../campus.webp') 64% 38% / cover no-repeat;
+  filter: brightness(calc(0.96 * var(--day-brightness))) saturate(1.04);
+  transition: filter 0.25s ease-out;
+}
+.home-horizon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(108deg, color-mix(in srgb, var(--sky-a) 90%, transparent) 0%, color-mix(in srgb, var(--sky-b) 78%, transparent) 46%, rgba(10, 22, 46, 0.14) 76%, rgba(10, 22, 46, 0.12) 100%),
+    linear-gradient(180deg, rgba(8, 16, 32, 0.42) 0%, transparent 28%, rgba(8, 16, 32, 0.64) 100%);
+}
+[data-theme="dark"] .home-horizon::before {
+  filter: brightness(calc(0.64 * var(--day-brightness))) saturate(0.84) contrast(1.06);
+}
+[data-theme="dark"] .home-horizon::after {
+  background:
+    linear-gradient(106deg, var(--sky-a) 0%, var(--sky-b) 52%, rgba(8, 15, 28, 0.44) 84%, rgba(8, 15, 28, 0.32) 100%),
+    linear-gradient(180deg, rgba(6, 12, 24, 0.48) 0%, transparent 36%, rgba(6, 12, 24, 0.72) 100%);
+}
+
+/* 顶部透明轻条 */
+.horizon-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.horizon-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.horizon-logo-ring {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  flex: none;
+  background: rgba(255, 255, 255, 0.12);
+}
+.horizon-logo-ring .brand-mark { width: 100%; height: 100%; filter: none; }
+.horizon-brand-meta { min-width: 0; }
+.horizon-brand-meta strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #fff;
+}
+.horizon-brand-meta span {
+  display: block;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.84);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.horizon-tools { display: flex; align-items: center; gap: 8px; flex: none; }
+.sky-chip, .sky-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 18, 38, 0.46);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #fff;
+  transition: background 0.15s, transform 0.12s;
+}
+.sky-chip {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sky-icon-btn { position: relative; width: 34px; height: 34px; border-radius: 50%; }
+.sky-icon-btn i {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff6b6b;
+  box-shadow: 0 0 0 2px rgba(8, 18, 38, 0.8);
+}
+
+/* 悬浮在天空负空间里的巨幅实时课程遥测（无圆角卡片盒） */
+.sky-telemetry {
+  margin: 18px 0 12px;
+  text-align: left;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 0;
+  transition: opacity 0.15s, transform 0.15s;
+}
+.sky-telemetry:active { transform: scale(0.99); }
+.sky-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
+}
+.sky-kicker i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffd86b;
+  box-shadow: 0 0 0 3px rgba(255, 216, 107, 0.24);
+}
+.sky-kicker.preview i { background: #67e8f9; box-shadow: 0 0 0 3px rgba(103, 232, 249, 0.24); }
+.sky-time-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.sky-clock {
+  font-size: 40px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 12px rgba(5, 14, 34, 0.34);
+}
+.sky-room-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: rgba(8, 18, 38, 0.44);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.96);
+}
+.sky-course-name {
+  margin: 7px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  max-width: 78%;
+  text-shadow: 0 1px 10px rgba(5, 14, 34, 0.42);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sky-sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.84);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 钟楼天光进度轴（Sun-Arc Scrubber） */
+.sun-arc { width: 100%; position: relative; }
+.sun-arc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.82);
+  margin-bottom: 2px;
+}
+.sun-arc-mid { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; color: #fff; }
+.sun-reset {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.20);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+}
+.sun-arc-track-wrap {
+  position: relative;
+  height: 30px;
+  display: flex;
+  align-items: center;
+}
+.sun-arc-rail {
+  position: relative;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+}
+.sun-arc-elapsed {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.52);
+}
+.sun-arc-seg {
+  position: absolute;
+  top: -1px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 224, 130, 0.88);
+}
+.sun-arc-live-pin {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 9px;
+  background: rgba(255, 255, 255, 0.7);
+  transform: translateX(-50%);
+}
+.sun-arc-beacon {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.28);
+  transform: translate(-50%, -50%);
+  transition: transform 0.14s;
+}
+.sun-arc.scrubbing .sun-arc-beacon { background: #67e8f9; transform: translate(-50%, -50%) scale(1.2); }
+.sun-arc-input {
+  position: absolute;
+  inset: -7px 0;
+  width: 100%;
+  height: 44px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: ew-resize;
+  margin: 0;
+  border-radius: 999px;
+}
+.sun-arc-input::-webkit-slider-runnable-track { background: transparent; height: 4px; }
+.sun-arc-input::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; background: transparent; border: 0; }
+.sun-arc-input::-moz-range-track { background: transparent; height: 4px; }
+.sun-arc-input::-moz-range-thumb { width: 22px; height: 22px; background: transparent; border: 0; }
+.sun-arc-input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+/* Layer 1：连续上升建筑纸页内的区块 */
+.home-sheet-body {
+  display: flex;
+  flex-direction: column;
+}
+.home-ann-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  text-align: left;
+}
+.home-ann-bar.warn { background: var(--warn-soft); color: var(--warn); }
+.home-ann-bar.success { background: var(--ok-soft); color: var(--ok); }
+.home-ann-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Zone A：水平实时校园数据胶囊带（可一键展开全 9 项，零 3×3 彩底图标墙） */
+.util-section {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+.util-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.util-head h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+.util-head-actions { display: flex; align-items: center; gap: 12px; }
+.util-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 2px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--accent);
+}
+.util-rail-wrap { position: relative; min-width: 0; }
+.util-rail-wrap:not(.is-expanded)::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: -20px;
+  bottom: 0;
+  width: 24px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--sheet-bg));
+}
+.util-rail {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  margin: 0 -20px;
+  padding: 2px 24px 6px 20px;
+}
+.util-rail::-webkit-scrollbar { display: none; }
+.util-rail.expanded {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  overflow-x: visible;
+  margin: 0;
+  padding: 2px 0 4px;
+  gap: 9px;
+}
+.util-cap {
+  scroll-snap-align: start;
+  flex: 0 0 132px;
+  width: 132px;
+  max-width: 132px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 11px 12px 11px;
+  border-radius: 16px;
+  background: var(--card-elev);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--card-shadow);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.16s var(--spring), border-color 0.16s, background 0.16s;
+}
+.util-rail.expanded .util-cap {
+  flex: none;
+  width: auto;
+  max-width: 100%;
+  padding: 10px;
+}
+.util-cap:active { transform: scale(0.965); }
+.util-cap-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  color: var(--ink-mid);
+  font-size: 12px;
+  font-weight: 500;
+}
+.util-cap-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.util-ico {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.util-ico.tone-blue { color: #2563eb; }
+.util-ico.tone-indigo { color: #4f46e5; }
+.util-ico.tone-teal { color: #0d9488; }
+.util-ico.tone-amber { color: #c2610c; }
+.util-ico.tone-rose { color: #be123c; }
+[data-theme="dark"] .util-ico.tone-blue { color: #7db4ff; }
+[data-theme="dark"] .util-ico.tone-indigo { color: #a5b4fc; }
+[data-theme="dark"] .util-ico.tone-teal { color: #5eead4; }
+[data-theme="dark"] .util-ico.tone-amber { color: #fbbf24; }
+[data-theme="dark"] .util-ico.tone-rose { color: #fda4af; }
+.util-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+.util-cap.is-low .util-live-dot { background: var(--danger); }
+.util-cap-val {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.util-cap.is-live .util-cap-val { color: var(--accent); }
+.util-cap.is-low .util-cap-val { color: var(--danger); }
+
+/* Zone B：连续细线行程账本（零白卡包裹） */
+.home-ledger-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ledger-section {
+  padding-top: 16px;
+}
+.ledger-section + .ledger-section {
+  margin-top: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+.ledger-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.ledger-head h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.ledger-head h2 span { font-variant-numeric: tabular-nums; font-weight: 400; }
+.ledger-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--ink-mid);
+  min-height: 36px;
+}
+
+.today-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px 10px 14px;
+  border-bottom: 1px solid var(--hairline);
+  transition: background 0.14s;
+}
+.today-row:last-child { border-bottom: 0; }
+.today-row::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--row-dot, var(--hairline-strong));
+}
+.today-row.is-past::before { opacity: 0.32; }
+.today-row.is-past .today-time,
+.today-row.is-past .today-copy strong { color: var(--ink-mid); font-weight: 400; }
+.today-row.is-active {
+  background: var(--accent-soft);
+  border-radius: 10px;
+  border-bottom-color: transparent;
+  margin-block: 3px;
+}
+.today-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  min-width: 44px;
+  color: var(--ink);
+}
+.today-time small { display: block; font-size: 11.5px; font-weight: 400; color: var(--ink-muted); margin-top: 2px; }
+.today-copy, .todo-main { min-width: 0; flex: 1; }
+.today-copy strong { font-size: 15px; font-weight: 500; display: block; color: var(--ink); overflow-wrap: anywhere; }
+.today-copy small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--ink-mid); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-state { font-size: 12px; color: var(--ink-muted); white-space: nowrap; font-weight: 400; }
+.today-state.live { color: var(--accent); font-weight: 500; }
+
+.home-todo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 54px;
+  border-bottom: 1px solid var(--hairline);
+}
+.home-todo:last-child { border-bottom: 0; }
+.todo-main { text-align: left; padding: 8px 0; }
+.todo-main strong { font-size: 14.5px; font-weight: 400; color: var(--ink); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-main small { display: block; margin-top: 2px; font-size: 12px; color: var(--ink-muted); font-weight: 400; }
+.home-todo .due-tag { font-size: 12px; color: var(--ink-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.home-todo .due-tag.urgent { color: var(--warn); font-weight: 600; }
+.todo-src-tag {
+  display: inline-block;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  margin-right: 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  vertical-align: 1px;
+}
+.todo-src-tag.warn { background: var(--warn-soft); color: var(--warn); }
+.todo-more-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 10px 0 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.home-empty { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 20px 0; font-size: 13.5px; color: var(--ink-muted); }
+
+/* 温润无课日 / 轻待办卡与明日课程预告（告别冰冷空白荒漠） */
+.home-free-wrap { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; }
+.home-calm-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: 16px;
+  background: var(--recess);
+}
+.home-calm-card.compact { margin-top: 6px; padding: 11px 13px; }
+.calm-ico {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: rgba(245, 158, 11, 0.13);
+  color: #d97706;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+[data-theme="dark"] .calm-ico { background: rgba(251, 191, 36, 0.15); color: #fbbf24; }
+.calm-ico.ok { background: var(--ok-soft); color: var(--ok); }
+.calm-copy { flex: 1; min-width: 0; }
+.calm-copy strong { display: block; font-size: 14px; font-weight: 600; color: var(--ink); }
+.calm-copy small { display: block; font-size: 12px; color: var(--ink-mid); margin-top: 2px; }
+.calm-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+  transition: transform 0.12s, background 0.14s;
+}
+.calm-cta:active { transform: scale(0.95); }
+.tomorrow-preview {
+  padding-top: 4px;
+}
+.tomorrow-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.today-row.is-preview { opacity: 0.92; }
+
+@media (hover: hover) {
+  .util-cap:hover { border-color: var(--hairline-strong); transform: translateY(-1px); }
+  .today-row:hover { background: var(--recess); border-radius: 10px; }
+  .today-row.is-active:hover { background: var(--accent-soft); }
+  .ledger-link:hover, .util-toggle:hover { color: var(--accent); }
+  .sky-chip:hover, .sky-icon-btn:hover { background: rgba(8, 18, 38, 0.64); }
+}
+
+/* 桌面端（>=960px）：左侧固定天光画布已呈现实时课表，右侧上升工作台直接呈现实用胶囊带 + 双栏细线账本 */
+@media (min-width: 960px) {
+  .home-horizon { display: none; }
+  .home-view .horizon-sheet {
+    margin-top: 0;
+    border-radius: 28px 0 0 28px;
+    box-shadow: none;
+    padding: 28px clamp(28px, 3.5vw, 48px) 44px;
+    min-height: 100dvh;
+  }
+  .desktop-home-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 18px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .desktop-home-bar h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.015em; }
+  .desktop-home-bar p { margin: 3px 0 0; font-size: 13px; color: var(--ink-mid); }
+  .desktop-home-tools { display: flex; align-items: center; gap: 8px; }
+  .util-rail-wrap::after { display: none; }
+  .util-rail {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    overflow: visible;
+    margin: 0;
+    padding: 0;
+    gap: 9px;
+  }
+  .util-rail .util-cap {
+    flex: none;
+    width: auto;
+    max-width: 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 11px 13px;
+    gap: 10px;
+  }
+  .util-rail .util-cap-top { width: auto; flex: 1; }
+  .util-rail .util-cap-val { width: auto; max-width: 46%; font-size: 13px; text-align: right; }
+  .util-toggle { display: none; }
+  .home-ledger-grid {
+    grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr);
+    gap: 0;
+    align-items: start;
+  }
+  .ledger-section.today-sec { padding-right: 28px; }
+  .ledger-section + .ledger-section {
+    margin-top: 0;
+    padding-top: 16px;
+    padding-left: 28px;
+    border-top: 0;
+    border-left: 1px solid var(--hairline);
+    min-height: 360px;
+  }
+  .today-row { min-height: 68px; padding-block: 12px; }
+}
+@media (max-width: 959px) {
+  .desktop-home-bar { display: none; }
+}

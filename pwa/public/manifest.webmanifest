@@ -1,0 +1,22 @@
+{
+  "name": "泥石 · 校园助手",
+  "short_name": "泥石",
+  "lang": "zh-CN",
+  "description": "郑州师范学院学生的课程表、作业、笔记和成绩助手",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f7fb",
+  "theme_color": "#f4f7fb",
+  "icons": [
+    { "src": "./icons/192.png?nishi", "sizes": "192x192", "type": "image/png" },
+    { "src": "./icons/512.png?nishi", "sizes": "512x512", "type": "image/png" }
+  ],
+  "shortcuts": [
+    { "name": "周课表", "url": "./#schedule" },
+    { "name": "学习通与成绩", "url": "./#study" },
+    { "name": "空教室查询", "url": "./#classroom" },
+    { "name": "校园服务", "url": "./#home" }
+  ]
+}

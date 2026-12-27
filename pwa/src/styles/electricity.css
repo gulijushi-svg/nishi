@@ -1,0 +1,193 @@
+/* 宿舍电费页 — 温感天光顶幅 + 20 格线性油量仪 + 连续细线表单 */
+
+.elec-horizon {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: calc(max(env(safe-area-inset-top, 0px), var(--safe-top-min, 0px)) + 10px) 18px 36px;
+  color: #fff;
+  background-color: #13284d;
+}
+.elec-horizon::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: url('../campus.webp') 62% 54% / cover no-repeat;
+  filter: brightness(0.76) saturate(0.88);
+}
+.elec-horizon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(120deg, var(--sky-a) 0%, var(--sky-b) 58%, rgba(10, 20, 38, 0.72) 100%);
+}
+.elec-horizon.is-low::after {
+  background: linear-gradient(125deg, rgba(110, 26, 22, 0.88) 0%, rgba(140, 46, 26, 0.74) 60%, rgba(42, 16, 14, 0.62) 100%);
+}
+.elec-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.elec-top h1 { margin: 0; font-size: 16.5px; font-weight: 600; color: #fff; }
+.elec-top .icon-circle { color: #fff; background: rgba(8, 18, 38, 0.34); }
+.elec-top a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(8, 18, 38, 0.36);
+  white-space: nowrap;
+}
+
+.meter-readout { position: relative; z-index: 1; }
+.meter-room-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.meter-label { font-size: 13px; color: rgba(255, 255, 255, 0.88); font-weight: 500; overflow-wrap: anywhere; }
+.meter-status {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  white-space: nowrap;
+}
+.meter-big {
+  margin: 10px 0 4px;
+  font-size: clamp(38px, 11vw, 48px);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.meter-big span { font-size: 15px; font-weight: 400; color: rgba(255, 255, 255, 0.82); margin-left: 3px; }
+.meter-used { font-size: 12.5px; color: rgba(255, 255, 255, 0.80); font-variant-numeric: tabular-nums; }
+
+/* 20 格线性油量仪（纯视觉刻度块，不触发 chunkySliders） */
+.fuel-gauge {
+  display: grid;
+  grid-template-columns: repeat(20, 1fr);
+  gap: 3px;
+  margin: 14px 0 12px;
+}
+.fuel-seg {
+  height: 10px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.18);
+}
+.fuel-seg.on { background: rgba(255, 255, 255, 0.90); }
+.elec-horizon.is-low .fuel-seg.on { background: #fca5a5; }
+.fuel-seg.notch { box-shadow: inset 0 -2px 0 #ffd86b; }
+
+.meter-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.82);
+  font-variant-numeric: tabular-nums;
+}
+.meter-foot button {
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+}
+.meter-empty-copy { font-size: 14px; color: rgba(255, 255, 255, 0.90); margin: 4px 0 0; }
+
+.elec-section { padding: 4px 0 18px; border-bottom: 1px solid var(--hairline); }
+.elec-section:last-of-type { border-bottom: 0; padding-top: 18px; }
+.meter-form .field { margin-bottom: 12px; }
+.meter-form .captcha-row { gap: 10px; }
+.meter-form .captcha-row input { height: 46px; border-radius: 12px; font-variant-numeric: tabular-nums; }
+.meter-form .captcha-row button { flex: none; height: 46px; padding-inline: 18px; border-radius: 12px; font-weight: 500; }
+.meter-form .btn.soft { border-radius: 12px; height: 44px; font-weight: 500; }
+
+.meter-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-radius: 12px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  padding: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  margin-bottom: 12px;
+}
+.meter-message svg { margin-top: 2px; flex: none; }
+.meter-message small { display: block; font-size: 12px; margin-top: 2px; }
+.meter-hint { font-size: 13.5px; line-height: 1.6; color: var(--ink-mid); margin: 0 0 12px; overflow-wrap: anywhere; }
+
+.meter-threshold {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.meter-threshold input {
+  grid-column: 1 / -1;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  background: transparent;
+  margin: 0;
+  cursor: pointer;
+}
+.meter-threshold input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--accent-solid) 0 var(--fill, 25%),
+    var(--recess-hover) var(--fill, 25%) 100%
+  );
+}
+.meter-threshold input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent-solid);
+  border: 2px solid var(--sheet-bg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+  margin-top: -7px;
+}
+.meter-threshold input::-moz-range-track { height: 4px; border-radius: 999px; background: var(--recess-hover); }
+.meter-threshold input::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--accent-solid); border: 2px solid var(--sheet-bg); }
+.meter-binding .btn + .btn, .meter-binding .group-card + .btn { margin-top: 10px; }
+.meter-scale {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: -6px;
+}
+
+@media (min-width: 960px) {
+  .elec-horizon { padding: 24px clamp(28px, 3.5vw, 48px) 38px; border-radius: 26px 0 0 0; }
+}
+@media (max-width: 355px) {
+  .meter-form .captcha-row { flex-wrap: wrap; }
+  .meter-form .captcha-row button { width: 100%; }
+}

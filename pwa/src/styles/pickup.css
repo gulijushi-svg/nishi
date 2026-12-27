@@ -1,0 +1,746 @@
+/* 快递取件中心 — 票根式包裹卡 + 亮码身份钱包 + 湖畔天光顶幅 */
+
+.pickup-page { display: flex; flex-direction: column; min-height: 100%; }
+
+.pickup-horizon {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: calc(max(env(safe-area-inset-top, 0px), var(--safe-top-min, 0px)) + 10px) 18px 36px;
+  color: #fff;
+  background-color: #13284d;
+}
+.pickup-horizon::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: url('../campus.webp') 62% 38% / cover no-repeat;
+  filter: brightness(0.84) saturate(0.96);
+}
+.pickup-horizon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(118deg, var(--sky-a) 0%, var(--sky-b) 56%, rgba(12, 24, 48, 0.36) 100%),
+    linear-gradient(180deg, rgba(8, 16, 32, 0.36) 0%, transparent 38%, rgba(8, 16, 32, 0.56) 100%);
+}
+[data-theme="dark"] .pickup-horizon::before { filter: brightness(0.58) saturate(0.84); }
+.pickup-horizon-inner { width: 100%; margin: 0 auto; }
+
+.pickup-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pickup-top-bar .icon-circle {
+  color: #fff;
+  background: rgba(8, 18, 38, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  width: 36px;
+  height: 36px;
+}
+.pickup-top-bar h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: #fff;
+}
+.pickup-acct-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(8, 18, 38, 0.46);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 500;
+  max-width: 138px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pickup-acct-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+}
+.pickup-acct-pill.on i {
+  background: #4ade80;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.28);
+}
+
+.pickup-hero-summary {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+.pickup-hero-label {
+  display: block;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.82);
+}
+.pickup-hero-num {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 2px;
+}
+.pickup-hero-num strong {
+  font-size: 38px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.pickup-hero-num span {
+  font-size: 13.5px;
+  color: rgba(255, 255, 255, 0.88);
+}
+.pickup-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pickup-horizon .sky-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: rgba(8, 18, 38, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pickup-hero-actions .sky-btn.accent-fill {
+  background: #fff;
+  color: #142038;
+  border-color: transparent;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(10, 22, 48, 0.18);
+}
+[data-theme="dark"] .pickup-hero-actions .sky-btn.accent-fill {
+  background: rgba(255, 255, 255, 0.90);
+  color: #101d36;
+}
+.pickup-station-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+.pickup-st-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 11.5px;
+  color: #fff;
+}
+
+.pickup-sheet { flex: 1; }
+
+/* 一体化智能录入胶囊（凹槽分层，让下方票根包裹卡成为唯一焦点） */
+.pickup-omni {
+  background: var(--recess);
+  border: 0;
+  border-radius: 16px;
+  padding: 10px 12px 10px;
+  margin-bottom: 14px;
+}
+.pickup-omni-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pickup-omni-row input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  height: 38px;
+  font-size: 16px;
+  color: var(--ink);
+  outline: none;
+}
+.pickup-omni-row input::placeholder { color: var(--ink-muted); }
+.pickup-omni-go {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: var(--accent-solid);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+.pickup-omni-scan {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 7%, var(--card-elev));
+  color: var(--ink-mid);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.pickup-live-preview {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+}
+.pickup-live-preview span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pickup-live-preview button {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-solid);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+.pickup-quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.pickup-quick-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 6%, var(--card-elev));
+  color: var(--ink-mid);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background 0.14s, color 0.14s, transform 0.12s;
+}
+.pickup-quick-bar button:active { transform: scale(0.96); }
+
+/* 二级筛选条 */
+.pickup-subtabs {
+  display: flex;
+  gap: 16px;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 12px;
+}
+.pickup-subtabs button {
+  position: relative;
+  padding: 6px 2px 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.pickup-subtabs button em {
+  font-style: normal;
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--recess);
+  color: var(--ink-mid);
+  font-variant-numeric: tabular-nums;
+}
+.pickup-subtabs button.active { color: var(--ink); font-weight: 600; }
+.pickup-subtabs button.active em { background: var(--accent-soft); color: var(--accent); }
+.pickup-subtabs button.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+/* 票根式包裹卡 */
+.parcel-list { display: grid; gap: 12px; }
+.parcel-ticket {
+  position: relative;
+  background: var(--card-elev);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  box-shadow: var(--card-shadow);
+  overflow: hidden;
+  transition: transform 0.16s var(--spring);
+}
+.parcel-ticket::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--accent);
+}
+.parcel-ticket.tone-amber::before { background: #ea580c; }
+.parcel-ticket.tone-blue::before { background: #2563eb; }
+.parcel-ticket.tone-teal::before { background: #0d9488; }
+.parcel-ticket.is-done { opacity: 0.72; }
+
+.ticket-main { padding: 14px 14px 10px 18px; }
+.ticket-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.ticket-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ticket-badge.tone-amber { background: rgba(234, 88, 12, 0.12); color: #c2410c; }
+[data-theme="dark"] .ticket-badge.tone-amber { color: #fb923c; }
+.ticket-badge.tone-teal { background: rgba(13, 148, 136, 0.12); color: #0f766e; }
+[data-theme="dark"] .ticket-badge.tone-teal { color: #5eead4; }
+
+.ticket-station {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--ink-mid);
+}
+.ticket-time {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ticket-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+}
+.ticket-code-btn {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.ticket-pass-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--recess);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+.ticket-pass-toggle.open { background: var(--accent-soft); color: var(--accent); }
+.ticket-sub {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+/* 可扫描亮码区（始终纯白背景保证扫码枪 100% 识别） */
+.ticket-pass-box {
+  padding: 12px 14px 12px 18px;
+  border-top: 1px dashed var(--hairline-strong);
+  background: var(--recess);
+}
+.pass-scan-surface {
+  background: #ffffff;
+  color: #111827;
+  border-radius: 12px;
+  padding: 14px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.pass-scan-surface.lg { padding: 20px 18px 16px; min-height: 168px; justify-content: center; }
+.pass-scan-surface.loading { color: #475569; font-size: 13px; }
+.pickup-barcode-svg { width: 100%; max-width: 300px; height: 64px; display: block; }
+.pickup-barcode-svg.tall { max-width: 330px; height: 84px; }
+.pickup-qr-svg { display: block; border-radius: 6px; }
+.pass-scan-text {
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  color: #111827;
+  word-break: break-all;
+  text-align: center;
+}
+.pass-scan-text.mono { font-size: 14px; letter-spacing: 0.08em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.pass-switch-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.pass-switch-row button {
+  flex: 1;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--card-elev);
+  border: 0;
+  color: var(--ink-mid);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.pass-switch-row button.on { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+
+.ticket-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px 11px 18px;
+  border-top: 1px solid var(--hairline);
+}
+.ticket-act {
+  flex: 1;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--recess);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.ticket-act.primary { background: var(--accent-solid); color: #fff; }
+.ticket-del {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--recess);
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* 温和空态卡 */
+.pickup-empty-card {
+  background: var(--recess);
+  border-radius: 18px;
+  padding: 24px 18px;
+  text-align: center;
+}
+.pickup-empty-ico {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  margin: 0 auto 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+}
+.pickup-empty-card strong { display: block; font-size: 15px; color: var(--ink); }
+.pickup-empty-card p { margin: 6px auto 0; max-width: 300px; font-size: 12.5px; color: var(--ink-mid); line-height: 1.55; }
+.pickup-empty-acts { display: flex; justify-content: center; gap: 8px; margin-top: 14px; }
+
+/* 官方快捷入口 */
+.pickup-links {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.pickup-link-chip {
+  height: 38px;
+  border-radius: 11px;
+  background: var(--recess);
+  color: var(--ink-mid);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+/* ==================== 身份码钱包 ==================== */
+.id-platform-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.id-plat-btn {
+  padding: 10px 8px;
+  border-radius: 13px;
+  background: var(--recess);
+  border: 1px solid transparent;
+  text-align: center;
+  transition: border-color 0.16s, background 0.16s, transform 0.12s;
+}
+.id-plat-btn:active { transform: scale(0.97); }
+.id-plat-btn strong { display: block; font-size: 13px; color: var(--ink); }
+.id-plat-btn span { display: block; font-size: 11px; color: var(--ink-muted); margin-top: 2px; }
+.id-plat-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.id-plat-btn.active strong { color: var(--accent); }
+
+.id-pass-card, .id-setup-card {
+  background: var(--card-elev);
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  padding: 16px;
+  box-shadow: var(--card-shadow);
+}
+.id-pass-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.id-pass-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(234, 88, 12, 0.12);
+  color: #c2410c;
+  margin-bottom: 4px;
+}
+[data-theme="dark"] .id-pass-tag { color: #fb923c; }
+.id-pass-tag.sf { background: var(--accent-soft); color: var(--accent); }
+.id-pass-head strong { display: block; font-size: 14.5px; font-weight: 500; color: var(--ink); }
+
+.id-ttl-bar {
+  margin-top: 12px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--recess);
+  overflow: hidden;
+}
+.id-ttl-bar i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 0.85s linear;
+}
+.id-pass-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--ink-mid);
+  font-variant-numeric: tabular-nums;
+}
+.id-pass-foot > span { display: inline-flex; align-items: center; gap: 5px; }
+
+.id-setup-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 14px;
+  color: var(--accent);
+}
+.id-setup-head strong { display: block; font-size: 15px; color: var(--ink); }
+.id-setup-head p { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-mid); line-height: 1.55; }
+.id-error-box {
+  padding: 18px 12px;
+  text-align: center;
+  background: var(--recess);
+  border-radius: 12px;
+}
+.id-error-box p { margin: 0 0 10px; font-size: 13px; color: var(--danger); }
+
+/* 账号管理卡 */
+.pickup-acct-connected .pac-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--recess);
+}
+.pickup-acct-connected .pac-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex-shrink: 0;
+}
+.pickup-acct-connected strong { display: block; font-size: 14.5px; }
+.pickup-acct-connected small { display: block; font-size: 12px; color: var(--ink-mid); margin-top: 2px; }
+
+/* 物流轨迹时间线 */
+.track-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+.track-head span { font-size: 12.5px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.track-head em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.track-timeline { display: grid; gap: 14px; }
+.track-node {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.track-node i {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--hairline-strong);
+  flex-shrink: 0;
+}
+.track-node.latest i { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.track-node strong { display: block; font-size: 13.5px; }
+.track-node p { margin: 2px 0 0; font-size: 12.5px; color: var(--ink-mid); }
+.track-node small { display: block; margin-top: 3px; font-size: 11.5px; color: var(--ink-muted); }
+
+/* 全屏亮码遮罩 */
+.bright-pass-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: rgba(8, 14, 28, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  animation: fadeIn 0.16s ease-out;
+}
+.bright-pass-card {
+  width: min(100%, 370px);
+  background: #ffffff;
+  color: #111827;
+  border-radius: 24px;
+  padding: 20px 20px 22px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+}
+.bright-pass-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.bright-pass-top strong { display: block; font-size: 16px; color: #111827; }
+.bright-pass-top span { display: block; font-size: 12px; color: #64748b; margin-top: 2px; }
+.bright-pass-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #f1f5f9;
+  color: #334155;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.bright-pass-code { display: grid; place-items: center; padding: 8px 0; }
+.bright-pass-val {
+  margin-top: 12px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #0f172a;
+  word-break: break-all;
+}
+.bright-pass-tip {
+  margin: 10px 0 0;
+  text-align: center;
+  font-size: 12px;
+  color: #64748b;
+}
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+[data-theme="dark"] .ticket-act,
+[data-theme="dark"] .ticket-del {
+  background: rgba(255, 255, 255, 0.075);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+[data-theme="dark"] .ticket-act.primary {
+  background: var(--accent-solid);
+  border-color: transparent;
+}
+[data-theme="dark"] .pickup-omni-scan,
+[data-theme="dark"] .pickup-quick-bar button {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+@media (min-width: 960px) {
+  .pickup-horizon { border-radius: 26px 0 0 0; padding: 24px clamp(28px, 3.5vw, 48px) 34px; background: linear-gradient(125deg, var(--ice-a), var(--ice-b)); }
+  .pickup-horizon::before, .pickup-horizon::after { display: none; }
+  .pickup-horizon-inner { max-width: 820px; }
+  .pickup-sheet { max-width: 820px; width: 100%; margin-inline: auto; }
+}
