@@ -7,6 +7,15 @@ export const TYPES = ['作业', '笔记', '考点']
 export const STORAGE_KEY = 'nishi.pwa.v2:' + (typeof location !== 'undefined' ? location.pathname.replace(/[^/]*$/, '') : '/')
 export const BACKUP = 'nishi-pwa/1'
 
+// Old builds saved synced parcels alongside handwritten entries. Never restore
+// account-bound pickup codes from storage or from a previous JSON backup.
+export function localParcels(value) {
+  if (!Array.isArray(value)) return []
+  return value.filter(item => item && typeof item.code === 'string'
+    && (item.source == null || item.source === 'local')
+    && !String(item.id || '').startsWith('tb:') && !item.rawMeta)
+}
+
 export function normalizeElectricity(value) {
   const account = typeof value?.account === 'string' ? value.account.trim() : ''
   const threshold = Number(value?.threshold)
@@ -166,7 +175,7 @@ export function restore(raw) {
     notices: raw.notices && typeof raw.notices === 'object'
       ? raw.notices : { tasks: [], changes: [], notices: [], syncedAt: 0 },
     electricity: normalizeElectricity(raw.electricity),
-    parcels: Array.isArray(raw.parcels) ? raw.parcels : [],
+    parcels: localParcels(raw.parcels),
     doneTaskKeys: Array.isArray(raw.doneTaskKeys) ? raw.doneTaskKeys.filter(k => typeof k === 'string') : [],
     starredWater: typeof raw.starredWater === 'string' ? raw.starredWater : '',
     starredWash: Array.isArray(raw.starredWash) ? raw.starredWash : [],

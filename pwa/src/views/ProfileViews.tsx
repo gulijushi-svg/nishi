@@ -128,7 +128,7 @@ export function ProfileTabView({
               </button>
               <button type="button" class="group-row" onClick={onExportBackup}>
                 <span class="row-ico"><Download size={18} strokeWidth={1.8} /></span>
-                <div class="body"><strong>导出本地备份</strong><small>含课表、笔记、成绩与快递记录</small></div>
+                <div class="body"><strong>导出本地备份</strong><small>含课表、笔记、成绩和本机保存的取件码</small></div>
                 <ChevronRight size={15} color="var(--ink-muted)" />
               </button>
             </div>

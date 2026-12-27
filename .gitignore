@@ -30,6 +30,8 @@ __pycache__/
 # Local IDE metadata and agent QA working files (not deliverables)
 .idea/
 .qa/
+/.oil-ui/
+/tools/zznu_empty_classroom_out/
 
 # Real-account iOS screenshots with dorm and electricity readings stay local.
 docs/harmony/evidence/user-requirements/2026-12-15-ios-home-real.jpeg

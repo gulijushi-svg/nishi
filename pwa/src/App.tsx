@@ -3,9 +3,10 @@ import {
   BookOpen, Calendar, Home, RefreshCw, User, WifiOff,
 } from 'lucide-preact'
 import { HorizonRail } from './components/HorizonRail'
-import { api } from './api'
+import { api, watchPickupSession } from './api'
+import { usePickupParcels } from './usePickupParcels'
 import { dateKey } from '../calendar.js'
-import { BACKUP, currentWeek, emptyState, exampleState, normalizeElectricity, teachingScheduleUpdate, withoutSamples } from '../data.js'
+import { BACKUP, STORAGE_KEY, currentWeek, emptyState, exampleState, localParcels, normalizeElectricity, teachingScheduleUpdate, withoutSamples } from '../data.js'
 import { applyAppearance, buildCourseColorMap, loadAppearance, type PaletteId, type ThemeMode } from './theme'
 import { BottomSheet } from './components/BottomSheet'
 import { ToastPill } from './components/Primitives'
@@ -32,7 +33,6 @@ import type {
   NoticeChange, ParcelItem, RootTab, SubRoute, TeachingSchedule, TeachingTerm,
 } from './types'
 
-const STATE_KEY = 'nishi.pwa.v2:' + (typeof location !== 'undefined' ? location.pathname.replace(/[^/]*$/, '') : '/')
 const EMPTY_ACCOUNTS: AccountsSummary = {
   teaching: { connected: false },
   xuexitong: { connected: false },
@@ -51,7 +51,7 @@ const VALID_SUBS: Exclude<SubRoute, null>[] = [
 
 function loadState(): AppState {
   try {
-    const raw = localStorage.getItem(STATE_KEY)
+    const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
       const parsed = JSON.parse(raw)
       const base = emptyState() as AppState
@@ -61,7 +61,7 @@ function loadState(): AppState {
         notices: { ...base.notices, ...(parsed.notices || {}) },
         electricity: normalizeElectricity(parsed.electricity),
         doneTaskKeys: Array.isArray(parsed.doneTaskKeys) ? parsed.doneTaskKeys : [],
-        parcels: Array.isArray(parsed.parcels) ? parsed.parcels : [],
+        parcels: localParcels(parsed.parcels),
         starredWash: Array.isArray(parsed.starredWash) ? parsed.starredWash : [],
         showWeekend: typeof parsed.showWeekend === 'boolean' ? parsed.showWeekend : true,
       }
@@ -104,6 +104,8 @@ interface BeforeInstallPromptEvent extends Event {
 export function App() {
   const [state, setState] = useState<AppState>(loadState)
   const [accounts, setAccounts] = useState<AccountsSummary>(EMPTY_ACCOUNTS)
+  const pickup = usePickupParcels(state.parcels, state.onboarded ? accounts.pickup : undefined)
+  const homeState = useMemo(() => ({ ...state, parcels: pickup.parcels }), [state, pickup.parcels])
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
   const [repliedCount, setRepliedCount] = useState(0)
 
@@ -139,8 +141,13 @@ export function App() {
 
   // 持久化本地状态
   useEffect(() => {
-    try { localStorage.setItem(STATE_KEY, JSON.stringify(state)) } catch { /* quota */ }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* quota */ }
   }, [state])
+
+  useEffect(() => watchPickupSession(next => {
+    setAccounts(prev => ({ ...prev, pickup: next }))
+    setToast(t => t.msg ? { ...t, msg: '' } : t)
+  }), [])
 
   // 应用 5 套泥石主题与系统深浅监听
   useEffect(() => {
@@ -427,6 +434,15 @@ export function App() {
     ...prev,
     notes: prev.notes.map((n, i) => i === idx ? { ...n, done: !n.done } : n),
   }))
+  const changeParcel = (item: ParcelItem, remove = false) => {
+    const update = (items: ParcelItem[]) => remove
+      ? items.filter(p => p !== item)
+      : items.map((p): ParcelItem => p === item
+        ? { ...p, status: p.status === '待取件' ? '已签收' : '待取件' } : p)
+    if (item.source === 'taobao') pickup.update(update)
+    else setState(prev => ({ ...prev, parcels: update(prev.parcels) }))
+    if (remove) showToast('已删除取件记录')
+  }
   const colorMap = useMemo(() => buildCourseColorMap(state.courses), [state.courses])
   const courseNames = useMemo(() => [...new Set(state.courses.map(c => c.name))], [state.courses])
 
@@ -512,7 +528,7 @@ export function App() {
 
         {sub === null && tab === 'home' && (
           <HomeView
-            state={state}
+            state={homeState}
             accounts={accounts}
             announcement={announcements[0] || null}
             waterSummary={{ activeSec: waterTick, deviceName: starredWaterDev?.name || '' }}
@@ -726,32 +742,12 @@ export function App() {
 
         {sub === 'pickup' && (
           <PickupPage
-            state={state}
+            pickup={pickup}
             accounts={accounts}
             onAccountsChange={setAccounts}
             onAddParcel={(item: ParcelItem) => setState(prev => ({ ...prev, parcels: [item, ...prev.parcels] }))}
-            onMergeRemoteParcels={(incoming: ParcelItem[]) => setState(prev => {
-              const byKey = new Map<string, ParcelItem>()
-              for (const r of incoming) {
-                const k = r.trackingNo ? `no:${r.trackingNo.toUpperCase()}` : (r.id || `code:${r.code}`)
-                byKey.set(k, r)
-              }
-              const keptLocal = prev.parcels.filter(p => {
-                if (p.source === 'taobao') return false
-                const k = p.trackingNo ? `no:${p.trackingNo.toUpperCase()}` : (p.id || `code:${p.code}`)
-                return !byKey.has(k)
-              })
-              return { ...prev, parcels: [...incoming, ...keptLocal] }
-            })}
-            onToggleParcel={idx => setState(prev => ({
-              ...prev,
-              parcels: prev.parcels.map((p, i) => i === idx
-                ? { ...p, status: p.status === '待取件' ? '已签收' : '待取件' } : p),
-            }))}
-            onDeleteParcel={idx => {
-              setState(prev => ({ ...prev, parcels: prev.parcels.filter((_, i) => i !== idx) }))
-              showToast('已删除取件记录')
-            }}
+            onToggleParcel={changeParcel}
+            onDeleteParcel={item => changeParcel(item, true)}
             onOpenScanner={onResult => setScanner({ title: '扫描快递单号或身份码', onResult })}
             onBack={goBack}
             onToast={showToast}

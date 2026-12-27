@@ -25,7 +25,9 @@ test('termToXqm maps 1/2/3 to 3/12/16 and currentSchoolTerm uses Asia/Shanghai c
   assert.deepEqual(currentSchoolTerm(new Date('2026-12-26T16:34:00Z')), { xnm: 2026, term: 1, xqm: 3 })
 })
 
-test('fetchSchedule falls back from pre-selected next semester to current school term', async () => {
+test('fetchSchedule falls back from pre-selected next semester to current school term', async t => {
+  // The portal fixture preselects spring 2027 during the fall 2026 term.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-26T16:34:00Z') })
   const posted = []
   const mockFetch = async (url, init = {}) => {
     const u = String(url)
