@@ -27,10 +27,10 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2026-12-27 17:23 (UTC+8)`
-- **Branch / HEAD** `chore/per-workspace-env` at `de2ef71` for the deployed code, followed by this documentation update. The local `main` branch is at `c0618ab`.
-- **Working Tree** The PWA, tests, CI workflow and this guide are tracked locally. Three unrelated files remain untracked under `tools/` (the two NishiLang guides and `zznu_empty_classroom_probe.py`). The probe dumps and `.oil-ui/` are ignored.
-- **Updated By** OpenAI Codex
+- **Last Updated** `2026-12-27 18:55 (UTC+8)`
+- **Branch / HEAD** `chore/per-workspace-env` at `9463b77` for the deployed frontend code (`3fa4c5f` followed by `9463b77`), followed by this documentation commit. The local `main` branch is at `c0618ab`. No Git push was made.
+- **Working Tree** Clean for all tracked files. Three unrelated pre-existing files remain untracked under `tools/` (the two NishiLang guides and `zznu_empty_classroom_probe.py`). Probe dumps, `.oil-ui/` and `pwa/dist/` are ignored.
+- **Updated By** Kimi (Orca / DSH)
 
 ### Component Status Matrix
 
@@ -40,7 +40,7 @@
 | **iOS App** | `ios/` | `1.3.3` (`56`), Swift 5.9, iOS 17+ (`NishiCore` + `NishiApp` + `NishiWidget`) | Stable / Active | Not re-run in this doc turn (macOS/Swift toolchain required) | Tracked; macOS CI builds unsigned & sideload IPAs | Unsigned IPAs require user signing; see `ios/CURSOR_HANDOFF.md` for area ownership |
 | **HarmonyOS App** | `harmony/` | `1.3.2` (`60`), `nishi.harmon.zznu`, ArkTS / ArkUI API 12 | Active | `node harmony/scripts/check.mjs`: **592/592 passed** (2026-12-27) | Tracked | Version behind Android/iOS (`1.3.2` vs `1.3.3`); unsigned HAP cannot install on regular devices directly |
 | **NishiLang (`nishic`)** | `tools/nishilang/`, `nishi-spec/` | Node.js 22.18+, 6 modules / 36 generated files | Stable | `node tools/nishilang/bin/nishic.mjs check --frozen`: **PASS (6 modules, 36 files, 0 written)** (2026-12-27) | Tracked | `pwa/` does not yet consume `nishic`-generated parsers; `GUIDE_BEGINNER.md` & `GUIDE_FROM_C.md` are untracked |
-| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | `v2.0.0` / UI v6.3, Vite 6, Preact 10, Node server | Live and tracked locally | Clean install, type check, **58/58 tests**, both builds and dependency audit passed. Verified 15/15 public files, 12/12 precache URLs and anonymous pickup access control. | Azure serves `de2ef71` frontend, `sw.js` version `v5-my5mvf9u`. Backend unchanged. | Browser checks used synthetic accounts in Chromium. No live SMS, physical iPhone or scanner test. |
+| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | `v2.0.0` / UI v7 编辑式湖畔天光 (v6 湖区资产收敛改版), Vite 6, Preact 10, Node server | Live and tracked locally | Clean `git archive` of `9463b77` passed `npm ci`, `tsc --noEmit`, **62/62 tests**, both builds and `npm audit` (0 vulnerabilities). Verified 15/15 public file SHA-256 hashes, SW `v5-my5qdy1g` precache HTTP 200, live `shoot.mjs` 0 lint/issues and live audit CLS 0 / 0 focus issues. Independent visual review progressed 7/10 → 8/10 → **9/10**. | Azure serves `9463b77` frontend (`main-CE4PvINH.js`), `sw.js` version `v5-my5qdy1g`. Backend modules unchanged; `nishi-pwa` never restarted (`ActiveEnterTimestamp` unchanged). Previous main bundles retained for open pages. | Browser checks used synthetic/demo accounts; live checks were read-only except clicking local demo mode. No live Taobao SMS, physical iPhone or scanner test. Local commits not pushed to GitHub. |
 | **PWA Electricity Cloud Function** | `pwa/deploy/electricity-fc-function.mjs`, `pwa/deploy/build-electricity.mjs` | Tencent SCF Guangzhou, Node.js 24.11, 128 MB | Live and tracked locally | ZIP tests passed. The public zones endpoint returned HTTP 200 and three campuses on 2026-12-27. | Existing `nishi-electricity` function remains in use. No SCF deployment in this update. | Uses the default HTTPS Function URL. See section 8 for the proposed migration. |
 | **PWA CI** | `.github/workflows/pwa-check.yml` | Ubuntu and Node.js 24 | Committed locally | Ran all five shell steps against an archive of the staged Git tree on Windows with `TZ=UTC`. | Runs on relevant pushes, pull requests and manual dispatch. Read-only checkout, no deployment. | No push or GitHub-hosted run in this task. |
 | **Orca Workspace Recipe** | `orca.yaml`, `scripts/orca-vm/` | Local Windows Orca runtime + Android SDK bootstrap | Active | Last commits on `chore/per-workspace-env` (`788d5da`) | Tracked on `chore/per-workspace-env` | Branch not yet merged into `main` |
@@ -136,7 +136,7 @@ nishi/
 │   │   └── upstream-relay-server.mjs    # Optional domestic HTTP relay (allowlisted 3 hosts)
 │   └── .data/                       # [GITIGNORED] Runtime encrypted sessions, admin.token, master.key
 │
-├── tests/pwa/                       # 11 Node test files, including Preact DOM tests
+├── tests/pwa/                       # 12 Node test files, including 16 Preact DOM scenarios
 ├── docs/                            # Release notes, screenshots, HarmonyOS acceptance evidence
 └── scripts/                         # Release prep & local Orca VM workspace scripts
 ```
@@ -171,7 +171,8 @@ Understanding how each campus upstream is accessed — especially in the **overs
 ## 5. Live Production & Deployment Snapshot (PWA)
 
 - **Public PWA URL**: `https://app.nishiapp.app` (Admin: `https://app.nishiapp.app/admin`)
-- **Live release** On 2026-12-27 the static files from `de2ef71` were deployed to Azure. The current main script is `main-D4EjlB9l.js`. The Service Worker version is `v5-my5mvf9u`. The old main bundle remains available to open pages. The previous `dist/` and a verified archive are in `/opt/nishi/pwa-backups/pre-pickup-20261227-1720-de2ef71/`.
+- **Live release** On 2026-12-27 the UI v7 static build from clean `git archive` of commit `9463b77` (main script `main-CE4PvINH.js`, main CSS `main-BRp7Anov.css`, Service Worker `v5-my5qdy1g`) was deployed to Azure by atomic `dist/` directory swap. `systemd` unit `nishi-pwa` stayed active throughout (`ActiveEnterTimestamp` unchanged before and after). Earlier hashed main/theme bundles (`main-D4EjlB9l.js`, `main-Bg2tz3b2.js`, etc.) remain in `assets/` so pages opened before the update keep working.
+- **Rollback backups** On Azure: pre-v7 v6.3 snapshot at `/opt/nishi/pwa-backups/pre-pickup-20261227-1720-de2ef71/` (and `pre-v63-20261227-1645`); pre-v7 first-pass snapshot at `/opt/nishi/pwa-backups/pre-v7ui-20261227-105116/`; immediate pre-final snapshot before `9463b77` at `/opt/nishi/pwa-backups/pre-v7ui-20261227-105457/`.
 - **Runtime scope** The service stayed active during the atomic directory swap. The server does not import the standalone `data.js` on Azure, which predates this update and differs from the repository. The frontend bundles the tracked `pwa/data.js` at build time. Leave `.data/`, secrets and the electricity integration in place.
 - **Domain**: `nishiapp.app` — DNS hosted on Name.com, registered until **`2027-11-27`**.
 - **App Origin Server (Azure)**:
@@ -200,7 +201,7 @@ Understanding how each campus upstream is accessed — especially in the **overs
 cd pwa
 npm ci                      # Install dev/build dependencies (server itself has zero runtime deps)
 npx tsc --noEmit            # TypeScript type check
-npm test                    # Includes 12 Preact DOM scenarios, API tests and SCF ZIP checks
+npm test                    # Includes 16 Preact DOM scenarios (13 pickup + 3 sheet), API tests and SCF ZIP checks
 npm run build               # Build production dist/ + hashed precache dist/sw.js
 npm run build:electricity   # Bundle standalone deploy/out/nishi-electricity.zip (SCF/FC)
 npm start                   # Serve http://127.0.0.1:4173/ and /admin
@@ -299,6 +300,31 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2026-12-27 18:55 (UTC+8) — Kimi (Orca / DSH)
+- **Branch / Base Commit**: `chore/per-workspace-env` @ `9463b77` (clean for tracked files; 3 pre-existing untracked files under `tools/` untouched)
+- **Scope**: PWA v7「编辑式湖畔天光」visual & motion elevation (`pwa/src/` views, components, stylesheets and `theme.ts`; new `tests/pwa/bottom-sheet.test.mjs`, updated `tests/pwa/pickup-ui.test.mjs`, `README.en.md`).
+- **Changes**:
+  - **Home hierarchy & services**: Mobile leads with next-class telemetry on the lake canvas, a fixed 4-item high-frequency service row (电费/快递/喝水/洗衣) and one-click `全部服务` expansion revealing 6 more services in an identical-anatomy 3×2 grid. Urgent todos sit above schedule. Today's ended classes fold into a single continuous ledger card with a `明日预告` section inside the same card (no double-card nesting). On desktop (`>=960px`), the right workspace now leads with schedule/tomorrow + todos above a single integrated 3×3 service matrix panel (9 floating Bento cards removed), with non-duplicated greeting bar and hairline-free rail navigation.
+  - **Schedule readability & 5/7 control**: Replaced the ambiguous single `7 天` button with an explicit `5 天 / 7 天` segmented control. 7-day overview chunks course names by `Intl.Segmenter` words split into 2–3 character tokens with `<wbr/>` and `word-break: keep-all` (`overflow-wrap: normal`) to eliminate single-character orphan lines and mid-word breaks. In 7-day mode rooms use compact single-line numbers/venue tags (`报告厅`, `田径场`); in 5-day mode building and room wrap at explicit spaces with non-breaking hyphens (`明理楼 / A‑201`, `图书馆 / 报告厅`). Grid frame now sits inside symmetric 16px page margins with complete rounded border (no right-edge bleed to x=390); period gutter spacing widened to 6px. Desktop root tabs including Profile now share the same full right-edge anchor (removed 820px cap on Profile).
+  - **Electricity instrument**: Rebuilt 20-segment gauge with visible unlit tracks (`color-mix` ink), outer amber outline notch and an inline amber `提醒 N 度` label with tick placed directly under the threshold segment (no checkbox-like icon). Desktop `.sub-pad` centers on the stage axis to align card center with the centered sub-header title. Idle `--.--` uses monospace numerals. Dark cards separate purely by tonal `--card-elev: #162135` elevation (zero inset border shadows, keeping `boxedGroups` lint at 0).
+  - **Pickup actions & icons**: Fixed inverted action hierarchy — blue primary button on pending tickets is now `亮码取件` (one tap opens fullscreen bright pass), `标记已取` is a secondary soft action, and `已取出` only appears as a status label on completed items. Inline code-side toggle renamed `条码预览` so it never duplicates `亮码`. Official shortcut links use monochrome Lucide icons instead of four colored dots.
+  - **BottomSheet paired transitions & origin**: Replaced one-way CSS keyframes with `@starting-style` enter transitions and `.is-closing` exit transitions (`transform` + backdrop `background-color`, never parent `opacity`, eliminating cross-fade text ghosting). Exit completion is driven by `sheet-panel` `transitionend` with a 4s safety net (correct under slowed playback). Escape, close button, backdrop tap and swipe-down all animate out; programmatic `open=false` (e.g. logout, cross-tab clear) still unmounts immediately. Reduced-motion closes immediately with zero transitions. Added origin-offset variables from the trigger card rect for desktop open direction.
+  - **Page & first-entry motion**: Replaced full-screen opacity-fade keyframes (`linear` in CDP source) with transform-only `@starting-style` transitions (`translateX`/`translateY` with `cubic-bezier`). Welcome first entry runs a 420ms non-linear staggered entrance (brand, fields, CTA, alternatives, footer with 20–80ms delays so no empty-panel frames appear). Verified `prefers-reduced-motion` moving items = 0.
+  - **Other refinements**: Reactive dark-mode icon state via `resolvedDark` in `App.tsx`/`HorizonRail.tsx`; `Segmented` shows `0` counts; note deletion moved inside edit sheet (`CourseSheets.tsx`); full palette names (`经典深蓝` etc.) match header subtitle and removed double focus rings; Profile dark list groups have no extra outer ring; focus-visible ring on `.sky-telemetry` uses matching rounded halo.
+  - **Tests**: Added 3 `BottomSheet` unit tests (Escape exit transition + `transitionend` unmount, programmatic `open=false` immediate unmount, reduced-motion instant close) and 1 pickup ticket hierarchy test (`亮码取件` primary opens fullscreen pass, `标记已取` secondary moves item to `已签收` tab with `已取出` label). Updated the pickup primary-action selector test to `.ticket-mark` and inline preview selector to `条码预览`.
+- **Verification**:
+  - Clean `git archive` of `9463b77` on Windows Node `v24.22.0` with `TZ=UTC` ran exact PWA CI steps: `npm ci` PASS (129 packages), `npx tsc --noEmit` PASS, `npm test` PASS (**62/62**, 0 skipped), `npm run build` PASS, `npm run build:electricity` PASS, `npm audit` PASS (0 vulnerabilities incl. production-only).
+  - `oil-ui/scripts/shoot.mjs` on `shots8` (32+ mobile/desktop screenshots across light/dark, idle/live electricity, expanded services, 5/7-day timetable, demo tickets): lint **0**, issues **0**, horizontal overflow **0**, audit CLS **0.0000**, Tab focus issues **0**. Final 5-day wrap and last two polish items re-verified by browser screenshot (`finalchk`, `darklint2` lint `[]`).
+  - `oil-motion-effect/scripts/motion_check.mjs` mobile (`390×844`) and desktop (`1440×900`): issues **0**, first-entry `load.count = 11` (~420ms), sheet open and Escape close both non-linear `CSSTransition` pairs with non-zero exit animations, reduced-motion `moving = []`.
+  - `ego-browser` normal-speed real click checks on local production build: mobile 390×844 and desktop 1440×900 demo entry, service expansion, course detail open (panel `transform` identity, opaque `rgb(15,22,36)` background), Escape `is-closing` observed and clean removal, todo check persistence across reload, 5/7 segment switching, desktop rail card click, zero horizontal overflow. Frame-by-frame `requestAnimationFrame` trace confirmed continuous monotonic displacement from frame 1 (mobile settle ~270ms, close ~202ms).
+  - Live Azure deployment & HTTPS verification: 15/15 public files match clean-archive `dist/` SHA-256 byte-for-byte; `/sw.js` HTTP 200 `Cache-Control: no-cache`, version `v5-my5qdy1g`, precached assets/icons/manifest all HTTP 200; old `main-D4EjlB9l.js` HTTP 200; `GET /` and `/admin` 200; `/api/bootstrap` 200; anonymous `/api/pickup/taobao/packages` 401; `POST /api/electricity/zones` HTTP 200 `ok:true` with 3 items (`西校区`, `主分区`, `东校区`). Live `shoot.mjs` on `https://app.nishiapp.app` (mobile & desktop demo home) reported 0 lint and 0 issues; live `--audit` reported CLS 0.0000, Tab 30 steps, 0 focus issues. `nishi-pwa` `ActiveEnterTimestamp` unchanged (`Sun 2026-12-27 08:47:44 UTC`).
+  - Independent visual QA (fresh subagent per `oil-ui` reviewer manual): initial review **7/10** → after fixing hierarchy/gauge/word-wrap/motion pairing **8/10** → after fixing right-edge bleed, electricity alignment/notch label, matrix dividers, pickup button semantics **9/10**; final 2 minor items (duplicate inline `亮码` label and period gutter spacing) subsequently fixed and screenshot-verified by lead (not re-scored by reviewer). Normal-speed hand-feel was measured via ego-browser rAF trace, not reviewer video playback.
+  - **Not run**: GitHub-hosted CI (no push performed), real Taobao SMS login or real campus write operations, physical iPhone/Safari standalone PWA or camera scanner test, Android/iOS/HarmonyOS native suites, SCF re-upload (SCF/backend logic unchanged).
+- **Deployment Status**: `Deployed to https://app.nishiapp.app (Azure static dist atomic swap from clean archive of 9463b77)` and committed locally (`3fa4c5f`, `9463b77`, plus this README commit). Backend and Tencent SCF untouched; service not restarted; no Git push.
+- **Remaining Issues / Next Steps**:
+  - Push to GitHub only when authorized and confirm the hosted Ubuntu PWA workflow run.
+  - Existing Tencent SCF default Function URL SLA caveat remains unchanged (Section 8).
 
 ### 2026-12-27 17:23 (UTC+8) — OpenAI Codex
 - **Branch / Base Commit** `chore/per-workspace-env` @ `788d5da` (dirty)
