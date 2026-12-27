@@ -51,4 +51,20 @@ class WashTradeJournalTest {
         }
         assertEquals(0, creates)
     }
+
+    @Test fun releaseIsIdempotentOnClearedDiskButNeverDeletesNewerReservation() {
+        val app = open("A")
+        val trade = app.attach(app.reserve(42), WashCreateTrade(orderId = "O1", tradeNo = "T1"))
+        app.release(trade)
+        assertNull(app.load())
+
+        // 磁盘已清空时重复释放（例如上次释放落盘后内存回调被取消）必须幂等成功
+        open("A").release(trade)
+        assertNull(open("A").load())
+
+        // 槽位里已有另一笔新订单时，旧订单的迟到释放绝不能删新订单
+        val newer = open("A").reserve(43)
+        assertThrows(IllegalStateException::class.java) { open("A").release(trade) }
+        assertEquals(newer, open("A").load())
+    }
 }

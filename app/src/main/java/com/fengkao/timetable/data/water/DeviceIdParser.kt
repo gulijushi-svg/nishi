@@ -18,11 +18,12 @@ object DeviceIdParser {
         val input = raw.trim()
         if (input.isBlank()) return ""
 
+        val fromPath = extractFromUrlPath(input)
         val decoded = decode(input)
         val fromKey = deviceKeyPattern.find(decoded)?.groupValues?.getOrNull(1)
-        val fromPath = if (fromKey == null) extractFromUrlPath(decoded) else null
+        val resolvedPath = if (fromKey == null) fromPath ?: extractFromUrlPath(decoded) else null
 
-        return (fromKey ?: fromPath ?: decoded)
+        return (fromKey ?: resolvedPath ?: decoded)
             .trim()
             .removeSurrounding("\"")
             .removeSurrounding("'")

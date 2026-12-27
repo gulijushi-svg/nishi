@@ -8,11 +8,19 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
 /**
  * 菜鸟及快递通知栏监听服务（需用户在系统设置显式开启）：
  * 只处理快递平台白名单包的通知，不读取社交/聊天等无关通知，所有识别结果仅存于本机。
  */
 class CainiaoNotificationListenerService : NotificationListenerService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val item = sbn ?: return
@@ -23,7 +31,15 @@ class CainiaoNotificationListenerService : NotificationListenerService() {
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
         val text = bigText.ifBlank { extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty() }
         val parsed = SmsCodeExtractor.extractFromNotification(pkg, title, text, item.postTime) ?: return
-        SmsCodeExtractor.mergeSingle(applicationContext, parsed)
+        val appCtx = applicationContext
+        scope.launch {
+            runCatching { SmsCodeExtractor.mergeSingle(appCtx, parsed) }
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 
     companion object {

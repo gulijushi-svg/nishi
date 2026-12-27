@@ -29,7 +29,10 @@ class WaterApi(
     private val gateway: String = BuildConfig.WATER_API_GATEWAY,
     private val cid: String = BuildConfig.WATER_API_CID,
     private val client: OkHttpClient = SharedHttp.base.newBuilder()
-        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false).build(),
 ) {
     val configured: Boolean get() = gateway.startsWith("https://") && cid.isNotBlank()
@@ -52,7 +55,12 @@ class WaterApi(
         client.newCall(request(path, token, body, app)).execute().use { response ->
             if (response.code == 401) throw WaterSessionExpired()
             if (!response.isSuccessful) throw IOException("服务暂时不可用（${response.code}）")
-            val result = JSONObject(response.body?.string() ?: throw IOException("服务返回为空"))
+            val raw = response.body?.string() ?: throw IOException("服务返回为空")
+            val result = try {
+                JSONObject(raw)
+            } catch (e: org.json.JSONException) {
+                throw IOException("服务返回格式异常，请稍后重试", e)
+            }
             val code = result.optInt("code", Int.MIN_VALUE)
             if (code == -99) throw WaterSessionExpired()
             if (code == -21) throw WaterSessionExpired("设备登录未被接受，请重新登录")
@@ -107,10 +115,17 @@ class WaterApi(
     fun bind(token: String, id: String) { json("/dev/favo?did=${encode(id)}&remove=0", token) }
 
     /** 二维码里的编号可能是扫码流水号，先用服务端换成真实设备 ID；解析不到时保持原编号。 */
-    fun resolveQrDevice(token: String, id: String): String = runCatching {
+    fun resolveQrDevice(token: String, id: String): String = try {
         json("/qr/use?id=${encode(id)}", token)
             .optJSONObject("data")?.optJSONObject("dev")?.optString("id").orEmpty()
-    }.getOrDefault("").takeIf { it.isNotBlank() && it != "null" } ?: id
+            .takeIf { it.isNotBlank() && it != "null" } ?: id
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: WaterSessionExpired) {
+        throw e
+    } catch (_: Exception) {
+        id
+    }
 
     fun status(token: String, id: String): WaterDeviceStatus {
         val device = json("/ui/app/dev/status?did=${encode(id)}&more=false", token)

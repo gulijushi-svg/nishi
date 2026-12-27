@@ -39,7 +39,9 @@ class ScheduleCache(directory: File) {
     }
 
     @Synchronized fun load(): CachedSchedule? =
-        (listOfNotNull(read(file)) + terms.listFiles().orEmpty().mapNotNull(::read))
+        (listOfNotNull(read(file)) + terms.listFiles().orEmpty()
+            .filter { it.isFile && it.name.endsWith(".json") }
+            .mapNotNull(::read))
             .maxWithOrNull(compareBy<CachedSchedule>({ TermSpec(it.xnm, it.term).rank }, { it.fetchedAt }))
 
     @Synchronized fun load(term: TermSpec): CachedSchedule? =

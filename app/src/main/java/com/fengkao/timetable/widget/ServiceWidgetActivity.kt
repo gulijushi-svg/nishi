@@ -42,8 +42,8 @@ class ServiceWidgetActivity : ComponentActivity() {
             TimetableTheme {
                 LifeTheme(ServiceKind.Drinking) {
                     var bind by rememberSaveable { mutableStateOf(intent.getBooleanExtra("bind", false) || binding == null) }
-                    if (bind) WidgetBindingPage(id, water, ::finish)
-                    else WidgetControlPage(id, binding!!, water, { bind = true }, ::finish)
+                    if (bind || binding == null) WidgetBindingPage(id, water, ::finish)
+                    else WidgetControlPage(id, binding, operation, water, { bind = true }, ::finish)
                 }
             }
         }
@@ -119,6 +119,7 @@ private fun WidgetBindingPage(id: Int, waterModel: WaterViewModel, close: () -> 
 private fun WidgetControlPage(
     id: Int,
     binding: ServiceWidgetBinding,
+    operation: WidgetOperation,
     water: WaterViewModel,
     rebind: () -> Unit,
     close: () -> Unit,
@@ -134,7 +135,9 @@ private fun WidgetControlPage(
         ServiceWidgetUpdater.update(context, id)
         water.startFromWidget(binding.accountPhone, binding.deviceId)
     }
-    LaunchedEffect(Unit) { execute() }
+    LaunchedEffect(operation) {
+        if (operation == WidgetOperation.START) execute()
+    }
     LaunchedEffect(launched, ws.busy, ws.message, ws.error) {
         if (launched && !ws.busy && ws.message != null) {
             store.status(id, ws.message.orEmpty())
@@ -149,7 +152,17 @@ private fun WidgetControlPage(
         LifeCard {
             Text(name ?: binding.deviceId, color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(20.dp))
-            if (ws.busy || !launched) {
+            if (operation != WidgetOperation.START && !launched) {
+                Text("确认要启动这台饮水机吗？启动后将按平台规则计费。", color = InkMid, fontSize = 14.sp)
+                Spacer(Modifier.height(12.dp))
+                ServiceActionButton(
+                    "启动饮水机",
+                    Icons.Outlined.WaterDrop,
+                    enabled = !ws.busy,
+                    kind = ServiceKind.Drinking,
+                    onClick = ::execute,
+                )
+            } else if (ws.busy || !launched) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(12.dp))

@@ -73,7 +73,7 @@ internal data class WidgetSnapshot(
         if (!today || focus == null) return midnight
         val minute = now.withSecond(0).withNano(0).plusMinutes(1)
         return if (active || status == WidgetStatus.SOON) minute
-        else date.atTime(focus.start).minusMinutes(SOON_MINUTES)
+        else maxOf(minute, date.atTime(focus.start).minusMinutes(SOON_MINUTES))
     }
 
     /** 先保住正在上、即将上的课；最后一节结束后不回卷到第一节。 */
@@ -91,7 +91,9 @@ private const val SOON_MINUTES = 20L
 internal object WidgetData {
     suspend fun load(context: Context): WidgetSnapshot {
         val settings = runCatching { SettingsStore(context).first() }.getOrElse { AppSettings() }
-        val schedule = ScheduleCache(context).load()
+        val cache = (context.applicationContext as? com.fengkao.timetable.TimetableApp)?.container?.cache
+            ?: ScheduleCache(context)
+        val schedule = cache.load()
         return snapshot(schedule, settings, LocalDateTime.now(com.fengkao.timetable.data.TermCalculator.campusZone))
     }
 

@@ -154,7 +154,9 @@ private class LoginPage(
 ) {
     private val isolated = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
     private var released = false
-    private val manager = stationLogin?.let { StationWebSession.prepare(webView, it) } ?: if (isolated) {
+    private val manager = stationLogin?.let { StationWebSession.prepare(webView, it) } ?: if (
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+    ) {
         WebViewCompat.setProfile(webView, "pickup-${platform.name}")
         WebViewCompat.getProfile(webView).cookieManager
     } else CookieManager.getInstance()
@@ -246,11 +248,21 @@ private class LoginPage(
     fun cookies(): String = manager.getCookie(source).orEmpty()
 
     private fun start() {
-        preset.forEach { (origin, cookie) ->
-            if (platform.acceptsLoginUrl(origin)) manager.setCookie(origin, cookie)
+        val valid = preset.filter { (origin, _) -> platform.acceptsLoginUrl(origin) }
+        if (valid.isEmpty()) {
+            initialUser = cookieValues(cookies())["unb"]
+            if (!closed) webView.loadUrl(loginUrl)
+            return
         }
-        initialUser = cookieValues(cookies())["unb"]
-        webView.loadUrl(loginUrl)
+        val remaining = java.util.concurrent.atomic.AtomicInteger(valid.size)
+        valid.forEach { (origin, cookie) ->
+            manager.setCookie(origin, cookie) {
+                if (remaining.decrementAndGet() == 0 && !closed) {
+                    initialUser = cookieValues(cookies())["unb"]
+                    webView.loadUrl(loginUrl)
+                }
+            }
+        }
     }
 
     private fun clearPlatformCookies() {
@@ -269,12 +281,15 @@ private class LoginPage(
     fun close() {
         closed = true
         ready = false
+        val ctx = webView.context
         webView.stopLoading()
+        webView.webViewClient = WebViewClient()
+        (webView.parent as? android.view.ViewGroup)?.removeView(webView)
         webView.destroy()
         val lease = stationLogin
         if (lease != null) {
-            if (!released && webView.context.findActivity()?.isChangingConfigurations != true) {
-                runCatching { StationWebSession.release(webView.context, lease) }
+            if (!released && ctx.findActivity()?.isChangingConfigurations != true) {
+                runCatching { StationWebSession.release(ctx, lease) }
             }
         } else if (isolated) manager.removeAllCookies(null) else clearPlatformCookies()
     }

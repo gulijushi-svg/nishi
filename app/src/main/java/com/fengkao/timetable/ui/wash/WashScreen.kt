@@ -82,11 +82,17 @@ private fun WashMainPage(model: WashViewModel, state: WashUiState, embedded: Boo
 @Composable
 private fun PendingOrderCard(state: WashUiState, model: WashViewModel) {
     var confirm by remember { mutableStateOf(false) }
+    val canConfirmJournal = state.journalUnavailable && state.orders.all { it.orderStatus in 1..4 }
     LifeCard {
         Text(state.pendingOrder ?: "暂时无法核对订单", color = InkDark, fontWeight = FontWeight.Bold)
         Text("下单已暂停。请先刷新历史订单，核对支付记录，避免重复付款。", color = InkMid)
-        if (state.allowOrderConfirmation && !state.ordersLoading && !state.ordersOutdated) {
-            TextButton(onClick = { confirm = true }) { Text("未返回编号，已在官方渠道核对") }
+        if ((state.allowOrderConfirmation || canConfirmJournal) && !state.ordersLoading && !state.ordersOutdated) {
+            TextButton(onClick = { confirm = true }) {
+                Text(
+                    if (state.journalUnavailable) "读取记录异常，已在官方渠道核对"
+                    else "未返回编号，已在官方渠道核对"
+                )
+            }
         }
     }
     if (confirm) AlertDialog(
@@ -115,7 +121,7 @@ private fun WashServiceSwitch(state: WashUiState, model: WashViewModel) {
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (selected) ServiceKind.Laundry.soft else Color.Transparent)
-                    .clickable(enabled = orders || !state.paymentBlocked) { model.selectService(orders) },
+                    .clickable { model.selectService(orders) },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -167,7 +173,7 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
         Spacer(Modifier.height(20.dp))
         Button(
             onClick = { requestScan() },
-            enabled = !state.busy,
+            enabled = !state.busy && !state.paymentBlocked,
             modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
@@ -178,11 +184,18 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
             if (state.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
             else Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(22.dp))
             Spacer(Modifier.width(8.dp))
-            Text(if (state.busy) "正在识别设备…" else "扫码使用洗衣机", fontWeight = FontWeight.SemiBold)
+            Text(
+                when {
+                    state.paymentBlocked -> "请先核对历史订单"
+                    state.busy -> "正在识别设备…"
+                    else -> "扫码使用洗衣机"
+                },
+                fontWeight = FontWeight.SemiBold,
+            )
         }
         TextButton(
             onClick = { showManual = true },
-            enabled = !state.busy,
+            enabled = !state.busy && !state.paymentBlocked,
             modifier = Modifier.align(Alignment.CenterHorizontally),
         ) {
             Text("手动输入设备编号或二维码", color = InkMid, fontSize = 12.sp)
@@ -214,7 +227,7 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
                         model.openInput(manualCode, manual = true)
                         manualCode = ""
                     },
-                    enabled = manualCode.isNotBlank(),
+                    enabled = manualCode.isNotBlank() && !state.paymentBlocked,
                 ) { Text("确定") }
             },
             dismissButton = {
@@ -241,9 +254,9 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
             Text("扫描机身二维码即可查看设备并开始洗衣。", color = InkMid, fontSize = 13.sp)
         }
     } else {
-        val now = rememberClock(LocalPageActive.current)
+        val active = LocalPageActive.current
         state.devices.forEach { device ->
-            WashDeviceCard(device, state.running[device.goodsId], now, state.busy) {
+            WashDeviceCard(device, state.running[device.goodsId], active, state.busy || state.paymentBlocked) {
                 model.openDevice(device.goodsId)
             }
         }
@@ -254,15 +267,16 @@ private fun WashHome(state: WashUiState, model: WashViewModel) {
 private fun WashDeviceCard(
     device: WashDevice,
     running: WashRunningTime?,
-    now: Long,
-    busy: Boolean,
+    pageActive: Boolean,
+    disabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val free = device.workStatus == 10 && running == null
+    val activeRunning = running?.takeIf { it.finishAtMillis > System.currentTimeMillis() }
+    val free = device.workStatus == 10 && activeRunning == null
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = !busy, onClick = onClick),
+            .clickable(enabled = !disabled, onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
         shape = RoundedCornerShape(20.dp),
     ) {
@@ -288,30 +302,22 @@ private fun WashDeviceCard(
                     color = InkGray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 3.dp),
                 )
-                if (running != null) {
+                if (activeRunning != null) {
                     Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = {
-                            ((running.finishAtMillis - now).coerceAtLeast(0L).toFloat() /
-                                (running.totalSeconds * 1000f).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        },
-                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                        color = ServiceKind.Laundry.action,
-                        trackColor = ServiceKind.Laundry.soft,
-                    )
+                    WashRunningProgress(activeRunning, pageActive)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    when {
-                        running != null -> formatRemaining(running.finishAtMillis - now)
-                        free -> "空闲"
-                        else -> "使用中"
-                    },
-                    color = if (free) BrandInk else if (running != null) ServiceKind.Laundry.ink else InkGray,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                if (activeRunning != null) {
+                    WashRunningCountdown(activeRunning, pageActive)
+                } else {
+                    Text(
+                        if (free) "空闲" else "使用中",
+                        color = if (free) BrandInk else InkGray,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
                 Icon(
                     Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     contentDescription = null,
@@ -321,6 +327,31 @@ private fun WashDeviceCard(
             }
         }
     }
+}
+
+@Composable
+private fun WashRunningProgress(running: WashRunningTime, pageActive: Boolean) {
+    val now = rememberClock(pageActive, running.finishAtMillis)
+    LinearProgressIndicator(
+        progress = {
+            ((running.finishAtMillis - now).coerceAtLeast(0L).toFloat() /
+                (running.totalSeconds * 1000f).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        },
+        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+        color = ServiceKind.Laundry.action,
+        trackColor = ServiceKind.Laundry.soft,
+    )
+}
+
+@Composable
+private fun WashRunningCountdown(running: WashRunningTime, pageActive: Boolean) {
+    val now = rememberClock(pageActive, running.finishAtMillis)
+    Text(
+        formatRemaining(running.finishAtMillis - now),
+        color = ServiceKind.Laundry.ink,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
 }
 
 @Composable
@@ -883,12 +914,12 @@ fun WashLogin(
 }
 
 @Composable
-private fun rememberClock(active: Boolean): Long {
+private fun rememberClock(active: Boolean, stopAtMillis: Long): Long {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(active) {
+    LaunchedEffect(active, stopAtMillis) {
         if (!active) return@LaunchedEffect
         now = System.currentTimeMillis()
-        while (true) {
+        while (now < stopAtMillis) {
             delay(1_000)
             now = System.currentTimeMillis()
         }
@@ -906,6 +937,7 @@ private fun orderStatus(value: Int): String = when (value) {
     1 -> "已超时"
     2 -> "已支付"
     3 -> "已完成"
+    4 -> "已取消"
     else -> "订单 $value"
 }
 

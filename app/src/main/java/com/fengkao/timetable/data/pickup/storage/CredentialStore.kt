@@ -72,15 +72,21 @@ class CredentialStore internal constructor(
         // 首次使用前，首页读取账号数无需初始化 Keystore 或创建密钥。
         if (!hasRawData()) return null
         val raw = prefs().getString(platform, null) ?: return null
-        val json = JSONObject(raw)
-        val extraJson = json.optJSONObject("extra") ?: JSONObject()
-        val extra = buildMap { for (k in extraJson.keys()) put(k, extraJson.getString(k)) }
-        SavedCredential(
-            platform = platform,
-            token = json.getString("token"),
-            extra = extra,
-            capturedAt = json.getLong("capturedAt"),
-        )
+        try {
+            val json = JSONObject(raw)
+            val extraJson = json.optJSONObject("extra") ?: JSONObject()
+            val extra = buildMap { for (k in extraJson.keys()) put(k, extraJson.getString(k)) }
+            SavedCredential(
+                platform = platform,
+                token = json.getString("token"),
+                extra = extra,
+                capturedAt = json.getLong("capturedAt"),
+            )
+        } catch (_: org.json.JSONException) {
+            // 仅移除损坏的单个平台记录，避免误清其它平台正常凭据
+            runCatching { prefs().edit().remove(platform).commit() }
+            null
+        }
     } catch (_: Exception) {
         storageWarning = STORAGE_INVALIDATED_MESSAGE
         recoverStorage()
@@ -89,6 +95,7 @@ class CredentialStore internal constructor(
 
     @Synchronized
     override fun clear(platform: String) {
+        if (!hasRawData()) return
         try {
             prefs().edit().remove(platform).commit()
         } catch (_: Exception) {

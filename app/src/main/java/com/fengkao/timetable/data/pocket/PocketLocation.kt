@@ -54,9 +54,10 @@ object PocketLocation {
 
         if (candidates.isEmpty()) throw PocketException("请先打开系统定位")
 
+        val now = System.currentTimeMillis()
         val fresh = candidates
             .mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
-            .filter { System.currentTimeMillis() - it.time < 120_000 }
+            .filter { (now - it.time) in 0..120_000L }
             .maxByOrNull { it.time }
 
         // 依次尝试可用定位源：无 GMS 的国内机型上网络定位可能无结果，自动回退到 GPS。
@@ -124,7 +125,7 @@ object PocketLocation {
 
     private suspend fun geocode(context: Context, location: Location): PocketPlace {
         if (!Geocoder.isPresent()) return PocketPlace()
-        val geocoder = Geocoder(context, Locale.CHINA)
+        val geocoder = Geocoder(context.applicationContext, Locale.CHINA)
         val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             suspendCancellableCoroutine { continuation ->
                 geocoder.getFromLocation(location.latitude, location.longitude, 1, object : Geocoder.GeocodeListener {

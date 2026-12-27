@@ -145,23 +145,39 @@ private fun lunarDay(day: Int): String {
     }
 }
 
-/** 使用系统 ICU 农历，离线可用；异常时留空，不影响公历课表。 */
-internal fun lunarDateText(date: LocalDate): String = runCatching {
+private val lunarCacheLock = Any()
+private val lunarShortCache = object : LinkedHashMap<LocalDate, String>(128, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LocalDate, String>?): Boolean = size > 512
+}
+private val lunarFullCache = object : LinkedHashMap<LocalDate, String>(128, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LocalDate, String>?): Boolean = size > 512
+}
+
+private fun lunarMonthDay(date: LocalDate): Pair<Int, Int>? = runCatching {
     val calendar = ChineseCalendar()
     calendar.timeInMillis = date.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     val month = (calendar.get(ChineseCalendar.MONTH) + 1).coerceIn(1, 12)
     val day = calendar.get(ChineseCalendar.DAY_OF_MONTH)
-    if (day == 1) lunarMonths[month - 1] else lunarDay(day)
-}.getOrDefault("")
+    month to day
+}.getOrNull()
+
+/** 使用系统 ICU 农历，离线可用；异常时留空，不影响公历课表。 */
+internal fun lunarDateText(date: LocalDate): String = synchronized(lunarCacheLock) {
+    lunarShortCache[date]?.let { return it }
+    val (month, day) = lunarMonthDay(date) ?: return ""
+    val text = if (day == 1) lunarMonths[month - 1] else lunarDay(day)
+    lunarShortCache[date] = text
+    text
+}
 
 /** 日程分组标题使用“月份 + 日期”，和 iOS 日历的农历副标题一致。 */
-internal fun lunarDateFullText(date: LocalDate): String = runCatching {
-    val calendar = ChineseCalendar()
-    calendar.timeInMillis = date.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    val month = (calendar.get(ChineseCalendar.MONTH) + 1).coerceIn(1, 12)
-    val day = calendar.get(ChineseCalendar.DAY_OF_MONTH)
-    lunarMonths[month - 1] + lunarDay(day)
-}.getOrDefault("")
+internal fun lunarDateFullText(date: LocalDate): String = synchronized(lunarCacheLock) {
+    lunarFullCache[date]?.let { return it }
+    val (month, day) = lunarMonthDay(date) ?: return ""
+    val text = lunarMonths[month - 1] + lunarDay(day)
+    lunarFullCache[date] = text
+    text
+}
 
 /** 周课表日期范围，跨月跨年也写成「12月28日—1月3日」。 */
 internal fun weekRangeTitle(start: LocalDate, end: LocalDate): String =

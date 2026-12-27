@@ -84,13 +84,13 @@ class AppContainer(context: Context) {
             backgroundSyncError.value = null
             gradeRepository.clearSession()
             xuexitong.logout()
-            notes.clear()
+            // 在闹钟排程锁内一并清空笔记并取消闹钟，避免并发重排在登出清理后又排入旧闹钟。
+            NoteReminders.clearNotesAndCancel(appContext)
             mediaPhotos.clearAvatar()
             changes.clear()
             cache.clear()
             grades.clear()
             electricityStore.purge()
-            NoteReminders.cancel(appContext)
             val notifications = NotificationManagerCompat.from(appContext)
             notifications.cancel(ElectricityNotifier.NOTIFICATION_ID)
             notifications.cancel(com.fengkao.timetable.data.xuexitong.XuexitongNotifier.NOTIFICATION_ID)
@@ -128,6 +128,10 @@ class TimetableApp : Application() {
             runCatching {
                 ElectricityNotifier.ensureChannel(this@TimetableApp)
                 val s = container.settings.first()
+                withContext(Dispatchers.Main) {
+                    com.fengkao.timetable.ui.theme.ThemePreference.mode =
+                        com.fengkao.timetable.ui.theme.ThemeMode.of(s.themeMode)
+                }
                 if (s.electricityAccount.isNotBlank() || s.account.isNotBlank() ||
                     container.electricityStore.loadWatchedRooms().isNotEmpty()
                 ) ElectricityAlertScheduler.ensure(this@TimetableApp)
@@ -193,6 +197,7 @@ class SyncWorker(
                     outcome.snapshot?.let { container.grades.save(it) }
                     container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())
                     container.backgroundSyncError.value = null
+                    com.fengkao.timetable.widget.WidgetUpdater.requestUpdateAll(app)
                     Result.success()
                 }
             }

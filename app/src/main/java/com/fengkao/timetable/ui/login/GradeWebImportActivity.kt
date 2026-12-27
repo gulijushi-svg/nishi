@@ -73,10 +73,17 @@ class GradeWebImportActivity : ComponentActivity() {
         }
         setContent {
             TimetableTheme {
-                GradeWebImportScreen(term) {
-                    setResult(Activity.RESULT_OK, Intent())
-                    finish()
-                }
+                GradeWebImportScreen(
+                    term = term,
+                    onCancel = {
+                        setResult(Activity.RESULT_CANCELED)
+                        finish()
+                    },
+                    onImported = {
+                        setResult(Activity.RESULT_OK, Intent())
+                        finish()
+                    },
+                )
             }
         }
     }
@@ -97,7 +104,7 @@ private class NishiGradeBridge(private val callback: (String) -> Unit) {
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
+private fun GradeWebImportScreen(term: TermSpec, onCancel: () -> Unit, onImported: () -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as TimetableApp).container
     val scope = rememberCoroutineScope()
@@ -112,7 +119,7 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
         if (snapshot.records.isEmpty() && result.records.isNotEmpty()) {
             importing = false
             error = "教务本次未返回成绩，已保留本学期的本地记录"
-        } else onDone()
+        } else onImported()
     }
 
     fun fallbackOkHttpImport() {
@@ -138,11 +145,15 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
     val bridge = remember {
         NishiGradeBridge { raw ->
             scope.launchAcademic(Dispatchers.Main) {
-                val payload = runCatching { JSONObject(raw) }.getOrNull()
+                val payload = withContext(Dispatchers.Default) {
+                    runCatching { JSONObject(raw) }.getOrNull()
+                }
                 if (payload?.optBoolean("ok") == true) {
                     val body = payload.optString("body")
                     val xqm = payload.optString("xqm")
-                    val snapshot = container.gradeRepository.parseGradePayload(body, term, xqm)
+                    val snapshot = withContext(Dispatchers.Default) {
+                        container.gradeRepository.parseGradePayload(body, term, xqm)
+                    }
                     if (snapshot != null) {
                         saveGrades(snapshot)
                         return@launchAcademic
@@ -161,6 +172,8 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
             settings.useWideViewPort = true
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             installOriginBridge("NishiGradeBridge", HOST, bridge, bridge::onResult)
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -200,13 +213,13 @@ private fun GradeWebImportScreen(term: TermSpec, onDone: () -> Unit) {
         }
     }
     DisposableEffect(Unit) { onDispose { webView.destroy() } }
-    BackHandler { if (webView.canGoBack()) webView.goBack() else onDone() }
+    BackHandler { if (webView.canGoBack()) webView.goBack() else onCancel() }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onDone) {
+                    IconButton(onClick = onCancel) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回")
                     }
                 },

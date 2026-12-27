@@ -122,6 +122,7 @@ data class CourseNote(
     /** 可选提醒时间；null 表示不提醒 */
     val remindAt: Long? = null,
     val remindText: String = "",
+    val notifiedAt: Long? = null,
     val done: Boolean = false,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,

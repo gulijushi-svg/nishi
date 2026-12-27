@@ -137,6 +137,7 @@ class IdCodeViewModel(
     private var refreshNoticeSeq: Long = 0L
     private val _state = MutableStateFlow(decorate(IdCodeUiState(request.value.entry)))
     val state = _state.asStateFlow()
+    internal fun snapshotWithoutSeconds(): IdCodeUiState = _state.value.copy(seconds = null)
 
     override fun onCleared() {
         inlineStation = null

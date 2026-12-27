@@ -48,7 +48,7 @@ abstract class BaseWidgetProvider : AppWidgetProvider() {
         val result = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                WidgetUpdater.updateAll(context.applicationContext)
+                runCatching { WidgetUpdater.updateAll(context.applicationContext) }
             } finally {
                 result?.finish()
             }

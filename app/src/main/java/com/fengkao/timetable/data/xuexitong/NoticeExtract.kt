@@ -159,12 +159,16 @@ object NoticeExtract {
         return null to false
     }
 
+    private val fullDateFormats = listOf(
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.CHINA),
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.CHINA),
+    )
+
     private fun parseDateTime(raw: String, refMillis: Long = 0L): Long? {
         val text = raw.trim()
-        val full = listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm")
-        for (pattern in full) {
+        for (formatter in fullDateFormats) {
             runCatching {
-                LocalDateTime.parse(text, DateTimeFormatter.ofPattern(pattern, Locale.CHINA))
+                LocalDateTime.parse(text, formatter)
                     .atZone(ZONE).toInstant().toEpochMilli()
             }.getOrNull()?.let { return it }
         }
@@ -285,6 +289,16 @@ object NoticeExtract {
     private val weekdayRegex = Regex("""(本周|这周|下周|周|星期|礼拜)\s*([一二三四五六日天])""")
     private val monthDayRegex = Regex("""(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]""")
     private val periodRegex = Regex("""([0-9][0-9.、,，\-]*)\s*节""")
+    private val dayPartPeriodRegex = Regex("""(?:上午|下午|晚上)\s*([0-9][0-9.、,，\-]*)\s*节""")
+    private val changeContentRegex = Regex("调课|停课|补课|互调|课程调整|上课时间调整|调整到")
+    private val changeTitleRegex = Regex("调课|停课|补课|调整")
+    private val bookTitleRegex = Regex("""《([^》]{2,20})》""")
+    private val placeRegex = Regex("""(?:地点在|教室在|地点为|地点|教室|在)\s*([^\s，。；,;]{2,20}?(?:楼|室|馆|中心)[A-Za-z]?\d{0,4})""")
+    private val labPlaceRegex = Regex("""([A-Za-z]{0,3}\d{2,4}\s*实验室)""")
+    private val excerptRegex = Regex("调课|停课|调整|互调")
+    private val cancelRegex = Regex("停课|不上课|暂停上课|取消")
+    private val moveVerbRegex = Regex("调整到|调到|改为")
+    private val moveTargetRegex = Regex("""(?:调整到|调到|改到|改为|改在|移至|换到)(.*)""")
 
     private fun weekdayValue(ch: Char): Int = when (ch) {
         '一' -> 1
@@ -296,24 +310,33 @@ object NoticeExtract {
         else -> 7
     }
 
-    /** 「345节」→[3,4,5]；「3.4.5节」→[3,4,5]；「第6-8节」→[6,7,8]。 */
+    /** 「345节」→[3,4,5]；「3.4.5节」→[3,4,5]；「第6-8节」→[6,7,8]；「第11节」→[11,11]。 */
     private fun periodsOf(raw: String): Pair<Int, Int>? {
         val text = raw.trim()
         if (text.isEmpty()) return null
         val digits = text.filter { it.isDigit() }
         if (digits.isEmpty()) return null
         if (text.any { it == '-' || it == '、' || it == ',' || it == '，' || it == '.' }) {
-            val parts = text.split('-', '、', ',', '，', '.').mapNotNull { it.trim().toIntOrNull() }
+            val parts = text.split('-', '、', ',', '，', '.')
+                .mapNotNull { it.trim().toIntOrNull() }
+                .filter { it in 1..13 }
             if (parts.size >= 2) return parts.min() to parts.max()
             if (parts.size == 1) return parts[0] to parts[0]
+            return null
         }
+        val whole = digits.toIntOrNull()
+        if (whole != null && whole in 10..13) return whole to whole
         if (digits.length >= 2) {
             // 「345节」这种把节次连写的形式，按单个数字拆开
-            val nums = digits.mapNotNull { it.digitToIntOrNull() }.filter { it in 1..12 }
-            if (nums.size >= 2) return nums.min() to nums.max()
+            val nums = digits.mapNotNull { it.digitToIntOrNull() }.filter { it in 1..9 }
+            if (digits.length == 2 && nums.size == 2 && nums[0] < nums[1]) {
+                return nums[0] to nums[1]
+            }
+            if (digits.length >= 3 && nums.size >= 2) {
+                return nums.min() to nums.max()
+            }
         }
-        val single = digits.toIntOrNull() ?: return null
-        return if (single in 1..12) single to single else null
+        return if (whole != null && whole in 1..13) whole to whole else null
     }
 
     private fun dateOf(text: String, ref: ZonedDateTime): LocalDate? {
@@ -335,11 +358,8 @@ object NoticeExtract {
             val prefix = m.groupValues[1]
             val target = weekdayValue(m.groupValues[2][0])
             val current = today.dayOfWeek.value
-            return when {
-                prefix == "下周" -> {
-                    val delta = ((target - current + 7) % 7)
-                    today.plusDays(if (delta == 0) 7L else delta.toLong() + 7L)
-                }
+            return when (prefix) {
+                "下周" -> today.plusDays(((7 - current) + target).toLong())
                 else -> today.plusDays(((target - current + 7) % 7).toLong())
             }
         }
@@ -360,8 +380,8 @@ object NoticeExtract {
         notices.forEach { notice ->
             val text = notice.content
             if (text.isBlank()) return@forEach
-            val isChange = Regex("调课|停课|补课|互调|课程调整|上课时间调整|调整到").containsMatchIn(text) ||
-                Regex("调课|停课|补课|调整").containsMatchIn(notice.title)
+            val isChange = changeContentRegex.containsMatchIn(text) ||
+                changeTitleRegex.containsMatchIn(notice.title)
             if (!isChange) return@forEach
 
             val ref = if (notice.timeMillis > 0L) {
@@ -370,22 +390,20 @@ object NoticeExtract {
                 now
             }
             val course = firstGroup(courseLine, text)
-                .ifBlank { Regex("""《([^》]{2,20})》""").find(notice.title)?.groupValues?.getOrNull(1).orEmpty() }
-                .ifBlank { Regex("""《([^》]{2,20})》""").find(text)?.groupValues?.getOrNull(1).orEmpty() }
+                .ifBlank { bookTitleRegex.find(notice.title)?.groupValues?.getOrNull(1).orEmpty() }
+                .ifBlank { bookTitleRegex.find(text)?.groupValues?.getOrNull(1).orEmpty() }
             // 「地点在示例楼A101」「地点：软件2实验室（B203）」——长分支必须排在短分支前面，
             // 否则「地点」先命中，会把后面的「在」当成地点首字吃进去。
-            val place = Regex("""(?:地点在|教室在|地点为|地点|教室|在)\s*([^\s，。；,;]{2,20}?(?:楼|室|馆|中心)[A-Za-z]?\d{0,4})""")
-                .find(text)?.groupValues?.getOrNull(1)
-                ?.trim()
-                ?: Regex("""([A-Za-z]{0,3}\d{2,4}\s*实验室)""").find(text)?.groupValues?.getOrNull(1).orEmpty()
+            val place = placeRegex.find(text)?.groupValues?.getOrNull(1)?.trim()
+                ?: labPlaceRegex.find(text)?.groupValues?.getOrNull(1).orEmpty()
 
             val excerpt = text.lines().firstOrNull { line ->
-                Regex("调课|停课|调整|互调").containsMatchIn(line)
+                excerptRegex.containsMatchIn(line)
             }?.trim()?.take(60).orEmpty()
 
             val swap = "互调" in text
-            val cancel = !swap && Regex("停课|不上课|暂停上课|取消").containsMatchIn(text) &&
-                !Regex("调整到|调到|改为").containsMatchIn(text)
+            val cancel = !swap && cancelRegex.containsMatchIn(text) &&
+                !moveVerbRegex.containsMatchIn(text)
             if (swap) {
                 result += ScheduleChange(
                     noticeId = notice.id, courseName = course, kind = ChangeKind.SWAP,
@@ -406,18 +424,15 @@ object NoticeExtract {
             }
 
             // 「调整到 / 调到 / 改到」之后的片段才是目标
-            val movePart = Regex("""(?:调整到|调到|改到|改为|改在|移至|换到)(.*)""")
-                .find(text)?.groupValues?.getOrNull(1).orEmpty()
+            val movePart = moveTargetRegex.find(text)?.groupValues?.getOrNull(1).orEmpty()
             val target = movePart.ifBlank { text }
             val targetDate = dateOf(target, ref) ?: dateOf(text, ref)
             // 目标节次：优先取「调整到」之后那段；「上午345节」这种带午别的也认
             val targetPeriods = periodRegex.find(target)?.groupValues?.getOrNull(1)?.let(::periodsOf)
-                ?: Regex("""(?:上午|下午|晚上)\s*([0-9][0-9.、,，\-]*)\s*节""")
-                    .find(target)?.groupValues?.getOrNull(1)?.let(::periodsOf)
+                ?: dayPartPeriodRegex.find(target)?.groupValues?.getOrNull(1)?.let(::periodsOf)
 
             val before = text.substringBefore("调整到").ifBlank { text }
-            val fromPeriods = Regex("""(?:上午|下午|晚上)\s*([0-9][0-9.、,，\-]*)\s*节""")
-                .find(before)?.groupValues?.getOrNull(1)?.let(::periodsOf)
+            val fromPeriods = dayPartPeriodRegex.find(before)?.groupValues?.getOrNull(1)?.let(::periodsOf)
 
             val kind = if (targetDate != null && targetPeriods != null) ChangeKind.MOVE else ChangeKind.SYNC_HINT
             result += ScheduleChange(

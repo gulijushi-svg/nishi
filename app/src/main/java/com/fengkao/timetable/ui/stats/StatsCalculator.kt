@@ -122,6 +122,7 @@ object StatsCalculator {
         // 时段 / 早八 / 晚课
         var morning = 0; var afternoon = 0; var evening = 0
         var early = 0; var late = 0
+        var earlyLessons = 0; var lateLessons = 0
         var totalLessons = 0
         for (c in weekCourses) {
             val n = lessons(c)
@@ -131,17 +132,24 @@ object StatsCalculator {
                 AFTERNOON -> afternoon += n
                 else -> evening += n
             }
-            if (c.startPeriod == 1) early++
-            if (periodStartMin(pts, c.startPeriod) >= 18 * 60) late++
+            if (c.startPeriod == 1) {
+                early++
+                earlyLessons += n
+            }
+            if (periodStartMin(pts, c.startPeriod) >= 18 * 60) {
+                late++
+                lateLessons += n
+            }
         }
         fun pct(part: Int) = if (totalLessons == 0) 0 else (part * 100 + totalLessons / 2) / totalLessons
-        val earlyPercent = pct(early)
+        val earlyPercent = pct(earlyLessons)
         val earlyLevel = when {
+            early == 0 -> "无早八"
             earlyPercent >= 40 -> "重度受害者"
             earlyPercent >= 20 -> "中度受害者"
             else -> "轻度受害者"
         }
-        val latePercent = pct(late)
+        val latePercent = pct(lateLessons)
         val lateLevel = when {
             latePercent >= 25 -> "昼夜颠倒型"
             latePercent >= 10 -> "资深夜猫型"
@@ -155,7 +163,7 @@ object StatsCalculator {
         weekCourses.groupBy { it.dayOfWeek to it.name }.forEach { (_, list) ->
             var curStart = 0; var curEnd = -1
             list.sortedBy { it.startPeriod }.forEach { c ->
-                if (curEnd > 0 && c.startPeriod > curEnd) {
+                if (curEnd > 0 && c.startPeriod > curEnd + 1) {
                     val len = curEnd - curStart + 1
                     if (len >= 2) consecCount++
                     if (len > maxConsec) maxConsec = len
@@ -506,14 +514,16 @@ object StatsCalculator {
         val advice = when {
             nightRiskLevel == 2 && missRate > 50 ->
                 "又早起又晚归，身体不是这么造的。晚上那节课下课后别再刷手机，明早那顿饭真别省。"
-            nightRiskLevel == 2 ->
+            nightRiskLevel == 2 && latestEnd >= 0 ->
                 "最晚要熬到 ${clockText(latestEnd)} 才下课，回寝室早点躺下，把觉补回来比什么都强。"
-            missRate > 50 ->
+            missRate > 50 && earliestStart >= 0 ->
                 "一周 $earlyDays 天早八（最早 ${clockText(earliestStart)}），前一晚把早餐备好，边走边啃也比空着强。"
             breath <= days / 2 ->
                 "半天几乎排满，一周只有 $breath 个半天能喘气。找个小半天出去透口气，别把自己焊在教室里。"
-            score >= 82 ->
+            score >= 82 && latestEnd >= 0 ->
                 "堪称养生范本：早饭吃得上、${clockText(latestEnd)} 就能收工、还有 $breath 个半天自由支配。"
+            score >= 82 ->
+                "堪称养生范本：早饭吃得上、晚课收得早、还有 $breath 个半天自由支配。"
             else -> "整体还行，主要短板是「$weakest」，稍微挪一挪就更舒服了。"
         }
 

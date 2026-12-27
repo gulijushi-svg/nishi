@@ -44,6 +44,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
@@ -151,6 +154,8 @@ fun MainViewModel.collectMainPageState(observeWeek: Boolean = true): MainUiState
     return flow.collectAsStateWithLifecycle(initialValue = initial).value
 }
 
+private const val NOTES_READ_ERROR = "笔记无法读取，已保留原文件"
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val container get() = (getApplication() as TimetableApp).container
@@ -158,7 +163,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(MainUiState())
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
-    private val today: LocalDate = TermCalculator.today()
+    /** 串行化笔记「改文件 → 重排闹钟 → 更新内存状态」，避免并发写操作把旧结果写回内存。 */
+    private val notesMutex = Mutex()
+
+    private val today: LocalDate get() = TermCalculator.today()
     private var manualTermSelection = false
 
     init {
@@ -209,12 +217,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadCourseNotes() = viewModelScope.launchAcademic {
-        val notes = withContext(Dispatchers.IO) { runCatching { container.notes.all() }.getOrNull() }
-        if (notes == null) {
-            _state.update { it.copy(courseNotesLoaded = true, syncMessage = "笔记无法读取，已保留原文件") }
-            return@launchAcademic
+        notesMutex.withLock {
+            val notes = withContext(Dispatchers.IO) { runCatching { container.notes.all() }.getOrNull() }
+            if (notes == null) {
+                _state.update { state ->
+                    // 不覆盖课表同步等其他业务写入的消息，只在自己的笔记错误文案上幂等更新。
+                    val msg = state.syncMessage
+                    state.copy(
+                        courseNotesLoaded = true,
+                        syncMessage = if (msg.isNullOrBlank() || msg == NOTES_READ_ERROR) NOTES_READ_ERROR else msg,
+                    )
+                }
+                return@withLock
+            }
+            _state.update { state ->
+                state.copy(
+                    courseNotes = notes,
+                    courseNotesLoaded = true,
+                    syncMessage = state.syncMessage.takeUnless { it == NOTES_READ_ERROR },
+                )
+            }
         }
-        _state.update { it.copy(courseNotes = notes, courseNotesLoaded = true) }
     }
 
     suspend fun saveCourseNote(note: CourseNote): Boolean = academicTasks.run {
@@ -231,12 +254,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun updateNotes(change: () -> List<CourseNote>): Boolean {
         return try {
-            val notes = withContext(Dispatchers.IO) {
-                val result = change()
-                com.fengkao.timetable.notify.NoteReminders.reschedule(getApplication(), result)
-                result
+            notesMutex.withLock {
+                // 等待锁时仍可被取消；一旦进入临界区，磁盘写入、闹钟重排与内存更新作为一个不可中断单元完成。
+                val notes = withContext(NonCancellable + Dispatchers.IO) {
+                    val result = change()
+                    com.fengkao.timetable.notify.NoteReminders.reschedule(getApplication())
+                    result
+                }
+                _state.update { it.copy(courseNotes = notes, courseNotesLoaded = true) }
             }
-            _state.update { it.copy(courseNotes = notes, courseNotesLoaded = true) }
             true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -289,6 +315,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             SyncScheduler.cancel(getApplication())
         }
+        loadCourseNotes()
         refreshWidgets()
     }
 
@@ -370,7 +397,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             loginBusy = false,
                             settings = s,
                             term = term,
-                            week = TermCalculator.weekOf(termStartOf(s, term), today),
+                            week = TermCalculator.weekOf(termStartOf(s, term), today).coerceIn(1, s.termWeeks),
                             schedule = schedule,
                             firstFetchActive = false,
                             firstFetchFailed = false,
@@ -479,7 +506,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         loggedIn = true,
                         settings = s,
                         term = term,
-                        week = TermCalculator.weekOf(termStartOf(s, term), today),
+                        week = TermCalculator.weekOf(termStartOf(s, term), today).coerceIn(1, s.termWeeks),
                         schedule = cached,
                         firstFetchActive = false,
                         firstFetchFailed = false,
@@ -613,7 +640,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     term = term,
-                    week = TermCalculator.weekOf(termStartOf(s, term), today),
+                    week = TermCalculator.weekOf(termStartOf(s, term), today).coerceIn(1, s.termWeeks),
                     schedule = cached,
                     syncMessage = null,
                 )
@@ -624,7 +651,76 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 切换学期仅尝试教务直连；学习通覆盖式导入必须由用户确认。 */
     fun sync(term: TermSpec? = null) {
-        refresh()
+        val target = term ?: _state.value.term
+        if (target == null) {
+            refresh()
+            return
+        }
+        syncAcademic(target)
+    }
+
+    /** 非破坏式教务同步：保留当前页面与课表，不进入首次登录全屏态，并真正请求目标学期。 */
+    private fun syncAcademic(term: TermSpec) {
+        if (_state.value.syncing || _state.value.loginBusy || _state.value.firstFetchActive) return
+        viewModelScope.launchAcademic {
+            val s = container.settings.first()
+            val password = withContext(Dispatchers.IO) {
+                usableAcademicPassword(s.account, s.passwordEnc, Crypto::decrypt)
+            }
+            if (password == null) {
+                _state.update {
+                    it.copy(syncMessage = "教务凭据不可用，请重新登录教务或到「同步与数据」确认从学习通导入")
+                }
+                return@launchAcademic
+            }
+            val current = container.settings.first()
+            if (current.account != s.account || current.passwordEnc != s.passwordEnc) return@launchAcademic
+            _state.update { it.copy(syncing = true, syncMessage = null) }
+            try {
+                when (
+                    val outcome = container.gradeRepository.loginAndFetch(
+                        current.account, password, includeSchedule = true, term = term,
+                    )
+                ) {
+                    is GradeRepository.Outcome.Success -> {
+                        val schedule = outcome.schedule
+                        if (schedule == null || schedule.courses.isEmpty()) {
+                            _state.update { it.copy(syncMessage = "未读取到 ${term.label} 的课表") }
+                            return@launchAcademic
+                        }
+                        if (schedule.student.studentId.isNotBlank() && schedule.student.studentId != current.account) {
+                            _state.update { it.copy(syncMessage = "返回的课表和当前账号不匹配，已保留原课表") }
+                            return@launchAcademic
+                        }
+                        withContext(Dispatchers.IO) {
+                            container.cache.save(schedule)
+                            outcome.snapshot?.let { container.grades.save(it) }
+                        }
+                        container.settings.setLastSync(schedule.xnm, schedule.term, System.currentTimeMillis())
+                        val latest = container.settings.first()
+                        val resolvedTerm = TermSpec(schedule.xnm, schedule.term)
+                        _state.update {
+                            it.copy(
+                                loggedIn = true,
+                                settings = latest,
+                                term = resolvedTerm,
+                                week = TermCalculator.weekOf(termStartOf(latest, resolvedTerm), today)
+                                    .coerceIn(1, latest.termWeeks),
+                                schedule = schedule,
+                                firstFetchFailed = false,
+                                syncMessage = "已同步 ${resolvedTerm.label} 课表",
+                            )
+                        }
+                        refreshWidgets()
+                    }
+                    is GradeRepository.Outcome.Failure -> {
+                        _state.update { it.copy(syncMessage = outcome.message) }
+                    }
+                }
+            } finally {
+                _state.update { it.copy(syncing = false) }
+            }
+        }
     }
 
     // ------------------------------------------------------------ UI 状态操作

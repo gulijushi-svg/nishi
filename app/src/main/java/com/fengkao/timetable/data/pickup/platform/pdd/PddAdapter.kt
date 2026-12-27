@@ -34,8 +34,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.text.SimpleDateFormat
-import java.util.Locale
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 /**
@@ -57,7 +58,7 @@ class PddAdapter constructor(
 
     /** 登录兑换需拦截 302 自取 Set-Cookie，故关闭自动重定向 */
     private val http: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.fengkao.timetable.data.net.SharedHttp.base.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(false)
@@ -171,15 +172,19 @@ class PddAdapter constructor(
             .header("Referer", "https://mobile.yangkeduo.com/login.html")
             .post(body.toString().toRequestBody("application/json;charset=UTF-8".toMediaType()))
             .build()
-        val text = try {
+        val (httpCode, text) = try {
             withContext(Dispatchers.IO) {
                 http.newCall(request).execute().use { resp ->
-                    resp.body?.string().orEmpty()
+                    resp.code to resp.body?.string().orEmpty()
                 }
             }
         } catch (e: IOException) {
+            lastRequestAtMs = System.currentTimeMillis()
             throw PlatformError.NetworkError(platform, e)
         }
+        lastRequestAtMs = System.currentTimeMillis()
+        if (httpCode == 429) throw PlatformError.RateLimited(platform)
+        if (httpCode in 500..599) throw PlatformError.NetworkError(platform, IOException("HTTP $httpCode"))
         val env = try {
             json.parseToJsonElement(text).jsonObject
         } catch (_: Exception) {
@@ -414,20 +419,26 @@ class PddAdapter constructor(
         var sourceType = raw?.str("source_type") ?: "6" // 快递助手来源单均为 6，实测驿站单传 6 也通过
         val needSearch = shippingId.isNullOrBlank() || shippingName.isNullOrBlank() || orderSn.isBlank()
         if (needSearch) {
-            runCatching {
+            try {
                 val r = postApi(cred, API_TRACKING_SEARCH, """{"tracking_number":"$no"}""").obj("result")
                 shippingId = shippingId ?: r?.str("shipping_id")
                 shippingName = shippingName ?: r?.str("shipping_name")
                 if (orderSn.isBlank()) {
                     val jump = r?.str("jump_url").orEmpty()
-                    orderSn = Regex("order_sn=([^&]+)").find(jump)?.groupValues?.let { it[1] }?.let {
+                    orderSn = ORDER_SN_REGEX.find(jump)?.groupValues?.get(1)?.let {
                         java.net.URLDecoder.decode(it, "UTF-8")
                     }.orEmpty()
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PlatformError.NeedRelogin) {
+                throw e
+            } catch (_: Exception) {
+                // 搜索公司失败不阻断降级查询轨迹
             }
         }
         var shippingStatus: Long? = null
-        val tracks = runCatching {
+        val tracks = try {
             // ① 主站 GET 全量轨迹（快递公司视角：揽收→转运→派送→签收，10+ 条；
             //    2026-10-28 实测仅 query 四参数，缺 shipping_id/source_type 报 9990）
             var env = if (System.currentTimeMillis() < mainTrackCooldownUntil) null else getMainSiteTrack(cred, no, shippingId, sourceType)
@@ -463,7 +474,13 @@ class PddAdapter constructor(
                     description = t.str("info"),
                 )
             }.orEmpty()
-        }.getOrNull().orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PlatformError.NeedRelogin) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
         if (tracks.isEmpty() && picUrl == null && shippingName.isNullOrBlank()) return null
         return ExpressDetail(
             trackingNo = no,
@@ -603,11 +620,14 @@ class PddAdapter constructor(
      */
     private suspend fun getMainSiteTrack(cred: Credential, no: String, shippingId: String?, sourceType: String?): JsonObject? =
         requestGate.withLock {
+            val now = System.currentTimeMillis()
+            val waitUntil = maxOf(lastRequestAtMs + MIN_REQUEST_GAP_MS, rateLimitCooldownUntilMs)
+            if (waitUntil > now) delay(waitUntil - now)
             val ac = try {
                 antiContent.generate()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 null
             } ?: return@withLock null
             val qs = buildString {
@@ -631,8 +651,10 @@ class PddAdapter constructor(
                 }?.let { text ->
                     runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
                 }
-            } catch (e: IOException) {
+            } catch (_: IOException) {
                 null
+            } finally {
+                lastRequestAtMs = System.currentTimeMillis()
             }
         }
 
@@ -648,9 +670,9 @@ class PddAdapter constructor(
     private fun JsonObject.arr(key: String): List<JsonElement> =
         (this[key] as? JsonArray)?.toList() ?: emptyList()
 
-    /** "2026-09-26 10:45:00" → epoch 毫秒（本地时区）；解析失败返回 null */
+    /** "2026-09-26 10:45:00" → epoch 毫秒（上海时区）；解析失败返回 null */
     private fun String.parseTime(): Long? = try {
-        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).parse(this)?.time
+        LocalDateTime.parse(trim(), PDD_TIME_FMT).atZone(SHANGHAI_ZONE).toInstant().toEpochMilli()
     } catch (_: Exception) {
         null
     }
@@ -712,6 +734,10 @@ class PddAdapter constructor(
         /** track_desc 投递到站语境（揽收/中转/运输语境的【网点】不作为驿站名） */
         val STATION_DELIVERY_CONTEXT = Regex("投递|派送|代收|驿站|放至|存放")
 
+        val ORDER_SN_REGEX = Regex("order_sn=([^&]+)")
+        val SHANGHAI_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
+        val PDD_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
         /** 身份码（2026-12-10 真机实测：entry_source:"DD" → dd 前缀码） */
         const val API_IDENTIFICATION_CODE = "/api/express_trackbox/generate_identification_code"
 
@@ -740,6 +766,12 @@ internal fun pddIdentity(result: JsonObject?, requestedAt: Long): IdentityCode {
 
 private val STATION_ARRIVE_REGEX = Regex("""到达\[([^\]]+)\]([^，。\s]{2,25})""")
 private val DESCRIPTION_CODE = Regex("""(?:取件码|取货码|提货码|取件凭据)[:：\s]*([A-Za-z0-9-]{3,16})(?![A-Za-z0-9*＊-])""")
+private val WS_REGEX = Regex("\\s+")
+private val URL_REGEX = Regex("https?://", RegexOption.IGNORE_CASE)
+private val MASKED_PHONE_REGEX = Regex("1\\d{2}\\*{2,6}\\d{2,4}")
+private val PHONE_REGEX = Regex("1\\d{10}")
+private val LONG_DIGITS_REGEX = Regex("\\d{7,}")
+private val SECRET_KEY_REGEX = Regex("token|cookie|uid|uin|access", RegexOption.IGNORE_CASE)
 
 /** 已签收、已过期的物流历史里可能仍含原码。只从取件专用字段或明确文案读取。 */
 internal fun pddPickup(item: JsonObject): Pair<ExpressStatus, String?> {
@@ -764,16 +796,16 @@ internal fun pddPickup(item: JsonObject): Pair<ExpressStatus, String?> {
 }
 
 internal fun sanitizePddError(rawMsg: String?, errCode: String): String {
-    val clean = rawMsg.orEmpty().replace(Regex("\\s+"), " ").trim()
+    val clean = rawMsg.orEmpty().replace(WS_REGEX, " ").trim()
     val unsafe = clean.isEmpty() ||
         clean.length > 40 ||
         clean.contains('{') ||
         clean.contains('}') ||
         clean.contains('"') ||
-        Regex("https?://", RegexOption.IGNORE_CASE).containsMatchIn(clean) ||
-        Regex("1\\d{2}\\*{2,6}\\d{2,4}").containsMatchIn(clean) ||
-        Regex("1\\d{10}").containsMatchIn(clean) ||
-        Regex("\\d{7,}").containsMatchIn(clean) ||
-        Regex("token|cookie|uid|uin|access", RegexOption.IGNORE_CASE).containsMatchIn(clean)
+        URL_REGEX.containsMatchIn(clean) ||
+        MASKED_PHONE_REGEX.containsMatchIn(clean) ||
+        PHONE_REGEX.containsMatchIn(clean) ||
+        LONG_DIGITS_REGEX.containsMatchIn(clean) ||
+        SECRET_KEY_REGEX.containsMatchIn(clean)
     return if (unsafe) "拼多多请求失败（错误码 $errCode）" else "$clean ($errCode)"
 }

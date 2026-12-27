@@ -13,9 +13,20 @@ import android.text.TextPaint
  */
 object WidgetText {
 
+    private val BRACKET_NOTES = Regex("[（(【\\[][^（）()【】\\[\\]]*[）)】\\]]")
+    private val PAREN_NOTES = Regex("[（(][^()（）]*[)）]")
+    private val SPACES_AND_DASHES = Regex("[\\s\\-—–]")
+    private val TEACHING_BLDG = Regex("第?(\\d+)号?教学楼")
+    private val LOU_BEFORE_CODE = Regex("楼(?=[A-Za-z0-9])")
+    private val DONG_BEFORE_CODE = Regex("栋(?=[A-Za-z0-9])")
+    private val RAIN_GYM = Regex("风雨球馆(\\d+)楼")
+    private val GYM_MAIN = Regex("体育馆主馆")
+    private val TRAINING_ROOM = Regex("实训室$")
+    private val FIELD_PREFIX = Regex("^(运动场|室外田径场|田径场)")
+
     /** 课名清洗：去掉括号内的教学班/教师/语种/班次备注 */
     fun cleanName(raw: String): String {
-        val s = raw.replace(Regex("[（(【\\[][^（）()【】\\[\\]]*[）)\\]]"), "").trim()
+        val s = raw.replace(BRACKET_NOTES, "").trim()
         return s.ifBlank { raw.trim() }
     }
 
@@ -26,15 +37,15 @@ object WidgetText {
     /** 教室缩写（全称保留在 App 内，点击可看） */
     fun abbrRoom(raw: String): String {
         var s = raw.replace('（', '(').replace('）', ')').replace('　', ' ')
-        s = s.replace(Regex("[（(][^()（）]*[)）]"), "")
-        s = s.replace(Regex("[\\s\\-—–]"), "")
-        s = s.replace(Regex("第?(\\d+)号?教学楼"), "$1教")
-        s = s.replace(Regex("楼(?=[A-Za-z0-9])"), "")
-        s = s.replace(Regex("栋(?=[A-Za-z0-9])"), "")
-        s = s.replace(Regex("风雨球馆(\\d+)楼"), "球馆$1F")
-        s = s.replace(Regex("体育馆主馆"), "体育馆")
-        s = s.replace(Regex("实训室$"), "实训")
-        s = s.replace(Regex("^(运动场|室外田径场|田径场)"), "操场")
+        s = s.replace(PAREN_NOTES, "")
+        s = s.replace(SPACES_AND_DASHES, "")
+        s = s.replace(TEACHING_BLDG, "$1教")
+        s = s.replace(LOU_BEFORE_CODE, "")
+        s = s.replace(DONG_BEFORE_CODE, "")
+        s = s.replace(RAIN_GYM, "球馆$1F")
+        s = s.replace(GYM_MAIN, "体育馆")
+        s = s.replace(TRAINING_ROOM, "实训")
+        s = s.replace(FIELD_PREFIX, "操场")
         return s.trim().ifBlank { raw.trim() }
     }
 

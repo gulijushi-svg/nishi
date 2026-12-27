@@ -165,6 +165,7 @@ object ElectricityBindingParser {
             val cleaned = raw.trim()
             cleaned.toIntOrNull() ?: cleaned.toDoubleOrNull()?.takeIf { it.isFinite() }?.roundToInt()
         }
+        null -> null
         else -> null
     }
 }
@@ -187,30 +188,40 @@ object ElectricityBuildingSearch {
         '八' to '8', '捌' to '8',
         '九' to '9', '玖' to '9',
     )
+    private val sepRegex = Regex("[\\s_\\-·()（）]+")
+    private val ordinalPrefixRegex = Regex("第(?=\\d)")
+    private val buildingSuffixRegex = Regex("(\\d+)(?:号楼|号栋|号|栋|楼|#)+")
+    private val tensOnesRegex = Regex("([二三四五六七八九])十([一二三四五六七八九])")
+    private val tensRegex = Regex("([二三四五六七八九])十")
+    private val teenRegex = Regex("十([一二三四五六七八九])")
+    private val tokenRegex = Regex("\\d+|[^\\d#\\s]+")
+    private val numberRegex = Regex("\\d+")
+    private val bldg3Regex = Regex("(^|\\D)3(#|$)")
 
     fun normalize(text: String): String {
         if (text.isBlank()) return ""
         var s = replaceChineseNumbers(text.lowercase())
         s = s.replace("校区", "区")
+            .replace("怡罄", "怡馨")
+            .replace("惠罄", "惠馨")
             .replace("学生公寓", "")
             .replace("公寓楼", "")
             .replace("宿舍楼", "")
             .replace("公寓", "")
             .replace("宿舍", "")
-            .replace(Regex("[\\s_\\-·()（）]+"), "")
-            .replace(Regex("第(?=\\d)"), "")
-            .replace(Regex("(\\d+)(?:号楼|号栋|号|栋|楼|#)+"), "$1#")
+            .replace(sepRegex, "")
+            .replace(ordinalPrefixRegex, "")
+            .replace(buildingSuffixRegex, "$1#")
         return s
     }
 
     private fun replaceChineseNumbers(input: String): String {
         val teenReplaced = input
-            .replace("二十", "20")
-            .replace(Regex("十([一二三四五六七八九])")) { "1${chineseDigits[it.groupValues[1][0]]}" }
-            .replace(Regex("([二三四五六七八九])十([一二三四五六七八九])")) {
+            .replace(tensOnesRegex) {
                 "${chineseDigits[it.groupValues[1][0]]}${chineseDigits[it.groupValues[2][0]]}"
             }
-            .replace(Regex("([二三四五六七八九])十")) { "${chineseDigits[it.groupValues[1][0]]}0" }
+            .replace(tensRegex) { "${chineseDigits[it.groupValues[1][0]]}0" }
+            .replace(teenRegex) { "1${chineseDigits[it.groupValues[1][0]]}" }
             .replace("十", "10")
         return buildString(teenReplaced.length) {
             for (ch in teenReplaced) append(chineseDigits[ch] ?: ch)
@@ -221,27 +232,21 @@ object ElectricityBuildingSearch {
         val q = normalize(query)
         if (q.isEmpty()) return true
         val combined = normalize("$zoneName $buildName")
-        if (combined.contains(q)) return true
-        // 郑州师范学院西校区宿舍常登记为「怡馨公寓1-3号楼」或「西苑」，支持用「西区三号楼」直接搜出
+        // 只为接口返回的楼栋补充检索别名，保留其原名和编号。
         val expanded = buildString {
             append(combined)
-            if (zoneName.contains("怡馨") || buildName.contains("怡馨") ||
-                zoneName.contains("西") || buildName.contains("西")
-            ) {
+            if (combined.contains("怡馨") || combined.contains("西")) {
                 append("西区怡馨")
             }
-            if (zoneName.contains("尚德") || buildName.contains("尚德") ||
-                zoneName.contains("东") || buildName.contains("东")
-            ) {
+            if (combined.contains("尚德") || combined.contains("东")) {
                 append("东区尚德")
             }
         }
-        if (expanded.contains(q)) return true
-        // 拆分关键词（如「西区」+「3#」）全部命中即匹配；数字令牌要求前一位非数字，避免 3# 误匹配 13#
+        // 接口可能省略「号楼」。楼号按完整数字比较，避免 1 命中 10 或 3# 命中 13#。
         val tokens = extractTokens(q)
         return tokens.isNotEmpty() && tokens.all { token ->
             if (token.first().isDigit()) {
-                Regex("(?<!\\d)${Regex.escape(token)}").containsMatchIn(expanded)
+                numberRegex.findAll(combined).any { it.value == token }
             } else {
                 expanded.contains(token)
             }
@@ -257,7 +262,7 @@ object ElectricityBuildingSearch {
                 rest = rest.replace(campus, " ")
             }
         }
-        Regex("\\d+#?|[^\\s]+").findAll(rest).forEach { m ->
+        tokenRegex.findAll(rest).forEach { m ->
             val v = m.value.trim()
             if (v.isNotEmpty()) tokens += v
         }
@@ -266,13 +271,11 @@ object ElectricityBuildingSearch {
 
     fun aliasHint(zoneName: String, buildName: String): String? {
         val norm = normalize("$zoneName $buildName")
-        val isWest = zoneName.contains("西") || buildName.contains("西") ||
-            zoneName.contains("怡馨") || buildName.contains("怡馨")
-        val isBldg3 = Regex("(^|\\D)3(#|$)").containsMatchIn(norm)
+        val isWest = norm.contains("西") || norm.contains("怡馨")
+        val isBldg3 = bldg3Regex.containsMatchIn(norm)
         return when {
             isWest && isBldg3 -> "西区三号楼 · 1-3层男 / 4-6层女"
-            (zoneName.contains("怡馨") || buildName.contains("怡馨")) && !zoneName.contains("西") && !buildName.contains("西") ->
-                "西校区"
+            norm.contains("怡馨") && !norm.contains("西") -> "西校区"
             else -> null
         }
     }

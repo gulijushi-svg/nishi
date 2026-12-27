@@ -16,11 +16,25 @@ internal data class PendingWashTrade(
 
     fun resolvedBy(rows: List<WashOrderItem>): Boolean {
         val found = rows.filter(::matches)
-        return found.isNotEmpty() && found.all { it.orderStatus in 1..3 }
+        return found.isNotEmpty() && found.all { it.orderStatus in TERMINAL_STATUSES }
     }
 
-    fun canConfirmMissing(rows: List<WashOrderItem>): Boolean =
-        references.isEmpty() && rows.all { it.orderStatus in 1..3 }
+    fun resolvedBy(detail: WashOrderDetail): Boolean =
+        matches(WashOrderItem(id = detail.id, orderNo = detail.orderNo)) &&
+            detail.orderStatus in TERMINAL_STATUSES &&
+            (detail.lineItems.isNullOrEmpty() || detail.lineItems.any { it.goodsId == device })
+
+    fun canConfirmMissing(
+        rows: List<WashOrderItem>,
+        outcome: WashReconcileOutcome = WashReconcileOutcome.UNMATCHED,
+    ): Boolean =
+        references.isEmpty() &&
+            outcome != WashReconcileOutcome.MATCHED_PENDING &&
+            rows.all { it.orderStatus in TERMINAL_STATUSES }
+
+    companion object {
+        private val TERMINAL_STATUSES = 1..4
+    }
 }
 
 /** Synchronous durable writes form a boundary around the first chargeable operation.
@@ -48,9 +62,14 @@ internal class WashTradeJournal(
         reservation.copy(references = references).also(::persist)
     }
 
-    fun release(pending: PendingWashTrade) = synchronized(lock) {
-        check(load() == pending)
-        write(null)
+    fun release(pending: PendingWashTrade) {
+        synchronized(lock) {
+            // 幂等：磁盘上的待核对记录已不存在（例如上次释放已落盘但内存未同步）时视为成功，允许后续重试自愈；
+            // 但若槽位被另一笔不同的待核对单占用，仍严格拒绝误删。
+            val current = load() ?: return
+            check(current == pending)
+            write(null)
+        }
     }
 
     private fun persist(record: PendingWashTrade) {

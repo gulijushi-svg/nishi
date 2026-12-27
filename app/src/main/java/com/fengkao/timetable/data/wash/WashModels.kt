@@ -72,9 +72,11 @@ data class WashAddon(
     val key: String get() = "$goodsId:$skuId"
     val isConfigured: Boolean get() = goodsId.isNotBlank() && skuId.isNotBlank()
     val copyCount: Int
-        get() = Regex("(\\d+)\\s*份").find(description)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        get() = COPY_COUNT_REGEX.find(description)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: copies.coerceAtLeast(1)
 }
+
+private val COPY_COUNT_REGEX = Regex("(\\d+)\\s*份")
 
 data class WashSku(
     val skuId: Int = 0,

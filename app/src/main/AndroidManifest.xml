@@ -37,11 +37,13 @@
             android:name=".ui.pickup.StationWebActivity"
             android:exported="false"
             android:process=":station_web"
+            android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".ui.pickup.StationAltActivity"
             android:exported="false"
             android:process=":station_alt"
+            android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
         <receiver android:name=".ui.pickup.StationClearReceiver"
             android:exported="false" android:process=":station_web" />
@@ -102,6 +104,7 @@
             android:name=".ui.pocket.WebActivity"
             android:exported="false"
             android:hardwareAccelerated="true"
+            android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".ui.login.ScheduleWebImportActivity"
@@ -166,6 +169,8 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <!-- Android 12+ 精确闹钟权限被授予后立即恢复精确排程 -->
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
         <receiver android:name=".widget.WaterControlWidgetProvider" android:exported="false" android:label="@string/water_control_widget_label">

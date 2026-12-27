@@ -24,7 +24,11 @@ internal class WashOrderHistory(
 ) {
     private var job: Job? = null
 
+    /** 单调递增的刷新代次（在主线程读写），防止旧 job 的收尾逻辑覆盖新 job 的 loading 状态。 */
+    private var generation = 0L
+
     fun cancel() {
+        generation++
         job?.cancel()
         job = null
     }
@@ -54,6 +58,7 @@ internal class WashOrderHistory(
         if (account.isBlank() || state.value.ordersLoading) return
         val first = reset || state.value.ordersOutdated
         val page = if (first) 1 else state.value.orderPage + 1
+        val myGeneration = ++generation
         state.update {
             if (it.ordersOutdated) it.copy(ordersLoading = true)
             else it.copy(ordersLoading = true, message = null, error = false)
@@ -63,7 +68,15 @@ internal class WashOrderHistory(
                 val data = fetch(page)
                 if (!isActive || account != token()) return@launch
                 val items = data.items ?: throw IOException("订单列表数据不完整")
-                onVerifiedPage(if (first) items else state.value.orders + items)
+                try {
+                    onVerifiedPage(if (first) items else state.value.orders + items)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // 列表拉取成功但对账/落盘回调失败：必须告知调用方，不能继续展示无错误的支付回执。
+                    if (isActive && account == token()) onError(e)
+                    return@launch
+                }
                 if (!isActive || account != token()) return@launch
                 state.update {
                     it.copy(
@@ -75,13 +88,16 @@ internal class WashOrderHistory(
                     )
                 }
             } catch (e: CancellationException) {
-                if (isActive && account == token()) state.update { it.copy(ordersLoading = false) }
                 throw e
             } catch (e: Exception) {
                 if (!isActive || account != token()) return@launch
-                state.update { it.copy(ordersLoading = false) }
                 // Keep the original payment warning while the list is unverified.
                 if (!state.value.ordersOutdated || e is WashSessionExpired) onError(e)
+            } finally {
+                // 若 token 在请求中途变化导致提前返回、或发生异常，只要没有更新的刷新接管，就解除 loading 防卡死。
+                if (generation == myGeneration) {
+                    state.update { if (it.ordersLoading) it.copy(ordersLoading = false) else it }
+                }
             }
         }
     }

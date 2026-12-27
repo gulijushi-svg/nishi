@@ -110,7 +110,7 @@ fun PocketScreen(
 fun PocketAccountPage(studentId: String) {
     val model: PocketViewModel = viewModel()
     val state by model.state.collectAsStateWithLifecycle()
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var account by rememberSaveable { mutableStateOf(state.account.ifBlank { studentId }) }

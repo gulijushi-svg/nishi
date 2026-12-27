@@ -3,10 +3,15 @@ package com.fengkao.timetable.data.xuexitong
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
@@ -34,8 +39,8 @@ sealed interface XuexitongRefresh {
 class XuexitongRepository(context: Context) {
 
     private val store = XuexitongStore(context)
-    private val cookieJar = XuexitongCookieJar(store.cookies()) { store.saveCookies(it) }
-    private val api = XuexitongApi(cookieJar = cookieJar)
+    private val cookieJar by lazy { XuexitongCookieJar(store.cookies()) { store.saveCookies(it) } }
+    private val api by lazy { XuexitongApi(cookieJar = cookieJar) }
     private val mutex = Mutex()
 
     fun phone(): String = store.phone()
@@ -214,10 +219,23 @@ class XuexitongRepository(context: Context) {
         currentCoroutineContext().ensureActive()
         val first = api.fetchSchedule()
         val maxWeek = first.maxWeek.coerceIn(1, 30)
+        val semaphore = Semaphore(3)
+        val pages = coroutineScope {
+            (1..maxWeek).map { week ->
+                async(Dispatchers.IO) {
+                    if (week == first.currentWeek) {
+                        week to first
+                    } else {
+                        semaphore.withPermit {
+                            currentCoroutineContext().ensureActive()
+                            week to api.fetchSchedule(week)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }.sortedBy { it.first }
         val merged = LinkedHashMap<String, XuexitongLesson>()
-        for (week in 1..maxWeek) {
-            currentCoroutineContext().ensureActive()
-            val page = if (week == first.currentWeek) first else api.fetchSchedule(week)
+        for ((week, page) in pages) {
             for (lesson in page.lessons) {
                 val key = listOf(
                     lesson.lessonId,

@@ -12,47 +12,74 @@ class PocketRepository(
     private val stateLock = Any()
     private val reloginLock = Any()
     private val _session = PocketSession()
+    private var loaded: Boolean = false
+    private var sessionGeneration: Long = 0L
     private var studentId: String = ""
     private var password: String = ""
     private var pendingSchool: PocketSchool? = null
+    private var cachedSchool: PocketSchool? = null
     private var credentialInvalidated: Boolean = false
 
-    val session: PocketSession
-        get() = synchronized(stateLock) { _session.snapshot() }
-
-    init {
-        store.load()?.let { record ->
-            synchronized(stateLock) {
+    private fun ensureLoaded() {
+        synchronized(stateLock) {
+            if (loaded) return
+            loaded = true
+            store.load()?.let { record ->
                 _session.copyFrom(record.session)
                 studentId = record.studentId
                 password = record.password
-                record.school?.let { applySchool(_session, it) }
+                record.school?.let {
+                    cachedSchool = it
+                    applySchool(_session, it)
+                }
             }
+            credentialInvalidated = store.consumeCredentialInvalidated()
         }
-        credentialInvalidated = store.consumeCredentialInvalidated()
     }
 
-    fun consumeCredentialInvalidated(): Boolean = synchronized(stateLock) {
-        credentialInvalidated.also { credentialInvalidated = false }
+    val session: PocketSession
+        get() {
+            ensureLoaded()
+            return synchronized(stateLock) { _session.snapshot() }
+        }
+
+    fun consumeCredentialInvalidated(): Boolean {
+        ensureLoaded()
+        return synchronized(stateLock) {
+            credentialInvalidated.also { credentialInvalidated = false }
+        }
     }
 
-    fun loggedIn(): Boolean = synchronized(stateLock) { _session.ready }
-
-    fun boundStudentId(): String = synchronized(stateLock) { studentId }
-
-    fun webSession(): PocketWebSession = synchronized(stateLock) {
-        val sid = _session.goId.ifBlank { _session.schoolGoId }
-        PocketWebSession(
-            token = _session.lutToken,
-            sid = sid,
-            uid = _session.uid,
-            oauthToken = _session.oauthToken,
-            oauthSecret = _session.oauthSecret,
-        )
+    fun loggedIn(): Boolean {
+        ensureLoaded()
+        return synchronized(stateLock) { _session.ready }
     }
 
-    fun login(account: String, password: String): SmsChallenge? {
+    fun boundStudentId(): String {
+        ensureLoaded()
+        return synchronized(stateLock) { studentId }
+    }
+
+    fun webSession(): PocketWebSession {
+        ensureLoaded()
+        return synchronized(stateLock) {
+            val sid = _session.goId.ifBlank { _session.schoolGoId }
+            PocketWebSession(
+                token = _session.lutToken,
+                sid = sid,
+                uid = _session.uid,
+                oauthToken = _session.oauthToken,
+                oauthSecret = _session.oauthSecret,
+            )
+        }
+    }
+
+    fun login(account: String, password: String): SmsChallenge? =
+        loginInternal(account, password, expectedGeneration = null)
+
+    private fun loginInternal(account: String, password: String, expectedGeneration: Long?): SmsChallenge? {
         if (demo) throw PocketException("演示模式不连接 PU 口袋")
+        ensureLoaded()
         val id = account.trim()
         if (id.isBlank()) throw PocketException("请填写 PU 口袋账号")
         if (password.isBlank()) throw PocketException("请输入 PU 口袋密码")
@@ -60,23 +87,28 @@ class PocketRepository(
         val candidate = PocketSession().also { applySchool(it, school) }
         val challenge = api.login(candidate, id, password)
         if (challenge != null) {
-            synchronized(stateLock) { pendingSchool = school }
+            synchronized(stateLock) {
+                if (expectedGeneration == null || sessionGeneration == expectedGeneration) {
+                    pendingSchool = school
+                }
+            }
             return challenge
         }
         if (!candidate.ready) throw PocketException("登录未完成，请重试")
-        commitLogin(candidate, id, password, school)
+        commitLogin(candidate, id, password, school, expectedGeneration)
         return null
     }
 
     fun loginSms(phone: String, code: String, username: String, sid: String, account: String, password: String) {
         if (demo) throw PocketException("演示模式不连接 PU 口袋")
+        ensureLoaded()
         if (code.isBlank()) throw PocketException("请输入短信验证码")
         val school = synchronized(stateLock) { pendingSchool } ?: resolveSchool()
         val candidate = PocketSession().also { applySchool(it, school) }
         val id = account.trim()
         api.loginSms(candidate, phone, code, username, sid, id, password)
         if (!candidate.ready) throw PocketException("登录未完成，请重试")
-        commitLogin(candidate, id, password, school)
+        commitLogin(candidate, id, password, school, expectedGeneration = null)
     }
 
     fun sendVerifyCode(phone: String) {
@@ -86,7 +118,9 @@ class PocketRepository(
     }
 
     fun logout() {
+        ensureLoaded()
         synchronized(stateLock) {
+            sessionGeneration++
             _session.clear()
             studentId = ""
             password = ""
@@ -95,18 +129,34 @@ class PocketRepository(
         store.clear()
     }
 
+    private fun logoutIfMatches(generation: Long) {
+        var cleared = false
+        synchronized(stateLock) {
+            if (sessionGeneration == generation) {
+                sessionGeneration++
+                _session.clear()
+                studentId = ""
+                password = ""
+                pendingSchool = null
+                cleared = true
+            }
+        }
+        if (cleared) store.clear()
+    }
+
     fun <T> authed(block: (PocketSession) -> T): T {
         if (demo) throw PocketException("演示模式不连接 PU 口袋")
-        val initial = session
+        ensureLoaded()
+        val (gen, initial) = synchronized(stateLock) { sessionGeneration to _session.snapshot() }
         if (!initial.ready) throw PocketAuthException()
         return try {
             block(initial)
         } catch (expired: PocketAuthException) {
-            val refreshed = refreshIfNeeded(initial.lutToken, expired)
+            val (refreshedGen, refreshed) = refreshIfNeeded(gen, initial.lutToken, expired)
             try {
                 block(refreshed)
             } catch (again: PocketAuthException) {
-                logout()
+                logoutIfMatches(refreshedGen)
                 throw again
             }
         }
@@ -115,9 +165,15 @@ class PocketRepository(
     // A read can restore an expired session. A write must never be replayed automatically.
     private fun <T> writeOnce(block: (PocketSession) -> T): T {
         if (demo) throw PocketException("演示模式不连接 PU 口袋")
-        val current = session
+        ensureLoaded()
+        val (gen, current) = synchronized(stateLock) { sessionGeneration to _session.snapshot() }
         if (!current.ready) throw PocketAuthException()
-        return block(current)
+        return try {
+            block(current)
+        } catch (expired: PocketAuthException) {
+            logoutIfMatches(gen)
+            throw expired
+        }
     }
 
     fun activities(page: Int, title: String) = authed { api.activities(it, page, 20, title) }
@@ -156,38 +212,50 @@ class PocketRepository(
     fun stats() = authed { api.stats(it) }
     fun todo(name: String, page: Int) = authed { api.todo(it, name, page) }
 
-    private fun refreshIfNeeded(failedToken: String, expired: PocketAuthException): PocketSession {
+    private fun refreshIfNeeded(
+        failedGeneration: Long,
+        failedToken: String,
+        expired: PocketAuthException,
+    ): Pair<Long, PocketSession> {
         synchronized(reloginLock) {
-            val latest = session
-            if (latest.ready && latest.lutToken != failedToken) {
-                return latest
+            val (latestGen, latest, savedId, savedPassword) = synchronized(stateLock) {
+                RefreshSnapshot(sessionGeneration, _session.snapshot(), studentId, password)
             }
-            val (savedId, savedPassword) = synchronized(stateLock) { studentId to password }
+            if (latestGen != failedGeneration) {
+                if (latest.ready) return latestGen to latest
+                throw expired
+            }
+            if (latest.ready && latest.lutToken != failedToken) {
+                return latestGen to latest
+            }
             if (savedId.isBlank() || savedPassword.isBlank()) {
-                logout()
+                logoutIfMatches(failedGeneration)
                 throw expired
             }
             try {
-                if (login(savedId, savedPassword) != null) {
-                    logout()
+                if (loginInternal(savedId, savedPassword, expectedGeneration = failedGeneration) != null) {
+                    logoutIfMatches(failedGeneration)
                     throw PocketAuthException()
                 }
-            } catch (error: PocketAuthException) {
-                logout()
+            } catch (_: PocketAuthException) {
+                logoutIfMatches(failedGeneration)
                 throw PocketAuthException()
             } catch (error: PocketException) {
                 if (error.transient) throw error
-                logout()
+                logoutIfMatches(failedGeneration)
                 throw PocketAuthException()
             }
-            return session
+            return synchronized(stateLock) { sessionGeneration to _session.snapshot() }
         }
     }
 
     private fun resolveSchool(): PocketSchool {
+        synchronized(stateLock) { cachedSchool?.let { return it } }
         val schools = api.schoolList()
-        return matchZhengzhouNormal(schools)
-            ?: throw PocketException("学校列表里没有郑州师范学院，暂时无法登录")
+        return (matchZhengzhouNormal(schools)
+            ?: throw PocketException("学校列表里没有郑州师范学院，暂时无法登录")).also { school ->
+            synchronized(stateLock) { cachedSchool = school }
+        }
     }
 
     private fun applySchool(target: PocketSession, school: PocketSchool) {
@@ -196,7 +264,18 @@ class PocketRepository(
         target.schoolCode = school.code
     }
 
-    private fun commitLogin(candidate: PocketSession, id: String, password: String, school: PocketSchool) {
+    private fun commitLogin(
+        candidate: PocketSession,
+        id: String,
+        password: String,
+        school: PocketSchool,
+        expectedGeneration: Long?,
+    ) {
+        synchronized(stateLock) {
+            if (expectedGeneration != null && sessionGeneration != expectedGeneration) {
+                throw PocketAuthException()
+            }
+        }
         val record = PocketRecord(
             session = candidate.snapshot(),
             studentId = id,
@@ -207,10 +286,22 @@ class PocketRepository(
         )
         store.save(record)
         synchronized(stateLock) {
+            if (expectedGeneration != null && sessionGeneration != expectedGeneration) {
+                throw PocketAuthException()
+            }
+            sessionGeneration++
             _session.copyFrom(candidate)
             studentId = id
             this.password = password
             pendingSchool = null
+            cachedSchool = school
         }
     }
+
+    private data class RefreshSnapshot(
+        val generation: Long,
+        val session: PocketSession,
+        val studentId: String,
+        val password: String,
+    )
 }

@@ -39,6 +39,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.repeatOnLifecycle
 import java.io.ByteArrayInputStream
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -221,16 +222,21 @@ private class StationBrowser(
 
     fun close() {
         closed = true
+        val appCtx = view.context.applicationContext
         view.stopLoading()
+        view.webChromeClient = null
+        view.webViewClient = WebViewClient()
+        (view.parent as? android.view.ViewGroup)?.removeView(view)
         runCatching { cookies?.flush() }
         view.destroy()
-        if (guest) runCatching { StationWebSession.release(view.context.applicationContext, lease) }
+        if (guest) runCatching { StationWebSession.release(appCtx, lease) }
     }
 }
 
 @Composable
 private fun ObserveStationLoading(browser: StationBrowser) {
     // A successful navigation can still be waiting for the code or the official login UI.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val stage = browser.loadStage()
     val id = browser.navigationId
     LaunchedEffect(browser, id, stage) {
@@ -240,10 +246,12 @@ private fun ObserveStationLoading(browser: StationBrowser) {
         )
     }
     if (!browser.loading && browser.error == null && StationWeb.isCainiaoIdentityPage(browser.webView.url.orEmpty())) {
-        LaunchedEffect(browser) {
-            while (true) {
-                kotlinx.coroutines.delay(if (browser.cardPhase == CainiaoCardPhase.LOADING) 100L else 1_000L)
-                browser.probeCardPhase()
+        LaunchedEffect(browser, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    kotlinx.coroutines.delay(if (browser.cardPhase == CainiaoCardPhase.LOADING) 100L else 1_000L)
+                    browser.probeCardPhase()
+                }
             }
         }
     }
@@ -300,6 +308,8 @@ internal class InlineCainiaoCard(
                 try { browser.start() } catch (_: RuntimeException) { browser.fail("网页组件暂不可用，请更新系统 WebView") }
                 onDispose { browser.close() }
             }
+            LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { browser.onHostPause() }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (visible) browser.onHostResume() }
             if (visible) {
                 DisposableEffect(browser) {
                     browser.onHostResume()

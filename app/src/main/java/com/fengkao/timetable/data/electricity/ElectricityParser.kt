@@ -36,6 +36,7 @@ object ElectricityParser {
                     }
                     decodeDocument(body)
                 }
+                null -> return unrecognizedOrNotFound(outerMessage)
                 else -> return unrecognizedOrNotFound(outerMessage)
             }
         }
@@ -177,6 +178,7 @@ object ElectricityParser {
         when (val raw = value.opt(key)) {
             is Number -> raw.toDouble()
             is String -> raw.trim().toDoubleOrNull()
+            null -> null
             else -> null
         }?.takeIf { it.isFinite() }
 

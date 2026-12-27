@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -187,9 +188,10 @@ fun StatsContent(viewModel: MainViewModel) {
         if (state.schedule == null && visible.isEmpty()) null
         else (state.schedule ?: com.fengkao.timetable.data.model.CachedSchedule()).copy(courses = visible)
     }
-    val bundle = remember(schedule, state.week, state.settings.termWeeks, state.settings) {
+    val periodTimes = remember(state.settings.periodTimesJson) { state.settings.periodTimes() }
+    val bundle = remember(schedule, state.week, state.settings.termWeeks, periodTimes) {
         if (schedule == null) null
-        else StatsCalculator.compute(schedule.courses, state.week, state.settings.termWeeks, state.settings.periodTimes())
+        else StatsCalculator.compute(schedule.courses, state.week, state.settings.termWeeks, periodTimes)
     }
 
     var showMetaSheet by remember { mutableStateOf(false) }
@@ -230,19 +232,19 @@ fun StatsContent(viewModel: MainViewModel) {
                 }
                 // 两个趣味指数：统计范围跟随「显示周六/周日」设置
                 val statDays = if (state.settings.showWeekend) 7 else 5
-                val health = remember(schedule, state.week, state.settings) {
+                val health = remember(schedule, state.week, periodTimes, statDays) {
                     StatsCalculator.healthIndex(
-                        schedule.courses, state.week, state.settings.periodTimes(), statDays,
+                        schedule.courses, state.week, periodTimes, statDays,
                     )
                 }
-                val prison = remember(schedule, state.week, state.settings) {
+                val prison = remember(schedule, state.week, periodTimes, statDays) {
                     StatsCalculator.prisonIndex(
-                        schedule.courses, state.week, state.settings.periodTimes(), statDays,
+                        schedule.courses, state.week, periodTimes, statDays,
                     )
                 }
-                val freeBlocks = remember(schedule, state.week, state.settings) {
+                val freeBlocks = remember(schedule, state.week, periodTimes, statDays, state.settings.busyBlocks) {
                     StatsCalculator.freeBlockAnalysis(
-                        schedule.courses, state.week, state.settings.periodTimes(), statDays,
+                        schedule.courses, state.week, periodTimes, statDays,
                         state.settings.busyBlocks,
                     )
                 }
@@ -873,6 +875,38 @@ private fun WeekDensityCard(b: StatsCalculator.Bundle) {
         // 顶部预留 20dp 给数值标签，避免与上方胶囊重叠
         val maxV = (b.dailyLessons.maxOrNull() ?: 0).coerceAtLeast(1)
         val minV = b.dailyLessons.filter { it > 0 }.minOrNull() ?: -1
+        val mainTextArgb = android.graphics.Color.argb(
+            (TEXT_MAIN.alpha * 255).toInt(),
+            (TEXT_MAIN.red * 255).toInt(),
+            (TEXT_MAIN.green * 255).toInt(),
+            (TEXT_MAIN.blue * 255).toInt(),
+        )
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val labelSizePx = with(density) { 10.sp.toPx() }
+        val zeroPaint = remember(labelSizePx) {
+            android.graphics.Paint().apply {
+                color = android.graphics.Color.argb(255, 0xC2, 0xC9, 0xD6)
+                textAlign = android.graphics.Paint.Align.CENTER
+                textSize = labelSizePx
+                isAntiAlias = true
+            }
+        }
+        val valuePaint = remember(mainTextArgb, labelSizePx) {
+            android.graphics.Paint().apply {
+                color = mainTextArgb
+                textAlign = android.graphics.Paint.Align.CENTER
+                textSize = labelSizePx
+                isAntiAlias = true
+            }
+        }
+        val dayPaint = remember(labelSizePx) {
+            android.graphics.Paint().apply {
+                color = android.graphics.Color.argb(255, 0x9A, 0xA3, 0xB2)
+                textAlign = android.graphics.Paint.Align.CENTER
+                textSize = labelSizePx
+                isAntiAlias = true
+            }
+        }
         Canvas(
             Modifier
                 .fillMaxWidth()
@@ -904,13 +938,7 @@ private fun WeekDensityCard(b: StatsCalculator.Bundle) {
                         cornerRadius = CornerRadius(2.dp.toPx()),
                     )
                     drawContext.canvas.nativeCanvas.drawText(
-                        "0", x + barW / 2, size.height - 8.dp.toPx(),
-                        android.graphics.Paint().apply {
-                            setColor(android.graphics.Color.argb(255, 0xC2, 0xC9, 0xD6))
-                            textAlign = android.graphics.Paint.Align.CENTER
-                            textSize = 10.sp.toPx()
-                            isAntiAlias = true
-                        },
+                        "0", x + barW / 2, size.height - 8.dp.toPx(), zeroPaint,
                     )
                 } else {
                     val h = plotH * v / maxV
@@ -924,24 +952,12 @@ private fun WeekDensityCard(b: StatsCalculator.Bundle) {
                         )
                     }
                     drawContext.canvas.nativeCanvas.drawText(
-                        "$v", x + barW / 2, size.height - h - 8.dp.toPx(),
-                        android.graphics.Paint().apply {
-                            setColor(android.graphics.Color.argb(255, 0x1F, 0x24, 0x30))
-                            textAlign = android.graphics.Paint.Align.CENTER
-                            textSize = 10.sp.toPx()
-                            isAntiAlias = true
-                        },
+                        "$v", x + barW / 2, size.height - h - 8.dp.toPx(), valuePaint,
                     )
                 }
                 // 星期标签（与柱同 x，保证对齐）
                 drawContext.canvas.nativeCanvas.drawText(
-                    DAY_NAMES[d], x + barW / 2, size.height + 12.sp.toPx(),
-                    android.graphics.Paint().apply {
-                        setColor(android.graphics.Color.argb(255, 0x9A, 0xA3, 0xB2))
-                        textAlign = android.graphics.Paint.Align.CENTER
-                        textSize = 10.sp.toPx()
-                        isAntiAlias = true
-                    },
+                    DAY_NAMES[d], x + barW / 2, size.height + 12.sp.toPx(), dayPaint,
                 )
             }
         }
@@ -1126,7 +1142,7 @@ private fun PrisonIndexCard(p: StatsCalculator.PrisonIndex) {
                     StatsCalculator.DAY_AM -> INDIGO to Color.White
                     StatsCalculator.DAY_PM -> AMBER to Color.White
                     StatsCalculator.DAY_BUSY -> BUSY_TRACK to TEXT_SUB
-                    else -> Color(0xFFF2F4F8) to TEXT_WEAK
+                    else -> SURFACE_ALT to TEXT_WEAK
                 }
                 Box(
                     Modifier
@@ -1484,7 +1500,7 @@ private fun MetaSheet(
     onSave: (String, CourseMeta) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val distinct = courses.distinctBy { it.name }.sortedBy { it.name }
+    val distinct = remember(courses) { courses.distinctBy { it.name }.sortedBy { it.name } }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 20.dp)) {
             Text("调整课程类型标签", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TEXT_MAIN)
@@ -1496,20 +1512,19 @@ private fun MetaSheet(
             )
             Spacer(Modifier.height(8.dp))
             LazyColumn {
-                items(distinct.size) { i ->
-                    val c = distinct[i]
+                items(distinct, key = { it.name }) { c ->
                     val init = metaMap[c.name]
                         ?: CourseMeta(
                             type = CourseType.infer(c.name),
                             credits = (c.endPeriod - c.startPeriod + 1).toDouble(),
                         )
-                    var type by remember { mutableStateOf(init.type) }
-                    var creditsText by remember {
+                    var type by remember(c.name) { mutableStateOf(init.type) }
+                    var creditsText by remember(c.name) {
                         mutableStateOf(if (init.credits > 0.0) "%.1f".format(init.credits) else "")
                     }
 
                     // isHard 已废弃（专业课 vs 水课按类型自动划分），提交时保留原值兼容旧数据
-                    fun commit(t: String = type, cr: Double = creditsText.toDoubleOrNull() ?: 0.0) {
+                    fun commit(t: String = type, cr: Double = creditsText.toDoubleOrNull() ?: init.credits) {
                         onSave(c.name, CourseMeta(t, cr, init.isHard))
                     }
 
@@ -1556,8 +1571,16 @@ private fun MetaSheet(
                                 value = creditsText,
                                 onValueChange = {
                                     creditsText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(5)
-                                    creditsText.toDoubleOrNull()?.let { v -> commit(cr = v) }
                                 },
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                                ),
+                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                    onDone = {
+                                        creditsText.toDoubleOrNull()?.let { v -> commit(cr = v) }
+                                    },
+                                ),
                                 singleLine = true,
                                 textStyle = androidx.compose.ui.text.TextStyle(
                                     fontSize = 12.sp,
@@ -1565,7 +1588,13 @@ private fun MetaSheet(
                                 ),
                                 modifier = Modifier
                                     .width(70.dp)
-                                    .height(50.dp),
+                                    .height(50.dp)
+                                    .onFocusChanged { state ->
+                                        if (!state.isFocused) {
+                                            val parsed = creditsText.toDoubleOrNull()
+                                            if (parsed != null && parsed != init.credits) commit(cr = parsed)
+                                        }
+                                    },
                             )
                             Spacer(Modifier.width(10.dp))
                         }

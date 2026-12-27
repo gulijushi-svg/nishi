@@ -12,10 +12,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 每次登录分配独立的 capturedAt。只有该次登录发出的请求可以回写，续期保留登录标识。 */
 class SessionRepository(
@@ -55,27 +58,40 @@ class SessionRepository(
     fun verifyAll(adapters: Map<Platform, PlatformAdapter>, force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastVerifyAt in 0 until 600_000L) return
-        lastVerifyAt = now
+        val targets = Platform.entries.mapNotNull { platform ->
+            val adapter = adapters[platform] ?: return@mapNotNull null
+            val cred = credentials.value[platform] ?: return@mapNotNull null
+            Triple(platform, adapter, cred)
+        }
+        if (targets.isEmpty()) return
         verification?.cancel()
         verification = scope.launch {
-            for (platform in Platform.entries) {
-                val adapter = adapters[platform] ?: continue
-                val cred = credentials.value[platform] ?: continue
-                val previous = loginStates.value[platform]
-                val alive = try {
-                    adapter.checkAlive(cred)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: PlatformError.NeedRelogin) {
-                    false
-                } catch (_: Exception) {
-                    // 网络或限流失败不能证明登录失效。
-                    continue
-                }
+            val anyChecked = AtomicBoolean(false)
+            coroutineScope {
+                targets.map { (platform, adapter, cred) ->
+                    async {
+                        val previous = loginStates.value[platform]
+                        val alive = try {
+                            adapter.checkAlive(cred)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: PlatformError.NeedRelogin) {
+                            false
+                        } catch (_: Exception) {
+                            // 网络或限流失败不能证明登录失效。
+                            return@async
+                        }
+                        anyChecked.set(true)
+                        synchronized(this@SessionRepository) {
+                            if (loginStates.value[platform] === previous) markChecked(cred, alive)
+                        }
+                    }
+                }.awaitAll()
+            }
+            if (anyChecked.get()) {
                 synchronized(this@SessionRepository) {
-                    if (loginStates.value[platform] === previous) markChecked(cred, alive)
+                    lastVerifyAt = System.currentTimeMillis()
                 }
-                delay(200)
             }
         }
     }
@@ -123,7 +139,8 @@ class SessionRepository(
         val current = credentials.value[platform] ?: return
         val clean = newToken.trim()
         if (expectedToken != current.token || clean.isEmpty() || clean == current.token) return
-        save(current.copy(token = clean))
+        // 后台续期写盘失败不能中断正常业务响应
+        runCatching { save(current.copy(token = clean)) }
     }
 
     @Synchronized

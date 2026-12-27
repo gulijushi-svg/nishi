@@ -1,6 +1,5 @@
 package com.fengkao.timetable.ui.schedule
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -191,7 +190,7 @@ fun NoteViewSheet(
  */
 @Composable
 private fun NoteBigImage(path: String, onClick: () -> Unit) {
-    val bitmap = remember(path) { runCatching { BitmapFactory.decodeFile(path) }.getOrNull() }
+    val bitmap = rememberNoteImage(path, maxSide = 960)
     if (bitmap == null) {
         Box(
             Modifier
@@ -222,7 +221,7 @@ private fun NoteBigImage(path: String, onClick: () -> Unit) {
                 .clickable(onClick = onClick),
         ) {
             Image(
-                bitmap.asImageBitmap(),
+                bitmap,
                 contentDescription = "笔记图片",
                 modifier = Modifier.fillMaxSize(),
                 // 长图从顶部裁：笔记重点通常在第一行
@@ -236,7 +235,7 @@ private fun NoteBigImage(path: String, onClick: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FullScreenImage(path: String, onDismiss: () -> Unit) {
-    val bitmap = remember(path) { runCatching { BitmapFactory.decodeFile(path) }.getOrNull() }
+    val bitmap = rememberNoteImage(path, maxSide = 2048)
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -249,7 +248,7 @@ private fun FullScreenImage(path: String, onDismiss: () -> Unit) {
         ) {
             if (bitmap != null) {
                 Image(
-                    bitmap.asImageBitmap(),
+                    bitmap,
                     contentDescription = "笔记图片",
                     modifier = Modifier
                         .fillMaxSize()

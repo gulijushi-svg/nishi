@@ -45,9 +45,28 @@ class ElectricityApiTest {
         assertTrue(request.getHeader("Content-Type")!!.startsWith("application/x-www-form-urlencoded"))
         val form = formBody(request.body.readUtf8())
         assertEquals("getbindroom", form["method"])
-        assertTrue(form["encryptData"].orEmpty().isNotBlank())
+        assertTrue(form["jmData"].orEmpty().isNotBlank())
+        assertFalse(form.containsKey("encryptData"))
         assertTrue(form["randomStr"].orEmpty().isNotBlank())
         assertTrue(form["timestamp"].orEmpty().isNotBlank())
+    }
+
+    @Test
+    fun bindingReadsCurrentAndLegacyZoneResponses() {
+        // Synthetic encrypted {"result_":true,"body":{"result":"0","data":[{"id":1,"name":"西校区"}]}}.
+        val payload = "mb2y7DEYZnflu/FbZ2Q+XAzY30kb+GOACbA5o9ee0CedcN/Mmrp7980cu9xJmbZB" +
+            "ZNX4N5glKB+wxgV3MyvB2xzJel9WGmi8+XpCo6pDzyM="
+        for (field in listOf("jmData", "encryptData")) {
+            val response = """{"timestamp":"1234567890123","randomStr":"ABCDEFGHIJ","$field":"$payload"}"""
+            server.enqueue(MockResponse().setBody(response))
+
+            val zones = ElectricityBindingParser.parseAreas(api.zones(""))
+
+            assertEquals(field, listOf(ElectricityArea(1, "西校区")), zones)
+            val form = formBody(server.takeRequest().body.readUtf8())
+            assertEquals("getzonelist", form["method"])
+            assertTrue(form["jmData"].orEmpty().isNotBlank())
+        }
     }
 
     @Test

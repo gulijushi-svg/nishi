@@ -11,10 +11,27 @@ class WashStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("wash_account", Context.MODE_PRIVATE)
 
+    @Volatile private var cachedRawToken: String? = null
+    @Volatile private var cachedToken: String? = null
+
     fun token(): String {
         val stored = prefs.getString(KEY_TOKEN, "").orEmpty()
-        if (stored.isBlank()) return ""
-        return runCatching { Crypto.decrypt(stored) }.getOrElse {
+        if (stored.isBlank()) {
+            cachedRawToken = null
+            cachedToken = null
+            return ""
+        }
+        if (stored == cachedRawToken) {
+            cachedToken?.let { return it }
+        }
+        return runCatching {
+            Crypto.decrypt(stored).also {
+                cachedRawToken = stored
+                cachedToken = it
+            }
+        }.getOrElse {
+            cachedRawToken = null
+            cachedToken = null
             prefs.edit().remove(KEY_TOKEN).putBoolean(KEY_CREDENTIAL_INVALIDATED, true).apply()
             ""
         }
@@ -34,13 +51,19 @@ class WashStore(context: Context) {
         check(prefs.edit().putString(KEY_TOKEN, encrypted).putString(KEY_PHONE, phone).remove(KEY_CREDENTIAL_INVALIDATED).commit()) {
             "登录凭据保存失败，请重试"
         }
+        cachedRawToken = encrypted
+        cachedToken = token
+    }
+
+    private fun pendingKey(account: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(account.toByteArray())
+        return "pending." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
     }
 
     internal fun journal(): WashTradeJournal {
         val account = phone().trim()
         check(account.isNotBlank()) { "无法确认洗衣账户，请重新登录" }
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(account.toByteArray())
-        val key = "pending." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+        val key = pendingKey(account)
         return WashTradeJournal(
             read = { prefs.getString(key, null)?.let { Crypto.decrypt(it) } },
             write = { raw ->
@@ -51,7 +74,16 @@ class WashStore(context: Context) {
         )
     }
 
+    /** Only used when an unreadable pending entry blocks checkout and the user has manually verified orders. */
+    fun clearPendingForCurrentPhone() {
+        val account = phone().trim()
+        check(account.isNotBlank()) { "无法确认洗衣账户，请重新登录" }
+        check(prefs.edit().remove(pendingKey(account)).commit()) { "待核对订单清理失败" }
+    }
+
     fun clear() {
+        cachedRawToken = null
+        cachedToken = null
         prefs.edit().remove(KEY_TOKEN).remove(KEY_PHONE).remove(KEY_CREDENTIAL_INVALIDATED).apply()
     }
 

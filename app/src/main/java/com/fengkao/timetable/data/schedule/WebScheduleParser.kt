@@ -98,11 +98,13 @@ object WebScheduleParser {
         )
     }
 
-    private fun termOf(raw: String): Int = when (raw.trim()) {
+    private val digitsRegex = Regex("""\d+""")
+
+    private fun termOf(raw: String): Int = when (val cleaned = raw.trim()) {
         "3" -> 1
         "12" -> 2
         "16" -> 3
-        else -> raw.toIntOrNull()?.let { if (it > 2) 1 else it } ?: 1
+        else -> cleaned.toIntOrNull()?.takeIf { it in 1..3 } ?: 1
     }
 
     private fun dayOf(text: String): Int? {
@@ -122,22 +124,28 @@ object WebScheduleParser {
             val text = part.trim().removeSuffix("节").trim()
             if (text.isEmpty()) return@forEach
             if (text.contains("-")) {
-                val nums = Regex("""\d+""").findAll(text).map { it.value.toIntOrNull() }.toList()
+                val nums = digitsRegex.findAll(text).map { it.value.toIntOrNull() }.toList()
                 if (nums.size >= 2 && nums[0] != null && nums[1] != null) {
                     val a = nums[0]!!.coerceIn(1, 24)
-                    val b = nums[1]!!.coerceIn(a, 24)
-                    out += a to b
+                    val b = nums[1]!!.coerceIn(1, 24)
+                    out += minOf(a, b) to maxOf(a, b)
                 }
                 return@forEach
             }
             val digits = text.filter(Char::isDigit)
             if (digits.isEmpty()) return@forEach
-            if (digits.length >= 2 && digits.length % 2 == 0 && digits.startsWith("0")) {
+            if (digits.length >= 4 && digits.length % 2 == 0 && digits.startsWith("0")) {
                 val nums = digits.chunked(2).mapNotNull { it.toIntOrNull() }
                 var i = 0
                 while (i + 1 < nums.size) {
-                    out += nums[i].coerceIn(1, 24) to nums[i + 1].coerceIn(1, 24)
+                    val a = nums[i].coerceIn(1, 24)
+                    val b = nums[i + 1].coerceIn(1, 24)
+                    out += minOf(a, b) to maxOf(a, b)
                     i += 2
+                }
+                if (i < nums.size) {
+                    val last = nums[i].coerceIn(1, 24)
+                    out += last to last
                 }
             } else {
                 val n = digits.toIntOrNull() ?: return@forEach
@@ -155,9 +163,11 @@ object WebScheduleParser {
         text.split(",", "，", ";", "；").forEach { part0 ->
             val part = part0.trim()
             if (part.isEmpty()) return@forEach
-            val odd = part.contains("(单)") || part.contains("(单周)") || part.endsWith("单")
-            val even = part.contains("(双)") || part.contains("(双周)") || part.endsWith("双")
-            val numbers = Regex("""\d+""").findAll(part).map { it.value.toInt() }.toList()
+            val odd = part.contains("(单)") || part.contains("(单周)") ||
+                part.contains("（单）") || part.contains("（单周）") || part.endsWith("单")
+            val even = part.contains("(双)") || part.contains("(双周)") ||
+                part.contains("（双）") || part.contains("（双周）") || part.endsWith("双")
+            val numbers = digitsRegex.findAll(part).mapNotNull { it.value.toIntOrNull() }.toList()
             if (numbers.isEmpty()) return@forEach
             val start = numbers.first().coerceIn(1, 30)
             val end = (numbers.getOrNull(1) ?: start).coerceIn(start, 30)

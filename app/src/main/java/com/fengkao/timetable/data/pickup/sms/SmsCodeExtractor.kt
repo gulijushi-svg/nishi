@@ -35,9 +35,14 @@ object SmsCodeExtractor {
     private const val KEY_PICKED = "picked_ids"
     private const val DAYS = 3
     private const val RETENTION_MS = 7 * 86_400_000L
+    private const val CLOCK_SKEW_MS = 5 * 60_000L
     private const val KEY_DELETED = "deleted"
     private const val MAX_ITEMS = 100
     internal const val ENC_PREFIX = "enc:v1:"
+    @Volatile
+    private var cachedStoredRaw: String? = null
+    @Volatile
+    private var cachedParsedItems: List<SmsPickup> = emptyList()
 
     /** 通知栏或短信识别新增取件码时触发，通知快递页实时刷新 */
     val updates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -69,7 +74,7 @@ object SmsCodeExtractor {
     fun loadAll(ctx: Context): List<SmsPickup> {
         val prefs = prefs(ctx)
         val (decoded, needsRewrite) = loadStoredRaw(prefs)
-        val parsed = parseItems(decoded)
+        val parsed = cachedParse(decoded)
         val items = retained(parsed, System.currentTimeMillis(), recentDeletes(prefs))
         // 旧版测试包曾保存短信正文或明文取件记录，首次读取即迁移为加密的最少字段。
         if (needsRewrite || decoded.orEmpty() != serialize(items)) save(prefs, items)
@@ -112,7 +117,7 @@ object SmsCodeExtractor {
         val events = deleted.filter { ":v2:" in it }.mapTo(mutableSetOf()) { it.substringBeforeLast(':') }
         val removedIds = deleted.filter { ":v2:" in it }.mapTo(mutableSetOf()) { it.substringAfterLast(':') }
         return items.asSequence()
-            .filter { it.receivedAt in (now - RETENTION_MS)..now }
+            .filter { it.receivedAt in (now - RETENTION_MS)..(now + CLOCK_SKEW_MS) }
             .map { it.copy(id = normalizedId(it.id), station = normalStation(it.station)) }
             .filterNot {
                 it.receivedAt.toString() in legacyTimes ||
@@ -128,8 +133,13 @@ object SmsCodeExtractor {
             .putStringSet(KEY_DELETED, deleted)
         if (items.isEmpty()) {
             edit.remove(KEY_ITEMS)
+            cachedStoredRaw = ""
+            cachedParsedItems = emptyList()
         } else {
-            edit.putString(KEY_ITEMS, encodeStoredItems(serialize(items)))
+            val serialized = serialize(items)
+            edit.putString(KEY_ITEMS, encodeStoredItems(serialized))
+            cachedStoredRaw = serialized
+            cachedParsedItems = items
         }
         edit.apply()
     }
@@ -140,7 +150,7 @@ object SmsCodeExtractor {
         val existing = loadItems(prefs)
         val now = System.currentTimeMillis()
         val deleted = recentDeletes(prefs)
-        val keepDeleted = if (restore != null && restore.receivedAt in (now - RETENTION_MS)..now) {
+        val keepDeleted = if (restore != null && restore.receivedAt in (now - RETENTION_MS)..(now + CLOCK_SKEW_MS)) {
             afterExplicitAdd(deleted, restore)
         } else deleted
         val merged = retained(existing + found, now, keepDeleted)
@@ -223,8 +233,9 @@ object SmsCodeExtractor {
     private val namedStation = Regex("菜鸟驿站|快递驿站|妈妈驿站|丰巢智能柜|多多驿站")
     private val stationName = Regex("""(?:[\u4e00-\u9fa5]{2,12}(?:驿站|快递点|代收点|便利店|智能柜))""")
     internal val verification = Regex("验证码|校验码|验证如下|动态码|登录码|安全码|动态密码|一次性密码|OTP", RegexOption.IGNORE_CASE)
-    // 无「取件码」「凭…取件」等明确提示时，日期不能当作货架号。
-    private val calendarDate = Regex("""(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])-(?:19|20)[0-9]{2}""")
+    // 无「取件码」「凭…取件」等明确提示时，日期或客服热线不能当作货架号。
+    private val calendarDate = Regex("""(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])-(?:19|20)[0-9]{2}|(?:(?:19|20)[0-9]{2}|2[0-9])-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])""")
+    private val hotlineNumber = Regex("""(?:400|800|0\d{2,3})-\d{3,4}-\d{3,4}""")
 
     private fun normalStation(name: String) = namedStation.find(name)?.value ?: name
 
@@ -244,7 +255,9 @@ object SmsCodeExtractor {
         val code = guided.find(text)?.groupValues?.get(1)
             ?: byCode.find(text)?.groupValues?.get(1)
             ?: if (carrier.isNotBlank() || station.isNotBlank() || "快递" in text || "包裹" in text) {
-                segmented.findAll(text).map { it.value }.firstOrNull { !calendarDate.matches(it) }
+                segmented.findAll(text).map { it.value }.firstOrNull {
+                    !calendarDate.matches(it) && !hotlineNumber.matches(it) && PickupCodes.usable(it)
+                }
             } else null
         if (code == null || !PickupCodes.usable(code)) return null
         val number = WaybillNumbers.extractFromMessage(text)
@@ -274,7 +287,17 @@ object SmsCodeExtractor {
         }
     }
 
-    private fun loadItems(prefs: SharedPreferences): List<SmsPickup> = parseItems(loadStoredRaw(prefs).first)
+    private fun cachedParse(raw: String?): List<SmsPickup> {
+        val key = raw.orEmpty()
+        if (key.isEmpty()) return emptyList()
+        if (key == cachedStoredRaw) return cachedParsedItems
+        return parseItems(key).also {
+            cachedStoredRaw = key
+            cachedParsedItems = it
+        }
+    }
+
+    private fun loadItems(prefs: SharedPreferences): List<SmsPickup> = cachedParse(loadStoredRaw(prefs).first)
 
     private fun parseItems(raw: String?): List<SmsPickup> {
         if (raw.isNullOrBlank()) return emptyList()
