@@ -86,6 +86,16 @@ export function sessionSummary(entry) {
         mobile: entry.pickup.taobao.cred.mobile || '',
         nick: entry.pickup.taobao.cred.tracknick || '',
       } : { connected: false },
+      sf: entry.pickup?.sf && (entry.pickup.sf.mimpCookieHeader || entry.pickup.sf.yjyToken) ? {
+        connected: true,
+        phone: entry.pickup.sf.phone || '',
+        mobile: entry.pickup.sf.phone || '',
+        hasYjy: Boolean(entry.pickup.sf.yjyToken),
+      } : { connected: false },
+      pdd: entry.pickup?.pdd?.cred?.token ? {
+        connected: true,
+        userId: String(entry.pickup.pdd.cred.extra?.pdd_user_id || ''),
+      } : { connected: false },
     },
   }
 }

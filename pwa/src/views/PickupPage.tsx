@@ -6,9 +6,15 @@ import {
   Search, ShieldCheck, ShoppingBag, Sparkles, Store, Trash2, Truck, UserCheck, X,
 } from 'lucide-preact'
 import { api, isAccountSummary } from '../api'
-import { buildSfIdentityCode, encodeCode128Modules, extractSfStaticSeg, extractWaybill, parsePickupSms } from '../../pickup.js'
+import {
+  buildSfIdentityCode, encodeCode128Modules, extractSfStaticSeg, extractWaybill,
+  parsePickupSms, parsePickupSmsBatch, usablePickupCode,
+} from '../../pickup.js'
 import { BottomSheet } from '../components/BottomSheet'
 import { Segmented, maskPhone } from '../components/Primitives'
+import { SfHub } from './pickup/SfHub'
+import { PddAccountCard, PddIdentityCard, PddLoginModal, PddOfficialLinks } from './pickup/PddPanel'
+import { groupByStation, hasUsableCode } from '../pickupGroups'
 import type { AccountsSummary, ParcelItem } from '../types'
 import type { usePickupParcels } from '../usePickupParcels'
 import '../styles/pickup.css'
@@ -106,6 +112,11 @@ function fmtArrival(ts: number) {
   return sameDay ? `今天 ${hm}` : `${d.getMonth() + 1}/${d.getDate()} ${hm}`
 }
 
+function itemCanTrack(p: ParcelItem) {
+  if (p.source === 'sf' || p.source === 'pdd') return true
+  return Boolean(p.rawMeta?.stationId)
+}
+
 function carrierTone(carrier: string, source?: string): 'amber' | 'blue' | 'teal' {
   if (carrier.includes('顺丰')) return 'blue'
   if (source === 'taobao' || carrier.includes('菜鸟')) return 'amber'
@@ -134,6 +145,9 @@ export function PickupPage({
   onToast: (msg: string, err?: boolean) => void
 }) {
   const tbConnected = Boolean(accounts.pickup?.taobao?.connected)
+  const sfConnected = Boolean(accounts.pickup?.sf?.connected)
+  const pddConnected = Boolean(accounts.pickup?.pdd?.connected)
+  const anyConnected = tbConnected || sfConnected || pddConnected
   const { session, parcels } = pickup
   const [section, setSection] = useState<'packages' | 'identity'>('packages')
   const [statusTab, setStatusTab] = useState<'待取件' | '已签收'>('待取件')
@@ -154,8 +168,14 @@ export function PickupPage({
   const [manualCarrier, setManualCarrier] = useState('菜鸟驿站')
   const [manualWaybill, setManualWaybill] = useState('')
 
-  // 账号弹层（淘宝短信登录 / 多账号选择 / Cookie 兜底）
+  // 账号弹层（淘宝短信登录 / 多账号选择 / Cookie 兜底 / 顺丰 / 拼多多）
   const [acctOpen, setAcctOpen] = useState(false)
+  const [acctPlatform, setAcctPlatform] = useState<'taobao' | 'sf' | 'pdd'>('taobao')
+  const [switchingTb, setSwitchingTb] = useState(false)
+  const [pddLoginOpen, setPddLoginOpen] = useState(false)
+  const [stationFilter, setStationFilter] = useState<string | null>(null)
+  const [batchOpen, setBatchOpen] = useState(false)
+  const [batchText, setBatchText] = useState('')
   const [tbPhone, setTbPhone] = useState('')
   const [tbSms, setTbSms] = useState('')
   const [tbSmsSent, setTbSmsSent] = useState(false)
@@ -164,8 +184,8 @@ export function PickupPage({
   const [rawCookie, setRawCookie] = useState('')
   const [authBusy, setAuthBusy] = useState(false)
 
-  // 身份码状态（菜鸟出库码 / 淘宝身份码 / 顺丰离线动态码）
-  const [idKind, setIdKind] = useState<'cainiao' | 'taobao' | 'sf'>('cainiao')
+  // 身份码状态（菜鸟出库码 / 淘宝身份码 / 顺丰离线动态码 / 多多驿站出库码）
+  const [idKind, setIdKind] = useState<'cainiao' | 'taobao' | 'sf' | 'pdd'>('cainiao')
   const [idData, setIdData] = useState<IdentityPayload | null>(null)
   const [idLoading, setIdLoading] = useState(false)
   const [idError, setIdError] = useState('')
@@ -191,11 +211,17 @@ export function PickupPage({
     setRawCookie('')
     setCookieMode(false)
     setSearching(false)
+    setAcctPlatform('taobao')
+    setSwitchingTb(false)
+    setPddLoginOpen(false)
+    setStationFilter(null)
+    setBatchOpen(false)
+    setBatchText('')
   }, [session])
 
-  // 手机后台会暂停定时器，恢复时立即重新读取系统时间。
+  // 手机后台会暂停定时器，恢复时立即重新读取系统时间（顺丰每秒一码）。
   useEffect(() => {
-    if (section !== 'identity') return
+    if (section !== 'identity' && brightPass?.type !== 'sf') return
     const tick = () => setNowSec(Math.floor(Date.now() / 1000))
     tick()
     const t = window.setInterval(tick, 1000)
@@ -206,7 +232,42 @@ export function PickupPage({
       document.removeEventListener('visibilitychange', tick)
       window.removeEventListener('pageshow', tick)
     }
-  }, [section])
+  }, [section, brightPass?.type])
+
+  // 全屏亮码：纯白高亮背景 + 屏幕常亮（Screen Wake Lock）+ Esc 退出
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null)
+  useEffect(() => {
+    if (!brightPass) return
+    const nav = navigator as Navigator & { wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> } }
+    let cancelled = false
+    const acquire = async () => {
+      try {
+        if (!nav.wakeLock || document.visibilityState === 'hidden') return
+        const lock = await nav.wakeLock.request('screen')
+        if (cancelled) { await lock.release().catch(() => {}); return }
+        wakeLockRef.current = lock
+      } catch { /* unsupported or denied */ }
+    }
+    const release = () => {
+      const l = wakeLockRef.current
+      wakeLockRef.current = null
+      if (l) l.release().catch(() => {})
+    }
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') release()
+      else acquire()
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setBrightPass(null) }
+    void acquire()
+    document.addEventListener('visibilitychange', onVis)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      cancelled = true
+      release()
+      document.removeEventListener('visibilitychange', onVis)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [Boolean(brightPass)])
 
   const sfLiveCode = useMemo(() => (sfSeg ? buildSfIdentityCode(nowSec, sfSeg) : ''), [sfSeg, nowSec])
   const brightCode = brightPass?.type === 'sf' ? sfLiveCode : brightPass?.code
@@ -216,9 +277,17 @@ export function PickupPage({
     return parsePickupSms(quickInput) as ParcelItem | null
   }, [quickInput])
 
-  const pending = useMemo(() => parcels.filter(p => p.status === '待取件'), [parcels])
-  const done = useMemo(() => parcels.filter(p => p.status === '已签收'), [parcels])
-  const visible = statusTab === '待取件' ? pending : done
+  const segments = useMemo(() => {
+    const list = parcels.filter(p => !p.transit)
+    return { pending: list.filter(p => p.status === '待取件'), done: list.filter(p => p.status === '已签收') }
+  }, [parcels])
+  const pending = segments.pending
+  const done = segments.done
+  const stationGroups = useMemo(() => groupByStation(statusTab === '待取件' ? pending : done), [pending, done, statusTab])
+  const visible = useMemo(
+    () => (stationFilter ? (statusTab === '待取件' ? pending : done).filter(p => (p.station || '').trim() === stationFilter) : (statusTab === '待取件' ? pending : done)),
+    [pending, done, statusTab, stationFilter],
+  )
 
   const stationSummary = useMemo(() => {
     const counts = new Map<string, number>()
@@ -233,7 +302,7 @@ export function PickupPage({
     if (syncing) return
     const count = await pickup.sync()
     if (count !== undefined && !session.aborted) {
-      onToast(count ? `已同步 ${count} 条菜鸟/淘宝包裹` : '已刷新，当前暂无待取包裹')
+      onToast(count !== undefined ? `已同步 ${count} 条淘宝包裹` + (sfConnected || pddConnected ? '（含顺丰/多多同步）' : '') : '已同步顺丰/多多驿站包裹')
     }
   }
 
@@ -276,27 +345,40 @@ export function PickupPage({
     }
     const no = extractWaybill(raw)
     if (no) {
-      if (tbConnected) {
+      const endpoints: string[] = []
+      if (tbConnected) endpoints.push('/api/pickup/taobao/search')
+      if (sfConnected) endpoints.push('/api/pickup/sf/search')
+      if (pddConnected) endpoints.push('/api/pickup/pdd/search')
+      if (endpoints.length) {
         if (syncing) return
         setSearching(true)
         try {
-          const res = await api<{ item: ParcelItem | null }>('/api/pickup/taobao/search', { trackingNo: no }, session)
+          const settled = await Promise.allSettled(
+            endpoints.map(ep => api<{ item: ParcelItem | null }>(ep, { trackingNo: no }, session)),
+          )
           if (session.aborted) return
-          if (res.item) {
-            pickup.upsert(res.item)
+          const found = settled
+            .map(r => (r.status === 'fulfilled' ? r.value.item : null))
+            .filter((x): x is ParcelItem => Boolean(x))
+            .sort((a, b) => Number(hasUsableCode(b)) - Number(hasUsableCode(a)))[0]
+          if (found) {
+            const src = endpoints.length && found.source ? found.source : (tbConnected ? 'taobao' : found.source)
+            pickup.upsert({ ...found, source: src as ParcelItem['source'] })
             setQuickInput('')
-            setStatusTab(res.item.status)
-            return onToast(res.item.code ? `已查到取件码 ${res.item.code}` : `已查到运单 ${no}`)
+            setStatusTab(found.status || '待取件')
+            return onToast(found.code ? `已查到取件码 ${found.code}` : `已查到运单 ${no}，取件码待入库`)
           }
-          onToast(`未在驿站查到运单 ${no}，可点「手动添码」记录`, true)
-        } catch (err) {
-          if (!session.aborted) onToast(err instanceof Error ? err.message : '运单查询失败', true)
+          const errReason = settled.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined
+          onToast(
+            errReason ? String(errReason.reason?.message || '运单查询失败') : `未在已连接驿站查到运单 ${no}，可点「手动添码」记录`,
+            Boolean(errReason),
+          )
         } finally { if (!session.aborted) setSearching(false) }
         return
       }
       setManualWaybill(no)
       setManualOpen(true)
-      return onToast('已提取运单号，补填取件码即可保存（或登录淘宝自动反查）')
+      return onToast('已提取运单号，补填取件码即可保存（或登录淘宝/顺丰/拼多多自动反查）')
     }
     onToast('未识别到取件码或完整运单号（登录验证码短信已自动过滤）', true)
   }
@@ -316,7 +398,7 @@ export function PickupPage({
   const saveManual = (e: Event) => {
     e.preventDefault()
     const code = manualCode.trim()
-    if (!code) return onToast('请填写取件码', true)
+    if (!code || code.length > 24 || /\s/.test(code)) return onToast('请输入有效的取件码（不含空格，24 位以内）', true)
     const item: ParcelItem = {
       source: 'local',
       code,
@@ -335,22 +417,54 @@ export function PickupPage({
   }
 
   const openDetail = async (item: ParcelItem) => {
-    if (!tbConnected || !item.rawMeta?.stationId || !item.trackingNo) {
-      return onToast('本地手动记录无远端物流轨迹，登录淘宝同步后可查看完整轨迹')
-    }
+    if (!item.trackingNo) return onToast('校园取件码记录不含完整运单号，可使用驿站官方入口查看')
     setDetailSheet({ item, loading: true, data: null, err: '' })
     try {
-      const res = await api<{ detail: ParcelDetailPayload }>('/api/pickup/taobao/detail', {
-        trackingNo: item.trackingNo,
-        stationId: item.rawMeta.stationId,
-        stationType: item.rawMeta.stationType,
-        cpCode: item.rawMeta.cpCode,
-      }, session)
+      let res: { detail: ParcelDetailPayload }
+      if (item.source === 'sf') {
+        res = await api<{ detail: ParcelDetailPayload }>('/api/pickup/sf/detail', { trackingNo: item.trackingNo }, session)
+      } else if (item.source === 'pdd') {
+        res = await api<{ detail: ParcelDetailPayload }>('/api/pickup/pdd/detail', {
+          trackingNo: item.trackingNo,
+          shippingId: item.rawMeta?.shippingId || item.rawMeta?.cpCode || '',
+          orderSn: item.rawMeta?.orderSn || '',
+        }, session)
+      } else {
+        if (!tbConnected || !item.rawMeta?.stationId) {
+          setDetailSheet(prev => prev ? { ...prev, loading: false, err: '该包裹暂无远端轨迹入口，可登录淘宝同步后重试' } : prev)
+          return
+        }
+        res = await api<{ detail: ParcelDetailPayload }>('/api/pickup/taobao/detail', {
+          trackingNo: item.trackingNo,
+          stationId: item.rawMeta.stationId,
+          stationType: item.rawMeta.stationType,
+          cpCode: item.rawMeta.cpCode,
+        }, session)
+      }
       if (!session.aborted) setDetailSheet(prev => prev?.item === item ? { item, loading: false, data: res.detail, err: '' } : prev)
     } catch (err) {
       if (!session.aborted) setDetailSheet(prev => prev?.item === item ? { item, loading: false, data: null, err: err instanceof Error ? err.message : '加载轨迹失败' } : prev)
     }
   }
+
+  // 身份码到期或从后台恢复时自动补拉（菜鸟 / 淘宝身份码 3 分钟、出库码 2 分钟有效期）
+  useEffect(() => {
+    if (section !== 'identity' || (idKind !== 'cainiao' && idKind !== 'taobao') || !tbConnected || !idData) return
+    if (!idData.expireAt) return
+    const wait = Math.max(1000, idData.expireAt - Date.now() + 1500)
+    const t = window.setTimeout(() => { if (!document.hidden) fetchIdentity(idKind) }, wait)
+    return () => window.clearTimeout(t)
+  }, [section, idKind, tbConnected, idData?.expireAt])
+
+  useEffect(() => {
+    if (section !== 'identity' || (idKind !== 'cainiao' && idKind !== 'taobao') || !tbConnected) return
+    const onVis = () => {
+      if (document.visibilityState !== 'visible') return
+      if (!idData || !idData.expireAt || idData.expireAt - Date.now() < 20_000) fetchIdentity(idKind)
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [section, idKind, tbConnected, Boolean(idData)])
 
   // ---- 淘宝短信登录流程 ----
   const finishLogin = (result: LoginResult) => {
@@ -440,6 +554,36 @@ export function PickupPage({
     onToast('已移除顺丰身份码配置')
   }
 
+  // SfHub 通过此回调直接缓存 10 位静态段（SfHub 自己会弹 toast，这里静默保存）
+  const persistSfSeg = (raw: string) => {
+    const seg = extractSfStaticSeg(raw)
+    if (!seg) return
+    try { localStorage.setItem(SF_SEG_KEY, seg) } catch { /* ignore */ }
+    setSfSeg(seg)
+  }
+
+  const refreshSfSegOnline = async () => {
+    try {
+      const res = await api<{ staticSeg?: string | null }>('/api/pickup/sf/identity', {})
+      if (res.staticSeg) {
+        persistSfSeg(res.staticSeg)
+        onToast('已在线更新顺丰离线身份码')
+      } else onToast('未获取到顺丰身份码，请稍后重试', true)
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '在线获取顺丰身份码失败', true)
+    }
+  }
+
+  const importBatchSms = () => {
+    const items = parsePickupSmsBatch(batchText) as ParcelItem[]
+    if (!items.length) return onToast('未识别到有效取件短信（登录验证码短信已自动过滤）', true)
+    for (const item of items) onAddParcel({ ...item, source: 'local' })
+    setBatchOpen(false)
+    setBatchText('')
+    setStatusTab('待取件')
+    onToast(`已批量存入 ${items.length} 条取件码`)
+  }
+
   const remainSec = idData?.expireAt ? Math.max(0, Math.floor((idData.expireAt - nowSec * 1000) / 1000)) : 0
   const totalSec = idData?.kind === 'taobao' ? 180 : 120
   const remainPct = Math.min(100, Math.max(0, (remainSec / totalSec) * 100))
@@ -453,15 +597,17 @@ export function PickupPage({
         </button>
         <h1>快递取件</h1>
         <div class="sub-right">
-          <button type="button" class={`pickup-acct-pill ${tbConnected ? 'on' : ''}`} onClick={() => setAcctOpen(true)}>
-            <i />{tbConnected ? (accounts.pickup?.taobao?.nick || maskPhone(accounts.pickup?.taobao?.mobile) || '已连菜鸟') : '绑定账号'}
+          <button type="button" class={`pickup-acct-pill ${anyConnected ? 'on' : ''}`} onClick={() => { setAcctOpen(true); setSwitchingTb(false) }}>
+            <i />{tbConnected
+              ? (accounts.pickup?.taobao?.nick || maskPhone(accounts.pickup?.taobao?.mobile) || '已连菜鸟')
+              : sfConnected ? '顺丰已连' : pddConnected ? '多多已连' : '绑定账号'}
           </button>
         </div>
       </header>
 
       <div class="sub-pad pickup-sheet">
         {/* 有包裹或已连账号时才展示紧凑票据摘要条，未绑定空态零冗余占位 */}
-        {(pending.length > 0 || tbConnected) && (
+        {(pending.length > 0 || anyConnected) && (
           <section class="pickup-summary-bar">
             <div>
               <span class="pickup-hero-label">待取包裹</span>
@@ -474,13 +620,19 @@ export function PickupPage({
               {stationSummary.length > 0 && (
                 <div class="pickup-station-chips">
                   {stationSummary.map(([st, cnt]) => (
-                    <span key={st} class="pickup-st-chip">
+                    <button
+                      key={st}
+                      type="button"
+                      class={`pickup-st-chip ${stationFilter === st ? 'active' : ''}`}
+                      aria-pressed={stationFilter === st}
+                      onClick={() => setStationFilter(stationFilter === st ? null : st)}
+                    >
                       <MapPin size={11} />{st} · {cnt}
-                    </span>
+                    </button>
                   ))}
                 </div>
               )}
-              {tbConnected && (
+              {anyConnected && (
                 <button type="button" class="btn soft sm" onClick={syncTaobaoPackages} disabled={syncing}>
                   <RefreshCw size={14} class={syncing ? 'spin' : ''} />同步驿站
                 </button>
@@ -508,7 +660,7 @@ export function PickupPage({
                 <input
                   value={quickInput}
                   onInput={e => setQuickInput((e.target as HTMLInputElement).value)}
-                  placeholder="粘贴取件短信识码，或输运单号"
+                  placeholder="粘贴取件短信，或输单号查菜鸟/顺丰/多多"
                 />
                 {quickInput ? (
                   <button type="submit" class="pickup-omni-go" disabled={syncing}>
@@ -531,11 +683,12 @@ export function PickupPage({
 
               <div class="pickup-quick-bar">
                 <button type="button" onClick={pasteFromClipboard}><ClipboardPaste size={13} />粘贴短信</button>
+                <button type="button" onClick={() => setBatchOpen(true)}><ClipboardPaste size={13} />批量识别</button>
                 <button type="button" onClick={() => setManualOpen(true)}><Plus size={13} />手动添码</button>
               </div>
             </form>
 
-            {tbConnected && pickup.error && (
+            {anyConnected && pickup.error && (
               <div class="id-error-box" role="alert">
                 <p>同步包裹失败 · {pickup.error}</p>
                 <button type="button" class="btn soft sm" onClick={syncTaobaoPackages} disabled={syncing}>重新同步</button>
@@ -577,7 +730,7 @@ export function PickupPage({
                           >
                             {p.code || '待入库 / 无取件码'}
                           </button>
-                          {p.code && (
+                          {p.code && hasUsableCode(p) && (
                             <button
                               type="button"
                               class={`ticket-pass-toggle ${expanded ? 'open' : ''}`}
@@ -596,7 +749,7 @@ export function PickupPage({
                         )}
                       </div>
 
-                      {expanded && p.code && (
+                      {expanded && p.code && hasUsableCode(p) && (
                         <div class="ticket-pass-box">
                           <div class="pass-scan-surface">
                             {codeFormat === 'barcode' ? <BarcodeSvg value={p.code} /> : <QrSvg value={p.code} size={172} />}
@@ -632,7 +785,7 @@ export function PickupPage({
                         >
                           <Copy size={13} />复制
                         </button>
-                        {p.rawMeta?.stationId && (
+                        {p.trackingNo && (itemCanTrack(p)) && (
                           <button type="button" class="ticket-act" onClick={() => openDetail(p)}>
                             <Truck size={13} />轨迹
                           </button>
@@ -678,26 +831,25 @@ export function PickupPage({
                   : statusTab === '待取件' ? '当前没有待取包裹' : '还没有已签收记录'}</strong>
                 <p>
                   {statusTab === '待取件'
-                    ? (tbConnected ? '点击右上角「同步驿站」拉取最新包裹，或直接粘贴取件短信离线存码。' : '绑定淘宝账号即可自动同步菜鸟驿站取件码与身份码，也可直接粘贴短信离线存码。')
-                    : '取出包裹后点击卡片上的「已取出」，记录会归档到这里。'}
+                    ? (anyConnected ? '点击「同步驿站」拉取最新包裹，或直接粘贴取件短信离线存码。' : '支持绑定淘宝/菜鸟、顺丰或拼多多（多多驿站），也可直接粘贴取件短信离线存码。')
+                    : '取出包裹后点击卡片上的「标记已取」，记录会归档到这里，重新同步也不会重复出现。'}
                 </p>
-                {statusTab === '待取件' && !tbConnected && (
+                {statusTab === '待取件' && !anyConnected && (
                   <div class="pickup-empty-acts">
                     <button type="button" class="btn primary sm" onClick={() => setAcctOpen(true)}>
-                      <UserCheck size={14} />连接淘宝 / 菜鸟
+                      <UserCheck size={14} />连接快递账号
                     </button>
                   </div>
                 )}
               </div>
             )}
 
-            <div class="section-label"><span>官方驿站直达</span></div>
+            <div class="section-label"><span>官方驿站直达</span><small>微信/官方 App 为准</small></div>
             <div class="pickup-links">
               {([
-                ['菜鸟驿站', 'https://www.cainiao.com/', Store],
-                ['淘宝物流', 'https://m.taobao.com/', ShoppingBag],
-                ['拼多多', 'https://mobile.yangkeduo.com/', Package],
-                ['顺丰速运', 'https://www.sf-express.com/', Truck],
+                ['菜鸟出库码 H5', 'https://page.cainiao.com/cn-app-web/identity-code/index.html#/', Store],
+                ['淘宝身份码 H5', 'https://pages-fast.m.taobao.com/wow/z/uniapp/1011717/last-mile-fe/end-collect-platform/identity-code', ShoppingBag],
+                ['顺丰速运官网', 'https://www.sf-express.com/', Truck],
               ] as const).map(([name, href, LinkIcon]) => (
                 <a key={name} href={href} target="_blank" rel="noopener noreferrer" class="pickup-link-chip">
                   <LinkIcon size={15} strokeWidth={1.8} class="pl-ico" aria-hidden="true" />
@@ -706,15 +858,17 @@ export function PickupPage({
                 </a>
               ))}
             </div>
+            <PddOfficialLinks />
           </>
         ) : (
           /* ==================== 驿站身份码 Tab ==================== */
           <div class="identity-zone">
-            <div class="id-platform-row">
+            <div class="id-platform-row is-four">
               {([
                 ['cainiao', '菜鸟出库码', '条形码'],
                 ['taobao', '淘宝身份码', '二维码'],
                 ['sf', '顺丰身份码', '离线动态'],
+                ['pdd', '多多出库码', '多多驿站'],
               ] as const).map(([k, label, sub]) => (
                 <button
                   key={k}
@@ -729,61 +883,82 @@ export function PickupPage({
             </div>
 
             {idKind === 'sf' ? (
-              sfSeg ? (
-                <div class="id-pass-card">
-                  <div class="id-pass-head">
-                    <div>
-                      <span class="id-pass-tag sf">顺丰速运 · 本地实时动态码</span>
-                      <strong>对准驿站/丰巢扫描枪出库</strong>
+              <>
+                {sfSeg ? (
+                  <div class="id-pass-card">
+                    <div class="id-pass-head">
+                      <div>
+                        <span class="id-pass-tag sf">顺丰速运 · 本地实时动态码</span>
+                        <strong>对准驿站/丰巢扫描枪出库</strong>
+                      </div>
+                      <button type="button" class="btn-text danger" onClick={clearSfSeg}>解绑</button>
                     </div>
-                    <button type="button" class="btn-text danger" onClick={clearSfSeg}>解绑</button>
-                  </div>
-                  <div class="pass-scan-surface lg">
-                    <BarcodeSvg value={sfLiveCode} tall />
-                    <strong class="pass-scan-text mono">{sfLiveCode}</strong>
-                  </div>
-                  <div class="id-pass-foot">
-                    <span><ShieldCheck size={14} />按秒自动更新 · 断网可用</span>
-                    <button
-                      type="button"
-                      class="btn soft sm"
-                      onClick={() => setBrightPass({
-                        title: '顺丰动态身份码',
-                        subtitle: '本地实时生成 · 请对准高拍仪',
-                        type: 'sf',
-                      })}
-                    >
-                      <Maximize2 size={14} />全屏亮码
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div class="id-setup-card">
-                  <div class="id-setup-head">
-                    <Barcode size={20} />
-                    <div>
-                      <strong>配置顺丰离线动态身份码</strong>
-                      <p>顺丰身份码静态段永久有效。扫描或粘贴一次你在顺丰小程序看到的身份码（含 <code>ACS</code>）或 10 位静态段，之后泥石离线每秒自动生成新码。</p>
+                    <div class="pass-scan-surface lg">
+                      <BarcodeSvg value={sfLiveCode} tall />
+                      <strong class="pass-scan-text mono">{sfLiveCode}</strong>
                     </div>
+                    <div class="id-pass-foot">
+                      <span><ShieldCheck size={14} />按秒自动更新 · 断网可用</span>
+                      <button
+                        type="button"
+                        class="btn soft sm"
+                        onClick={() => setBrightPass({
+                          title: '顺丰动态身份码',
+                          subtitle: '本地实时生成 · 请对准高拍仪',
+                          type: 'sf',
+                        })}
+                      >
+                        <Maximize2 size={14} />全屏亮码
+                      </button>
+                    </div>
+                    {sfConnected && (
+                      <div class="id-online-row">
+                        <button type="button" class="btn-text" onClick={refreshSfSegOnline}>在线刷新顺丰身份码</button>
+                      </div>
+                    )}
                   </div>
-                  <div class="field" style={{ marginBottom: 10 }}>
-                    <input
-                      class="sf-seg-input"
-                      value={sfInput}
-                      onInput={e => setSfInput((e.target as HTMLInputElement).value)}
-                      placeholder="粘贴完整顺丰身份码（如 150610521ACS…）或 10 位静态段"
-                    />
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button type="button" class="btn primary" style={{ flex: 1 }} onClick={() => saveSfSeg(sfInput)}>
-                      保存并生成动态码
+                ) : (
+                  <div class="id-setup-card">
+                    <div class="id-setup-head">
+                      <Barcode size={20} />
+                      <div>
+                        <strong>配置顺丰离线动态身份码</strong>
+                        <p>顺丰身份码静态段永久有效。登录顺丰自动提取，或粘贴顺丰身份码（含 <code>ACS</code>）/ 10 位静态段，之后离线每秒自动生成新码。</p>
+                      </div>
+                    </div>
+                    {sfConnected && (
+                      <button type="button" class="btn soft full" style={{ marginBottom: 10 }} onClick={refreshSfSegOnline}>
+                        从已登录顺丰在线提取身份码
+                      </button>
+                    )}
+                    <div class="field" style={{ marginBottom: 10 }}>
+                      <input
+                        class="sf-seg-input"
+                        value={sfInput}
+                        onInput={e => setSfInput((e.target as HTMLInputElement).value)}
+                        placeholder="粘贴完整顺丰身份码（如 150610521ACS…）或 10 位静态段"
+                      />
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button type="button" class="btn primary" style={{ flex: 1 }} onClick={() => saveSfSeg(sfInput)}>
+                        保存并生成动态码
+                      </button>
+                      <button type="button" class="btn soft" onClick={() => onOpenScanner(v => saveSfSeg(v))}>
+                        <QrCode size={16} />扫码录入
+                      </button>
+                    </div>
+                    <button type="button" class="btn-text" style={{ marginTop: 8 }} onClick={() => { setAcctOpen(true); setAcctPlatform('sf') }}>
+                      登录顺丰账号自动提取静态段
                     </button>
-                    <button type="button" class="btn soft" onClick={() => onOpenScanner(v => saveSfSeg(v))}>
-                      <QrCode size={16} />扫码录入
-                    </button>
                   </div>
-                </div>
-              )
+                )}
+              </>
+            ) : idKind === 'pdd' ? (
+              <PddIdentityCard
+                connected={pddConnected}
+                onLoginClick={() => setPddLoginOpen(true)}
+                onToast={onToast}
+              />
             ) : !tbConnected ? (
               <div class="id-setup-card">
                 <div class="id-setup-head">
@@ -879,9 +1054,66 @@ export function PickupPage({
         </form>
       </BottomSheet>
 
-      {/* 淘宝 / 菜鸟账号绑定弹层 */}
-      <BottomSheet open={acctOpen} title="快递账号管理" onClose={() => setAcctOpen(false)}>
-        {tbConnected ? (
+      {/* 批量短信识别弹层 */}
+      <BottomSheet open={batchOpen} title="批量识别取件短信" onClose={() => setBatchOpen(false)}>
+        <p style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--ink-mid)', lineHeight: 1.6 }}>
+          一次粘贴多条取件短信（按换行分隔），自动过滤登录验证码短信，最多识别 30 条，仅保存在本机。
+        </p>
+        <div class="field">
+          <textarea rows={6} value={batchText} onInput={e => setBatchText((e.target as HTMLTextAreaElement).value)} placeholder="粘贴多条取件短信，每条一行…" />
+        </div>
+        <button type="submit" class="btn primary full" disabled={!batchText.trim()} onClick={importBatchSms}>
+          识别并加入待取列表
+        </button>
+      </BottomSheet>
+
+      {/* 淘宝 / 菜鸟 / 顺丰 / 拼多多账号管理弹层 */}
+      <BottomSheet
+        open={acctOpen}
+        title={acctPlatform === 'taobao' ? '淘宝 / 菜鸟账号' : acctPlatform === 'sf' ? '顺丰速运账号' : '拼多多（多多驿站）'}
+        onClose={() => { setAcctOpen(false); setSwitchingTb(false) }}
+      >
+        <div class="acct-plat-tabs" role="tablist" aria-label="快递平台">
+          {([
+            ['taobao', '淘宝 / 菜鸟'],
+            ['sf', '顺丰'],
+            ['pdd', '拼多多'],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={acctPlatform === key}
+              class={`acct-plat-tab ${acctPlatform === key ? 'active' : ''}`}
+              onClick={() => setAcctPlatform(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {acctPlatform === 'sf' ? (
+          <SfHub
+            accounts={accounts}
+            session={session}
+            sfSeg={sfSeg}
+            onSaveSfSeg={persistSfSeg}
+            onAccountsChange={onAccountsChange}
+            onRefreshParcels={async () => { await pickup.sync(); await pickup.syncExtras() }}
+            onToast={onToast}
+          />
+        ) : acctPlatform === 'pdd' ? (
+          <PddAccountCard
+            accounts={accounts}
+            session={session}
+            onAccountsChange={acc => {
+              onAccountsChange(acc)
+              void pickup.sync()
+            }}
+            onSynced={async () => { await pickup.sync() }}
+            onToast={onToast}
+          />
+        ) : tbConnected && !switchingTb ? (
           <div class="pickup-acct-connected">
             <div class="pac-row">
               <span class="pac-dot" />
@@ -894,8 +1126,13 @@ export function PickupPage({
               <button type="button" class="btn primary" disabled={syncing || authBusy} onClick={() => { setAcctOpen(false); syncTaobaoPackages() }}>
                 <RefreshCw size={15} />立即同步包裹
               </button>
-              <button type="button" class="btn danger" disabled={authBusy} onClick={logoutTaobao}>
+              <button type="button" class="btn danger" disabled={authBusy} onClick={() => { logoutTaobao(); setSwitchingTb(false) }}>
                 <LogOut size={15} />退出账号
+              </button>
+            </div>
+            <div style={{ marginTop: 10, textAlign: 'center' }}>
+              <button type="button" class="btn-text" disabled={authBusy} onClick={() => { setSwitchingTb(true); setTbSms(''); setTbChoices([]) }}>
+                切换淘宝账号（登录新账号替换当前）
               </button>
             </div>
           </div>
@@ -967,9 +1204,22 @@ export function PickupPage({
             )}
           </div>
         )}
+        {switchingTb && (
+          <div style={{ marginTop: 8 }}>
+            <button type="button" class="btn-text" onClick={() => setSwitchingTb(false)}>返回当前账号</button>
+          </div>
+        )}
       </BottomSheet>
 
-      {/* 物流轨迹弹层 */}
+      <PddLoginModal
+        open={pddLoginOpen}
+        onClose={() => setPddLoginOpen(false)}
+        onConnected={acc => {
+          onAccountsChange(acc)
+          void pickup.sync()
+        }}
+        onToast={onToast}
+      />
       <BottomSheet
         open={Boolean(detailSheet)}
         title={detailSheet?.item.station || '包裹物流轨迹'}
@@ -1008,8 +1258,8 @@ export function PickupPage({
 
       {/* 全屏高亮度扫码展示层 */}
       {brightPass && brightCode && (
-        <div class="bright-pass-overlay" role="dialog" aria-modal="true" aria-label={brightPass.title} onClick={() => setBrightPass(null)}>
-          <div class="bright-pass-card" onClick={e => e.stopPropagation()}>
+          <div class="bright-pass-overlay" role="dialog" aria-modal="true" aria-label={brightPass.title}>
+          <div class="bright-pass-card">
             <div class="bright-pass-top">
               <div>
                 <strong>{brightPass.title}</strong>

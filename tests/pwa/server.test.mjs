@@ -162,6 +162,7 @@ test('integrated HTTP server exposes all /api routes and blocks /server/* static
     }
     if (u.includes('i.ilife798.com/api/v1/acc/login?')) return makeRes({ code: 0, data: { al: { token: 'wtok' } } })
     if (u.includes('i.ilife798.com/api/v1/ui/app/master')) return makeRes({ code: 0, data: { account: '138', favos: [{ id: 'DEV01', name: '东区3楼饮水机' }] } })
+    if (u.includes('i.ilife798.com/api/v1/ui/app/dev/status')) return makeRes({ code: 0, data: { device: { id: 'DEV01', status: 1, gene: { status: 99 } } } })
     if (u.includes('i.ilife798.com/api/v1/dev/start')) return makeRes({ code: 0 })
     if (u.includes('userapi.qiekj.com/user/reg')) return makeRes({ code: 0, data: { token: 'washtok' } })
     if (u.includes('userapi.qiekj.com/user/info')) return makeRes({ code: 0, data: { id: 'u1', phone: '13800138000', balance: '12.50' } })

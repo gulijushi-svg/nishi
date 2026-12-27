@@ -29,6 +29,7 @@ export function ElectricityPage({
   const [busy, setBusy] = useState<'query' | 'area' | 'bind' | ''>('')
   const [error, setError] = useState('')
   const [notBound, setNotBound] = useState(false)
+  const [manageOpen, setManageOpen] = useState(() => saved.rooms.length === 0 && !saved.account.trim())
   const [open, setOpen] = useState(false)
   const [path, setPath] = useState<Area[]>([])
   const [options, setOptions] = useState<Area[]>([])
@@ -193,30 +194,47 @@ export function ElectricityPage({
           )}
         </section>
 
-        <form class="card meter-form" onSubmit={e => { e.preventDefault(); if (!busy) void query() }}>
-          <div class="field">
-            <label for="meter-account">查询学号</label>
-            <div class="captcha-row">
-              <input id="meter-account" value={account} inputMode="numeric" maxLength={32}
-                disabled={!!busy} autoComplete="off" enterKeyHint="search" placeholder="输入你的学号"
-                onInput={e => { setInput(e.currentTarget.value); setError(''); setNotBound(false) }} />
-              <button type="submit" class="btn primary" disabled={!!busy}>
-                {busy === 'query' ? '查询中…' : '查询电量'}
-              </button>
-            </div>
+        {(saved.rooms.length > 0 || saved.account.trim()) ? (
+          <div class="meter-manage-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '0 4px', marginBottom: manageOpen ? 8 : 12 }}>
+            <button
+              type="button"
+              class="btn-text"
+              style={{ paddingLeft: 0, color: 'var(--ink-mid)' }}
+              aria-expanded={manageOpen}
+              aria-controls="meter-manage-panel"
+              onClick={() => setManageOpen(v => !v)}
+            >
+              管理绑定宿舍 <ChevronRight size={14} style={{ transform: manageOpen ? 'rotate(90deg)' : undefined }} />
+            </button>
+            {saved.account && <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>学号 {saved.account.slice(0, -4).replace(/\d/g, '*')}{saved.account.slice(-4)}</span>}
           </div>
-          {error && <div class="meter-message" role="alert">
-            <AlertCircle size={17} />
-            <div>{error}
-              {!!rooms.length && <small>上方保留了上次查询的读数。</small>}
+        ) : null}
+        {manageOpen && (
+          <form id="meter-manage-panel" class="card meter-form" onSubmit={e => { e.preventDefault(); if (!busy) void query() }}>
+            <div class="field">
+              <label for="meter-account">查询学号</label>
+              <div class="captcha-row">
+                <input id="meter-account" value={account} inputMode="numeric" maxLength={32}
+                  disabled={!!busy} autoComplete="off" enterKeyHint="search" placeholder="输入你的学号"
+                  onInput={e => { setInput(e.currentTarget.value); setError(''); setNotBound(false) }} />
+                <button type="submit" class="btn primary" disabled={!!busy}>
+                  {busy === 'query' ? '查询中…' : '查询电量'}
+                </button>
+              </div>
             </div>
-          </div>}
-          {notBound && <p class="meter-hint" role="status">该学号还没有绑定宿舍，请先选择房间。</p>}
-          <button type="button" class="btn soft full" onClick={openBinding} disabled={!!busy}>
-            <Building2 size={16} />
-            {!accounts.teaching.connected ? '登录教务后绑定宿舍' : rooms.length ? '更换绑定房间' : '按校区和楼栋绑定宿舍'}
-          </button>
-        </form>
+            {notBound && <p class="meter-hint" role="status">该学号还没有绑定宿舍，请先选择房间。</p>}
+            <button type="button" class="btn soft full" onClick={openBinding} disabled={!!busy}>
+              <Building2 size={16} />
+              {!accounts.teaching.connected ? '登录教务后绑定宿舍' : rooms.length ? '更换绑定房间' : '按校区和楼栋绑定宿舍'}
+            </button>
+          </form>
+        )}
+        {error && <div class="meter-message" style={{ marginBottom: 12 }} role="alert">
+          <AlertCircle size={17} />
+          <div>{error}
+            {!!rooms.length && <small>上方保留了上次查询的读数。</small>}
+          </div>
+        </div>}
 
         <div class="card meter-threshold">
           <label for="meter-threshold">低电量提醒</label>

@@ -39,6 +39,35 @@ function usableCode(code) {
     && !/[Xx]{2,}/.test(code) && !/^\d{9,}$/.test(code)
 }
 
+// Aligned with nishi-spec/pickup.nishi usablePickupCode: strict, no trim tolerance,
+// rejects 9+ digit pure numbers and >=9-digit all-digit codes (8-digit pure numeric allowed by spec).
+export function usablePickupCode(code) {
+  if (typeof code !== 'string') return false
+  if (code.length < 3 || code.length > 16 || /[\r\n]/.test(code)) return false
+  if (!/\d/.test(code) || !/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(code)) return false
+  if (/[Xx]{2,}/.test(code)) return false
+  if (/^\d+$/.test(code) && code.length > 8) return false
+  return true
+}
+
+// Bulk SMS paste helper: splits on line breaks and parses up to 30 non-OTP pickup messages.
+export function parsePickupSmsBatch(raw, now = Date.now()) {
+  const text = String(raw ?? '').slice(0, 20_000)
+  if (!text.trim() || VERIFICATION.test(text) && !text.includes('\n')) return []
+  const out = []
+  const seen = new Set()
+  for (const line of text.split(/[\r\n]+/).map(s => s.trim()).filter(Boolean).slice(0, 200)) {
+    const item = parsePickupSms(line, now)
+    if (!item) continue
+    const key = `${item.code}|${item.station}|${item.trackingNo}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(item)
+    if (out.length >= 30) break
+  }
+  return out
+}
+
 export function parsePickupSms(raw, now = Date.now()) {
   const input = String(raw ?? '').trim()
   if (!input || input.length > 600 || VERIFICATION.test(input)) return null

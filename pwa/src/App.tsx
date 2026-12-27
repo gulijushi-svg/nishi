@@ -4,6 +4,7 @@ import {
 } from 'lucide-preact'
 import { HorizonRail } from './components/HorizonRail'
 import { api, watchPickupSession } from './api'
+import { isWashDeviceFree, withLocalServiceAccounts } from './directClients'
 import { usePickupParcels } from './usePickupParcels'
 import { dateKey } from '../calendar.js'
 import { BACKUP, STORAGE_KEY, currentWeek, emptyState, exampleState, localParcels, normalizeElectricity, teachingScheduleUpdate, withoutSamples } from '../data.js'
@@ -103,7 +104,7 @@ interface BeforeInstallPromptEvent extends Event {
 
 export function App() {
   const [state, setState] = useState<AppState>(loadState)
-  const [accounts, setAccounts] = useState<AccountsSummary>(EMPTY_ACCOUNTS)
+  const [accounts, setAccounts] = useState<AccountsSummary>(() => withLocalServiceAccounts({ ...EMPTY_ACCOUNTS }))
   const pickup = usePickupParcels(state.parcels, state.onboarded ? accounts.pickup : undefined)
   const homeState = useMemo(() => ({ ...state, parcels: pickup.parcels }), [state, pickup.parcels])
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
@@ -124,8 +125,6 @@ export function App() {
 
   // 服务实时共享态（供首页 Bento 卡片与服务页实时联动）
   const [waterDevices, setWaterDevices] = useState<WaterDevice[]>([])
-  const [waterRunningSince, setWaterRunningSince] = useState(0)
-  const [waterTick, setWaterTick] = useState(0)
   const [washHome, setWashHome] = useState<WashHomeData | null>(null)
 
   // 弹窗、扫码、Toast 与 PWA 状态
@@ -162,15 +161,6 @@ export function App() {
     mq?.addEventListener?.('change', onSys)
     return () => mq?.removeEventListener?.('change', onSys)
   }, [appearance])
-
-  // 喝水计时器刷新首页 Bento
-  useEffect(() => {
-    if (!waterRunningSince) { setWaterTick(0); return }
-    const tick = () => setWaterTick(Math.max(1, Math.floor((Date.now() - waterRunningSince) / 1000)))
-    tick()
-    const id = window.setInterval(tick, 1000)
-    return () => window.clearInterval(id)
-  }, [waterRunningSince])
 
   const returnScroll = useRef<number | null>(null)
   useLayoutEffect(() => {
@@ -416,7 +406,7 @@ export function App() {
       const endpoint = service === 'pickup' ? '/api/pickup/taobao/logout' : `/api/${service}/logout`
       const res = await api<{ accounts: AccountsSummary }>(endpoint, {})
       setAccounts(res.accounts)
-      if (service === 'water') { setWaterDevices([]); setWaterRunningSince(0) }
+      if (service === 'water') setWaterDevices([])
       if (service === 'wash') setWashHome(null)
       showToast('已退出登录')
     } catch (err) {
@@ -444,8 +434,16 @@ export function App() {
       ? items.filter(p => p !== item)
       : items.map((p): ParcelItem => p === item
         ? { ...p, status: p.status === '待取件' ? '已签收' : '待取件' } : p)
-    if (item.source === 'taobao') pickup.update(update)
-    else setState(prev => ({ ...prev, parcels: update(prev.parcels) }))
+    const isLocal = !item.source || item.source === 'local'
+    if (isLocal) {
+      setState(prev => ({ ...prev, parcels: update(prev.parcels) }))
+    } else {
+      // Persist only a code-free local override (keyed by trackingNo / pickup code)
+      // so refresh / re-sync never resurrects a taken or deleted remote parcel.
+      const action = remove ? 'delete' : item.status === '待取件' ? 'pick' : 'restore'
+      pickup.applyLocalAction(item, action)
+      pickup.update(update)
+    }
     if (remove) showToast('已删除取件记录')
   }
   const colorMap = useMemo(() => buildCourseColorMap(state.courses), [state.courses])
@@ -494,7 +492,7 @@ export function App() {
   }
 
   const starredWaterDev = waterDevices.find(d => d.id === state.starredWater) || waterDevices[0]
-  const washFreeCount = washHome ? washHome.devices.filter(d => d.workStatus === 1).length : null
+  const washFreeCount = washHome ? washHome.devices.filter(d => isWashDeviceFree(Number(d.workStatus))).length : null
 
   return (
     <div class="app-shell">
@@ -537,7 +535,7 @@ export function App() {
             state={homeState}
             accounts={accounts}
             announcement={announcements[0] || null}
-            waterSummary={{ activeSec: waterTick, deviceName: starredWaterDev?.name || '' }}
+            waterSummary={{ deviceName: starredWaterDev?.name || '' }}
             washSummary={{ freeCount: washFreeCount }}
             onOpenSchedule={date => {
               setWeek(currentWeek(state, date))
@@ -600,7 +598,6 @@ export function App() {
             onExportBackup={exportBackup}
             onOpenInstall={() => setModal({ type: 'installGuide' })}
             onClearAll={() => {
-              if (!window.confirm('确定清空本地所有课表、成绩、笔记和设置吗？')) return
               const fresh = emptyState() as AppState
               setState(fresh)
               setWeek(currentWeek(fresh, dateKey()))
@@ -627,98 +624,86 @@ export function App() {
         )}
 
         {sub === 'exams' && (
-          <div class="sub-pad">
-            <ExamsPage
-              state={state}
-              accounts={accounts}
-              onBack={goBack}
-              onSyncExams={handleSyncExams}
-              onOpenTeachingLogin={() => setModal({ type: 'teachingLogin' })}
-            />
-          </div>
+          <ExamsPage
+            state={state}
+            accounts={accounts}
+            onBack={goBack}
+            onSyncExams={handleSyncExams}
+            onOpenTeachingLogin={() => setModal({ type: 'teachingLogin' })}
+          />
         )}
 
         {sub === 'notices' && (
-          <div class="sub-pad">
-            <NoticesPage
-              state={state}
-              accounts={accounts}
-              onBack={goBack}
-              onLoginXuexitong={handleLoginXuexitong}
-              onLogoutXuexitong={() => handleLogoutService('xuexitong')}
-              onRefreshNotices={handleRefreshNotices}
-              onImportBackupSchedule={handleImportXxtSchedule}
-              onToggleTaskDone={key => setState(prev => ({
-                ...prev,
-                doneTaskKeys: prev.doneTaskKeys.includes(key)
-                  ? prev.doneTaskKeys.filter(k => k !== key)
-                  : [...prev.doneTaskKeys, key],
-              }))}
-              onApplyChange={ch => setModal({
-                type: 'courseForm',
-                initial: {
-                  name: ch.courseName,
-                  dayOfWeek: ch.toDay || 1,
-                  startPeriod: ch.toStartPeriod || 1,
-                  endPeriod: ch.toEndPeriod || ch.toStartPeriod || 2,
-                  place: ch.place,
-                },
-                editIdx: null,
-              })}
-              onToast={showToast}
-            />
-          </div>
+          <NoticesPage
+            state={state}
+            accounts={accounts}
+            onBack={goBack}
+            onLoginXuexitong={handleLoginXuexitong}
+            onLogoutXuexitong={() => handleLogoutService('xuexitong')}
+            onRefreshNotices={handleRefreshNotices}
+            onImportBackupSchedule={handleImportXxtSchedule}
+            onToggleTaskDone={key => setState(prev => ({
+              ...prev,
+              doneTaskKeys: prev.doneTaskKeys.includes(key)
+                ? prev.doneTaskKeys.filter(k => k !== key)
+                : [...prev.doneTaskKeys, key],
+            }))}
+            onApplyChange={ch => setModal({
+              type: 'courseForm',
+              initial: {
+                name: ch.courseName,
+                dayOfWeek: ch.toDay || 1,
+                startPeriod: ch.toStartPeriod || 1,
+                endPeriod: ch.toEndPeriod || ch.toStartPeriod || 2,
+                place: ch.place,
+              },
+              editIdx: null,
+            })}
+            onToast={showToast}
+          />
         )}
 
         {sub === 'classroom' && (
-          <div class="sub-pad">
-            <ClassroomPage
-              state={state}
-              accounts={accounts}
-              onBack={goBack}
-              onOpenTeachingLogin={() => setModal({ type: 'teachingLogin' })}
-              onToast={showToast}
-            />
-          </div>
+          <ClassroomPage
+            state={state}
+            accounts={accounts}
+            onBack={goBack}
+            onOpenTeachingLogin={() => setModal({ type: 'teachingLogin' })}
+            onToast={showToast}
+          />
         )}
 
         {sub === 'water' && (
-          <div class="sub-pad">
-            <WaterPage
-              state={state}
-              accounts={accounts}
-              devices={waterDevices}
-              runningSince={waterRunningSince}
-              onDevicesChange={setWaterDevices}
-              onRunningChange={setWaterRunningSince}
-              onAccountsChange={setAccounts}
-              onToggleStar={id => setState(prev => ({ ...prev, starredWater: prev.starredWater === id ? '' : id }))}
-              onOpenScanner={onScan => setScanner({ title: '扫描饮水机二维码', onResult: onScan })}
-              onBack={goBack}
-              onToast={showToast}
-            />
-          </div>
+          <WaterPage
+            state={state}
+            accounts={accounts}
+            devices={waterDevices}
+            onDevicesChange={setWaterDevices}
+            onAccountsChange={setAccounts}
+            onToggleStar={id => setState(prev => ({ ...prev, starredWater: prev.starredWater === id ? '' : id }))}
+            onOpenScanner={onScan => setScanner({ title: '扫描饮水机二维码', onResult: onScan })}
+            onBack={goBack}
+            onToast={showToast}
+          />
         )}
 
         {sub === 'wash' && (
-          <div class="sub-pad">
-            <WashPage
-              state={state}
-              accounts={accounts}
-              washHome={washHome}
-              onWashHomeChange={setWashHome}
-              onAccountsChange={setAccounts}
-              onToggleStar={id => setState(prev => ({
-                ...prev,
-                starredWash: prev.starredWash.includes(id)
-                  ? prev.starredWash.filter(x => x !== id)
-                  : [id, ...prev.starredWash],
-              }))}
-              onOpenScanner={onScan => setScanner({ title: '扫描洗衣机二维码', onResult: onScan })}
-              onBack={goBack}
-              onToast={showToast}
-            />
-          </div>
+          <WashPage
+            state={state}
+            accounts={accounts}
+            washHome={washHome}
+            onWashHomeChange={setWashHome}
+            onAccountsChange={setAccounts}
+            onToggleStar={id => setState(prev => ({
+              ...prev,
+              starredWash: prev.starredWash.includes(id)
+                ? prev.starredWash.filter(x => x !== id)
+                : [id, ...prev.starredWash],
+            }))}
+            onOpenScanner={onScan => setScanner({ title: '扫描洗衣机二维码', onResult: onScan })}
+            onBack={goBack}
+            onToast={showToast}
+          />
         )}
 
         {sub === 'electricity' && (
@@ -767,21 +752,17 @@ export function App() {
         )}
 
         {sub === 'accounts' && (
-          <div class="sub-pad">
-            <AccountsPage
-              accounts={accounts}
-              onOpenTeachingLogin={() => setModal({ type: 'teachingLogin' })}
-              onOpenSub={openSub}
-              onLogoutService={handleLogoutService}
-              onBack={goBack}
-            />
-          </div>
+          <AccountsPage
+            accounts={accounts}
+            onOpenTeachingLogin={() => setModal({ type: 'teachingLogin' })}
+            onOpenSub={openSub}
+            onLogoutService={handleLogoutService}
+            onBack={goBack}
+          />
         )}
 
         {sub === 'feedback' && (
-          <div class="sub-pad">
-            <FeedbackPage onBack={goBack} onToast={showToast} />
-          </div>
+          <FeedbackPage onBack={goBack} onToast={showToast} />
         )}
       </main>
 

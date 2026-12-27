@@ -4,7 +4,7 @@ import {
 import type { AccountsSummary } from './types'
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code?: string, readonly extra?: Record<string, unknown>) {
     super(message)
   }
 }
@@ -21,6 +21,10 @@ export function isAccountSummary(value: unknown): value is AccountsSummary {
   const a = value as Partial<AccountsSummary>
   return typeof a.teaching?.connected === 'boolean'
     && typeof a.xuexitong?.connected === 'boolean' && typeof a.water?.connected === 'boolean'
+}
+
+function isPickupApi(path: string) {
+  return path.startsWith('/api/pickup/')
 }
 
 function announcePickupChange(connected: boolean) {
@@ -65,13 +69,23 @@ export function watchPickupSession(onChange: (pickup: AccountsSummary['pickup'])
 export async function api<T = Record<string, unknown>>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   // 企鹅洗衣与 PU 口袋：官方接口支持 CORS，直接由当前设备浏览器直连，绕开服务器境外 IP 封锁。
   if (isDirectServicePath(path)) {
-    const result = (await handleDirectServiceApi(path, (body ?? {}) as Record<string, unknown>)) as Record<string, unknown>
-    result.accounts = withLocalServiceAccounts(lastServerAccounts && { ...lastServerAccounts })
-    return result as T
+    try {
+      const result = (await handleDirectServiceApi(path, (body ?? {}) as Record<string, unknown>)) as Record<string, unknown>
+      result.accounts = withLocalServiceAccounts(lastServerAccounts && { ...lastServerAccounts })
+      return result as T
+    } catch (err) {
+      const status = (err as { status?: number })?.status
+      if (status === 401 && lastServerAccounts) {
+        if (path.startsWith('/api/wash/')) lastServerAccounts = { ...lastServerAccounts, wash: { connected: false } }
+        if (path.startsWith('/api/pocket/')) lastServerAccounts = { ...lastServerAccounts, pocket: { connected: false } }
+      }
+      throw err
+    }
   }
 
   const revision = pickupRevision
   const pickupRequest = path.startsWith('/api/pickup/taobao/')
+  const anyPickupRequest = isPickupApi(path)
   let res: Response
   try {
     res = await fetch(path, {
@@ -81,7 +95,8 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') throw err
     throw new Error('网络暂不可用，已保持离线缓存模式')
   }
   const ctype = res.headers.get('content-type') || ''
@@ -89,7 +104,7 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
     throw new Error('未连接到泥石同源后端服务，请通过 npm start 启动')
   }
   const data = await res.json()
-  if (pickupRequest && revision !== pickupRevision) {
+  if (anyPickupRequest && revision !== pickupRevision) {
     throw new ApiError('快递账号已更换，请重试', 409)
   }
   if (!res.ok || data?.ok === false) {
@@ -97,7 +112,21 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
       window.dispatchEvent(new Event('nishi:pickup-expired'))
       announcePickupChange(false)
     }
-    throw new ApiError(String(data?.error || `请求失败（HTTP ${res.status}）`), res.status)
+    // Structured session expiry for secondary pickup platforms: drop just that platform's session cache.
+    if (!pickupRequest && anyPickupRequest && res.status === 401) {
+      if (lastServerAccounts?.pickup) {
+        const next = { ...lastServerAccounts.pickup }
+        if (path.startsWith('/api/pickup/sf/') && next.sf) next.sf = { connected: false }
+        if (path.startsWith('/api/pickup/pdd/') && next.pdd) next.pdd = { connected: false }
+        lastServerAccounts = { ...lastServerAccounts, pickup: next }
+      }
+    }
+    throw new ApiError(
+      String(data?.error || `请求失败（HTTP ${res.status}）`),
+      res.status,
+      data?.code ? String(data.code) : undefined,
+      data && typeof data === 'object' ? data as Record<string, unknown> : undefined,
+    )
   }
   if (!data?.needsAccountSelect && isAccountSummary(data?.accounts)) {
     // An earlier bootstrap/keepalive must not undo a later logout.

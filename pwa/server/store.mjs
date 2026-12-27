@@ -169,7 +169,11 @@ export class PersistentStore {
           account: s.xuexitong.account,
           cookies: s.xuexitong.jar?.cookies || s.xuexitong.cookies || [],
         } : null,
-        water: s.water ? { token: s.water.token, phone: s.water.phone } : null,
+        water: s.water ? {
+          token: s.water.token,
+          phone: s.water.phone,
+          lastControlAttempt: s.water.lastControlAttempt || 0,
+        } : null,
         wash: s.wash ? { token: s.wash.token, phone: s.wash.phone } : null,
         pocket: s.pocket ? {
           session: s.pocket.session || null,
@@ -179,6 +183,17 @@ export class PersistentStore {
         pickup: s.pickup ? {
           taobao: s.pickup.taobao ? {
             cred: s.pickup.taobao.cred || null,
+          } : null,
+          sf: s.pickup.sf ? {
+            mimpCookieHeader: s.pickup.sf.mimpCookieHeader || '',
+            staticSeg: s.pickup.sf.staticSeg || '',
+            phone: s.pickup.sf.phone || '',
+            yjyToken: s.pickup.sf.yjyToken || '',
+            capturedAt: s.pickup.sf.capturedAt || 0,
+          } : null,
+          pdd: s.pickup.pdd ? {
+            cred: s.pickup.pdd.cred || null,
+            capturedAt: s.pickup.pdd.capturedAt || 0,
           } : null,
         } : null,
       }))

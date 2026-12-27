@@ -13,7 +13,8 @@ export function localParcels(value) {
   if (!Array.isArray(value)) return []
   return value.filter(item => item && typeof item.code === 'string'
     && (item.source == null || item.source === 'local')
-    && !String(item.id || '').startsWith('tb:') && !item.rawMeta)
+    && !String(item.id || '').startsWith('tb:') && !String(item.id || '').startsWith('sf:')
+    && !String(item.id || '').startsWith('pdd:') && !item.rawMeta)
 }
 
 export function normalizeElectricity(value) {

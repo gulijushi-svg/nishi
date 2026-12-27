@@ -16,7 +16,6 @@ import '../styles/home.css'
 
 const DAYS = '一二三四五六日'
 const pretty = (d: string) => `${+d.slice(5, 7)}月${+d.slice(-2)}日`
-const fmtMin = (secs: number) => `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`
 const readKey = 'nishi.pwa.readAnnouncement'
 
 function compactDeviceLabel(raw: string): string {
@@ -31,7 +30,7 @@ type HomeProps = {
   state: AppState
   accounts: AccountsSummary
   announcement: Announcement | null
-  waterSummary: { activeSec: number; deviceName: string }
+  waterSummary: { deviceName: string }
   washSummary: { freeCount: number | null }
   onOpenSchedule: (date: string) => void
   onSelectCourse: (c: CourseBlock) => void
@@ -81,13 +80,13 @@ export function LiveUtilities({ state, accounts, waterSummary, washSummary, onOp
       },
       pickup: {
         id: 'pickup', Icon: Package, name: '快递取件', tone: 'amber',
-        val: parcels.length ? `${parcels.length} 件待取` : (accounts.pickup?.taobao?.connected ? '菜鸟已连' : '取件亮码'), title: '',
-        live: parcels.length > 0 || Boolean(accounts.pickup?.taobao?.connected), low: false,
+        val: parcels.length ? `${parcels.length} 件待取` : ((accounts.pickup?.taobao?.connected || accounts.pickup?.sf?.connected || accounts.pickup?.pdd?.connected) ? '驿站已连' : '取件亮码'), title: '',
+        live: parcels.length > 0 || Boolean(accounts.pickup?.taobao?.connected || accounts.pickup?.sf?.connected || accounts.pickup?.pdd?.connected), low: false,
       },
       water: {
         id: 'water', Icon: Droplets, name: '校园喝水', tone: 'blue',
-        val: waterSummary.activeSec ? fmtMin(waterSummary.activeSec) : compactDeviceLabel(waterSummary.deviceName) || (accounts.water.connected ? '选设备' : '扫码接水'),
-        title: waterSummary.deviceName, live: Boolean(waterSummary.activeSec), low: false,
+        val: compactDeviceLabel(waterSummary.deviceName) || (accounts.water.connected ? '选设备' : '扫码接水'),
+        title: waterSummary.deviceName, live: Boolean(waterSummary.deviceName && accounts.water.connected), low: false,
       },
       wash: {
         id: 'wash', Icon: WashingMachine, name: '自助洗衣', tone: 'indigo',
@@ -125,7 +124,7 @@ export function LiveUtilities({ state, accounts, waterSummary, washSummary, onOp
       },
     }
   }, [
-    room, low, parcels.length, accounts.pickup?.taobao?.connected, waterSummary.activeSec, waterSummary.deviceName,
+    room, low, parcels.length, accounts.pickup?.taobao?.connected, accounts.pickup?.sf?.connected, accounts.pickup?.pdd?.connected, waterSummary.deviceName,
     accounts.water.connected, washSummary.freeCount, gradeSum.gpa, state.exams.length, tasks.length, state.notices.changes.length,
     accounts.pocket.connected, accounts.teaching.connected, accounts.xuexitong.connected, accounts.wash.connected,
   ])

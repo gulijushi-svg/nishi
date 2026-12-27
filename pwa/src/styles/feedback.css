@@ -1,0 +1,25 @@
+        .fb-compose, .fb-ticket {
+          background: var(--card-elev);
+          border-radius: 20px;
+          padding: 18px;
+          margin-bottom: 14px;
+        }
+        .fb-title { display: block; font-size: 17px; font-weight: 700; color: var(--ink); }
+        .fb-sub { margin: 6px 0 14px; font-size: 13px; color: var(--ink-mid); line-height: 1.5; }
+        .fb-cats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+        .fb-cat {
+          padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 500;
+          background: var(--recess); color: var(--ink-mid);
+          transition: background 0.16s var(--spring), color 0.16s var(--spring);
+        }
+        .fb-cat.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+        .fb-compose-actions { display: flex; gap: 10px; margin-top: 4px; }
+        .fb-list { display: grid; gap: 12px; }
+        .fb-ticket-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+        .fb-ticket-head strong { font-size: 14px; color: var(--ink); }
+        .fb-thread { display: grid; gap: 8px; }
+        .fb-bubble { padding: 10px 12px; border-radius: 14px; background: var(--recess); }
+        .fb-bubble.is-me { background: var(--accent-soft); margin-left: 28px; }
+        .fb-bubble.is-admin { margin-right: 28px; }
+        .fb-bubble-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-muted); margin-bottom: 4px; }
+        .fb-bubble-text { font-size: 14px; line-height: 1.55; color: var(--ink); white-space: pre-wrap; word-break: break-word; }

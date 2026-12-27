@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'preact/hooks'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { encode as encodeQr } from 'uqr'
 import {
-  Bell, Calendar, Check, ChevronLeft, ChevronRight, Compass, ExternalLink, Eye, EyeOff,
+  Bell, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Compass, ExternalLink, Eye, EyeOff,
   Loader2, LocateFixed, LogOut, MapPin, MessageSquare, QrCode, RefreshCw,
-  ScanLine, Search, Star, Users, X,
+  ScanLine, Search, ShieldCheck, Star, Users, X,
 } from 'lucide-preact'
 import { api } from '../api'
 import { parsePocketQr } from '../directClients'
@@ -34,8 +34,10 @@ interface PocketTribeDetail {
 interface PocketMessage {
   id: string; kind: string; title: string; content: string; time: string; activityId: number | null
 }
+interface PrimaryAction { label: string; event: string; enabled: boolean; hint?: string }
 
 const POCKET_KINDS = ['校园活动', '未开始', '进行中', '已结束', '已完结', '我的收藏', '待签到', '待签退', '待评价']
+const PRIMARY_POCKET_KINDS = ['校园活动', '进行中', '待签到', '我的收藏']
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
 const H5_ENTRIES = [
   ['学分认定', 'https://mobile.pocketuni.net/applyNew/#/'],
@@ -43,6 +45,64 @@ const H5_ENTRIES = [
   ['青年资讯', 'https://mobile.pocketuni.net/general/#/news/list'],
   ['问卷调查', 'https://mobile.pocketuni.net/applyNew/#/questionnaire'],
 ]
+
+// directClients.ts '/api/pocket/action' 支持的 event 白名单与别名映射
+const SUPPORTED_ACTION_EVENTS: Record<string, string> = {
+  join: 'join', joinApply: 'join', applyJoin: 'join', signUp: 'join', signup: 'join',
+  cancel: 'cancel', cancelJoin: 'cancel', quit: 'cancel',
+  cancel_apply: 'cancelApply', cancelApply: 'cancelApply',
+  collect: 'collect', cancelCollect: 'cancelCollect',
+  signIn: 'signIn', signin: 'signIn', gpsSignIn: 'signIn', signInGps: 'signIn', sign: 'signIn',
+  signOut: 'signOut', signout: 'signOut', gpsSignOut: 'signOut', signOutGps: 'signOut',
+  evaluate: 'evaluate', comment: 'evaluate',
+}
+
+function normalizeActionEvent(raw: string): string {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return ''
+  if (SUPPORTED_ACTION_EVENTS[trimmed]) return SUPPORTED_ACTION_EVENTS[trimmed]
+  const lower = trimmed.toLowerCase()
+  const hit = Object.keys(SUPPORTED_ACTION_EVENTS).find(k => k.toLowerCase() === lower)
+  return hit ? SUPPORTED_ACTION_EVENTS[hit] : ''
+}
+
+function derivePrimaryAction(d: PocketDetail): PrimaryAction {
+  const mapped = normalizeActionEvent(d.actionEvent)
+  const hasSignIn = Boolean(d.signRecord?.signInTime)
+  const hasSignOut = Boolean(d.signRecord?.signOutTime)
+
+  if (mapped) {
+    const enabled = d.actionEnabled !== false
+    const defaultLabels: Record<string, string> = {
+      join: '报名活动', cancel: '取消报名', cancelApply: '申请取消报名',
+      signIn: '去签到', signOut: '去签退', evaluate: '评价活动',
+      collect: '收藏活动', cancelCollect: '取消收藏',
+    }
+    const label = (d.actionLabel || '').trim() || defaultLabels[mapped] || '确定'
+    return {
+      label,
+      event: mapped,
+      enabled,
+      ...(!enabled && label && label !== defaultLabels[mapped] ? { hint: label } : {}),
+    }
+  }
+
+  if (d.actionEnabled === false && (d.actionLabel || '').trim()) {
+    return { label: (d.actionLabel || '').trim(), event: '', enabled: false }
+  }
+
+  const blob = `${d.statusName || ''} ${d.actionLabel || ''} ${d.signRecord?.statusText || ''}`
+  if (/评价/.test(blob) && !/未评价/.test(blob)) return { label: '评价活动', event: 'evaluate', enabled: true }
+  if (/待评价/.test(blob)) return { label: '评价活动', event: 'evaluate', enabled: true }
+  if (/签退/.test(blob) || (hasSignIn && !hasSignOut)) return { label: '去签退', event: 'signOut', enabled: true }
+  if (/签到/.test(blob) || (d.signRecord?.statusText && !hasSignIn)) {
+    return { label: '去签到', event: 'signIn', enabled: true }
+  }
+  if (/已报名|审核中|已签到|已签退|已结束|已完结/.test(blob)) {
+    return { label: d.actionLabel && d.actionEnabled !== false ? d.actionLabel : '当前不可报名', event: '', enabled: false }
+  }
+  return { label: (d.actionLabel || '').trim() || '报名活动', event: 'join', enabled: d.actionEnabled !== false }
+}
 
 function PocketQrSvg({ value, size = 224 }: { value: string; size?: number }) {
   const matrix = useMemo(() => {
@@ -77,11 +137,11 @@ export function PocketPage({
   onBack: () => void
   onToast: (msg: string, err?: boolean) => void
 }) {
-  const connected = accounts.pocket.connected
+  const connected = accounts.pocket?.connected === true
   const [section, setSection] = useState<'activities' | 'calendar' | 'tribes' | 'messages'>('activities')
 
   // 登录态
-  const [acct, setAcct] = useState(accounts.teaching.account || '')
+  const [acct, setAcct] = useState(accounts.teaching?.account || '')
   const [pwd, setPwd] = useState('')
   const [showPwd, setShowPwd] = useState(false)
   const [challenge, setChallenge] = useState<{ phone: string } | null>(null)
@@ -89,18 +149,19 @@ export function PocketPage({
   const [busy, setBusy] = useState(false)
 
   // 统计与档案
-  const [profile, setProfile] = useState({ uid: '', realname: accounts.pocket.realname || '', userName: accounts.pocket.userName || '' })
+  const [profile, setProfile] = useState({ uid: '', realname: accounts.pocket?.realname || '', userName: accounts.pocket?.userName || '' })
   const [stats, setStats] = useState({ credit: '--', integrity: '--', beans: '--', signInTodo: 0, signOutTodo: 0, evaluateTodo: 0 })
 
   // 活动
   const [kind, setKind] = useState('校园活动')
+  const [moreFilters, setMoreFilters] = useState(false)
   const [query, setQuery] = useState('')
   const [activities, setActivities] = useState<PocketActivity[]>([])
   const [detail, setDetail] = useState<PocketDetail | null>(null)
   const [gpsAddr, setGpsAddr] = useState('')
   const [evalStar, setEvalStar] = useState(5)
   const [evalText, setEvalText] = useState('')
-  const [evalOpen, setEvalOpen] = useState(false)
+  const [chosenAction, setChosenAction] = useState<string | null>(null)
 
   // 活动日历
   const now = useMemo(() => new Date(), [])
@@ -125,11 +186,51 @@ export function PocketPage({
   const [qrTick, setQrTick] = useState(() => Math.floor(Date.now() / 1000))
   const [staffScan, setStaffScan] = useState<{ uid: string; name: string; list: PocketActivity[] } | null>(null)
 
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  const handleSessionExpired = useCallback(() => {
+    if (!mountedRef.current) return
+    setDetail(null)
+    setActivities([])
+    setCalItems([])
+    setTribes([])
+    setTribeDetail(null)
+    setMessages([])
+    setStaffScan(null)
+    setQrOpen(false)
+    setPwd('')
+    setSmsCode('')
+    setChallenge(null)
+    setProfile(prev => ({ ...prev, uid: '' }))
+    onAccountsChange({ ...accounts, pocket: { connected: false } })
+  }, [accounts, onAccountsChange])
+
+  const handlePocketError = useCallback((err: unknown, fallback: string) => {
+    const status = (err as { status?: number } | null)?.status
+    const msg = err instanceof Error ? err.message : ''
+    if (status === 401 || /已过期|请先登录|登录已失效/.test(msg)) {
+      handleSessionExpired()
+      onToast(msg || 'PU 口袋登录已失效，请重新登录', true)
+      return true
+    }
+    onToast(msg || fallback, true)
+    return false
+  }, [handleSessionExpired, onToast])
+
   useEffect(() => {
     if (!qrOpen) return
     setQrTick(Math.floor(Date.now() / 1000))
     const t = window.setInterval(() => setQrTick(Math.floor(Date.now() / 1000)), 15_000)
-    return () => window.clearInterval(t)
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setQrOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.clearInterval(t)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [qrOpen])
 
   const loadOverview = async (k = kind, q = query) => {
@@ -140,42 +241,44 @@ export function PocketPage({
         stats: typeof stats
         activities: PocketActivity[]
       }>('/api/pocket/overview', { kind: k, title: q.trim(), page: 1 })
+      if (!mountedRef.current) return
       if (res.profile) setProfile(res.profile)
       if (res.stats) setStats(res.stats)
       setActivities(res.activities || [])
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '读取活动失败', true)
-    } finally { setBusy(false) }
+      if (!mountedRef.current) return
+      handlePocketError(err, '读取活动失败')
+    } finally { if (mountedRef.current) setBusy(false) }
   }
 
   const loadCalendar = async (y = calYear, m = calMonth) => {
     setCalLoading(true)
     try {
       const res = await api<{ activities: PocketActivity[] }>('/api/pocket/calendar', { year: y, month: m })
-      setCalItems(res.activities || [])
+      if (mountedRef.current) setCalItems(res.activities || [])
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '加载活动日历失败', true)
-    } finally { setCalLoading(false) }
+      if (mountedRef.current) handlePocketError(err, '加载活动日历失败')
+    } finally { if (mountedRef.current) setCalLoading(false) }
   }
 
   const loadTribes = async (q = tribeQuery) => {
     setTribeLoading(true)
     try {
       const res = await api<{ tribes: PocketTribe[] }>('/api/pocket/tribes', { title: q.trim(), page: 1 })
-      setTribes(res.tribes || [])
+      if (mountedRef.current) setTribes(res.tribes || [])
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '读取部落失败', true)
-    } finally { setTribeLoading(false) }
+      if (mountedRef.current) handlePocketError(err, '读取部落失败')
+    } finally { if (mountedRef.current) setTribeLoading(false) }
   }
 
   const loadMessages = async () => {
     setMsgLoading(true)
     try {
       const res = await api<{ messages: PocketMessage[] }>('/api/pocket/messages', { page: 1 })
-      setMessages(res.messages || [])
+      if (mountedRef.current) setMessages(res.messages || [])
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '读取消息失败', true)
-    } finally { setMsgLoading(false) }
+      if (mountedRef.current) handlePocketError(err, '读取消息失败')
+    } finally { if (mountedRef.current) setMsgLoading(false) }
   }
 
   useEffect(() => {
@@ -198,25 +301,28 @@ export function PocketPage({
       const res = await api<{ needsSms?: boolean; challenge?: { phone: string }; accounts?: AccountsSummary }>('/api/pocket/login', {
         account: acct.trim(), password: pwd,
       })
+      if (!mountedRef.current) return
       if (res.needsSms && res.challenge) {
         setChallenge(res.challenge)
         onToast('需要短信二次验证')
       } else if (res.accounts) {
-        onAccountsChange(res.accounts)
+        onAccountsChange({ ...res.accounts, pocket: res.accounts.pocket?.connected ? res.accounts.pocket : { connected: true } })
         setPwd('')
         onToast('PU 口袋登录成功')
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '登录失败', true)
-    } finally { setBusy(false) }
+      if (mountedRef.current) handlePocketError(err, '登录失败')
+    } finally { if (mountedRef.current) setBusy(false) }
   }
 
   const sendSms = async () => {
     setBusy(true)
     try {
       await api('/api/pocket/sms-send', { phone: challenge?.phone })
-      onToast('验证短信已发送')
-    } catch (err) { onToast(err instanceof Error ? err.message : '发送失败', true) } finally { setBusy(false) }
+      if (mountedRef.current) onToast('验证短信已发送')
+    } catch (err) {
+      if (mountedRef.current) handlePocketError(err, '发送失败')
+    } finally { if (mountedRef.current) setBusy(false) }
   }
 
   const verifySms = async (e: Event) => {
@@ -225,33 +331,45 @@ export function PocketPage({
     setBusy(true)
     try {
       const res = await api<{ accounts: AccountsSummary }>('/api/pocket/sms-login', { code: smsCode.trim() })
+      if (!mountedRef.current) return
       setChallenge(null)
       setSmsCode('')
       setPwd('')
-      onAccountsChange(res.accounts)
+      onAccountsChange({ ...res.accounts, pocket: res.accounts.pocket?.connected ? res.accounts.pocket : { connected: true } })
       onToast('PU 口袋验证通过')
-    } catch (err) { onToast(err instanceof Error ? err.message : '验证失败', true) } finally { setBusy(false) }
+    } catch (err) {
+      if (mountedRef.current) handlePocketError(err, '验证失败')
+    } finally { if (mountedRef.current) setBusy(false) }
   }
 
   const logout = async () => {
-    const res = await api<{ accounts: AccountsSummary }>('/api/pocket/logout', {})
-    onAccountsChange(res.accounts)
+    try {
+      await api('/api/pocket/logout', {})
+    } catch { /* 即使上游登出失败，本地也清理会话 */ }
+    if (!mountedRef.current) return
+    onAccountsChange({ ...accounts, pocket: { connected: false } })
     setActivities([])
     setTribes([])
     setMessages([])
+    setCalItems([])
+    setDetail(null)
+    setProfile(prev => ({ ...prev, uid: '' }))
     onToast('已退出 PU 口袋')
   }
 
   const openDetail = async (id: number) => {
     setBusy(true)
-    setEvalOpen(false)
+    setChosenAction(null)
     setEvalStar(5)
     setEvalText('')
     try {
       const res = await api<{ detail: PocketDetail }>('/api/pocket/activity', { id })
+      if (!mountedRef.current) return
       setDetail(res.detail)
       setGpsAddr(res.detail.signInAddress || res.detail.address || '郑州师范学院东校区')
-    } catch (err) { onToast(err instanceof Error ? err.message : '读取活动详情失败', true) } finally { setBusy(false) }
+    } catch (err) {
+      if (mountedRef.current) handlePocketError(err, '读取活动详情失败')
+    } finally { if (mountedRef.current) setBusy(false) }
   }
 
   const locateCampus = () => {
@@ -267,7 +385,7 @@ export function PocketPage({
   }
 
   const doAction = async (event: string, extraInput?: string) => {
-    if (!detail) return
+    if (!detail || !event) return
     setBusy(true)
     try {
       const res = await api<{ message: string }>('/api/pocket/action', {
@@ -276,12 +394,15 @@ export function PocketPage({
         input: event === 'evaluate' ? evalText.trim() : (extraInput ?? gpsAddr),
         star: evalStar,
       })
+      if (!mountedRef.current) return
       onToast(res.message || '操作成功')
-      setEvalOpen(false)
+      setChosenAction(null)
       setEvalText('')
       await openDetail(detail.id)
       loadOverview()
-    } catch (err) { onToast(err instanceof Error ? err.message : '操作失败', true) } finally { setBusy(false) }
+    } catch (err) {
+      if (mountedRef.current) handlePocketError(err, '操作失败')
+    } finally { if (mountedRef.current) setBusy(false) }
   }
 
   const handleScanQr = async (raw: string) => {
@@ -294,14 +415,15 @@ export function PocketPage({
       setBusy(true)
       try {
         const res = await api<{ activities: PocketActivity[] }>('/api/pocket/can-sign', {})
+        if (!mountedRef.current) return
         if (!res.activities?.length) {
           onToast(`已识别 ${parsed.name || parsed.uid}，当前账号无可扫码签到的管理活动`, true)
         } else {
           setStaffScan({ uid: parsed.uid, name: parsed.name || `同学 ${parsed.uid}`, list: res.activities })
         }
       } catch (err) {
-        onToast(err instanceof Error ? err.message : '获取可签到活动失败', true)
-      } finally { setBusy(false) }
+        if (mountedRef.current) handlePocketError(err, '获取可签到活动失败')
+      } finally { if (mountedRef.current) setBusy(false) }
       return
     }
     onToast('未识别到 PU 口袋活动码或身份码', true)
@@ -316,19 +438,22 @@ export function PocketPage({
         event: signOut ? 'scanSignOut' : 'scanSignIn',
         mid: staffScan.uid,
       })
+      if (!mountedRef.current) return
       onToast(res.message || (signOut ? '扫码签退成功' : '扫码签到成功'))
       setStaffScan(null)
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '扫码签到失败', true)
-    } finally { setBusy(false) }
+      if (mountedRef.current) handlePocketError(err, '扫码签到失败')
+    } finally { if (mountedRef.current) setBusy(false) }
   }
 
   const openTribe = async (id: number) => {
     setBusy(true)
     try {
       const res = await api<{ tribe: PocketTribeDetail }>('/api/pocket/tribe-detail', { id })
-      setTribeDetail(res.tribe)
-    } catch (err) { onToast(err instanceof Error ? err.message : '读取部落详情失败', true) } finally { setBusy(false) }
+      if (mountedRef.current) setTribeDetail(res.tribe)
+    } catch (err) {
+      if (mountedRef.current) handlePocketError(err, '读取部落详情失败')
+    } finally { if (mountedRef.current) setBusy(false) }
   }
 
   const doTribeAction = async (event: 'join' | 'cancel' | 'exit') => {
@@ -336,10 +461,13 @@ export function PocketPage({
     setBusy(true)
     try {
       const res = await api<{ message: string }>('/api/pocket/tribe-action', { id: tribeDetail.id, event })
+      if (!mountedRef.current) return
       onToast(res.message)
       await openTribe(tribeDetail.id)
       loadTribes()
-    } catch (err) { onToast(err instanceof Error ? err.message : '操作失败', true) } finally { setBusy(false) }
+    } catch (err) {
+      if (mountedRef.current) handlePocketError(err, '操作失败')
+    } finally { if (mountedRef.current) setBusy(false) }
   }
 
   // 月历计算
@@ -383,6 +511,50 @@ export function PocketPage({
 
   const totalTodos = stats.signInTodo + stats.signOutTodo + stats.evaluateTodo
 
+  // 详情页智能单主按钮 + 次级操作
+  const primary = detail ? derivePrimaryAction(detail) : null
+  const activeEvent = chosenAction || (primary?.event ?? '')
+  const activeLabel = chosenAction === 'signIn' ? '定位签到'
+    : chosenAction === 'signOut' ? '定位签退'
+      : chosenAction === 'evaluate' ? '提交活动评价'
+        : (primary?.label || '确定')
+  const activeEnabled = chosenAction ? true : (primary?.enabled ?? false)
+  const showGps = activeEvent === 'signIn' || activeEvent === 'signOut'
+  const showEval = activeEvent === 'evaluate'
+
+  const secondaryActions: { key: string; label: string; onClick: () => void }[] = []
+  if (detail && primary) {
+    if (primary.event !== 'cancel' && (primary.event === 'join' || /已报名|审核中|待签到/.test(detail.statusName || ''))) {
+      secondaryActions.push({ key: 'cancel', label: '取消报名', onClick: () => void doAction('cancel') })
+    }
+    if (activeEvent !== 'signIn' && (chosenAction === 'signIn' || (!detail.signRecord?.signInTime && /已报名|签到/.test(`${detail.statusName || ''} ${detail.signRecord?.statusText || ''}`)))) {
+      secondaryActions.push({
+        key: 'signIn', label: '定位签到',
+        onClick: () => setChosenAction('signIn'),
+      })
+    }
+    if (activeEvent !== 'signOut' && !detail.signRecord?.signOutTime && (detail.signRecord?.signInTime || /待签退/.test(detail.statusName || ''))) {
+      secondaryActions.push({
+        key: 'signOut', label: '定位签退',
+        onClick: () => setChosenAction('signOut'),
+      })
+    }
+    if (activeEvent !== 'evaluate' || chosenAction === 'evaluate') {
+      secondaryActions.push({
+        key: 'evaluate', label: activeEvent === 'evaluate' && chosenAction ? '取消评价' : '评价',
+        onClick: () => setChosenAction(activeEvent === 'evaluate' ? null : 'evaluate'),
+      })
+    }
+    secondaryActions.push({
+      key: 'collect', label: '收藏活动',
+      onClick: () => void doAction('collect'),
+    })
+  }
+
+  const visiblePrimaryKinds = moreFilters || !PRIMARY_POCKET_KINDS.includes(kind)
+    ? POCKET_KINDS
+    : PRIMARY_POCKET_KINDS
+
   return (
     <div class="sub-view pocket-page">
       <SubHeader
@@ -396,7 +568,7 @@ export function PocketPage({
             <button type="button" class="icon-circle" onClick={() => onOpenScanner(handleScanQr)} aria-label="扫一扫" title="扫活动码 / 签到码">
               <ScanLine size={17} />
             </button>
-            <button type="button" class="icon-circle" onClick={logout} aria-label="退出 PU 口袋" title="退出登录">
+            <button type="button" class="icon-circle" onClick={() => void logout()} aria-label="退出 PU 口袋" title="退出登录">
               <LogOut size={16} />
             </button>
           </div>
@@ -426,31 +598,36 @@ export function PocketPage({
         )}
         {!connected ? (
           challenge ? (
-            <form class="card service-form" onSubmit={verifySms} noValidate>
-              <strong style={{ display: 'block', fontSize: 16, marginBottom: 4 }}>手机短信二次验证</strong>
-              <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--ink-mid)' }}>
-                向 {maskPhone(challenge.phone)} 发送验证码完成安全确认
-              </p>
+            <form class="pocket-login-card" onSubmit={verifySms} noValidate>
+              <div class="pocket-login-hero">
+                <span class="pocket-login-icon"><ShieldCheck size={24} /></span>
+                <div><strong>手机短信二次验证</strong><p>向 {maskPhone(challenge.phone)} 发送验证码完成安全确认</p></div>
+              </div>
               <div class="field">
-                <label>短信验证码</label>
+                <label for="pocket-sms-code">短信验证码</label>
                 <div class="captcha-row">
-                  <input inputMode="numeric" autoComplete="one-time-code" value={smsCode} onInput={e => setSmsCode((e.target as HTMLInputElement).value)} placeholder="输入验证码" />
-                  <button type="button" class="btn soft sm" style={{ height: 44 }} onClick={sendSms} disabled={busy}>发送</button>
+                  <input id="pocket-sms-code" inputMode="numeric" autoComplete="one-time-code" value={smsCode} onInput={e => setSmsCode((e.target as HTMLInputElement).value)} placeholder="输入验证码" />
+                  <button type="button" class="btn soft" style={{ height: 46 }} onClick={() => void sendSms()} disabled={busy}>发送</button>
                 </div>
               </div>
-              <button type="submit" class="btn primary full" disabled={busy}>完成验证登录</button>
+              <button type="submit" class="btn primary full" disabled={busy}>
+                {busy ? <><Loader2 size={17} class="spin" />正在验证…</> : '完成验证登录'}
+              </button>
             </form>
           ) : (
-            <form class="card service-form" onSubmit={login} noValidate>
-              <div class="service-heading">
-                <span class="squircle lg tint-blue"><Compass size={24} /></span>
+            <form class="pocket-login-card" onSubmit={login} noValidate>
+              <div class="pocket-login-hero">
+                <span class="pocket-login-icon"><Compass size={25} /></span>
                 <div><strong>登录 PU 口袋</strong><p>浏览器直连官方接口，会话仅保存在本机</p></div>
               </div>
-              <div class="field"><label>学号 / 手机号</label><input value={acct} onInput={e => setAcct((e.target as HTMLInputElement).value)} placeholder="PU 口袋学号或手机号" /></div>
               <div class="field">
-                <label>密码</label>
+                <label for="pocket-account">学号 / 手机号</label>
+                <input id="pocket-account" value={acct} onInput={e => setAcct((e.target as HTMLInputElement).value)} placeholder="PU 口袋学号或手机号" autoComplete="username" />
+              </div>
+              <div class="field">
+                <label for="pocket-pwd">密码</label>
                 <div class="pwd-field">
-                  <input type={showPwd ? 'text' : 'password'} value={pwd} onInput={e => setPwd((e.target as HTMLInputElement).value)} placeholder="请输入密码" />
+                  <input id="pocket-pwd" type={showPwd ? 'text' : 'password'} value={pwd} onInput={e => setPwd((e.target as HTMLInputElement).value)} placeholder="请输入密码" autoComplete="current-password" />
                   <button type="button" class="icon-circle" onClick={() => setShowPwd(v => !v)} aria-label={showPwd ? '隐藏密码' : '显示密码'}>
                     {showPwd ? <EyeOff size={18} /> : <Eye size={18} />}
                   </button>
@@ -477,7 +654,7 @@ export function PocketPage({
             {/* ==================== 1. 活动 ==================== */}
             {section === 'activities' && (
               <>
-                <form class="search-bar" onSubmit={e => { e.preventDefault(); setKind('校园活动'); loadOverview('校园活动', query) }}>
+                <form class="search-bar" onSubmit={e => { e.preventDefault(); setKind('校园活动'); void loadOverview('校园活动', query) }}>
                   <Search size={16} color="var(--ink-muted)" />
                   <input
                     type="search"
@@ -487,28 +664,37 @@ export function PocketPage({
                   />
                 </form>
 
-                <div class="pocket-filter-rail">
-                  {POCKET_KINDS.map(k => (
+                <div class="pocket-filter-rail" aria-label="活动筛选">
+                  {visiblePrimaryKinds.map(k => (
                     <button
                       key={k}
                       type="button"
                       class={`pocket-pill ${kind === k ? 'on' : ''}`}
+                      aria-pressed={kind === k}
                       onClick={() => setKind(k)}
                     >
-                      {k}
+                      {k === '校园活动' ? '全部' : k}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    class="pocket-pill pocket-pill-more"
+                    aria-expanded={moreFilters}
+                    onClick={() => setMoreFilters(v => !v)}
+                  >
+                    {moreFilters ? '收起' : '更多筛选'} <ChevronDown size={13} style={{ transform: moreFilters ? 'rotate(180deg)' : undefined }} />
+                  </button>
                 </div>
 
                 {busy && !activities.length ? (
-                  <div style={{ display: 'grid', gap: 10 }}>
+                  <div class="pocket-skel-stack">
                     <div class="skel" style={{ height: 92 }} />
                     <div class="skel" style={{ height: 92 }} />
                   </div>
                 ) : activities.length ? (
                   <div class="pocket-list">
                     {activities.map(a => (
-                      <button key={a.id} type="button" class="card pocket-act-card" onClick={() => openDetail(a.id)}>
+                      <button key={a.id} type="button" class="pocket-act-item" onClick={() => void openDetail(a.id)}>
                         <div class="pac-head">
                           <strong>{a.name}</strong>
                           {a.credit && <span class="pill-badge ok">{a.credit} 学分</span>}
@@ -521,7 +707,7 @@ export function PocketPage({
                     ))}
                   </div>
                 ) : (
-                  <div class="card empty-box"><Compass size={26} /><span>「{kind}」暂无活动</span></div>
+                  <div class="pocket-empty"><Compass size={26} /><span>「{kind}」暂无活动</span></div>
                 )}
               </>
             )}
@@ -558,7 +744,7 @@ export function PocketPage({
                 {dayActivities.length ? (
                   <div class="pocket-list">
                     {dayActivities.map(a => (
-                      <button key={a.id} type="button" class="card pocket-act-card" onClick={() => openDetail(a.id)}>
+                      <button key={a.id} type="button" class="pocket-act-item" onClick={() => void openDetail(a.id)}>
                         <div class="pac-head">
                           <strong>{a.name}</strong>
                           {a.credit && <span class="pill-badge ok">{a.credit} 学分</span>}
@@ -571,7 +757,7 @@ export function PocketPage({
                     ))}
                   </div>
                 ) : (
-                  <div class="card empty-box"><Calendar size={24} /><span>当天暂无二课活动，点选带圆点日期查看</span></div>
+                  <div class="pocket-empty"><Calendar size={24} /><span>当天暂无二课活动，点选带圆点日期查看</span></div>
                 )}
               </div>
             )}
@@ -579,7 +765,7 @@ export function PocketPage({
             {/* ==================== 3. 二课部落 ==================== */}
             {section === 'tribes' && (
               <>
-                <form class="search-bar" onSubmit={e => { e.preventDefault(); loadTribes(tribeQuery) }}>
+                <form class="search-bar" onSubmit={e => { e.preventDefault(); void loadTribes(tribeQuery) }}>
                   <Search size={16} color="var(--ink-muted)" />
                   <input
                     type="search"
@@ -593,7 +779,7 @@ export function PocketPage({
                 ) : tribes.length ? (
                   <div class="pocket-list">
                     {tribes.map(t => (
-                      <button key={t.id} type="button" class="card pocket-act-card" onClick={() => openTribe(t.id)}>
+                      <button key={t.id} type="button" class="pocket-act-item" onClick={() => void openTribe(t.id)}>
                         <div class="pac-head">
                           <strong>{t.name}</strong>
                           {t.joined ? <span class="pill-badge ok">已加入</span> : t.category ? <span class="pill-badge">{t.category}</span> : null}
@@ -606,7 +792,7 @@ export function PocketPage({
                     ))}
                   </div>
                 ) : (
-                  <div class="card empty-box"><Users size={26} /><span>暂无部落数据，可输入关键词搜索</span></div>
+                  <div class="pocket-empty"><Users size={26} /><span>暂无部落数据，可输入关键词搜索</span></div>
                 )}
               </>
             )}
@@ -614,9 +800,9 @@ export function PocketPage({
             {/* ==================== 4. 消息与官方 H5 ==================== */}
             {section === 'messages' && (
               <>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                  <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>系统提醒与校园通知</span>
-                  <button type="button" class="btn-text" onClick={loadMessages} disabled={msgLoading}>
+                <div class="pocket-msg-bar">
+                  <span>系统提醒与校园通知</span>
+                  <button type="button" class="btn-text" onClick={() => void loadMessages()} disabled={msgLoading}>
                     <RefreshCw size={13} class={msgLoading ? 'spin' : ''} />刷新
                   </button>
                 </div>
@@ -625,15 +811,15 @@ export function PocketPage({
                 ) : messages.length ? (
                   <div class="pocket-list">
                     {messages.map(m => (
-                      <div key={m.id} class="card pocket-msg-card">
+                      <div key={m.id} class="pocket-msg-card">
                         <div class="pac-head">
                           <span class={`pill-badge ${m.kind === '系统' ? 'accent' : ''}`}>{m.kind}</span>
-                          <small style={{ color: 'var(--ink-muted)', fontSize: 11.5 }}>{m.time}</small>
+                          <small class="pocket-msg-time">{m.time}</small>
                         </div>
-                        <strong style={{ display: 'block', marginTop: 6, fontSize: 14.5 }}>{m.title}</strong>
-                        {m.content && <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--ink-mid)', lineHeight: 1.55 }}>{m.content}</p>}
+                        <strong class="pocket-msg-title">{m.title}</strong>
+                        {m.content && <p class="pocket-msg-body">{m.content}</p>}
                         {m.activityId && (
-                          <button type="button" class="btn-text" style={{ paddingLeft: 0, marginTop: 6 }} onClick={() => openDetail(m.activityId!)}>
+                          <button type="button" class="btn-text pocket-msg-link" onClick={() => void openDetail(m.activityId!)}>
                             查看关联活动 <ChevronRight size={13} />
                           </button>
                         )}
@@ -641,7 +827,7 @@ export function PocketPage({
                     ))}
                   </div>
                 ) : (
-                  <div class="card empty-box"><MessageSquare size={24} /><span>暂无新消息</span></div>
+                  <div class="pocket-empty"><MessageSquare size={24} /><span>暂无新消息</span></div>
                 )}
 
                 <div class="section-label"><span>官方二课扩展页面</span></div>
@@ -658,11 +844,11 @@ export function PocketPage({
         )}
       </div>
 
-      {/* 活动详情与全功能操作弹层 */}
-      <BottomSheet open={Boolean(detail)} title={detail?.name || '活动详情'} onClose={() => setDetail(null)}>
-        {detail && (
+      {/* 活动详情与智能单主按钮弹层 */}
+      <BottomSheet open={Boolean(detail)} title={detail?.name || '活动详情'} onClose={() => { setDetail(null); setChosenAction(null) }}>
+        {detail && primary && (
           <div class="pocket-detail-sheet">
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+            <div class="pds-badges">
               {detail.credit && <span class="pill-badge ok">{detail.credit} 学分</span>}
               {detail.puAmount && Number(detail.puAmount) > 0 && <span class="pill-badge">{detail.puAmount} PU豆</span>}
               {detail.statusName && <span class="pill-badge accent">{detail.statusName}</span>}
@@ -701,28 +887,21 @@ export function PocketPage({
               </div>
             )}
 
-            <div class="field">
-              <label><MapPin size={12} /> GPS 签到 / 签退地点</label>
-              <div class="captcha-row">
-                <input value={gpsAddr} onInput={e => setGpsAddr((e.target as HTMLInputElement).value)} placeholder="如：郑州师范学院东校区" />
-                <button type="button" class="btn soft sm" style={{ height: 44 }} onClick={locateCampus} title="获取当前位置">
-                  <LocateFixed size={15} />定位
-                </button>
+            {showGps && (
+              <div class="field pds-gps-field">
+                <label for="pocket-gps">签到 / 签退地点</label>
+                <div class="captcha-row">
+                  <input id="pocket-gps" value={gpsAddr} onInput={e => setGpsAddr((e.target as HTMLInputElement).value)} placeholder="如：郑州师范学院东校区" />
+                  <button type="button" class="btn soft" style={{ height: 46 }} onClick={locateCampus} title="获取当前位置">
+                    <LocateFixed size={15} />定位
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
 
-            <div class="pds-btn-grid">
-              <button type="button" class="btn primary" disabled={busy} onClick={() => doAction('join')}>报名活动</button>
-              <button type="button" class="btn soft" disabled={busy} onClick={() => doAction('cancel')}>取消报名</button>
-              <button type="button" class="btn soft" disabled={busy} onClick={() => doAction('signIn')}>定位签到</button>
-              <button type="button" class="btn soft" disabled={busy} onClick={() => doAction('signOut')}>定位签退</button>
-              <button type="button" class="btn outline" disabled={busy} onClick={() => doAction('collect')}>收藏活动</button>
-              <button type="button" class="btn outline" disabled={busy} onClick={() => setEvalOpen(v => !v)}>
-                <Star size={14} />活动评价
-              </button>
-            </div>
+            {primary.hint && !primary.enabled && <p class="pds-state-hint">{primary.hint}</p>}
 
-            {evalOpen && (
+            {showEval && (
               <div class="pds-eval-box">
                 <div class="pds-stars">
                   {[1, 2, 3, 4, 5].map(n => (
@@ -733,16 +912,37 @@ export function PocketPage({
                   <span>{evalStar} 星</span>
                 </div>
                 <textarea
+                  aria-label="活动评价内容"
                   rows={2}
                   value={evalText}
                   onInput={e => setEvalText((e.target as HTMLTextAreaElement).value)}
                   placeholder="写一句活动感受或收获（选填）…"
                 />
-                <button type="button" class="btn primary full" style={{ marginTop: 8 }} disabled={busy} onClick={() => doAction('evaluate')}>
-                  提交活动评价
-                </button>
               </div>
             )}
+
+            {secondaryActions.length > 0 && (
+              <div class="pds-secondary-row">
+                {secondaryActions.map(item => (
+                  <button key={item.key} type="button" class={item.key === 'evaluate' || item.key === 'collect' ? 'btn-text' : 'btn soft sm'} disabled={busy} onClick={item.onClick}>
+                    {item.key === 'evaluate' && <Star size={13} />}
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div class="pds-primary-row">
+              <button
+                type="button"
+                class="btn primary full"
+                disabled={busy || !activeEnabled || !activeEvent}
+                onClick={() => void doAction(activeEvent)}
+              >
+                {busy ? <Loader2 size={17} class="spin" /> : null}
+                {activeLabel}
+              </button>
+            </div>
           </div>
         )}
       </BottomSheet>
@@ -750,18 +950,22 @@ export function PocketPage({
       {/* 部落详情弹层 */}
       <BottomSheet open={Boolean(tribeDetail)} title={tribeDetail?.name || '部落详情'} onClose={() => setTribeDetail(null)}>
         {tribeDetail && (
-          <div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+          <div class="pocket-tribe-sheet">
+            <div class="pds-badges">
               {tribeDetail.category && <span class="pill-badge">{tribeDetail.category}</span>}
               <span class="pill-badge accent">{tribeDetail.joinStatusText}</span>
               {tribeDetail.memberCount && <span class="pill-badge">{tribeDetail.memberCount} 成员</span>}
             </div>
-            {tribeDetail.leader && <div style={{ fontSize: 13, color: 'var(--ink-mid)', marginBottom: 8 }}>负责人：{tribeDetail.leader}</div>}
+            {tribeDetail.leader && <div class="pocket-tribe-leader">负责人：{tribeDetail.leader}</div>}
             <p class="pds-desc">{tribeDetail.summary || '暂无部落简介'}</p>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <button type="button" class="btn primary" disabled={busy} onClick={() => doTribeAction('join')}>申请加入</button>
-              <button type="button" class="btn soft" disabled={busy} onClick={() => doTribeAction('cancel')}>取消申请</button>
-              <button type="button" class="btn danger" style={{ gridColumn: 'span 2' }} disabled={busy} onClick={() => doTribeAction('exit')}>退出部落</button>
+            {tribeDetail.joinStatus !== 1 ? (
+              <button type="button" class="btn primary full" disabled={busy} onClick={() => void doTribeAction('join')}>申请加入</button>
+            ) : (
+              <button type="button" class="btn danger full" disabled={busy} onClick={() => void doTribeAction('exit')}>退出部落</button>
+            )}
+            <div class="pds-secondary-row">
+              <button type="button" class="btn-text" disabled={busy} onClick={() => void doTribeAction('cancel')}>取消加入申请</button>
+              {tribeDetail.joinStatus !== 1 && <button type="button" class="btn-text danger" disabled={busy} onClick={() => void doTribeAction('exit')}>退出部落</button>}
             </div>
           </div>
         )}
@@ -770,13 +974,13 @@ export function PocketPage({
       {/* 工作人员扫码签到选活动弹层 */}
       <BottomSheet open={Boolean(staffScan)} title={`为 ${staffScan?.name || ''} 扫码签到`} onClose={() => setStaffScan(null)}>
         {staffScan && (
-          <div style={{ display: 'grid', gap: 10 }}>
+          <div class="pocket-staff-list">
             {staffScan.list.map(a => (
-              <div key={a.id} class="card" style={{ padding: 12 }}>
-                <strong style={{ display: 'block', fontSize: 14.5, marginBottom: 8 }}>{a.name}</strong>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <button type="button" class="btn primary sm" disabled={busy} onClick={() => submitStaffSign(a.id, false)}>确认签到</button>
-                  <button type="button" class="btn soft sm" disabled={busy} onClick={() => submitStaffSign(a.id, true)}>确认签退</button>
+              <div key={a.id} class="pocket-staff-item">
+                <strong>{a.name}</strong>
+                <div class="pocket-staff-acts">
+                  <button type="button" class="btn soft sm" disabled={busy} onClick={() => void submitStaffSign(a.id, false)}>确认签到</button>
+                  <button type="button" class="btn soft sm" disabled={busy} onClick={() => void submitStaffSign(a.id, true)}>确认签退</button>
                 </div>
               </div>
             ))}
@@ -784,13 +988,13 @@ export function PocketPage({
         )}
       </BottomSheet>
 
-      {/* 我的 PU 动态身份码亮屏弹窗 */}
+      {/* 我的 PU 动态身份码亮屏弹窗（扫码表面白底黑码 + 15 秒刷新进度条） */}
       {qrOpen && (
-        <div class="bright-pass-overlay" role="dialog" aria-modal="true" aria-label="我的 PU 身份二维码" onClick={() => setQrOpen(false)}>
+        <div class="bright-pass-overlay pocket-bright-overlay" role="dialog" aria-modal="true" aria-label="我的 PU 身份二维码" onClick={() => setQrOpen(false)}>
           <div class="bright-pass-card" onClick={e => e.stopPropagation()}>
             <div class="bright-pass-top">
               <div>
-                <strong>{profile.realname || accounts.pocket.realname || '我的 PU 身份码'}</strong>
+                <strong>{profile.realname || accounts.pocket?.realname || '我的 PU 身份码'}</strong>
                 <span>郑州师范学院 · 每 15 秒自动刷新时间戳</span>
               </div>
               <button type="button" class="bright-pass-close" onClick={() => setQrOpen(false)} aria-label="关闭">
@@ -798,9 +1002,12 @@ export function PocketPage({
               </button>
             </div>
             <div class="bright-pass-code">
-              {myQrContent ? <PocketQrSvg value={myQrContent} size={236} /> : <span style={{ color: '#64748b', fontSize: 13 }}>正在同步用户信息…</span>}
+              {myQrContent ? <PocketQrSvg value={myQrContent} size={236} /> : <span class="pocket-qr-wait">正在同步用户信息…</span>}
             </div>
-            <p class="bright-pass-tip">向活动工作人员出示此码即可完成现场扫码签到 / 签退</p>
+            <div class="pocket-qr-progress" aria-hidden="true">
+              <div key={qrTick} class="pocket-qr-progress-bar" />
+            </div>
+            <p class="bright-pass-tip">15 秒内有效 · 向工作人员出示即可完成扫码签到 / 签退</p>
           </div>
         </div>
       )}

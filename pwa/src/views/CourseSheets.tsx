@@ -1,16 +1,21 @@
+import type { CSSProperties } from 'preact'
 import { BrandLogo } from '../components/BrandLogo'
 import { useState } from 'preact/hooks'
 import {
-  BookOpen, Calendar, Clock, Download, FlaskConical, Loader2, MapPin,
+  BookOpen, Calendar, ChevronDown, Clock, Download, Eye, EyeOff, FlaskConical, Loader2, MapPin,
   Pencil, Plus, Share, Smartphone, Trash2, Upload, User,
 } from 'lucide-preact'
 import { formatWeeks, parseCourses, parseGrades, parseWeeks } from '../../import.js'
 import { normalizeGrade } from '../../grades.js'
 import { BACKUP, TYPES, normalizeNote, restore, validateTerm } from '../../data.js'
+import { Segmented } from '../components/Primitives'
 import type { CourseColor } from '../theme'
 import type { Announcement, AppState, CourseBlock, CourseNote, GradeRecord } from '../types'
+import '../styles/course-sheets.css'
 
 const DAYS = '一二三四五六日'
+const WEEKDAY_CHIPS = ['一', '二', '三', '四', '五', '六', '日']
+const PERIOD_OPTIONS = Array.from({ length: 13 }, (_, i) => i + 1)
 
 export function CourseDetailSheetContent({
   course,
@@ -31,27 +36,30 @@ export function CourseDetailSheetContent({
 }) {
   const pStart = periods[course.startPeriod - 1]?.start || ''
   const pEnd = periods[course.endPeriod - 1]?.end || ''
+  const paletteVars = {
+    '--course-bg': color.bg,
+    '--course-ink': color.title,
+    '--course-dark-bg': color.darkBg || color.bg,
+    '--course-dark-ink': color.darkTitle || color.title,
+    '--course-dot': color.dot,
+    '--course-dark-dot': color.darkDot || color.dot,
+  } as CSSProperties
+
   return (
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 18 }}>
-        <div
-          style={{
-            width: 52, height: 52, borderRadius: 16, flexShrink: 0,
-            background: color.bg, color: color.title,
-            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-          }}
-        >
+    <div class="cs-detail-sheet" style={paletteVars}>
+      <div class="cs-detail-hero">
+        <div class="cs-detail-icon">
           <BookOpen size={24} />
         </div>
-        <div style={{ minWidth: 0 }}>
-          <h3 style={{ margin: 0, fontSize: 19, fontWeight: 600 }}>{course.name}</h3>
-          <p style={{ margin: '3px 0 0', fontSize: 13, color: 'var(--ink-mid)' }}>
+        <div class="cs-detail-title-wrap">
+          <h3 class="cs-detail-title">{course.name}</h3>
+          <p class="cs-detail-sub">
             星期{DAYS[course.dayOfWeek - 1]} · 第 {course.startPeriod}–{course.endPeriod} 节{pStart ? ` (${pStart}–${pEnd})` : ''}
           </p>
         </div>
       </div>
 
-      <div class="group-card" style={{ marginBottom: 16 }}>
+      <div class="group-card cs-detail-group">
         <div class="group-row">
           <MapPin size={17} color="var(--accent)" />
           <div class="body"><small>教室与校区</small><strong>{[course.campus, course.place].filter(Boolean).join(' · ') || '未填写'}</strong></div>
@@ -67,24 +75,24 @@ export function CourseDetailSheetContent({
       </div>
 
       {notes.length > 0 && (
-        <div style={{ marginBottom: 16 }}>
-          <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 8 }}>相关笔记与作业</div>
+        <div class="cs-detail-notes">
+          <div class="cs-field-caption">相关笔记与作业</div>
           <div class="group-card">
             {notes.map((n, i) => (
-              <div key={i} class="group-row" style={{ padding: '10px 14px' }}>
+              <div key={i} class="group-row cs-note-row">
                 <span class="pill-badge accent">{n.kind}</span>
-                <div class="body"><strong style={{ fontSize: 13.5, fontWeight: 500 }}>{n.content}</strong></div>
+                <div class="body"><strong class="cs-note-text">{n.content}</strong></div>
               </div>
             ))}
           </div>
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+      <div class="cs-detail-actions">
         <button type="button" class="btn soft" onClick={onAddNote}><Plus size={16} />记笔记</button>
         <button type="button" class="btn primary" onClick={onEdit}><Pencil size={15} />编辑课程</button>
       </div>
-      <button type="button" class="btn danger full" style={{ marginTop: 10 }} onClick={onDelete}>
+      <button type="button" class="btn danger full cs-detail-delete" onClick={onDelete}>
         <Trash2 size={15} />删除该节次课程
       </button>
     </div>
@@ -110,6 +118,16 @@ export function CourseFormSheetContent({
   const [weeksText, setWeeksText] = useState(initial.weeks?.length ? formatWeeks(initial.weeks) : `1-${Math.min(16, weekCount)}`)
   const [err, setErr] = useState('')
 
+  const safeWeekCount = Math.max(1, Number(weekCount) || 16)
+  const allWeeks = Array.from({ length: safeWeekCount }, (_, i) => i + 1)
+  const presets = [
+    { label: '全学期', weeks: allWeeks },
+    { label: '单周', weeks: allWeeks.filter(w => w % 2 === 1) },
+    { label: '双周', weeks: allWeeks.filter(w => w % 2 === 0) },
+  ]
+  const currentWeeks = parseWeeks(weeksText, safeWeekCount) as number[]
+  const isSameWeeks = (target: number[]) => target.length === currentWeeks.length && target.every((w, i) => w === currentWeeks[i])
+
   const submit = (e: Event) => {
     e.preventDefault()
     const weeks = parseWeeks(weeksText, weekCount)
@@ -129,41 +147,103 @@ export function CourseFormSheetContent({
   }
 
   return (
-    <form onSubmit={submit} noValidate>
-      {err && <p style={{ color: 'var(--danger)', fontSize: 13, marginTop: 0 }}>{err}</p>}
+    <form class="cs-form" onSubmit={submit} noValidate>
+      {err && <p class="cs-error" role="alert">{err}</p>}
       <div class="field">
-        <label>课程名称</label>
-        <input value={name} onInput={e => setName((e.target as HTMLInputElement).value)} placeholder="如：数据结构" />
+        <input class="cs-course-name-input" aria-label="课程名称" value={name} onInput={e => setName((e.target as HTMLInputElement).value)} placeholder="课程名称，如：数据结构" />
       </div>
+
+      <div class="cs-picker-block">
+        <div class="cs-field-caption">星期</div>
+        <div class="cs-weekday-row" role="group" aria-label="星期">
+          {WEEKDAY_CHIPS.map((d, i) => (
+            <button
+              key={d}
+              type="button"
+              class={`cs-day-chip ${dayOfWeek === i + 1 ? 'on' : ''}`}
+              aria-label={`星期${d}`}
+              aria-pressed={dayOfWeek === i + 1}
+              onClick={() => setDayOfWeek(i + 1)}
+            >
+              {d}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div class="cs-picker-block">
+        <div class="cs-period-bar">
+          <span class="cs-period-prefix">第</span>
+          <select
+            aria-label="开始节"
+            value={startPeriod}
+            onChange={e => {
+              const v = Number((e.target as HTMLSelectElement).value)
+              setStartPeriod(v)
+              if (endPeriod < v) setEndPeriod(v)
+            }}
+          >
+            {PERIOD_OPTIONS.map(p => <option key={p} value={p}>{p}</option>)}
+          </select>
+          <span class="cs-period-suffix">节</span>
+          <span class="cs-period-to">至</span>
+          <span class="cs-period-prefix">第</span>
+          <select
+            aria-label="结束节"
+            value={endPeriod}
+            onChange={e => {
+              const v = Number((e.target as HTMLSelectElement).value)
+              setEndPeriod(Math.max(startPeriod, v))
+            }}
+          >
+            {PERIOD_OPTIONS.map(p => <option key={p} value={p} disabled={p < startPeriod}>{p}</option>)}
+          </select>
+          <span class="cs-period-suffix">节</span>
+        </div>
+      </div>
+
       <div class="field-grid">
         <div class="field"><label>教室地点</label><input value={place} onInput={e => setPlace((e.target as HTMLInputElement).value)} placeholder="如：明科楼 713" /></div>
         <div class="field"><label>任课教师</label><input value={teacher} onInput={e => setTeacher((e.target as HTMLInputElement).value)} placeholder="选填" /></div>
       </div>
-      <div class="field-grid three">
-        <div class="field">
-          <label>星期</label>
-          <select value={dayOfWeek} onChange={e => setDayOfWeek(Number((e.target as HTMLSelectElement).value))}>
-            {Array.from(DAYS).map((d, i) => <option key={i} value={i + 1}>星期{d}</option>)}
-          </select>
+
+      <div class="cs-picker-block">
+        <div class="cs-field-caption">周次</div>
+        <div class="cs-preset-row">
+          {presets.map(p => (
+            <button
+              key={p.label}
+              type="button"
+              class={`cs-preset-chip ${isSameWeeks(p.weeks) ? 'on' : ''}`}
+              onClick={() => setWeeksText(formatWeeks(p.weeks))}
+            >
+              {p.label}
+            </button>
+          ))}
+          <span class="cs-weeks-hint">{currentWeeks.length ? `共 ${currentWeeks.length} 周` : '自定义'}</span>
         </div>
-        <div class="field">
-          <label>开始节</label>
-          <select value={startPeriod} onChange={e => { const v = Number((e.target as HTMLSelectElement).value); setStartPeriod(v); if (endPeriod < v) setEndPeriod(v) }}>
-            {Array.from({ length: 13 }, (_, i) => i + 1).map(p => <option key={p} value={p}>第 {p} 节</option>)}
-          </select>
+        <input
+          class="cs-weeks-input"
+          aria-label="周次"
+          value={weeksText}
+          onInput={e => setWeeksText((e.target as HTMLInputElement).value)}
+          placeholder="如 1-16、1-15(单)，可直接修改"
+        />
+      </div>
+
+      <div class="cs-campus-row">
+        <div class="field cs-campus-field">
+          <label>校区</label>
+          <input value={campus} onInput={e => setCampus((e.target as HTMLInputElement).value)} placeholder="东校区 / 西校区" />
         </div>
-        <div class="field">
-          <label>结束节</label>
-          <select value={endPeriod} onChange={e => setEndPeriod(Number((e.target as HTMLSelectElement).value))}>
-            {Array.from({ length: 13 }, (_, i) => i + 1).map(p => <option key={p} value={p}>第 {p} 节</option>)}
-          </select>
+        <div class="cs-campus-chips">
+          {['东校区', '西校区'].map(c => (
+            <button key={c} type="button" class={`cs-preset-chip ${campus === c ? 'on' : ''}`} onClick={() => setCampus(c)}>{c}</button>
+          ))}
         </div>
       </div>
-      <div class="field-grid">
-        <div class="field"><label>周次（如 1-16、1-15(单)）</label><input value={weeksText} onInput={e => setWeeksText((e.target as HTMLInputElement).value)} /></div>
-        <div class="field"><label>校区</label><input value={campus} onInput={e => setCampus((e.target as HTMLInputElement).value)} placeholder="东校区 / 西校区" /></div>
-      </div>
-      <button type="submit" class="btn primary full" style={{ marginTop: 6 }}>保存课程</button>
+
+      <button type="submit" class="btn primary full cs-submit">保存课程</button>
     </form>
   )
 }
@@ -196,34 +276,38 @@ export function NoteFormSheetContent({
   }
 
   return (
-    <form onSubmit={submit} noValidate>
-      {err && <p style={{ color: 'var(--danger)', fontSize: 13, marginTop: 0 }}>{err}</p>}
-      <div class="field-grid">
-        <div class="field">
-          <label>类型</label>
-          <select value={kind} onChange={e => setKind((e.target as HTMLSelectElement).value as CourseNote['kind'])}>
-            {TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-          </select>
-        </div>
-        <div class="field">
-          <label>截止日期（选填）</label>
-          <input type="date" value={due} onInput={e => setDue((e.target as HTMLInputElement).value)} />
-        </div>
+    <form class="cs-form" onSubmit={submit} noValidate>
+      {err && <p class="cs-error" role="alert">{err}</p>}
+      <div class="cs-picker-block">
+        <div class="cs-field-caption">类型</div>
+        <Segmented
+          options={TYPES.map(t => ({ value: t, label: t }))}
+          value={kind}
+          onChange={v => setKind(v as CourseNote['kind'])}
+        />
+      </div>
+      <div class="field">
+        <label>截止日期（选填）</label>
+        <input type="date" value={due} onInput={e => setDue((e.target as HTMLInputElement).value)} />
       </div>
       <div class="field">
         <label>关联课程（选填）</label>
-        <input list="course-list-dl" value={course} onInput={e => setCourse((e.target as HTMLInputElement).value)} placeholder="选择或输入课程名" />
-        <datalist id="course-list-dl">
-          {courseNames.map(c => <option key={c} value={c} />)}
-        </datalist>
+        <input value={course} onInput={e => setCourse((e.target as HTMLInputElement).value)} placeholder="选择下方课程或输入课程名" />
       </div>
+      {courseNames.length > 0 && (
+        <div class="cs-course-suggest">
+          {courseNames.slice(0, 6).map(c => (
+            <button key={c} type="button" class={`cs-preset-chip ${course === c ? 'on' : ''}`} onClick={() => setCourse(c)}>{c}</button>
+          ))}
+        </div>
+      )}
       <div class="field">
         <label>内容</label>
         <textarea rows={3} value={content} onInput={e => setContent((e.target as HTMLTextAreaElement).value)} placeholder="记录作业要求、课堂重点或复习考点…" />
       </div>
-      <button type="submit" class="btn primary full">保存记录</button>
+      <button type="submit" class="btn primary full cs-submit">保存记录</button>
       {onDelete && (
-        <button type="button" class="btn danger full" style={{ marginTop: 10 }} onClick={onDelete}>
+        <button type="button" class="btn danger full cs-delete-secondary" onClick={onDelete}>
           <Trash2 size={15} />删除该条记录
         </button>
       )}
@@ -257,17 +341,17 @@ export function GradeFormSheetContent({
   }
 
   return (
-    <form onSubmit={submit} noValidate>
-      {err && <p style={{ color: 'var(--danger)', fontSize: 13, marginTop: 0 }}>{err}</p>}
+    <form class="cs-form" onSubmit={submit} noValidate>
+      {err && <p class="cs-error" role="alert">{err}</p>}
       <div class="field"><label>课程名称</label><input value={title} onInput={e => setTitle((e.target as HTMLInputElement).value)} placeholder="如：高等数学（上）" /></div>
       <div class="field-grid three">
         <div class="field"><label>成绩</label><input value={grade} onInput={e => setGrade((e.target as HTMLInputElement).value)} placeholder="92 或 优秀" /></div>
         <div class="field"><label>学分</label><input type="number" step="0.5" value={credit} onInput={e => setCredit((e.target as HTMLInputElement).value)} placeholder="4" /></div>
         <div class="field"><label>绩点(选填)</label><input type="number" step="0.1" value={gradePoint} onInput={e => setGradePoint((e.target as HTMLInputElement).value)} placeholder="4.2" /></div>
       </div>
-      <button type="submit" class="btn primary full">保存成绩</button>
+      <button type="submit" class="btn primary full cs-submit">保存成绩</button>
       {onDelete && (
-        <button type="button" class="btn danger full" style={{ marginTop: 10 }} onClick={onDelete}>
+        <button type="button" class="btn danger full cs-delete-secondary" onClick={onDelete}>
           <Trash2 size={15} />删除该条成绩
         </button>
       )}
@@ -285,6 +369,7 @@ export function TermFormSheetContent({
   const [termStart, setTermStart] = useState(state.termStart)
   const [weekCount, setWeekCount] = useState(state.weekCount)
   const [periods, setPeriods] = useState(() => state.periods.map(p => ({ ...p })))
+  const [editTimes, setEditTimes] = useState(false)
   const [err, setErr] = useState('')
 
   const updatePeriod = (idx: number, field: 'start' | 'end', val: string) => {
@@ -302,25 +387,40 @@ export function TermFormSheetContent({
   }
 
   return (
-    <form onSubmit={submit} noValidate>
-      {err && <p style={{ color: 'var(--danger)', fontSize: 13, marginTop: 0 }}>{err}</p>}
+    <form class="cs-form" onSubmit={submit} noValidate>
+      {err && <p class="cs-error" role="alert">{err}</p>}
       <div class="field-grid">
         <div class="field"><label>第一周周一日期</label><input type="date" value={termStart} onInput={e => setTermStart((e.target as HTMLInputElement).value)} /></div>
         <div class="field"><label>学期总周数 (1–30)</label><input type="number" min={1} max={30} value={weekCount} onInput={e => setWeekCount(Number((e.target as HTMLInputElement).value))} /></div>
       </div>
-      <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-mid)', margin: '10px 0 8px', display: 'flex', alignItems: 'center', gap: 6 }}>
-        <Clock size={14} />13 节上课作息时间
+      <div class="cs-term-head">
+        <span class="cs-field-caption"><Clock size={14} />13 节上课作息</span>
+        <button type="button" class="btn-text" aria-expanded={editTimes} onClick={() => setEditTimes(v => !v)}>
+          {editTimes ? '完成调整' : '调整节次时间'} <ChevronDown size={14} style={{ transform: editTimes ? 'rotate(180deg)' : undefined }} />
+        </button>
       </div>
-      <div style={{ display: 'grid', gap: 6, maxHeight: 240, overflowY: 'auto', paddingRight: 4, marginBottom: 14 }}>
-        {periods.map((p, i) => (
-          <div key={i} style={{ display: 'grid', gridTemplateColumns: '52px 1fr 1fr', gap: 8, alignItems: 'center' }}>
-            <span style={{ fontSize: 12.5, color: 'var(--ink-mid)' }}>第 {i + 1} 节</span>
-            <input class="inp" style={{ padding: '7px 9px', fontSize: 13 }} value={p.start} onInput={e => updatePeriod(i, 'start', (e.target as HTMLInputElement).value)} />
-            <input class="inp" style={{ padding: '7px 9px', fontSize: 13 }} value={p.end} onInput={e => updatePeriod(i, 'end', (e.target as HTMLInputElement).value)} />
-          </div>
-        ))}
-      </div>
-      <button type="submit" class="btn primary full">保存学期与作息</button>
+      {!editTimes ? (
+        <div class="cs-periods-grid" aria-label="13 节作息时间表">
+          {periods.map((p, i) => (
+            <div key={i} class="cs-period-cell">
+              <span>第 {i + 1} 节</span>
+              <strong>{p.start}–{p.end}</strong>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div class="cs-periods-edit" aria-label="调整 13 节作息">
+          {periods.map((p, i) => (
+            <div key={i} class="cs-period-edit-row">
+              <span>第 {i + 1} 节</span>
+              <input type="time" aria-label={`第 ${i + 1} 节开始时间`} value={p.start} onInput={e => updatePeriod(i, 'start', (e.target as HTMLInputElement).value)} />
+              <span class="cs-period-dash">–</span>
+              <input type="time" aria-label={`第 ${i + 1} 节结束时间`} value={p.end} onInput={e => updatePeriod(i, 'end', (e.target as HTMLInputElement).value)} />
+            </div>
+          ))}
+        </div>
+      )}
+      <button type="submit" class="btn primary full cs-submit">保存学期与作息</button>
     </form>
   )
 }
@@ -335,6 +435,7 @@ export function ImportSheetContent({
   onRestoreBackup: (next: AppState) => void
 }) {
   const [text, setText] = useState('')
+  const [pasteOpen, setPasteOpen] = useState(false)
   const [err, setErr] = useState('')
 
   const handlePayload = (rawText: string) => {
@@ -366,22 +467,35 @@ export function ImportSheetContent({
   }
 
   return (
-    <div>
-      <p style={{ margin: '0 0 12px', fontSize: 13.5, color: 'var(--ink-mid)' }}>
+    <div class="cs-import">
+      <p class="cs-import-lead">
         自动识别泥石完整备份、泥石 courses JSON、新版正方教务 <code>kbList</code> 课表或成绩 JSON。
       </p>
-      {err && <p style={{ color: 'var(--danger)', fontSize: 13 }}>{err}</p>}
-      <label class="btn soft full" style={{ marginBottom: 12, cursor: 'pointer' }}>
-        <Upload size={16} />选择本地 JSON 文件
-        <input type="file" accept="application/json,.json,.txt" hidden onChange={onFile} />
+      {err && <p class="cs-error" role="alert">{err}</p>}
+      <label class="import-drop-card">
+        <span class="cs-drop-icon"><Upload size={22} /></span>
+        <strong>选择课表 / 成绩 / 备份 JSON</strong>
+        <small>点击选择本地文件，自动识别内容并导入</small>
+        <input type="file" accept=".json,application/json" hidden onChange={onFile} />
       </label>
-      <div class="field">
-        <label>或直接粘贴 JSON 文本</label>
-        <textarea rows={5} value={text} onInput={e => setText((e.target as HTMLTextAreaElement).value)} placeholder='{"kbList":[...]} 或 {"courses":[...]}' />
+
+      <div class="cs-import-paste-bar">
+        <button type="button" class="btn-text" aria-expanded={pasteOpen} onClick={() => setPasteOpen(v => !v)}>
+          粘贴 JSON 文本 <ChevronDown size={14} style={{ transform: pasteOpen ? 'rotate(180deg)' : undefined }} />
+        </button>
       </div>
-      <button type="button" class="btn primary full" disabled={!text.trim()} onClick={() => handlePayload(text)}>
-        解析并导入
-      </button>
+
+      {pasteOpen && (
+        <div class="cs-import-paste-box">
+          <div class="field">
+            <label for="cs-import-json">JSON 文本</label>
+            <textarea id="cs-import-json" rows={5} value={text} onInput={e => setText((e.target as HTMLTextAreaElement).value)} placeholder='{"kbList":[...]} 或 {"courses":[...]}' />
+          </div>
+          <button type="button" class="btn primary full cs-submit" disabled={!text.trim()} onClick={() => handlePayload(text)}>
+            解析并导入
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -393,6 +507,7 @@ export function TeachingLoginSheetContent({
 }) {
   const [account, setAccount] = useState('')
   const [password, setPassword] = useState('')
+  const [showPwd, setShowPwd] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
 
@@ -411,15 +526,23 @@ export function TeachingLoginSheetContent({
   }
 
   return (
-    <form onSubmit={submit} noValidate>
-      <div class="service-heading">
-        <BrandLogo label="泥石" />
+    <form class="cs-form cs-teaching-login" onSubmit={submit} noValidate>
+      <div class="cs-login-hero">
+        <span class="cs-login-icon"><BrandLogo label="泥石" /></span>
         <div><strong>正方教务系统</strong><p>登录后同步个人课表，泥石不保存密码。</p></div>
       </div>
-      {err && <p style={{ color: 'var(--danger)', fontSize: 13 }}>{err}</p>}
-      <div class="field"><label>学号</label><input value={account} onInput={e => setAccount((e.target as HTMLInputElement).value)} placeholder="教务学号" /></div>
-      <div class="field"><label>教务密码</label><input type="password" value={password} onInput={e => setPassword((e.target as HTMLInputElement).value)} placeholder="请输入密码" /></div>
-      <button type="submit" class="btn ice full" disabled={busy}>
+      {err && <p class="cs-error" role="alert">{err}</p>}
+      <div class="field"><label>学号</label><input value={account} onInput={e => setAccount((e.target as HTMLInputElement).value)} placeholder="教务学号" autoComplete="username" /></div>
+      <div class="field">
+        <label>教务密码</label>
+        <div class="pwd-field">
+          <input type={showPwd ? 'text' : 'password'} value={password} onInput={e => setPassword((e.target as HTMLInputElement).value)} placeholder="请输入密码" autoComplete="current-password" />
+          <button type="button" class="icon-circle" onClick={() => setShowPwd(v => !v)} aria-label={showPwd ? '隐藏密码' : '显示密码'}>
+            {showPwd ? <EyeOff size={18} /> : <Eye size={18} />}
+          </button>
+        </div>
+      </div>
+      <button type="submit" class="btn primary full cs-submit" disabled={busy}>
         {busy ? <><Loader2 size={17} class="spin" />正在登录并同步课表…</> : '登录并同步课表'}
       </button>
     </form>
@@ -437,7 +560,7 @@ export function InstallGuideSheetContent({
   return (
     <div>
       {canNativeInstall && (
-        <button type="button" class="btn ice full" style={{ marginBottom: 14 }} onClick={onNativeInstall}>
+        <button type="button" class="btn primary full cs-install-btn" onClick={onNativeInstall}>
           <Download size={17} />一键安装到桌面
         </button>
       )}
@@ -457,7 +580,7 @@ export function InstallGuideSheetContent({
           </div>
         </div>
       </div>
-      <p style={{ marginTop: 12, fontSize: 12.5, color: 'var(--ink-muted)', textAlign: 'center' }}>
+      <p class="cs-install-foot">
         安装后课表、成绩与取件码均支持完全离线秒开
       </p>
     </div>
@@ -473,15 +596,15 @@ export function DemoSheetContent({
 }) {
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+      <div class="cs-demo-head">
         <span class="squircle lg"><FlaskConical size={22} /></span>
         <div>
-          <strong style={{ display: 'block', fontSize: 16 }}>当前处于示例体验数据</strong>
-          <small style={{ color: 'var(--ink-mid)' }}>示例课表、作业与成绩仅作界面预览，登录后会自动替换为你的真实课表。</small>
+          <strong class="cs-demo-title">当前处于示例体验数据</strong>
+          <small class="cs-demo-sub">示例课表、作业与成绩仅作界面预览，登录后会自动替换为你的真实课表。</small>
         </div>
       </div>
-      <div style={{ display: 'grid', gap: 10 }}>
-        <button type="button" class="btn ice full" onClick={onLogin}>立即登录教务替换示例</button>
+      <div class="cs-demo-actions">
+        <button type="button" class="btn primary full" onClick={onLogin}>立即登录教务替换示例</button>
         <button type="button" class="btn soft full" onClick={onClearDemo}>仅清空示例数据</button>
       </div>
     </div>
@@ -491,13 +614,13 @@ export function DemoSheetContent({
 export function AnnouncementSheetContent({ ann }: { ann: Announcement }) {
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+      <div class="cs-ann-badge-row">
         <span class={`pill-badge ${ann.level === 'warn' ? 'warn' : ann.level === 'info' ? 'accent' : 'ok'}`}>
           {ann.version || '泥石公告'}
         </span>
       </div>
-      <h3 style={{ margin: '0 0 10px', fontSize: 18 }}>{ann.title}</h3>
-      <p style={{ margin: 0, fontSize: 14.5, color: 'var(--ink-mid)', whiteSpace: 'pre-wrap', lineHeight: 1.68 }}>
+      <h3 class="cs-ann-title">{ann.title}</h3>
+      <p class="cs-ann-body">
         {ann.content || ann.summary}
       </p>
     </div>

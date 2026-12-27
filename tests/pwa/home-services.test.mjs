@@ -90,7 +90,7 @@ const bundle = buildSync({
         }
         render(h(LiveUtilities, {
           state, accounts,
-          waterSummary: { activeSec: 0, deviceName: '' },
+          waterSummary: { deviceName: '' },
           washSummary: { freeCount: null },
           onOpenSub,
         }), document.getElementById('app'))

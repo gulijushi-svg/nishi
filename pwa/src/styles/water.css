@@ -1,0 +1,353 @@
+/* 校园喝水（慧生活 798）— 轻色调色面 hero + 2.5s 启动正反馈，零时长估算 */
+
+.water-page-body {
+  max-width: 560px;
+  margin-inline: auto;
+}
+
+/* 紧凑账号条：非卡片，轻文字与状态点 */
+.water-acct-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 14px;
+  font-size: 13px;
+  color: var(--ink-mid);
+}
+.water-acct-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ok);
+  flex-shrink: 0;
+}
+.water-acct-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-mid);
+  font-weight: 500;
+}
+.water-acct-bar .btn-text:disabled {
+  opacity: 1;
+  color: var(--ink-muted);
+}
+
+/* 主视觉面：浅色调色面（非深色 IceCard），21px 圆角 */
+.water-hero {
+  background: var(--card-elev);
+  border-radius: 22px;
+  padding: 20px;
+  color: var(--ink);
+  transition: background-color 200ms var(--spring);
+}
+.water-hero.is-started {
+  background: color-mix(in srgb, var(--ok-soft) 62%, var(--card-elev));
+}
+.water-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.water-hero-device {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.water-hero-eyebrow {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+.water-hero-name {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.water-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--recess);
+  color: var(--ink-mid);
+  white-space: nowrap;
+  transition: background-color 180ms var(--spring), color 180ms var(--spring);
+}
+.water-pill.ok { background: var(--ok-soft); color: var(--ok); }
+.water-pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+/* 2.5s「已启动」正反馈展开区（高度过渡，无跳动） */
+.water-feedback {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 200ms var(--spring), opacity 180ms var(--spring), margin-top 200ms var(--spring);
+  margin-top: 0;
+}
+.water-feedback.show {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-top: 16px;
+}
+.water-feedback-inner {
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.water-feedback-inner svg { flex-shrink: 0; }
+.water-feedback-inner strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.water-honest-note {
+  margin: 14px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.water-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+.water-start-btn.btn.primary {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 600;
+  transition: transform 160ms var(--spring), background-color 180ms var(--spring), color 180ms var(--spring);
+}
+.water-start-btn.btn.primary.is-sent:disabled {
+  opacity: 1;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ok-soft) 92%, var(--card-elev));
+  color: var(--ok);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ok) 35%, transparent);
+}
+.water-start-btn.btn.primary:disabled:not(.is-sent) {
+  opacity: 1;
+}
+
+.water-refresh-btn {
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--recess);
+  color: var(--ink);
+  transition: transform 180ms var(--spring), background-color 160ms var(--spring), color 160ms;
+}
+@media (hover: hover) { .water-refresh-btn:hover:not(:disabled) { background: var(--recess-hover); } }
+.water-refresh-btn:active { transform: scale(0.92); }
+.water-refresh-btn:disabled {
+  opacity: 1;
+  color: var(--ink-muted);
+  background: var(--field-bg);
+}
+
+/* 设备列表 */
+.water-devices-label { margin-top: 20px; }
+.water-bind-actions { display: flex; align-items: center; gap: 8px; }
+.water-bind-actions .btn.sm {
+  border-radius: 999px;
+  height: 32px;
+  font-size: 12.5px;
+}
+.water-bind-actions .btn.sm:disabled { opacity: 1; color: var(--ink-muted); }
+
+.water-device-group { border-radius: 20px; }
+.water-device-row { transition: background-color 160ms var(--spring); }
+.water-device-row.is-active { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+.water-device-pick {
+  display: block;
+  text-align: left;
+  background: none;
+}
+.water-device-pick:disabled { opacity: 1; cursor: default; }
+.water-device-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.water-device-title strong { display: inline; }
+
+.water-empty {
+  background: var(--card-elev);
+  border-radius: 20px;
+  padding: 28px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  color: var(--ink-muted);
+}
+.water-empty p { margin: 2px 0 0; font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.water-empty span { font-size: 12.5px; color: var(--ink-muted); line-height: 1.5; }
+
+/* 未登录：浅色调登录卡（非通用 .card.service-form） */
+.water-login-card {
+  background: var(--card-elev);
+  border-radius: 22px;
+  padding: 24px 20px 20px;
+  margin-top: 4px;
+  color: var(--ink);
+}
+.water-login-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.water-login-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.water-login-title { flex: 1; min-width: 0; }
+.water-login-title h2 {
+  margin: 2px 0 6px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.water-login-title p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-mid);
+}
+
+.water-feature-list {
+  margin: 20px 0 18px;
+  padding: 12px 8px;
+  border-radius: 14px;
+  background: var(--field-bg);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.water-feature {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  color: var(--accent);
+}
+.water-feature span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-mid);
+}
+
+.water-login-fields { display: grid; gap: 10px; }
+.water-input {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background-color: var(--field-bg);
+  color: var(--ink);
+  font-size: 16px;
+  min-width: 0;
+  outline: none;
+  transition: box-shadow 160ms var(--spring), background-color 160ms var(--spring);
+}
+.water-input:focus {
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft);
+}
+.water-inline-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+.water-captcha-btn {
+  height: 48px;
+  min-width: 106px;
+  max-width: 136px;
+  padding: 0 8px;
+  border-radius: 14px;
+  background: var(--field-bg);
+  color: var(--ink-mid);
+  font-size: 12.5px;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 160ms var(--spring);
+}
+.water-captcha-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.water-sms-btn.btn.soft {
+  height: 48px;
+  padding: 0 15px;
+  border-radius: 14px;
+  font-size: 13.5px;
+}
+.water-sms-btn.btn.soft:disabled { opacity: 1; color: var(--ink-muted); }
+.water-login-submit.btn.primary {
+  margin-top: 18px;
+  height: 50px;
+  border-radius: 14px;
+  font-size: 15px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .water-hero,
+  .water-pill,
+  .water-start-btn.btn.primary,
+  .water-refresh-btn,
+  .water-device-row,
+  .water-input,
+  .water-captcha-btn {
+    transition-duration: 140ms;
+  }
+  .water-feedback {
+    transition: opacity 140ms ease-out;
+  }
+  .water-feedback:not(.show) { display: none; }
+  .water-start-btn.btn.primary:active,
+  .water-refresh-btn:active {
+    transform: none;
+    scale: none;
+  }
+}

@@ -86,7 +86,7 @@ export interface ElectricityRoom {
 
 export interface ParcelItem {
   id?: string
-  source?: 'local' | 'taobao'
+  source?: 'local' | 'taobao' | 'sf' | 'pdd'
   code: string
   carrier: string
   station: string
@@ -94,7 +94,10 @@ export interface ParcelItem {
   trackingNo: string
   receivedAt: number
   status: '待取件' | '已签收'
-  rawMeta?: { stationId: string; stationType: string; cpCode: string }
+  summary?: string
+  statusText?: string
+  transit?: boolean
+  rawMeta?: { stationId: string; stationType: string; cpCode: string; mimp?: boolean; shippingId?: string; shippingName?: string; orderSn?: string }
 }
 
 export interface Announcement {
@@ -155,7 +158,11 @@ export interface AccountsSummary {
   water: { connected: boolean; phone?: string }
   wash: { connected: boolean; phone?: string }
   pocket: { connected: boolean; studentId?: string; realname?: string; userName?: string }
-  pickup?: { taobao?: { connected: boolean; mobile?: string; nick?: string } }
+  pickup?: {
+    taobao?: { connected: boolean; mobile?: string; nick?: string }
+    sf?: { connected: boolean; phone?: string; mobile?: string; hasYjy?: boolean }
+    pdd?: { connected: boolean; nickname?: string; userId?: string }
+  }
 }
 
 export type RootTab = 'home' | 'schedule' | 'study' | 'profile'

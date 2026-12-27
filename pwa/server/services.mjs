@@ -400,6 +400,32 @@ export function normalizeWaterDeviceId(raw) {
   return val.replace(/^["']|["']$/g, '').replace(/^did:/i, '').slice(0, 160).trim()
 }
 
+export class WaterSessionExpired extends Error {
+  constructor(message = '喝水登录已过期，请重新登录') {
+    super(message)
+    this.name = 'WaterSessionExpired'
+    this.sessionExpired = true
+    this.httpStatus = 401
+  }
+}
+
+export class WaterApiError extends Error {
+  constructor(message, code, opts = {}) {
+    super(message)
+    this.name = 'WaterApiError'
+    this.code = Number(code)
+    this.httpStatus = opts.httpStatus || 400
+  }
+}
+
+export const PAYMENT_FALLBACK_CODES = new Set([-82, -88, -20])
+export const WATER_START_COOLDOWN_MS = 10_000
+
+function isWaterSessionError(err) {
+  const msg = String(err?.message || '')
+  return Boolean(err?.sessionExpired) || (err?.code !== -87 && /登录已过期|请重新登录/.test(msg))
+}
+
 export class WaterClient {
   constructor(fetchImpl = fetch) {
     this.fetch = fetchImpl
@@ -426,14 +452,21 @@ export class WaterClient {
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(15_000),
       })
-    } catch {
-      throw new Error('连接慧生活798失败，请稍后重试')
+    } catch (cause) {
+      const err = new Error('连接慧生活798失败，请稍后重试')
+      err.isNetworkOrTimeout = true
+      if (cause?.name === 'TimeoutError' || cause?.name === 'AbortError') err.timeout = true
+      throw err
     }
-    if (res.status === 401) throw new Error('喝水登录已过期，请重新登录')
-    if (!res.ok) throw new Error(`喝水服务暂时不可用（HTTP ${res.status}）`)
+    if (res.status === 401) throw new WaterSessionExpired()
+    if (!res.ok) {
+      const err = new Error(`喝水服务暂时不可用（HTTP ${res.status}）`)
+      err.httpStatus = res.status
+      throw err
+    }
     const json = await res.json()
     const code = Number(json?.code)
-    if (code === -99 || code === -21) throw new Error('喝水登录已过期，请重新登录')
+    if (code === -99 || code === -21) throw new WaterSessionExpired()
     if (code !== 0) {
       const map = {
         '-88': '请先在慧生活798完成代扣签约',
@@ -443,7 +476,7 @@ export class WaterClient {
         '-19': '设备准备中，请稍后再试',
         '-82': '请先在慧生活798完成支付',
       }
-      throw new Error(map[String(code)] || String(json?.msg || `请求失败（${code}）`))
+      throw new WaterApiError(map[String(code)] || String(json?.msg || `请求失败（${code}）`), code, { httpStatus: 400 })
     }
     return json
   }
@@ -474,7 +507,7 @@ export class WaterClient {
 
   async fetchDevices(token) {
     const res = await this.jsonReq('/ui/app/master', token)
-    if (!res?.data?.account) throw new Error('喝水登录已过期，请重新登录')
+    if (!res?.data?.account) throw new WaterSessionExpired()
     const favos = Array.isArray(res.data.favos) ? res.data.favos : []
     const seen = new Set()
     return favos.filter(it => it?.id && it.id !== 'null' && !seen.has(it.id) && seen.add(it.id))
@@ -485,27 +518,98 @@ export class WaterClient {
     const res = await this.jsonReq(`/ui/app/dev/status?did=${encodeURIComponent(id)}&more=false`, token)
     const dev = res?.data?.device
     if (!dev) throw new Error('设备状态读取失败')
-    const link = Number(dev.status)
-    const gene = Number(dev?.gene?.status ?? 0)
+    const reportedId = String(dev.id ?? '').trim()
+    if (reportedId && reportedId !== 'null' && reportedId !== String(id)) {
+      throw new Error('设备编号不一致，请核对后再试')
+    }
+    const rawLink = dev.status
+    const link = rawLink === undefined || rawLink === null || (typeof rawLink === 'string' && !rawLink.trim())
+      ? NaN
+      : Number(rawLink)
+    if (!Number.isFinite(link)) throw new Error('设备链路状态未知')
+    const rawGene = Number(dev?.gene?.status ?? 0)
+    const gene = Number.isFinite(rawGene) ? rawGene : 0
     return { link, gene, offline: link === 0, disabled: gene === 98, available: link !== 0 && gene === 99 }
   }
 
-  async bindDevice(token, rawId) {
+  async bindDevice(token, rawId, fromScan = false) {
+    const isScan = typeof fromScan === 'object' && fromScan !== null ? Boolean(fromScan.fromScan) : Boolean(fromScan)
     const id = normalizeWaterDeviceId(rawId)
     if (!id) throw new Error('请输入有效的饮水设备编号或二维码内容')
     let resolved = id
-    try {
-      const qr = await this.jsonReq(`/qr/use?id=${encodeURIComponent(id)}`, token)
-      if (qr?.data?.dev?.id && qr.data.dev.id !== 'null') resolved = String(qr.data.dev.id)
-    } catch (err) {
-      if (String(err?.message).includes('过期')) throw err
+    // 扫码流水号或非纯短数字编号先经 /qr/use 换取真实设备 ID；手动短数字编号直接收藏。
+    if (isScan || !/^\d{1,12}$/.test(id)) {
+      try {
+        const qr = await this.jsonReq(`/qr/use?id=${encodeURIComponent(id)}`, token)
+        if (qr?.data?.dev?.id && qr.data.dev.id !== 'null') resolved = String(qr.data.dev.id)
+      } catch (err) {
+        if (isWaterSessionError(err)) throw err
+      }
     }
     await this.jsonReq(`/dev/favo?did=${encodeURIComponent(resolved)}&remove=0`, token)
     return { id: resolved }
   }
 
-  async startDevice(token, id) {
-    await this.jsonReq(`/dev/start?did=${encodeURIComponent(id)}&upgrade=true&ptype=91&rcp=false`, token)
+  async startDevice(token, id, ptype = 91) {
+    await this.jsonReq(`/dev/start?did=${encodeURIComponent(id)}&upgrade=true&ptype=${ptype}&rcp=false`, token)
+  }
+
+  /**
+   * 与 Android WaterViewModel.startFromWidget 对齐的安全启动协议。
+   * 冷却时间戳只保存在当前会话的 sessionWater 上（每个用户独立），绝不挂在共享的 WaterClient 实例上。
+   */
+  async startDeviceSafe(sessionWater, id, onPersistAttempt) {
+    if (!sessionWater?.token) throw new WaterSessionExpired('饮水账户已退出，请重新登录并绑定')
+
+    const now = Date.now()
+    const last = Number(sessionWater.lastControlAttempt || 0)
+    if (last && now - last < WATER_START_COOLDOWN_MS) {
+      const err = new Error('刚发送过启动请求，请先确认设备状态，避免重复启动')
+      err.httpStatus = 429
+      err.retryAfterSec = Math.ceil((WATER_START_COOLDOWN_MS - (now - last)) / 1000)
+      throw err
+    }
+
+    let st
+    try {
+      st = await this.deviceStatus(sessionWater.token, id)
+    } catch (e) {
+      if (e?.sessionExpired) throw e
+      throw new Error('无法确认饮水机状态，本次未启动，请稍后刷新')
+    }
+    if (st.offline) throw new Error('设备当前不在线，请稍后再试')
+    if (st.disabled) throw new Error('设备已被禁用，请联系管理员')
+    if (!st.available) throw new Error('设备忙或状态未知，本次未启动')
+
+    // 先记录并持久化冷却再发控制指令，超时或重复点击都不能立刻重发。
+    sessionWater.lastControlAttempt = Date.now()
+    if (typeof onPersistAttempt === 'function') onPersistAttempt(sessionWater.lastControlAttempt)
+
+    const sendStart = ptype => this.jsonReq(
+      `/dev/start?did=${encodeURIComponent(id)}&upgrade=true&ptype=${ptype}&rcp=false`,
+      sessionWater.token,
+    )
+
+    try {
+      await sendStart(91)
+    } catch (e) {
+      if (e?.sessionExpired) throw e
+      if (e.isNetworkOrTimeout || !(e instanceof WaterApiError)) {
+        throw Object.assign(new Error('启动结果未确认，请先查看设备状态，避免重复启动'), { httpStatus: 502, uncertain: true })
+      }
+      if (!PAYMENT_FALLBACK_CODES.has(e.code)) throw e
+      try {
+        await sendStart(21)
+      } catch (e2) {
+        if (e2?.sessionExpired) throw e2
+        if (e2.isNetworkOrTimeout || !(e2 instanceof WaterApiError)) {
+          throw Object.assign(new Error('启动结果未确认，请先查看设备状态，避免重复启动'), { httpStatus: 502, uncertain: true })
+        }
+        throw e
+      }
+    }
+
+    return { message: '设备已启动，请在饮水机上选择水温并接水', cooldownSec: 10 }
   }
 }
 

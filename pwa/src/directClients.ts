@@ -75,6 +75,63 @@ export async function washDirectSignature(path: string, token: string, timestamp
   return sha256Hex(`appSecret=${WASH_SECRET}&channel=${WASH_CHANNEL}&timestamp=${timestamp}&token=${token}&version=${WASH_VERSION}&${path}`)
 }
 
+export function isWashDeviceFree(ws: number): boolean {
+  return Number(ws) === 10 || Number(ws) === 1
+}
+
+/** 品类码归一：3 / '3' / '03' -> '03'，与 Android normalizeWashCategory 一致。 */
+export function normalizeWashCategory(code: unknown): string {
+  const raw = String(code ?? '').trim()
+  if (!raw) return ''
+  return /^\d+$/.test(raw) ? String(Number(raw)).padStart(2, '0') : raw
+}
+
+/** 02 烘干机、03 吹风机按分钟计费，其余按次。 */
+export function isTimedWashCategory(code: unknown): boolean {
+  const c = normalizeWashCategory(code)
+  return c === '02' || c === '03'
+}
+
+function jsonFlagOrNull(value: unknown): boolean | null {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'number' && Number.isFinite(value)) return value !== 0
+  if (typeof value === 'string') {
+    const s = value.trim().toLowerCase()
+    if (s === '1' || s === 'true' || s === 'yes') return true
+    if (s === '0' || s === 'false' || s === 'no') return false
+  }
+  return null
+}
+
+function parseWashExtAttr(extAttr: unknown): Record<string, any> | null {
+  if (!extAttr) return null
+  if (typeof extAttr === 'object' && !Array.isArray(extAttr)) return extAttr as Record<string, any>
+  if (typeof extAttr !== 'string' || !extAttr.trim()) return null
+  try {
+    const parsed = JSON.parse(extAttr)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+  } catch { return null }
+}
+
+export interface WashTimeTier { minutes: number; price: string; enabled: boolean }
+
+function parseWashTimeTiers(extAttr: unknown): WashTimeTier[] {
+  const root = parseWashExtAttr(extAttr)
+  if (!root || !Array.isArray(root.perPrice)) return []
+  const tiers: WashTimeTier[] = []
+  for (const row of root.perPrice) {
+    if (!row || typeof row !== 'object') continue
+    const minutes = Number(row.time)
+    if (!Number.isInteger(minutes) || minutes <= 0) continue
+    if (row.price === null || row.price === undefined) continue
+    const price = String(row.price).trim()
+    if (!price) continue
+    tiers.push({ minutes, price, enabled: jsonFlagOrNull(row.status) !== false })
+  }
+  return tiers.sort((a, b) => b.minutes - a.minutes)
+}
+
 export function parseWashDeviceInput(raw: string, manual = true) {
   const text = String(raw ?? '').trim()
   if (!text) return null
@@ -82,10 +139,17 @@ export function parseWashDeviceInput(raw: string, manual = true) {
     const n = Number(text)
     if (n > 0 && n <= 2147483647) return { kind: 'device' as const, deviceId: n }
   }
-  const fields = text.split(/[?&#]/)
-  const nqt = fields.find(f => f.toLowerCase().startsWith('nqt='))
-  const token = nqt ? decodeURIComponent(nqt.slice(4)) : text
-  if (!token || /[\s\x00-\x1f\x7f]/.test(token)) return null
+  const matches = [...text.matchAll(/(?:^|[?&#])nqt=([^&#]*)/gi)]
+  let token: string
+  if (matches.length === 1) {
+    // 二维码里的 '+' 是令牌字符本身，不能按表单编码转成空格。
+    try { token = decodeURIComponent(matches[0][1].replace(/\+/g, '%2B')) } catch { return null }
+  } else if (matches.length > 1 || text.includes('://') || text.includes('?') || text.includes('#')) {
+    return null
+  } else {
+    token = text
+  }
+  if (!token || /[\s\x00-\x1f\x7f\uFFFD]/.test(token)) return null
   return { kind: 'scan' as const, token }
 }
 
@@ -112,10 +176,16 @@ export async function washReq(path: string, params: (string | number)[][], token
   } catch {
     throw new Error('网络连接洗衣服务失败，请检查网络后重试')
   }
-  if (res.status === 401 || res.status === 403) throw new Error('洗衣账户登录已失效，请重新登录')
+  if (res.status === 401 || res.status === 403) {
+    setWashSession(null)
+    throw Object.assign(new Error('洗衣账户登录已失效，请重新登录'), { status: 401 })
+  }
   if (!res.ok) throw new Error(`洗衣服务连接失败（HTTP ${res.status}）`)
   const json = await res.json()
-  if (Number(json?.code) === 2) throw new Error('洗衣账户登录已失效，请重新登录')
+  if (Number(json?.code) === 2) {
+    setWashSession(null)
+    throw Object.assign(new Error('洗衣账户登录已失效，请重新登录'), { status: 401 })
+  }
   if (Number(json?.code) !== 0) throw new Error(String(json?.msg || '洗衣服务操作失败'))
   return json?.data
 }
@@ -150,36 +220,79 @@ async function washInspect(token: string, input: string) {
   const parsed = parseWashDeviceInput(input, true)
   if (!parsed) throw new Error('请输入有效的洗衣机编号或二维码链接')
   let goodsId = parsed.kind === 'device' ? parsed.deviceId : undefined
+  let scanCategoryCode: unknown
   if (parsed.kind === 'scan') {
     const scan = await washReq('/goods/scan/v2', [['NQT', parsed.token], ['token', token]], token)
     goodsId = Number(scan?.id)
     if (!goodsId) throw new Error('未识别到该洗衣设备')
+    scanCategoryCode = scan?.categoryCode
   }
   const [detail, skus] = await Promise.all([
     washReq('/goods/normal/details', [['goodsId', String(goodsId)], ['token', token]], token),
     washReq('/goods/normal/skus', [['goodsId', String(goodsId)], ['token', token]], token),
   ])
+  const categoryCode = normalizeWashCategory(detail?.categoryCode) || normalizeWashCategory(scanCategoryCode) || '00'
   return {
     detail: {
       goodsId: Number(detail?.goodsId || goodsId),
       name: String(detail?.name || '洗衣机'),
       orgName: String(detail?.orgName || ''),
       soldState: Number(detail?.soldState ?? 0),
+      categoryCode,
+      orgId: String(detail?.orgId || ''),
     },
-    skus: Array.isArray(skus) ? skus.map((s: any) => ({
-      skuId: Number(s.skuId) || 0,
-      name: String(s.name || ''),
-      price: String(s.price || ''),
-      unit: String(s.unit || ''),
-      feature: String(s.feature || ''),
-      stockState: Number(s.stockState ?? 1),
-    })) : [],
+    skus: Array.isArray(skus) ? skus.map((s: any) => {
+      const name = String(s.name || '')
+      const unit = String(s.unit || '')
+      const feature = String(s.feature || '')
+      const stockState = s.stockState === null || s.stockState === undefined ? null : Number(s.stockState)
+      const extRoot = parseWashExtAttr(s.extAttr)
+      const scanFlag = jsonFlagOrNull(s.scanAvailable ?? extRoot?.scanAvailable)
+      const portAvailable = (stockState === null ? true : stockState === 1) && scanFlag !== false
+      const isAddon = /消毒|洗衣液|洗衣粉|柔顺|除菌|护理/i.test(`${name} ${feature} ${unit}`)
+      return {
+        skuId: Number(s.skuId) || 0,
+        name,
+        price: String(s.price ?? ''),
+        unit,
+        feature,
+        stockState,
+        portAvailable,
+        timeTiers: parseWashTimeTiers(s.extAttr),
+        isAddon,
+        attach: Number(s.attach) || 0,
+      }
+    }) : [],
   }
 }
 
-async function washOrder(token: string, { goodsId, skuId }: { goodsId: number; skuId: number }) {
-  const items = JSON.stringify([{ goodsId: Number(goodsId), skuId: Number(skuId), count: 1 }])
-  const trade = await washReq('/trade/create', [['promotions', '[]'], ['items', items], ['token', token]], token)
+async function washOrder(token: string, body: {
+  goodsId: number | string
+  skuId: number | string
+  minutes?: number | string | null
+  categoryCode?: string | number | null
+  orgId?: string | number | null
+  skuName?: string
+}) {
+  const { goodsId, skuId } = body || ({} as typeof body)
+  const categoryCode = normalizeWashCategory(body?.categoryCode)
+  const minutes = body?.minutes
+  const timed = isTimedWashCategory(categoryCode) || Boolean(minutes)
+  let quantity = '1'
+  let promotions = '[]'
+  if (timed) {
+    const m = Number(minutes)
+    if (!Number.isInteger(m) || m <= 0) throw new Error('请选择时长')
+    quantity = String(m)
+  } else if (body?.orgId) {
+    promotions = JSON.stringify([{
+      assetId: '0', oldPromotionId: '3482', orgId: String(body.orgId), promotionId: '0', promotionType: '4',
+    }])
+  }
+  const items = JSON.stringify([{
+    goodsId: String(goodsId), skuId: String(skuId), amount: quantity, num: quantity, soldType: '1',
+  }])
+  const trade = await washReq('/trade/create', [['promotions', promotions], ['items', items], ['token', token]], token)
   const orderNo = String(trade?.orderId || trade?.tradeNo || '')
   if (!orderNo) throw new Error('创建洗衣订单失败')
   const pay = await washReq('/pay/unify/prePay', [['orderNo', orderNo], ['payType', '13'], ['token', token]], token)
@@ -188,11 +301,16 @@ async function washOrder(token: string, { goodsId, skuId }: { goodsId: number; s
 
 // ---------------- PU 口袋（浏览器直连不发送自定义 X-Sign/User-Agent，官方接口已验证放行） ----------------
 
+function throwPocketExpired(): never {
+  setPocketLocal(null)
+  throw Object.assign(new Error('PU 口袋登录已过期，请重新登录'), { status: 401 })
+}
+
 function pocketEnsureOk(json: any) {
   if (!json || typeof json !== 'object') throw new Error('PU 口袋返回格式异常')
   const code = String(json.code ?? '')
   const msg = String(json.message || json.msg || '').trim()
-  if (code === '401' || msg.includes('Please Login')) throw new Error('PU 口袋登录已过期，请重新登录')
+  if (code === '401' || msg.includes('Please Login')) throwPocketExpired()
   if (code && code !== '0' && code !== '200' && code !== '00000' && json.status !== 1 && json.status !== true) {
     throw new Error(msg || `PU 口袋请求失败（${code}）`)
   }
@@ -214,7 +332,7 @@ async function pocketCall(method: string, path: string, session: PocketLocalSess
   } catch {
     throw new Error('连接 PU 口袋失败，请稍后重试')
   }
-  if (res.status === 401) throw new Error('PU 口袋登录已过期，请重新登录')
+  if (res.status === 401) throwPocketExpired()
   if (!res.ok) throw new Error(`PU 口袋服务暂时不可用（HTTP ${res.status}）`)
   return pocketEnsureOk(await res.json())
 }
