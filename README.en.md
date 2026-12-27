@@ -1,0 +1,441 @@
+# Nishi (泥石) — English Project Guide & AI Agent Handoff README
+
+> **Language note**: User-facing Chinese documentation is in [README.md](README.md). This English README is the **authoritative engineering guide and live status ledger** designed for AI coding agents and developers improving this repository.
+
+---
+
+## Mandatory AI Agent Update Protocol
+
+**Every AI agent that modifies code, configuration, infrastructure, tests, or documentation in this repository MUST update this file before finishing its turn.**
+
+1. **Read before editing**: Always inspect [Current Project Status](#1-current-project-status), [Upstream Campus Routing](#4-upstream-campus-service-routing), [Engineering Guardrails](#7-engineering-guardrails--pitfalls), and the top entries of the [AI Change Log](#9-ai-change-log-newest-first) before making changes.
+2. **Update the Live Status Header & Matrix**: After every change, update:
+   - The `Last Updated`, `Branch / HEAD`, `Working Tree`, and `Updated By` metadata at the top of [Section 1](#1-current-project-status).
+   - Every affected row in the **Component Status Matrix** (`Status`, `Latest Verified State`, `Deployment State`, `Known Gaps`).
+   - [Section 5 (Live Production & Deployment Snapshot)](#5-live-production--deployment-snapshot-pwa) if any deployed service, route, domain, cloud function, or server setting changed.
+3. **Append to the AI Change Log**: Add a new entry at the **top** of [Section 9](#9-ai-change-log-newest-first) (newest first) using the exact template provided there. Every entry must clearly record:
+   - What changed (scope and key files)
+   - What was actually verified (exact commands and pass/fail counts) and what was **not** verified
+   - Deployment status (`Local only`, `Committed`, `Deployed to <target>`, or `Not deployed`)
+   - Remaining gaps or recommended next steps
+4. **Strict truthfulness & privacy**:
+   - Treat workspace files as authoritative if they differ from older notes; reconcile stale entries in this file immediately.
+   - Never claim a test, build, or deployment passed unless you executed and observed it.
+   - Never record secrets, tokens, private keys, server credentials, real student IDs, real dorm readings, or personal account data in this file or in Git.
+
+---
+
+## 1. Current Project Status
+
+- **Last Updated** `2026-12-27 17:23 (UTC+8)`
+- **Branch / HEAD** `chore/per-workspace-env` at `de2ef71` for the deployed code, followed by this documentation update. The local `main` branch is at `c0618ab`.
+- **Working Tree** The PWA, tests, CI workflow and this guide are tracked locally. Three unrelated files remain untracked under `tools/` (the two NishiLang guides and `zznu_empty_classroom_probe.py`). The probe dumps and `.oil-ui/` are ignored.
+- **Updated By** OpenAI Codex
+
+### Component Status Matrix
+
+| Component | Path | Version / Target | Status | Latest Verified State | Deployment State | Known Gaps |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Android App** | `app/` | `1.3.3` (`versionCode = 56`), `com.fengkao.timetable`, API 26–36 | Stable / Active | Not re-run in this doc turn; CI covers `:app:testDebugUnitTest`, `:app:lintDebug`, `Debug`/`Demo`/`QA`/`Pickup`/`Release` | Tracked on `main` / `chore/per-workspace-env` | `VERSIONING.md`: next release starts at `versionCode = 57` |
+| **iOS App** | `ios/` | `1.3.3` (`56`), Swift 5.9, iOS 17+ (`NishiCore` + `NishiApp` + `NishiWidget`) | Stable / Active | Not re-run in this doc turn (macOS/Swift toolchain required) | Tracked; macOS CI builds unsigned & sideload IPAs | Unsigned IPAs require user signing; see `ios/CURSOR_HANDOFF.md` for area ownership |
+| **HarmonyOS App** | `harmony/` | `1.3.2` (`60`), `nishi.harmon.zznu`, ArkTS / ArkUI API 12 | Active | `node harmony/scripts/check.mjs`: **592/592 passed** (2026-12-27) | Tracked | Version behind Android/iOS (`1.3.2` vs `1.3.3`); unsigned HAP cannot install on regular devices directly |
+| **NishiLang (`nishic`)** | `tools/nishilang/`, `nishi-spec/` | Node.js 22.18+, 6 modules / 36 generated files | Stable | `node tools/nishilang/bin/nishic.mjs check --frozen`: **PASS (6 modules, 36 files, 0 written)** (2026-12-27) | Tracked | `pwa/` does not yet consume `nishic`-generated parsers; `GUIDE_BEGINNER.md` & `GUIDE_FROM_C.md` are untracked |
+| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | `v2.0.0` / UI v6.3, Vite 6, Preact 10, Node server | Live and tracked locally | Clean install, type check, **58/58 tests**, both builds and dependency audit passed. Verified 15/15 public files, 12/12 precache URLs and anonymous pickup access control. | Azure serves `de2ef71` frontend, `sw.js` version `v5-my5mvf9u`. Backend unchanged. | Browser checks used synthetic accounts in Chromium. No live SMS, physical iPhone or scanner test. |
+| **PWA Electricity Cloud Function** | `pwa/deploy/electricity-fc-function.mjs`, `pwa/deploy/build-electricity.mjs` | Tencent SCF Guangzhou, Node.js 24.11, 128 MB | Live and tracked locally | ZIP tests passed. The public zones endpoint returned HTTP 200 and three campuses on 2026-12-27. | Existing `nishi-electricity` function remains in use. No SCF deployment in this update. | Uses the default HTTPS Function URL. See section 8 for the proposed migration. |
+| **PWA CI** | `.github/workflows/pwa-check.yml` | Ubuntu and Node.js 24 | Committed locally | Ran all five shell steps against an archive of the staged Git tree on Windows with `TZ=UTC`. | Runs on relevant pushes, pull requests and manual dispatch. Read-only checkout, no deployment. | No push or GitHub-hosted run in this task. |
+| **Orca Workspace Recipe** | `orca.yaml`, `scripts/orca-vm/` | Local Windows Orca runtime + Android SDK bootstrap | Active | Last commits on `chore/per-workspace-env` (`788d5da`) | Tracked on `chore/per-workspace-env` | Branch not yet merged into `main` |
+
+---
+
+## 2. Project Overview
+
+**Nishi (泥石)** is an unofficial, student-built campus life aggregator for **Zhengzhou Normal University (郑州师范学院, ZZNU)**. It combines academic schedule, grades, exams, empty classroom queries, Chaoxing Xuexitong (学习通) notifications/todos, course notes, campus drinking water (慧生活 798), self-service laundry (企鹅洗衣), dorm electricity (完美校园), PU Pocket (PU 口袋) second-classroom activities, and express parcel tracking / pickup identity codes.
+
+This monorepo houses **four client platforms** plus a **shared cross-platform protocol DSL**:
+
+1. **Android (`app/`)** — Kotlin, Jetpack Compose, Material 3, DataStore, WorkManager, AlarmManager, home widgets. Release APK targets `arm64-v8a` only; Debug includes `arm64-v8a` + `x86_64`. Includes offline `demo`, `qa`, and `pickup` build variants.
+2. **iOS (`ios/`)** — Pure SwiftUI + `NishiCore` SwiftPM package + `NishiWidget` WidgetKit extension, generated via XcodeGen (`ios/project.yml`).
+3. **HarmonyOS (`harmony/`)** — Native ArkTS / ArkUI project (must be opened in DevEco Studio at `harmony/`, **not** repo root).
+4. **Web PWA (`pwa/`)** — Modern Vite + Preact + TypeScript + Lucide + jsQR mobile/desktop responsive PWA with 5 native-matched color palettes, offline Service Worker precaching (`sw.js`), a zero-runtime-dependency Node.js same-origin API + static server (`pwa/server/`), an operations dashboard (`/admin`), and a bundled domestic cloud function for dorm electricity.
+5. **NishiLang (`tools/nishilang/` + `nishi-spec/`)** — Zero-dependency AOT DSL and compiler (`nishic`) that generates models, defensive JSON parsers, request builders, and contract tests for Android (Kotlin), iOS (Swift 5.9), and HarmonyOS (ArkTS API 12) from a single spec.
+
+---
+
+## 3. Repository Layout
+
+```text
+nishi/
+├── README.md                        # User-facing Chinese README (screenshots & feature guide)
+├── README.en.md                     # THIS FILE — English AI handoff guide & live status ledger
+├── AGENTS.md                        # Points AI contributors to the required status updates
+├── BUILD.md                         # Android / iOS / HarmonyOS build & QA variant instructions
+├── VERSIONING.md                    # SemVer, versionCode, build variants, and GitHub Release rules
+├── orca.yaml                        # Local disposable Orca workspace environment recipe
+├── .github/workflows/               # Android, iOS, HarmonyOS, PWA, releases and Gitee mirror
+│
+├── app/                             # Android app (Kotlin / Jetpack Compose / Material 3)
+│   ├── build.gradle.kts             # Version 1.3.3 (56), build types: debug/release/demo/qa/pickup
+│   └── src/
+│       ├── main/java/com/fengkao/timetable/
+│       │   ├── data/                # Campus API clients, repos, local encrypted storage
+│       │   ├── generated/           # GENERATED BY nishic — DO NOT HAND-EDIT
+│       │   ├── notify/              # AlarmManager reminders for course notes
+│       │   ├── ui/                  # Compose screens, themes, navigation
+│       │   └── widget/              # 2x2 and 4x2 home screen widgets
+│       ├── demo/                    # Offline demo variant (no INTERNET permission, synthetic fixtures)
+│       └── test/                    # JVM unit tests, generated contract tests, parity tests
+│
+├── ios/                             # Native SwiftUI iOS project
+│   ├── project.yml                  # XcodeGen spec (1.3.3 / 56; NishiApp, NishiAppSideload, NishiWidget)
+│   ├── CURSOR_HANDOFF.md            # Historical directory ownership split for parallel iOS work
+│   ├── NishiCore/                   # SwiftPM core package (models, parsers, generated/, tests)
+│   ├── NishiApp/                    # SwiftUI app shell, design system, features
+│   ├── NishiWidget/                 # WidgetKit extension
+│   └── Vendor/                      # AlipaySDK.xcframework & bundle
+│
+├── harmony/                         # Native HarmonyOS ArkTS / ArkUI project (open THIS dir in DevEco)
+│   ├── README.md, BUILD.md, PARITY.md
+│   ├── entry/src/main/ets/          # ArkTS source (includes generated/ from nishic)
+│   ├── scripts/check.mjs            # Host-side test runner (592 tests)
+│   └── tests/                       # Host tests & generated/ contract tests
+│
+├── nishi-spec/                      # NishiLang source-of-truth specs (*.nishi + *.nishi.test)
+│   └── classroom | credit | electricity | pickup | pocket | xuexitong
+│
+├── tools/
+│   ├── nishilang/                   # Zero-dep Node 22.18+ transpiler (`bin/nishic.mjs`) + VS Code grammar
+│   ├── zznu_empty_classroom_probe.py    # [UNTRACKED] Local academic empty-classroom API probe script
+│   └── zznu_empty_classroom_out/        # [GITIGNORED] Private raw probe data
+│
+├── pwa/                             # Production PWA, Node server and SCF deployer
+│   ├── package.json                 # Scripts: dev, build, build:electricity, start, test
+│   ├── vite.config.ts               # Preact + custom nishiSwManifestPlugin (generates dist/sw.js)
+│   ├── index.html, admin.html       # Entry HTMLs (strict CSP in index.html)
+│   ├── calendar.js, data.js, grades.js, import.js, pickup.js  # Shared pure JS domain modules
+│   ├── src/
+│   │   ├── App.tsx, admin.tsx, api.ts, theme.ts, types.ts, washPay.ts
+│   │   ├── usePickupParcels.ts       # In-memory parcel list scoped to the current login
+│   │   ├── directClients.ts         # Browser-direct CORS clients for Wash & PU Pocket
+│   │   ├── components/              # BrandLogo, BottomSheet, Primitives, QrScanner
+│   │   ├── views/                   # Welcome, Home, Schedule, Academic, Electricity, Pickup, Pocket, Services, Profile
+│   │   └── styles/                  # app.css, home.css, welcome.css, electricity.css
+│   ├── server/                      # Zero-dependency Node.js same-origin server
+│   │   ├── index.mjs                # HTTP router, static serving, /api/*, /api/admin/*, rate limit
+│   │   ├── sessions.mjs             # CookieJar & session summary
+│   │   ├── store.mjs                # AES-256-GCM persistent sessions, announcements, tickets, probes
+│   │   ├── teaching.mjs             # Zhengfang academic portal client + term fallback
+│   │   ├── pickup.mjs               # Taobao and Cainiao sessions, parcels and identity codes
+│   │   ├── xuexitong.mjs            # Chaoxing Xuexitong notices & fallback schedule
+│   │   └── services.mjs             # ElectricityClient (shared with SCF), Water, Wash, Pocket clients
+│   ├── deploy/
+│   │   ├── electricity-fc-function.mjs  # SCF/FC event handler (`main_handler` & `handler`)
+│   │   ├── build-electricity.mjs        # Bundles standalone CJS `index.js` into `deploy/out/nishi-electricity.zip`
+│   │   ├── nishi-pwa.service            # systemd unit template
+│   │   ├── Caddyfile                    # Optional reverse proxy template
+│   │   ├── cloudflared-config.yml.example
+│   │   └── upstream-relay-server.mjs    # Optional domestic HTTP relay (allowlisted 3 hosts)
+│   └── .data/                       # [GITIGNORED] Runtime encrypted sessions, admin.token, master.key
+│
+├── tests/pwa/                       # 11 Node test files, including Preact DOM tests
+├── docs/                            # Release notes, screenshots, HarmonyOS acceptance evidence
+└── scripts/                         # Release prep & local Orca VM workspace scripts
+```
+
+---
+
+## 4. Upstream Campus Service Routing
+
+Understanding how each campus upstream is accessed — especially in the **overseas-hosted PWA** — is critical so future edits do not break connectivity or leak credentials.
+
+| Upstream Service | Endpoint / Protocol | Native Apps (Android / iOS / Harmony) | PWA (`https://app.nishiapp.app`) | Security & Auth Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **Zhengfang Academic Portal (教务)** | `https://jwgl.zznu.edu.cn/jwglxt/` | Direct HTTPS from device + WebView import fallback | **Server-direct** via `pwa/server/teaching.mjs` (`/api/teaching/*`) | Automatically prioritizes current Beijing-time academic term and falls back to portal default & adjacent terms (`term=3` -> `xqm=16`). `/api/teaching/login` returns `schedule` + `scheduleError`. |
+| **Xuexitong (学习通)** | Chaoxing mobile/web APIs | Direct HTTPS from device | **Server-direct** via `pwa/server/xuexitong.mjs` (`/api/xuexitong/*`) | Read-only notice aggregation (todos, schedule changes, raw notices) + fallback schedule import. |
+| **Drinking Water (慧生活 798)** | `https://i.ilife798.com/api/v1` | Direct HTTPS (`water.properties` optional override) | **Server-direct** via `pwa/server/services.mjs` (`/api/water/*`) | Graphic captcha + SMS login; bind, check status, start machine. |
+| **Self-Service Laundry (企鹅洗衣)** | `https://userapi.qiekj.com` | Direct HTTPS + Alipay SDK | **Browser-direct CORS** (`pwa/src/directClients.ts`) | Overseas server IPs are blocked by upstream WAF. Browser calls official API directly from the user's domestic network; token stays in `localStorage` only. Allowed by `pwa/index.html` CSP `connect-src`. |
+| **PU Pocket (PU 口袋)** | `https://apis.pocketuni.net/` | Direct HTTPS + scoped official H5 WebView (`*.pocketuni.net`) | **Browser-direct CORS** (`pwa/src/directClients.ts`) | Same overseas-IP WAF reason as laundry. Token stays in `localStorage` only. Allowed by `pwa/index.html` CSP `connect-src`. |
+| **Dorm Electricity (完美校园)** | `xqh5.17wanxiao.com` (`jmData` protocol) | Direct HTTPS from device | **Azure Backend → Tencent Cloud SCF (Guangzhou) → 完美校园** | Mobile calls same-origin `/api/electricity/*`. Azure sends authenticated POST (`X-Nishi-Token`) to Tencent Cloud SCF `nishi-electricity`. SCF verifies SHA-256 digest (`NISHI_ELEC_TOKEN_SHA256`) using `timingSafeEqual` before calling upstream. Queries allow manual student ID; `/api/electricity/bind` enforces active `session.teaching` matching the student ID. |
+| **Express Pickup (快递取件)** | SF / Taobao / Cainiao / PDD | Native accounts, parcel lists and identity codes | Same-origin `/api/pickup/taobao/*` supports login, account selection, station sync, waybill lookup, tracking and identity codes. SMS parsing and SF barcodes run on the device. | A list of login choices is pending authentication. Only a confirmed session may start package sync. The app keeps the user's manual entries separate from the active account. |
+
+### PWA Storage, Caching & Security Invariants
+
+- **Server sessions**: Encrypted at rest with AES-256-GCM in `pwa/.data/` (`NISHI_SESSION_SECRET` / `.data/master.key`), bound to `HttpOnly; SameSite=Lax; Path=/api` cookie `nishi_sid` (`Secure` on HTTPS or `NISHI_SECURE_COOKIE=1`).
+- **Admin dashboard (`/admin`)**: Authenticated via `Authorization: Bearer <token>` or `X-Admin-Token` (`NISHI_ADMIN_TOKEN` / `.data/admin.token`, constant-time check). Provides anonymous usage overview, upstream probes (electricity probe fetches real campus zones), announcements, and multi-turn feedback ticket replies.
+- **Rate limiting**: Default `180` API requests/min/IP (`NISHI_RATE_LIMIT`), body cap `256 KB` (`4 KB` on SCF function).
+- **Service Worker (`dist/sw.js`)**: Auto-generated at build time by `nishiSwManifestPlugin` in `pwa/vite.config.ts` with version prefix `v5-<timestamp>` and hashed precache list. **Never caches `/api/*` or `/admin`**.
+- **Pickup privacy** Keep synced parcels and waybill results out of persistent `AppState` and exported JSON. On load and restore, `localParcels` filters old remote records. The UI discards outstanding reads and visible account codes after logout or account change. An opaque storage marker updates other tabs. The independent SF configuration stays on this device until unlinked.
+- **Hosting** Production uses Azure and Tencent SCF without a personal computer, local tunnel or relay.
+
+---
+
+## 5. Live Production & Deployment Snapshot (PWA)
+
+- **Public PWA URL**: `https://app.nishiapp.app` (Admin: `https://app.nishiapp.app/admin`)
+- **Live release** On 2026-12-27 the static files from `de2ef71` were deployed to Azure. The current main script is `main-D4EjlB9l.js`. The Service Worker version is `v5-my5mvf9u`. The old main bundle remains available to open pages. The previous `dist/` and a verified archive are in `/opt/nishi/pwa-backups/pre-pickup-20261227-1720-de2ef71/`.
+- **Runtime scope** The service stayed active during the atomic directory swap. The server does not import the standalone `data.js` on Azure, which predates this update and differs from the repository. The frontend bundles the tracked `pwa/data.js` at build time. Leave `.data/`, secrets and the electricity integration in place.
+- **Domain**: `nishiapp.app` — DNS hosted on Name.com, registered until **`2027-11-27`**.
+- **App Origin Server (Azure)**:
+  - Runs `systemd` unit `nishi-pwa` (enabled on boot) serving `/opt/nishi/pwa` (`HOST=127.0.0.1`, `PORT=4173`).
+  - Electricity secrets live **only** on Azure in `/etc/nishi-pwa-electricity.env` (`root:root`, `0600`) loaded via systemd drop-in `/etc/systemd/system/nishi-pwa.service.d/electricity.conf`:
+    - `NISHI_ELEC_FUNCTION_URL`
+    - `NISHI_ELEC_FUNCTION_TOKEN`
+  - **Deployment checklist for Azure updates**:
+    1. Run `cd pwa && npm ci && npx tsc --noEmit && npm test && npm run build && npm run build:electricity`.
+    2. If `pwa/server/services.mjs` (electricity logic) or `pwa/deploy/electricity-fc-function.mjs` changed, also run `npm run build:electricity` and upload `pwa/deploy/out/nishi-electricity.zip` to Tencent Cloud SCF `nishi-electricity`.
+    3. Compare the live hashes with the expected release and preserve `.data/` and `/etc/nishi-pwa-electricity.env`. For frontend changes, back up and atomically replace `dist/` and verify HTTP responses. For backend changes, back up the affected runtime modules and restart `nishi-pwa` after updating them. Reload systemd only if unit files changed.
+    4. Verify `POST https://app.nishiapp.app/api/electricity/zones` (`Content-Type: application/json`, body `{}`) returns a non-empty campus list, and confirm static asset hashes match `dist/` with no function URL/token exposed in frontend bundles.
+- **Electricity Cloud Function (Tencent Cloud SCF)**:
+  - Region: Guangzhou (`ap-guangzhou`), namespace `default`, function `nishi-electricity`.
+  - Runtime: Node.js 24.11 event function, handler `index.main_handler`, 128 MB RAM, 18s timeout, pay-as-you-go (no package, no provisioned concurrency, no log delivery, no extra execution role).
+  - Env var on SCF: `NISHI_ELEC_TOKEN_SHA256` (64-char hex SHA-256 of the raw UTF-8 token without trailing newline).
+  - Trigger: Default public HTTPS Function URL (parameter compatibility off, CORS off). Note: Tencent docs state Function URLs persist permanently, but default domains are marked test-only without SLA; `.app` cannot obtain mainland China ICP filing for a custom SCF domain.
+
+---
+
+## 6. Build, Test & Verification Commands
+
+### PWA (`pwa/`) — Use Node.js 24 for development, tests and CI
+
+```bash
+cd pwa
+npm ci                      # Install dev/build dependencies (server itself has zero runtime deps)
+npx tsc --noEmit            # TypeScript type check
+npm test                    # Includes 12 Preact DOM scenarios, API tests and SCF ZIP checks
+npm run build               # Build production dist/ + hashed precache dist/sw.js
+npm run build:electricity   # Bundle standalone deploy/out/nishi-electricity.zip (SCF/FC)
+npm start                   # Serve http://127.0.0.1:4173/ and /admin
+npm run dev                 # Vite dev server on :5173 (proxies /api -> :4173)
+```
+
+[The PWA workflow](.github/workflows/pwa-check.yml) runs the first five commands. The tests import TypeScript directly with Node and bundle the app in memory with esbuild for jsdom. Test fixtures replace every network response in the UI tests. The development-only override for `vite-prerender-plugin@0.5.15` selects a patched `node-html-parser` dependency. Recheck the override when updating the Vite preset.
+
+### NishiLang (`tools/nishilang/`) — Requires Node.js >= 22.18 (zero npm deps)
+
+```bash
+node tools/nishilang/bin/nishic.mjs check           # Parse, type-check, lower IR, verify in memory
+node tools/nishilang/bin/nishic.mjs check --frozen  # Assert checked-in generated files are exact & orphan-free
+node tools/nishilang/bin/nishic.mjs build           # Regenerate Kotlin, Swift, ArkTS sources & tests
+node tools/nishilang/bin/nishic.mjs test            # Run compiler self-tests + generated node:test contracts
+node tools/nishilang/bin/report.mjs                 # Print spec LOC & assertion summary
+```
+
+### HarmonyOS (`harmony/`)
+
+```bash
+TZ=Asia/Shanghai node harmony/scripts/check.mjs     # Host test suite (592 tests)
+TZ=UTC node harmony/scripts/check.mjs               # Verify timezone stability
+# Optional DevEco SDK ArkTS 1.1 strict check:
+node tools/nishilang/bin/check-arkts.mjs "<DEVECO_SDK_HOME>"
+```
+
+### Android (`app/`) — Requires JDK 17 + Android SDK 36 (Build Tools 36.0.0)
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest                # JVM unit tests + NishiLang parity & contract tests
+.\gradlew.bat :app:lintDebug                        # Android Lint
+.\gradlew.bat :app:assembleDebug                    # Debug APK (arm64-v8a + x86_64)
+.\gradlew.bat :app:assembleDemo                     # Offline Demo APK (no network permission)
+.\gradlew.bat :app:assemblePickup                   # Dedicated pickup QA APK
+.\gradlew.bat :app:testPickupUnitTest               # Pickup unit test suite
+.\gradlew.bat :app:assembleRelease                  # Release APK (arm64-v8a; unsigned unless keystore.properties exists)
+```
+
+### iOS (`ios/`) — Requires macOS + Xcode + Swift 5.9+ (iOS 17+)
+
+```bash
+cd ios/NishiCore
+swift test
+swift build -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
+swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
+# Generate Xcode project from ios/project.yml via XcodeGen (`xcodegen generate`)
+```
+
+---
+
+## 7. Engineering Guardrails & Pitfalls
+
+1. **Never hand-edit `nishic` generated files**: Any file starting with `// Generated by nishic — DO NOT EDIT` across `app/.../generated/`, `ios/NishiCore/.../generated/`, or `harmony/.../generated/` must only be updated by editing `nishi-spec/*.nishi` (and `.nishi.test`) and running `node tools/nishilang/bin/nishic.mjs build` + `check --frozen`.
+2. **Do not break PWA overseas-IP routing**:
+   - Do not route Wash (`userapi.qiekj.com`) or PU Pocket (`apis.pocketuni.net`) back through an overseas server without domestic egress; keep `pwa/src/directClients.ts` and the `connect-src` CSP allowlist in `pwa/index.html` aligned.
+   - Do not remove `X-Nishi-Token` / `NISHI_ELEC_TOKEN_SHA256` verification or expose the SCF URL/token to the browser.
+   - Always run `npm run build:electricity` and re-upload `nishi-electricity.zip` after editing `ElectricityClient` in `pwa/server/services.mjs` or `pwa/deploy/electricity-fc-function.mjs`.
+3. **Never touch real user bindings / write operations in live tests**: When testing against production campus services, stay strictly read-only (e.g., campus zone list or read-only room query). Do not submit real dorm room re-binds, course enrollments, laundry orders, or water starts without explicit user instruction.
+4. **Preserve local work and privacy.** Inspect `git status` before editing. Never run a blanket clean or add private probe dumps, `.oil-ui/`, `.data/`, test credentials from real accounts, or generated `dist/` and `deploy/out/` artifacts to Git.
+5. **Follow `VERSIONING.md` for releases**: Always update `versionCode` and `versionName` in the same commit; never reuse a published `versionCode` or move a published git tag; keep `demo`/`qa`/`pickup` `applicationIdSuffix` isolated from `com.fengkao.timetable`.
+6. **Check `ios/CURSOR_HANDOFF.md`** if coordinating parallel work inside `ios/`.
+7. **Never commit secrets or personal artifacts**: `.data/`, `local.properties`, `keystore.properties`, `water.properties`, `*.jks`, `.env*`, real student IDs, tokens, or real-account screenshots with personal dorm/electricity balances.
+
+---
+
+## 8. Known Gaps & Recommended Improvement Backlog
+
+1. **Validate the first hosted PWA check.**
+   - Local verification is complete. After an authorized push, check the first Ubuntu workflow run. A push also invokes the repository's Gitee mirror. A local commit does not publish either copy.
+2. **Eliminate Tencent Cloud SCF test-domain SLA caveat (`Medium Priority`)**:
+   - Currently Azure calls SCF via the default public HTTPS Function URL (no SLA). When scaling to wider campus adoption, replace the Function URL call in Azure (`pwa/server/services.mjs`) with signed Tencent Cloud SCF `Invoke` API requests using a least-privilege CAM sub-account (`scf:Invoke` on `nishi-electricity` only) — avoiding both the default-domain caveat and any need to purchase/ICP-file a mainland domain.
+3. **Share NishiLang specs with the PWA (`Medium Priority`)**:
+   - Explore adding a TypeScript/ESM target to `tools/nishilang/` (or reusing `nishi-spec/*.nishi` contract fixtures) so electricity, classroom, xuexitong, pickup, and pocket parsers cannot drift between native apps and `pwa/`.
+4. **Reconcile branches & platform versions (`Low–Medium Priority`)**:
+   - Merge or clean up `chore/per-workspace-env` vs. `main`; align HarmonyOS (`1.3.2 (60)`) with Android/iOS (`1.3.3 (56)`).
+5. **PWA Feature Parity (`Backlog`)**:
+   - Explore Web Push or optional notice reminders, richer empty-classroom filters, and smoother laundry Alipay handoff UX on iOS/Android browsers.
+
+---
+
+## 9. AI Change Log (Newest First)
+
+> **Template for future AI agents — copy this block to the top of this section on EVERY change:**
+>
+> ```markdown
+> ### YYYY-MM-DD HH:MM (UTC+8) — <Agent / Model Name>
+> - **Branch / Base Commit**: `<branch>` @ `<sha>` (`clean` | `dirty`)
+> - **Scope**: `<subsystem(s) and key files changed>`
+> - **Changes**:
+>   - <concise bullet of what changed and why>
+> - **Verification**:
+>   - `<command>` — PASS/FAIL (`<counts/summary>`)
+>   - Not run: `<explicitly list skipped suites or live checks>`
+> - **Deployment Status**: `Local only` | `Committed (<sha>)` | `Deployed to <target>` | `Not deployed`
+> - **Remaining Issues / Next Steps**:
+>   - <open risks, follow-ups, or "None">
+> ```
+
+### 2026-12-27 17:23 (UTC+8) — OpenAI Codex
+- **Branch / Base Commit** `chore/per-workspace-env` @ `788d5da` (dirty)
+- **Scope** `pwa/`, `tests/pwa/`, `.github/workflows/pwa-check.yml`, ignore files, `README.md`, `README.en.md` and `AGENTS.md`.
+- **Changes**
+  - Captured the existing PWA, deployment source and tests in `d9c00a8`. Added CI, a date-stable semester fixture and 12 browser UI regression cases in `de2ef71`. CI has read-only repository permissions and no deployment steps.
+  - Fixed the account-list handling in `src/api.ts` and `src/views/PickupPage.tsx`. A chosen or restored login now starts a single sync. Failed syncs offer a retry. Fullscreen SF barcodes read the live value and refresh when the page resumes.
+  - Separated synced parcels from manual records in `src/usePickupParcels.ts`, `src/App.tsx` and `data.js`. Single waybill lookups update one entry. Both logout paths clear the active list and close sensitive overlays. Old storage and backups no longer restore synced records.
+  - Linked the English handoff from the Chinese README and added the mandatory update rule to the root agent instructions.
+- **Verification**
+  - `node --test --test-reporter=spec tests/pwa/pickup-ui.test.mjs` reproduced four failures against the original UI. The expanded suite passed **12/12** after the fixes.
+  - `cd pwa && npm ci && npx tsc --noEmit && npm test && npm run build && npm run build:electricity` passed against an export of the Git tree on Windows with Node 24.22.0 and UTC. **58/58** tests passed with no skips. `npm audit` reported zero vulnerabilities after the development dependency update. Vite dev transforms and prebundling passed.
+  - Chromium at 390×844 with local fixtures confirmed that selecting an account triggered exactly one sync, logging out in a second tab dismissed the fullscreen code, and the fullscreen SF bars and digits updated together. No horizontal overflow.
+  - Public HTTPS checks matched all 15 static SHA-256 digests, all 12 precache URLs, `/`, `/admin` and the previous main bundle. Fresh bootstrap returned 200, anonymous package access returned 401 and the electricity zones endpoint returned 200 with three campuses.
+  - **Not run** GitHub-hosted CI, live Taobao SMS or personal account operations, physical iPhone or scanner checks, or native platform suites.
+- **Deployment Status** Committed locally and deployed the frontend to [app.nishiapp.app](https://app.nishiapp.app/). No Git push, backend restart, SCF deployment or cloud configuration changes.
+- **Remaining Issues / Next Steps**
+  - Confirm hosted CI after the next authorized push. The existing SCF default URL remains in use.
+
+### 2026-12-27 16:48 (UTC+8) — Antigravity (Gemini)
+- **Branch / Base Commit**: `chore/per-workspace-env` @ `788d5da` (`dirty`)
+- **Scope**: PWA v6.3 functional parity & real-device iOS polish (`pwa/server/pickup.mjs`, `pwa/server/index.mjs`, `pwa/server/sessions.mjs`, `pwa/server/store.mjs`, `pwa/pickup.js`, `pwa/src/directClients.ts`, `pwa/src/views/PickupPage.tsx`, `pwa/src/styles/pickup.css`, `pwa/src/views/PocketPage.tsx`, `pwa/src/styles/pocket.css`, `pwa/src/views/HomeView.tsx`, `pwa/src/views/AcademicViews.tsx`, `pwa/src/views/ProfileViews.tsx`, `pwa/src/views/ServiceViews.tsx`, `pwa/src/App.tsx`, `pwa/src/types.ts`, `pwa/src/styles/app.css`, `pwa/src/styles/home.css`, `pwa/src/styles/electricity.css`, `pwa/src/styles/welcome.css`, `tests/pwa/pickup.test.mjs`, `tests/pwa/direct-clients.test.mjs`, `README.en.md`).
+- **Changes**:
+  - **Real iPhone standalone PWA bug fixes & tactile UI upgrade**: Replaced indirect `--sat` CSS var with direct `max(env(safe-area-inset-top, 0px), var(--safe-top-min, 0px))` + iOS standalone fallback (fixes status-bar overlap on iPhone Home); locked `.util-cap` width/overflow and compacted long dorm water-device names (fixes text spilling outside capsule); upgraded flat gray bottom bar & cards into a floating frosted-glass pill dock, soft elevated cards with semantic icon accents, visible disabled button pills, and warm free-day tomorrow-schedule preview + quick-add todo card; fixed `prefers-reduced-motion: reduce` per `oil-motion-effect`.
+  - **Xuexitong todo sync & Notices UI fix**: Merged uncompleted Xuexitong tasks (`state.notices.tasks`) into Home「近期待办」and Study KPIs with inline check-off and reminder badges; fixed「标记完成」button wrapping into split characters via global `white-space: nowrap; flex-shrink: 0;` and cleaner card hierarchy; masked phone numbers in Notices status bar.
+  - **Full Express Pickup Hub (backend + frontend)**: Added zero-dep `pwa/server/pickup.mjs` porting Taobao/Cainiao H5 4-digit SMS login (with multi-account selection & Cookie import fallback), MTOP MD5 signing + two-step `_m_h5_tk` refresh, multi-station package sync (`XY`/`YZ`/`XN`), waybill search, logistics timeline, Taobao QR identity (`uqr`), Cainiao outbound Code 128 barcode, and SF Express offline dynamic barcode (`{unixSec - 1640010000}ACS{staticSeg}`); rebuilt `PickupPage.tsx` with boarding-pass tickets, omni SMS/waybill/scan/manual entry, and fullscreen bright-pass modal; persisted Taobao sessions in encrypted `sessions.enc` and added to `AccountsPage`.
+  - **Full PU Pocket Second-Classroom Hub**: Expanded `directClients.ts` and rebuilt `PocketPage.tsx` with live todo counts (`待签到`/`待签退`/`待评价`), month activity calendar, campus tribes (`二课部落` browse/join/cancel/exit), messages feed + official H5 entries, GPS geolocation fill, 1–5 star activity evaluation, activity sign records & notices, live 15s-refreshing personal PU identity QR (`uqr`), and QR scanning for activity open / staff scan sign-in.
+  - Deployed fresh `dist/`, `server/`, and `pickup.js` atomically to Azure (`systemd: nishi-pwa`, backup at `/opt/nishi/pwa-backups/pre-v63-20261227-1645`).
+- **Verification**:
+  - `cd pwa && npx tsc --noEmit` — **PASS**
+  - `cd pwa && npm run build` — **PASS** (`sw.js` `v5-my5ltedr`)
+  - `cd pwa && npm test` — **PASS** (`46/46`, including full mocked Taobao/Cainiao pickup E2E + persistence and expanded PU Pocket client tests)
+  - `motion_check.mjs --audit` (`390×844`) — **PASS** (`0` engineering errors, `0` warnings)
+  - Live `https://app.nishiapp.app` verification — **PASS** (key SHA-256 matched, `sw.js` `v5-my5ltedr` `no-cache`, `12/12` precache assets `HTTP 200`, `/api/bootstrap` pickup schema live, `POST /api/electricity/zones` `HTTP 200` with `3` campuses, live `shoot.mjs` mobile/desktop **0 issues / 0 lint**)
+  - Not run: real Taobao SMS login with personal phone number, real PU Pocket account write operations, Android/iOS/HarmonyOS native suites.
+- **Deployment Status**: `Deployed to https://app.nishiapp.app (Azure systemd: nishi-pwa)` (rollback backup at `/opt/nishi/pwa-backups/pre-v63-20261227-1645`).
+- **Remaining Issues / Next Steps**:
+  - Commit untracked `pwa/` and `tests/pwa/` cleanly and wire CI.
+  - Optionally migrate SCF electricity invocation from default Function URL to Tencent Cloud SCF Invoke API (`tc3-hmac-sha256`).
+
+### 2026-12-27 16:12 (UTC+8) — Antigravity (Gemini)
+- **Branch / Base Commit**: `chore/per-workspace-env` @ `788d5da` (`dirty`)
+- **Scope**: Production Azure deployment of PWA v6「湖畔天光 · 空间叠层」+ authentic ZZNU Library × Swan Lake campus artwork (`pwa/dist/` -> Azure `/opt/nishi/pwa/dist/`) + `README.en.md` status update.
+- **Changes**:
+  - Verified all 6 backend modules in `/opt/nishi/pwa/server/*.mjs` were already byte-for-byte identical to local `pwa/server/*.mjs`; left `.data/`, `server/`, `deploy/`, root runtime `.js` files, `package.json`, and `/etc/nishi-pwa-electricity.env` untouched.
+  - Backed up previous production `/opt/nishi/pwa/dist` to `/opt/nishi/pwa-backups/dist-pre-v6-20261227-1608`, atomically deployed fresh `pwa/dist/` (`15` files, `sw.js` `v5-my5kaq5b`, `assets/campus-TJLJucpe.webp`), and restarted `systemd: nishi-pwa` (`active`).
+  - Updated `README.en.md` Section 1 and Section 9 to reflect live production deployment.
+- **Verification**:
+  - Remote vs. local `dist/` SHA-256 verification — **PASS** (`15/15` files byte-identical)
+  - `GET https://app.nishiapp.app/sw.js` — **PASS** (`HTTP 200`, `Cache-Control: no-cache`, version `v5-my5kaq5b`, `12/12` precached assets `HTTP 200`)
+  - `GET https://app.nishiapp.app/admin` — **PASS** (`HTTP 200`)
+  - `POST https://app.nishiapp.app/api/electricity/zones` (`{}`) — **PASS** (`HTTP 200`, `ok: true`, `3` campuses: 西校区 / 主分区 / 东校区)
+  - Live `shoot.mjs` against `https://app.nishiapp.app/` (mobile `390×844` Welcome + Home, desktop `1440×900` Home) + visual inspection of live Home screenshot — **PASS** (`0` console errors, `0` failed requests, `0` horizontal overflow, `0` lint warnings)
+  - Not run: real student account login / room binding write operations (read-only verification only).
+- **Deployment Status**: `Deployed to https://app.nishiapp.app (Azure systemd: nishi-pwa)` (rollback snapshot kept at `/opt/nishi/pwa-backups/dist-pre-v6-20261227-1608`).
+- **Remaining Issues / Next Steps**:
+  - Commit untracked `pwa/` and `tests/pwa/` cleanly and wire CI.
+  - Optionally migrate SCF electricity invocation from default Function URL to Tencent Cloud SCF Invoke API (`tc3-hmac-sha256`) before wide campus rollout.
+
+### 2026-12-27 16:05 (UTC+8) — Antigravity (Gemini)
+- **Branch / Base Commit**: `chore/per-workspace-env` @ `788d5da` (`dirty`)
+- **Scope**: Authentic ZZNU campus artwork replacement & framing alignment (`pwa/src/campus.webp`, `pwa/src/styles/welcome.css`, `pwa/src/styles/home.css`, `pwa/src/styles/app.css`, `pwa/src/styles/electricity.css`, `pwa/src/views/ProfileViews.tsx`, `pwa/previews/README.md`, `README.en.md`).
+- **Changes**:
+  - Replaced the earlier generic AI campus illustration (`pwa/src/campus.webp`, `340.5 KB`) with an authentic **Zhengzhou Normal University Library × Swan Lake (郑州师范学院图书馆与天鹅湖)** sunny watercolor-gouache illustration (`1024×1024`, converted via FFmpeg to `258.9 KB` WebP).
+  - Sourced real ZZNU reference photos from `zznu.edu.cn` and Wikimedia Commons; faithfully restyled the CC BY-SA 4.0 lakeside photograph (`File:Library_of_Zhengzhou_Normal_University_20181123.jpg`) via `gemini-nano-banana-3` while preserving the real Library's fluted cream-white tower, 3-column dark window bays, terracotta flank & curved circular podium, Swan Lake notched embankments, wooded islet, and white swans, with clean saturated sky in the upper-left for UI telemetry legibility.
+  - Tuned `background-position`, `--horizon-pos`, and `--rail-pos` across Welcome, Home, Schedule, Study, Grades, Profile, Appearance, and Electricity (both mobile `390×844` and desktop `1440×900`) so every view frames either the full ZZNU Library crown or serene Swan Lake without roof clipping or mid-tower bisection.
+  - Updated `pwa/previews/README.md` with honest CC BY-SA 4.0 reference attribution and stylization notes.
+- **Verification**:
+  - `cd pwa && npx tsc --noEmit` — **PASS**
+  - `cd pwa && npm run build` — **PASS**
+  - `cd pwa && npm test` — **PASS** (`44/44`)
+  - `shoot.mjs` across 9 mobile (`390×844`) + 6 desktop (`1440×900`) screens + 7 targeted post-crop-tune re-captures — **PASS** (`0` console errors, `0` horizontal overflow, `0` lint warnings)
+  - Independent visual QA on all 15 review-pack WebPs + 7 post-tune WebPs — **PASS** (all framing and light/dark text contrast verified)
+  - Not run: live Azure production deployment, Android/iOS/HarmonyOS suites (untouched in this turn).
+- **Deployment Status**: `Local only` (`pwa/dist/` rebuilt and verified locally; **not yet deployed** to Azure `https://app.nishiapp.app`).
+- **Remaining Issues / Next Steps**:
+  - Deploy `pwa/dist/` (v6 redesign + authentic ZZNU campus artwork) to Azure `nishi-pwa` once user confirms.
+  - Commit untracked `pwa/` and `tests/pwa/` cleanly and wire CI.
+
+### 2026-12-27 15:44 (UTC+8) — Antigravity (Gemini)
+- **Branch / Base Commit**: `chore/per-workspace-env` @ `788d5da` (`dirty`)
+- **Scope**: Bold architectural PWA UI redesign **v6「湖畔天光 · 空间叠层」** (`pwa/src/components/SunArc.tsx`, `pwa/src/components/HorizonRail.tsx`, `pwa/src/theme.ts`, `pwa/src/styles/app.css`, `pwa/src/styles/home.css`, `pwa/src/styles/welcome.css`, `pwa/src/styles/electricity.css`, `pwa/src/App.tsx`, `pwa/src/views/HomeView.tsx`, `pwa/src/views/ScheduleView.tsx`, `pwa/src/views/AcademicViews.tsx`, `pwa/src/views/ProfileViews.tsx`, `pwa/src/views/ElectricityPage.tsx`) + `README.en.md` status update.
+- **Changes**:
+  - Ran `oil-ui` independent 3-director concept generation & independent gatekeeper review to break completely away from the old gray-canvas white-card / blue-banner / 3×3 icon-grid template.
+  - Built **2-Plane Spatial Horizon + Continuous Rising Architectural Sheet**: full-bleed edge-to-edge `campus.webp` top horizon (mobile) and panoramic sticky left horizon rail (`HorizonRail.tsx`, desktop `>=960px`) paired with a single overlapping continuous tinted paper/obsidian sheet structured strictly by `1px` hairlines and recessed live-telemetry capsules.
+  - Added interactive **Lakeside Sun-Arc Scrubber (`SunArc.tsx`)** along the lower horizon (`08:10–21:05`) showing today's scheduled class segments and letting users scrub across the campus day to preview classes/gaps and shift sky brightness.
+  - Rebuilt Schedule (mineral course blocks with `3px` left accent spine + live dot indicator), Study (mobile horizon KPIs + desktop 2-column workspace with GPA/credits/pending header), Grades (full-bleed horizon cap + clean bottom hairline score-proportion bars), Electricity (thermal-reactive horizon cap + 20-segment fuel gauge + active-fill threshold slider with scale), Profile (yellow-bicycle horizon + live embedded 5-palette Horizon Atelier), and flush edge-to-edge mobile bottom dock with top accent indicator.
+  - Resolved all 5 issues, 3 polish suggestions, and `invisibleFocus` from the independent redesign visual review (`8/10` -> polished) and `--audit` pass.
+- **Verification**:
+  - `cd pwa && npx tsc --noEmit` — **PASS**
+  - `cd pwa && npm run build` — **PASS** (`dist/` + `sw.js` built in `1.29s`)
+  - `cd pwa && npm test` — **PASS** (`44/44`)
+  - `shoot.mjs` v6 final capture across 14 mobile (`390×844`) + 6 desktop (`1440×900`) screens — **PASS** (`0` console errors, `0` horizontal overflow, `0` lint warnings)
+  - `shoot.mjs --audit` — **PASS** (`CLS 0.0000`, `Tab 29 steps`, `0` focus warnings)
+  - Independent redesign visual review + post-polish visual verification on review-pack WebPs — **PASS**
+  - Not run: normal-speed motion video recording, live Azure production deployment, Android/iOS native suites.
+- **Deployment Status**: `Local only` (v6 `pwa/dist/` built and verified locally; **not yet deployed** to Azure `https://app.nishiapp.app`).
+- **Remaining Issues / Next Steps**:
+  - Deploy updated `pwa/dist/` to Azure `nishi-pwa` once user approves the new v6 visuals (backend & SCF electricity function unchanged).
+  - Commit untracked `pwa/` and `tests/pwa/` cleanly and wire CI.
+
+### 2026-12-27 15:17 (UTC+8) — Antigravity (Gemini)
+- **Branch / Base Commit**: `chore/per-workspace-env` @ `788d5da` (`dirty`)
+- **Scope**: Full PWA UI/UX visual overhaul (`pwa/src/theme.ts`, `pwa/src/styles/app.css`, `pwa/src/styles/home.css`, `pwa/src/styles/welcome.css`, `pwa/src/styles/electricity.css`, `pwa/src/components/Primitives.tsx`, `pwa/src/App.tsx`, `pwa/src/views/HomeView.tsx`, `pwa/src/views/ScheduleView.tsx`, `pwa/src/views/AcademicViews.tsx`, `pwa/src/views/ProfileViews.tsx`, `pwa/src/views/ElectricityPage.tsx`) + `README.en.md` status update.
+- **Changes**:
+  - Replaced border-heavy boxed cards and 9-color icon-bubble grids across Home, Study, Profile, and Accounts with calm tonal surface layering (`--bg` < `--bg-top` < `--surface-solid` < `--surface-2`) and restrained monochrome icons.
+  - Calibrated all 5 native Nishi palettes in dark mode so `IceCard` (Grades, Electricity, Appearance) and Schedule course tiles use high-legibility dark surfaces instead of blinding pale tints or muddy olive/brown; added twilight scrims to Welcome & Home campus photography.
+  - Rebalanced mobile `390×844` Home so Hero + Today's Schedule + all 3 rows of Campus Services fit cleanly above the floating dock; widened mobile Schedule edge-to-edge with all typography `>= 11px`, single-row desktop Schedule header, and non-overlapping current-time line.
+  - Replaced Study's faux 2×2 KPI tiles with honest compact academic tool rows and a 2-column desktop workspace; flattened Grades hero into bottom-aligned editorial metrics (`400` tabular numerals); removed Electricity's redundant empty banner, aligned form radii (`12px`), and styled custom range slider; constrained desktop Profile width, removed pinned admin link from desktop sidebar, and isolated destructive clear-data action.
+  - Fixed all 8 items + 2 copy trims surfaced by independent `oil-ui` visual review (dark `--bg-top` contrast, desktop schedule grid row, `.now-line` z-index, mobile dock clearance, hero chevron backing, grades baseline alignment, seamless gradient theme swatches with Obsidian ice-cyan, and light-mode `--danger` contrast `> 5:1`).
+- **Verification**:
+  - `cd pwa && npx tsc --noEmit` — **PASS**
+  - `cd pwa && npm run build` — **PASS** (`dist/` + `sw.js` rebuilt in `1.29s`)
+  - `cd pwa && npm test` — **PASS** (`44/44`)
+  - `shoot.mjs` real-browser capture & lint across 14 mobile (`390×844`) + 6 desktop (`1440×900`) screens — **PASS** (`0` console errors, `0` horizontal overflow, `0` lint warnings; `--audit`: CLS `0.0000`, Tab focus `0` issues)
+  - Real-browser interactive check — **PASS** (edited existing demo note, verified toast above dock and persistence after reload)
+  - Independent isolated visual review + final 9/9 visual verification pass on review-pack WebPs — **PASS**
+  - Not run: Android Gradle, iOS SwiftPM, live production Azure deployment/probe, normal-speed video motion recording (existing CSS transitions & `prefers-reduced-motion` preserved).
+- **Deployment Status**: `Local only` (new `pwa/dist/` built and verified locally; **not yet deployed** to Azure `https://app.nishiapp.app`).
+- **Remaining Issues / Next Steps**:
+  - Deploy updated `pwa/dist/` (and unchanged `pwa/server/`) to Azure `nishi-pwa` to make the UI overhaul live on `https://app.nishiapp.app` (no SCF electricity zip re-upload needed since server/SCF logic was untouched).
+  - Optional minor polish: active left-track fill on Electricity range slider; commit untracked `pwa/` and `tests/pwa/` cleanly.
+
+### 2026-12-27 14:26 (UTC+8) — Antigravity (Gemini)
+- **Branch / Base Commit**: `chore/per-workspace-env` @ `788d5da` (`dirty` — untracked `pwa/`, `tests/pwa/`, `tools/nishilang/GUIDE_*.md`, `tools/zznu_empty_classroom_probe*`, `README.en.md`)
+- **Scope**: Created `README.en.md` (English AI onboarding guide, live architecture/deployment reference, and mandatory status-tracking protocol).
+- **Changes**:
+  - Documented all 4 client platforms (Android `1.3.3 (56)`, iOS `1.3.3 (56)`, HarmonyOS `1.3.2 (60)`, PWA `v2.0.0`), `NishiLang` (`nishic`), and Orca workspace setup from authoritative workspace files.
+  - Recorded the live PWA production topology (`https://app.nishiapp.app` on Azure + Tencent Cloud SCF Guangzhou `nishi-electricity` function + browser-direct CORS for Wash & PU Pocket) without exposing secrets or personal data.
+  - Established the mandatory AI update protocol requiring every subsequent AI edit to refresh Section 1 status metadata, affected rows/deployment notes, and prepend an entry to this log.
+- **Verification**:
+  - `cd pwa && npm test` — **PASS** (`44/44`)
+  - `cd pwa && npx tsc --noEmit` — **PASS**
+  - `node tools/nishilang/bin/nishic.mjs check --frozen` — **PASS** (`6 modules, 36 files, 0 written`)
+  - `node harmony/scripts/check.mjs` — **PASS** (`592/592`)
+  - Not run: Android Gradle build/tests, iOS SwiftPM/Xcode tests, live production HTTP probe (unchanged since prior deployment).
+- **Deployment Status**: `Local only` (documentation file only; no production code or server state modified; prior PWA + SCF deployment remains live at `https://app.nishiapp.app`).
+- **Remaining Issues / Next Steps**:
+  - Commit untracked `pwa/` and `tests/pwa/` cleanly after excluding/cleaning `tools/zznu_empty_classroom_out/` raw dumps, and add a PWA GitHub Actions workflow.
+  - Optionally add a lightweight root `AGENTS.md` pointing to `README.en.md` so AI tools that auto-load `AGENTS.md` enforce the update protocol automatically.
