@@ -7,6 +7,8 @@ import {
 import { addDays, coursesOn, dateKey, nextCourse, weekOf, weekday } from '../../calendar.js'
 import { summarizeGrades } from '../../grades.js'
 import { useMinute } from '../useMinute'
+import { useServiceReorder } from '../useServiceReorder'
+import type { HomeServiceId } from '../homeServices'
 import { buildCourseColorMap } from '../theme'
 import { SunArc, clampDayRatio, findCourseAtMinute, fmtMinutes } from '../components/SunArc'
 import type { AccountsSummary, Announcement, AppState, CourseBlock, CourseNote, SubRoute } from '../types'
@@ -43,7 +45,7 @@ type HomeProps = {
   onOpenDemoSheet: () => void
 }
 
-function LiveUtilities({ state, accounts, waterSummary, washSummary, onOpenSub }: HomeProps) {
+export function LiveUtilities({ state, accounts, waterSummary, washSummary, onOpenSub }: HomeProps) {
   const [expanded, setExpanded] = useState(false)
   const gradeSum = useMemo(() => summarizeGrades(state.grades), [state.grades])
   const room = state.electricity.rooms[0]
@@ -51,76 +53,8 @@ function LiveUtilities({ state, accounts, waterSummary, washSummary, onOpenSub }
   const parcels = state.parcels.filter(p => p.status === '待取件')
   const tasks = state.notices.tasks.filter(t => !state.doneTaskKeys.includes(t.key))
 
-  // 固定高频生活 4 项作为移动端完整可见首排（零裁切、零肌肉记忆漂移，且始终挂载快递取件）
-  const primaryLinks = [
-    {
-      id: 'electricity' as const, Icon: Zap, name: '宿舍电费', tone: 'amber',
-      val: room ? `${room.remainingKwh.toFixed(1)} 度` : '查余电', title: '',
-      live: Boolean(room), low,
-    },
-    {
-      id: 'pickup' as const, Icon: Package, name: '快递取件', tone: 'amber',
-      val: parcels.length ? `${parcels.length} 件待取` : (accounts.pickup?.taobao?.connected ? '菜鸟已连' : '取件亮码'), title: '',
-      live: parcels.length > 0 || Boolean(accounts.pickup?.taobao?.connected), low: false,
-    },
-    {
-      id: 'water' as const, Icon: Droplets, name: '校园喝水', tone: 'blue',
-      val: waterSummary.activeSec ? fmtMin(waterSummary.activeSec) : compactDeviceLabel(waterSummary.deviceName) || (accounts.water.connected ? '选设备' : '扫码接水'),
-      title: waterSummary.deviceName,
-      live: Boolean(waterSummary.activeSec), low: false,
-    },
-    {
-      id: 'wash' as const, Icon: WashingMachine, name: '自助洗衣', tone: 'indigo',
-      val: washSummary.freeCount !== null ? `${washSummary.freeCount} 台空闲` : '扫码洗衣', title: '',
-      live: washSummary.freeCount !== null && washSummary.freeCount > 0, low: false,
-    },
-  ]
-
-  const connectedCount = [
-    accounts.teaching.connected,
-    accounts.xuexitong.connected,
-    accounts.water.connected,
-    accounts.wash.connected,
-    accounts.pocket.connected,
-    Boolean(accounts.pickup?.taobao?.connected),
-  ].filter(Boolean).length
-
-  const extraGridLinks = [
-    {
-      id: 'grades' as const, Icon: Trophy, name: '学业成绩', tone: 'indigo',
-      val: gradeSum.gpa !== null ? `GPA ${gradeSum.gpa.toFixed(2)}` : '绩点学分', title: '',
-      live: gradeSum.gpa !== null, low: false,
-    },
-    {
-      id: 'exams' as const, Icon: CalendarClock, name: '考试安排', tone: 'rose',
-      val: state.exams.length ? `${state.exams.length} 场考试` : '考场座位', title: '',
-      live: state.exams.length > 0, low: false,
-    },
-    {
-      id: 'notices' as const, Icon: GraduationCap, name: '学习通', tone: 'teal',
-      val: tasks.length ? `${tasks.length} 项待办` : state.notices.changes.length ? `${state.notices.changes.length} 条调课` : '作业通知', title: '',
-      live: tasks.length > 0 || state.notices.changes.length > 0, low: false,
-    },
-    {
-      id: 'classroom' as const, Icon: DoorOpen, name: '空教室', tone: 'teal',
-      val: '自习查询', title: '', live: false, low: false,
-    },
-  ]
-
-  const pocketLink = {
-    id: 'pocket' as const, Icon: Compass, name: 'PU 口袋', tone: 'blue',
-    val: accounts.pocket.connected ? '活动签到' : '第二课堂', title: '',
-    live: accounts.pocket.connected, low: false,
-  }
-
-  const accountLink = {
-    id: 'accounts' as const, Icon: KeyRound, name: '服务账户', tone: 'indigo',
-    val: `已连 ${connectedCount}/6`, title: '',
-    live: connectedCount > 0, low: false,
-  }
-
   type UtilLink = {
-    id: Exclude<SubRoute, null>
+    id: HomeServiceId
     Icon: typeof Zap
     name: string
     tone: string
@@ -130,49 +64,126 @@ function LiveUtilities({ state, accounts, waterSummary, washSummary, onOpenSub }
     low: boolean
   }
 
-  const renderTile = (
-    { id, Icon, name, tone, val, title, live, low: isLow }: UtilLink,
-    extraCls = '',
-  ) => (
-    <button
-      key={id}
-      type="button"
-      title={title || undefined}
-      onClick={() => onOpenSub(id)}
-      class={`util-cap ${live ? 'is-live' : ''} ${isLow ? 'is-low' : ''} ${extraCls}`}
-    >
-      <span class="util-cap-head">
-        <span class={`util-ico tone-${tone}`}><Icon size={17} strokeWidth={1.9} /></span>
-        <span class="util-cap-name">{name}</span>
-      </span>
-      <span class="util-cap-val">{val}</span>
-    </button>
-  )
+  const linkMap = useMemo<Record<string, UtilLink>>(() => {
+    const connectedCount = [
+      accounts.teaching.connected,
+      accounts.xuexitong.connected,
+      accounts.water.connected,
+      accounts.wash.connected,
+      accounts.pocket.connected,
+      Boolean(accounts.pickup?.taobao?.connected),
+    ].filter(Boolean).length
+    return {
+      electricity: {
+        id: 'electricity', Icon: Zap, name: '宿舍电费', tone: 'amber',
+        val: room ? `${room.remainingKwh.toFixed(1)} 度` : '查余电', title: '',
+        live: Boolean(room), low,
+      },
+      pickup: {
+        id: 'pickup', Icon: Package, name: '快递取件', tone: 'amber',
+        val: parcels.length ? `${parcels.length} 件待取` : (accounts.pickup?.taobao?.connected ? '菜鸟已连' : '取件亮码'), title: '',
+        live: parcels.length > 0 || Boolean(accounts.pickup?.taobao?.connected), low: false,
+      },
+      water: {
+        id: 'water', Icon: Droplets, name: '校园喝水', tone: 'blue',
+        val: waterSummary.activeSec ? fmtMin(waterSummary.activeSec) : compactDeviceLabel(waterSummary.deviceName) || (accounts.water.connected ? '选设备' : '扫码接水'),
+        title: waterSummary.deviceName, live: Boolean(waterSummary.activeSec), low: false,
+      },
+      wash: {
+        id: 'wash', Icon: WashingMachine, name: '自助洗衣', tone: 'indigo',
+        val: washSummary.freeCount !== null ? `${washSummary.freeCount} 台空闲` : '扫码洗衣', title: '',
+        live: washSummary.freeCount !== null && washSummary.freeCount > 0, low: false,
+      },
+      grades: {
+        id: 'grades', Icon: Trophy, name: '学业成绩', tone: 'indigo',
+        val: gradeSum.gpa !== null ? `GPA ${gradeSum.gpa.toFixed(2)}` : '绩点学分', title: '',
+        live: gradeSum.gpa !== null, low: false,
+      },
+      exams: {
+        id: 'exams', Icon: CalendarClock, name: '考试安排', tone: 'rose',
+        val: state.exams.length ? `${state.exams.length} 场考试` : '考场座位', title: '',
+        live: state.exams.length > 0, low: false,
+      },
+      notices: {
+        id: 'notices', Icon: GraduationCap, name: '学习通', tone: 'teal',
+        val: tasks.length ? `${tasks.length} 项待办` : state.notices.changes.length ? `${state.notices.changes.length} 条调课` : '作业通知', title: '',
+        live: tasks.length > 0 || state.notices.changes.length > 0, low: false,
+      },
+      classroom: {
+        id: 'classroom', Icon: DoorOpen, name: '空教室', tone: 'teal',
+        val: '自习查询', title: '', live: false, low: false,
+      },
+      pocket: {
+        id: 'pocket', Icon: Compass, name: 'PU 口袋', tone: 'blue',
+        val: accounts.pocket.connected ? '活动签到' : '第二课堂', title: '',
+        live: accounts.pocket.connected, low: false,
+      },
+      accounts: {
+        id: 'accounts', Icon: KeyRound, name: '服务账户', tone: 'indigo',
+        val: `已连 ${connectedCount}/6`, title: '',
+        live: connectedCount > 0, low: false,
+      },
+    }
+  }, [
+    room, low, parcels.length, accounts.pickup?.taobao?.connected, waterSummary.activeSec, waterSummary.deviceName,
+    accounts.water.connected, washSummary.freeCount, gradeSum.gpa, state.exams.length, tasks.length, state.notices.changes.length,
+    accounts.pocket.connected, accounts.teaching.connected, accounts.xuexitong.connected, accounts.wash.connected,
+  ])
+
+  const reorder = useServiceReorder()
+  // 全部 10 项常驻同一网格 DOM（保证拖拽/FLIP 全程原节点不重建），移动端收起时由 CSS 隐藏第 5 项及以后
+  const orderedLinks = reorder.order.map(id => linkMap[id]).filter(Boolean)
+
+  const renderTile = ({ id, Icon, name, tone, val, title, live, low: isLow }: UtilLink, index: number) => {
+    const isDragging = reorder.dragId === id
+    const isKbdGrab = reorder.kbdGrabId === id
+    return (
+      <button
+        key={id}
+        type="button"
+        data-service-id={id}
+        title={title || `${name}（长按拖动可调整常用顺序）`}
+        aria-label={`${name}，${val}。长按拖动调整顺序；键盘空格抓取后用方向键移动，回车打开`}
+        aria-pressed={isKbdGrab || undefined}
+        style={{ '--util-index': index } as Record<string, string | number>}
+        onPointerDown={e => reorder.onTilePointerDown(id, e)}
+        onClickCapture={e => reorder.onTileClickCapture(id, e)}
+        onClick={() => onOpenSub(id)}
+        onKeyDown={e => reorder.onTileKeyDown(id, name, e)}
+        onBlur={e => reorder.onTileBlur(id, e)}
+        class={`util-cap ${live ? 'is-live' : ''} ${isLow ? 'is-low' : ''} ${id === 'accounts' ? 'util-accounts-tile' : ''} ${isDragging ? 'is-drag-source' : ''} ${isKbdGrab ? 'is-kbd-grab' : ''} ${index >= 4 ? 'is-extra-tile' : ''}`}
+      >
+        <span class="util-cap-head">
+          <span class={`util-ico tone-${tone}`}><Icon size={17} strokeWidth={1.9} /></span>
+          <span class="util-cap-name">{name}</span>
+        </span>
+        <span class="util-cap-val">{val}</span>
+      </button>
+    )
+  }
 
   return (
     <section class="util-section">
       <div class="util-head">
-        <h2>常用服务</h2>
-        <button type="button" class="util-toggle" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
-          {expanded ? <>收起<ChevronUp size={14} /></> : <>全部服务<ChevronDown size={14} /></>}
-        </button>
+        <div class="util-head-left">
+          <h2>常用服务</h2>
+          {expanded && <span class="util-sort-hint">长按拖动排序</span>}
+        </div>
+        <div class="util-head-actions">
+          {expanded && !reorder.isDefault && (
+            <button type="button" class="util-reset" onClick={reorder.resetOrder}>恢复默认</button>
+          )}
+          <button type="button" class="util-toggle" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
+            {expanded ? <>收起<ChevronUp size={14} /></> : <>全部服务<ChevronDown size={14} /></>}
+          </button>
+        </div>
       </div>
 
-      {/* 单份 DOM：移动端首排 4 项高频瓷贴 + 展开后 6 项同构 3×2 服务矩阵；桌面端自动排成一体化 3×3 列表格 */}
-      <div class="util-group">
-        <div class="util-primary-row">
-          {primaryLinks.map(item => renderTile(item))}
-        </div>
-        <div class={`fold-wrap ${expanded ? 'open' : ''}`}>
-          <div class="fold-inner">
-            <div class="util-extra-grid">
-              {extraGridLinks.map(item => renderTile(item))}
-              {renderTile(pocketLink)}
-              {renderTile(accountLink, 'mobile-only-tile')}
-            </div>
-          </div>
-        </div>
+      {/* 单份有序网格：移动端前 4 项为常用首排，展开后全部 10 项在同一 4 列网格中直接换位；桌面端自动排成 3×3 */}
+      <div ref={reorder.boardRef} class={`util-board ${expanded ? 'is-expanded' : ''} ${reorder.dragId ? 'is-reordering' : ''}`} role="group" aria-label="常用服务列表">
+        {orderedLinks.map((item, idx) => renderTile(item, idx))}
       </div>
+      <span class="sr-only" role="status" aria-live="polite">{reorder.announcement}</span>
     </section>
   )
 }

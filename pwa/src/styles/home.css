@@ -318,6 +318,23 @@
   letter-spacing: 0.04em;
   color: var(--ink-muted);
 }
+.util-head-left { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.util-head-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.util-sort-hint {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  letter-spacing: 0.01em;
+}
+.util-reset {
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  transition: color 0.14s, background-color 0.14s;
+}
+.util-reset:active { background: var(--recess); color: var(--ink); }
 .util-toggle {
   display: inline-flex;
   align-items: center;
@@ -331,16 +348,32 @@
   transition: transform 0.12s var(--spring), background 0.14s, opacity 0.14s;
 }
 .util-toggle:active { transform: scale(0.95); background: var(--accent-soft); }
-.util-primary-row {
+
+/* 统一扁平可排序网格：前 4 项即首排，展开后 10 项在同一 4 列网格内换位，保证拖拽原节点不被重建 */
+.util-board {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
+  align-items: stretch;
 }
-.util-extra-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  padding-top: 8px;
+/* 收起时第 5 项以后平滑离场（display 离散过渡在不支持的浏览器自动退化为直接隐藏），展开平滑入场 */
+@media (max-width: 959px) {
+  .util-board:not(.is-expanded) .util-cap:nth-child(n+5) {
+    display: none;
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.util-board .util-cap.is-extra-tile {
+  transition: opacity 0.2s ease-out, transform 0.22s var(--spring), background-color 0.14s, display 0.2s allow-discrete;
+}
+.util-board.is-expanded .util-cap.is-extra-tile {
+  animation: utilExtraEnter 0.24s var(--spring) backwards;
+}
+@keyframes utilExtraEnter {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .util-cap.is-wide {
   grid-column: span 2;
@@ -361,6 +394,7 @@
 .util-cap.is-wide .util-cap-name { width: auto; }
 .util-cap.is-wide .util-cap-val { width: 100%; padding-left: 25px; text-align: left; }
 .util-cap {
+  position: relative;
   min-width: 0;
   padding: 11px 6px 10px;
   border-radius: 15px;
@@ -371,7 +405,11 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  transition: transform 0.14s var(--spring), background 0.14s;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  transition: transform 0.14s var(--spring), background-color 0.14s, opacity 0.16s ease-out, outline-color 0.14s;
 }
 .util-cap-head {
   display: flex;
@@ -382,6 +420,56 @@
   min-width: 0;
 }
 .util-cap:active { transform: scale(0.96); }
+
+/* 拖拽中的原位占位磁贴：保留布局槽位，视觉降为柔和浅槽（不加边框阴影） */
+.util-cap.is-drag-source,
+.util-cap.is-drag-source:active {
+  opacity: 0.32;
+  transform: none;
+  background: var(--recess);
+  outline: none;
+}
+
+/* 键盘抓取态 */
+.util-cap.is-kbd-grab,
+.util-cap.is-kbd-grab:active {
+  z-index: 2;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  background: var(--accent-soft);
+  transform: none;
+}
+.util-cap:focus-visible {
+  z-index: 2;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 跟随指针的浮起实体卡（挂在 body 下，固定定位，不受滚动/父级裁切影响） */
+.util-drag-ghost {
+  will-change: transform;
+  pointer-events: none;
+  background: var(--card-elev);
+  box-shadow: 0 18px 38px -12px rgba(10, 22, 48, 0.28), 0 4px 12px -4px rgba(10, 22, 48, 0.14);
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  outline-offset: -1px;
+  transform-origin: center center;
+}
+[data-theme="dark"] .util-drag-ghost {
+  box-shadow: 0 22px 44px -12px rgba(0, 0, 0, 0.6), 0 6px 16px -6px rgba(0, 0, 0, 0.45);
+}
+
+body.is-service-dragging {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
+}
+body.is-service-dragging .util-cap { cursor: grabbing; }
+
+@media (hover: hover) and (pointer: fine) {
+  .util-cap { cursor: grab; }
+  .util-reset:hover { color: var(--ink); background: var(--recess); }
+}
 .util-ico {
   width: 22px;
   height: 22px;
@@ -702,9 +790,10 @@
   .desktop-home-tools { display: flex; align-items: center; gap: 8px; }
   .home-ann-bar { order: 1; }
   .util-toggle { display: none; }
+  .util-sort-hint, .util-reset { display: none; }
   .util-section { order: 3; padding-bottom: 0; }
   .util-head h2 { font-size: 12.5px; }
-  .util-group {
+  .util-board {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     column-gap: 14px;
@@ -713,16 +802,12 @@
     background: var(--card-elev);
     border-radius: 16px;
   }
-  .util-group .util-primary-row,
-  .util-group .fold-wrap,
-  .util-group .fold-inner,
-  .util-group .util-extra-grid {
-    display: contents;
-    opacity: 1;
-    visibility: visible;
-  }
-  .util-group .util-cap,
-  .util-group .util-cap.is-wide {
+  /* 桌面端 3×3 面板展示排序后的前 9 项（第 10 项若被拖入前 9 位也会自然显示） */
+  .util-board .util-cap:nth-child(n+10) { display: none; }
+  .util-board.is-expanded .util-cap.is-extra-tile { animation: none; }
+  .util-board .util-cap.is-extra-tile { transition: transform 0.14s var(--spring), background-color 0.14s; }
+  .util-board .util-cap,
+  .util-board .util-cap.is-wide {
     grid-column: auto;
     min-height: 52px;
     padding: 11px 12px;
@@ -734,22 +819,37 @@
     gap: 10px;
     background: transparent;
   }
-  .util-group .util-cap.mobile-only-tile { display: none; }
-  .util-group .util-cap-head,
-  .util-group .util-cap.is-wide .util-cap-head {
+  .util-board .util-cap.is-drag-source { background: var(--recess); }
+  .util-board .util-cap-head,
+  .util-board .util-cap.is-wide .util-cap-head {
     flex-direction: row;
     align-items: center;
     width: auto;
     min-width: 0;
     gap: 8px;
   }
-  .util-group .util-ico,
-  .util-group .util-cap.is-wide .util-cap-head .util-ico { width: 18px; height: 18px; }
-  .util-group .util-cap-name { width: auto; font-size: 14px; font-weight: 500; color: var(--ink); }
-  .util-group .util-cap-val,
-  .util-group .util-cap.is-wide .util-cap-val { width: auto; padding-left: 0; font-size: 12px; font-weight: 400; color: var(--ink-muted); text-align: right; flex-shrink: 0; }
-  .util-group .util-cap.is-live .util-cap-val { color: var(--accent); font-weight: 500; font-size: 12.5px; }
-  .util-group .util-cap.is-low .util-cap-val { color: var(--danger); font-weight: 500; font-size: 12.5px; }
+  .util-board .util-ico,
+  .util-board .util-cap.is-wide .util-cap-head .util-ico { width: 18px; height: 18px; }
+  .util-board .util-cap-name { width: auto; font-size: 14px; font-weight: 500; color: var(--ink); }
+  .util-board .util-cap-val,
+  .util-board .util-cap.is-wide .util-cap-val { width: auto; padding-left: 0; font-size: 12px; font-weight: 400; color: var(--ink-muted); text-align: right; flex-shrink: 0; }
+  .util-board .util-cap.is-live .util-cap-val { color: var(--accent); font-weight: 500; font-size: 12.5px; }
+  .util-board .util-cap.is-low .util-cap-val { color: var(--danger); font-weight: 500; font-size: 12.5px; }
+
+  /* 桌面端 3 列面板的拖拽浮起卡保持横向列表解剖结构（而不是移动端的竖排小方块） */
+  .util-drag-ghost {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    padding: 11px 12px;
+    border-radius: 11px;
+    background: var(--card-elev);
+  }
+  .util-drag-ghost .util-cap-head { flex-direction: row; width: auto; gap: 8px; }
+  .util-drag-ghost .util-ico { width: 18px; height: 18px; }
+  .util-drag-ghost .util-cap-name { width: auto; font-size: 14px; color: var(--ink); }
+  .util-drag-ghost .util-cap-val { width: auto; font-size: 12px; color: var(--ink-muted); }
 
   .home-ledger-grid {
     order: 2;

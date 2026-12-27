@@ -1606,4 +1606,23 @@ input::placeholder, textarea::placeholder { color: var(--ink-muted); font-size: 
     transform: none;
     scale: none;
   }
+  .util-board .util-cap.is-extra-tile { animation: none !important; }
+  .util-board .util-cap.is-extra-tile, .util-cap.is-drag-source, .util-cap.is-kbd-grab {
+    transition-property: opacity, background-color;
+    transition-duration: 120ms;
+    transform: none;
+  }
+}
+
+/* 屏幕阅读器专用（视觉隐藏但可被读屏与工具访问） */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
