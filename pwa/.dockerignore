@@ -1,0 +1,12 @@
+.data
+.env
+.env.*
+node_modules
+dist
+coverage
+deploy/out
+*.key
+*.token
+*.enc
+*.log
+*.pem

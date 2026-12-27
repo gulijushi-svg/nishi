@@ -1,0 +1,10 @@
+# 适用于国内服务器（如腾讯云北京 2C2G）免备案绑定 nishiapp.app
+# 国内网络下推荐固定 protocol: http2，稳定性显著优于默认 quic
+tunnel: <YOUR-TUNNEL-ID>
+credentials-file: /root/.cloudflared/<YOUR-TUNNEL-ID>.json
+protocol: http2
+
+ingress:
+  - hostname: nishiapp.app
+    service: http://127.0.0.1:4173
+  - service: http_status:404

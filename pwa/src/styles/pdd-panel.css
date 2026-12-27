@@ -1,0 +1,472 @@
+/* 拼多多 / 多多驿站 — 扫码登录弹层、身份码与官方入口（色调分层，变量配色） */
+
+.pdd-panel {
+  background: var(--card-elev);
+  border-radius: 20px;
+  padding: 16px;
+  color: var(--ink);
+}
+
+.pdd-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pdd-panel-head-text { min-width: 0; flex: 1; }
+.pdd-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.pdd-panel-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-mid);
+}
+
+.pdd-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex-shrink: 0;
+}
+
+.pdd-account-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.pdd-account-spacer { flex: 1; }
+
+.pdd-divider {
+  height: 1px;
+  background: var(--hairline);
+  margin: 14px 0;
+  border: 0;
+}
+
+.pdd-links-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.pdd-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: var(--recess);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background 0.18s var(--spring), transform 0.16s var(--spring);
+}
+.pdd-link-row:hover { background: var(--recess-hover); }
+.pdd-link-row:active { transform: scale(0.98); }
+.pdd-link-row svg { color: var(--ink-muted); flex-shrink: 0; }
+
+.pdd-wechat-box {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.pdd-wechat-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-mid);
+}
+.pdd-wechat-url {
+  display: block;
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--field-bg);
+  color: var(--ink-mid);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  word-break: break-all;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.pdd-wechat-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.pdd-copy-ok {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ok);
+}
+
+/* ---- 身份码卡 ---- */
+.pdd-id-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+.pdd-scan-box {
+  margin-top: 12px;
+  background: #fff;
+  border-radius: 14px;
+  padding: 18px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.pdd-barcode-svg {
+  display: block;
+  width: 100%;
+  max-width: 300px;
+  height: 82px;
+}
+.pdd-scan-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #111;
+  word-break: break-all;
+  text-align: center;
+  line-height: 1.4;
+}
+.pdd-id-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--ink-mid);
+}
+.pdd-id-countdown { font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 500; }
+.pdd-id-countdown.expired { color: var(--warn); }
+
+.pdd-id-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.pdd-id-actions .btn { flex: 1; }
+.pdd-h5-fallback {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12.5px;
+  text-decoration: none;
+}
+
+.pdd-inline-error {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.pdd-loading-box {
+  margin-top: 12px;
+  min-height: 120px;
+  border-radius: 14px;
+  background: var(--field-bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--ink-mid);
+  font-size: 13px;
+}
+
+/* ---- 扫码登录 Modal（自带遮罩，不依赖 BottomSheet） ---- */
+.pdd-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background-color: color-mix(in srgb, var(--sheet-bg) 64%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+  animation: pddFadeIn 0.2s var(--spring);
+}
+.pdd-modal-card {
+  width: 100%;
+  max-height: 92dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: var(--card-elev);
+  color: var(--ink);
+  border-radius: 22px 22px 0 0;
+  padding: 10px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -14px 44px color-mix(in srgb, var(--sheet-bg) 80%, transparent);
+  animation: pddSheetUp 0.24s var(--spring);
+}
+@media (min-width: 640px) {
+  .pdd-modal-backdrop { align-items: center; padding: 24px; }
+  .pdd-modal-card {
+    width: min(100%, 420px);
+    border-radius: 22px;
+    padding: 12px 24px 24px;
+    box-shadow: 0 24px 60px color-mix(in srgb, var(--sheet-bg) 78%, transparent);
+  }
+}
+.pdd-modal-handle {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--hairline-strong);
+  margin: 0 auto 6px;
+}
+.pdd-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0 12px;
+}
+.pdd-modal-head h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.pdd-modal-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--recess);
+  color: var(--ink-mid);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: background 0.16s var(--spring), transform 0.16s var(--spring);
+}
+.pdd-modal-close:hover { background: var(--recess-hover); }
+.pdd-modal-close:active { transform: scale(0.94); }
+
+.pdd-qr-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.pdd-qr-surface {
+  background: #fff;
+  border-radius: 18px;
+  padding: 14px;
+  display: grid;
+  place-items: center;
+  width: 248px;
+  height: 248px;
+  box-sizing: border-box;
+}
+.pdd-qr-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pdd-qr-status {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.pdd-qr-status strong {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.pdd-qr-status span {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pdd-hint-box {
+  margin-top: 14px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: var(--field-bg);
+  color: var(--ink-mid);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.pdd-modal-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+.pdd-modal-actions-row {
+  display: flex;
+  gap: 8px;
+}
+.pdd-modal-actions-row > * { flex: 1; }
+.pdd-modal-scan-link {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-top: 10px;
+  min-height: 36px;
+  text-decoration: none;
+}
+
+.pdd-verify-msg {
+  margin: 6px 0 12px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-mid);
+}
+.pdd-sms-input {
+  width: 100%;
+  height: 48px;
+  border: 0;
+  outline: none;
+  border-radius: 13px;
+  background: var(--field-bg);
+  color: var(--ink);
+  font-size: 17px;
+  letter-spacing: 0.1em;
+  padding: 0 14px;
+  margin-bottom: 12px;
+  box-sizing: border-box;
+}
+.pdd-sms-input:focus {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 38%, transparent);
+}
+.pdd-sms-input::placeholder { color: var(--ink-muted); letter-spacing: normal; }
+
+/* ---- 全屏亮码（白底 #fff + #111 条码保证扫码枪识别） ---- */
+.pdd-bright-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  background: #fff;
+  color: #111;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 22px calc(32px + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  animation: pddFadeIn 0.18s var(--spring);
+}
+.pdd-bright-top {
+  position: absolute;
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  left: 20px;
+  right: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pdd-bright-top strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: #111;
+}
+.pdd-bright-close {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: color-mix(in srgb, #111 8%, #fff);
+  color: #111;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.pdd-bright-surface {
+  width: 100%;
+  max-width: 560px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+.pdd-bright-surface .pdd-barcode-svg {
+  max-width: 520px;
+  height: 150px;
+}
+.pdd-bright-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #111;
+  text-align: center;
+  word-break: break-all;
+}
+.pdd-bright-tip {
+  margin: 22px 0 0;
+  font-size: 13px;
+  color: #111;
+  text-align: center;
+}
+
+@keyframes pddFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes pddSheetUp {
+  from { opacity: 0; transform: translateY(28px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdd-modal-backdrop,
+  .pdd-modal-card,
+  .pdd-bright-overlay {
+    animation: pddFadeIn 0.15s ease-out;
+    transition: opacity 0.15s ease-out;
+  }
+  .pdd-modal-card {
+    transform: none;
+    scale: none;
+  }
+  .pdd-panel button:active,
+  .pdd-panel a:active,
+  .pdd-modal-card button:active,
+  .pdd-modal-card a:active,
+  .pdd-link-row:active,
+  .pdd-modal-close:active {
+    transform: none;
+    scale: none;
+  }
+}

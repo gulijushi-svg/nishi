@@ -1,0 +1,5 @@
+export { StudyTabView } from './academic/StudyTabView'
+export { GradesPage } from './academic/GradesPage'
+export { ExamsPage } from './academic/ExamsPage'
+export { NoticesPage } from './academic/NoticesPage'
+export { ClassroomPage } from './academic/ClassroomPage'

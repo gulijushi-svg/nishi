@@ -1,0 +1,7 @@
+# 适用于已备案国内域名或中国香港服务器直连（自动签发和续期 Let's Encrypt HTTPS 证书）
+nishiapp.app {
+    encode gzip zstd
+    reverse_proxy 127.0.0.1:4173 {
+        header_up X-Forwarded-Proto https
+    }
+}
