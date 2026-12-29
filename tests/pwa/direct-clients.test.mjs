@@ -1,8 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import {
   washDirectSignature, handleDirectServiceApi, localServiceAccounts, withLocalServiceAccounts, setWashSession, parsePocketQr,
+  parseWashOfficialAddons,
 } from '../../pwa/src/directClients.ts'
 import { washSignature, electricityRequestKey, electricityEncrypt, ElectricityClient } from '../../pwa/server/services.mjs'
 
@@ -26,13 +29,20 @@ test('ElectricityClient forwards to NISHI_ELEC_FUNCTION_URL when configured', as
 import { handleElectricityAction } from '../../pwa/deploy/electricity-fc-function.mjs'
 import { getWashPayLaunch, washOrderStatusText, isWashPaidStatus } from '../../pwa/src/washPay.ts'
 
-test('wash pay launch distinguishes H5 cashier URL from SDK orderString and maps statuses', () => {
-  const sdkParam = 'app_id=2024&biz_content=%7B%7D&method=alipay.trade.app.pay&sign=a%2Bb%3D'
+test('wash pay launch uses appId 20000067 url= bridge page and preserves SDK orderStr byte-for-byte', () => {
+  const sdkParam = 'app_id=2024&biz_content=%7B%22total_amount%22%3A%223.50%22%7D&method=alipay.trade.app.pay&sign=a+b%2Bc%3D'
   const launch = getWashPayLaunch(sdkParam)
-  assert.equal(launch.reliable, false)
+  assert.equal(launch.reliable, true)
   assert.equal(launch.directUrl, '')
-  assert.match(launch.tryScheme, /^alipays:\/\/platformapi\/startapp\?appId=20000067&orderString=/)
-  assert.match(launch.tryScheme, /orderString=/)
+  assert.equal(launch.amount, '3.50')
+  assert.match(launch.tryScheme, /^alipays:\/\/platformapi\/startapp\?appId=20000067&startMultApp=YES&url=/)
+  assert.ok(!launch.tryScheme.includes('orderString='))
+  const bridgeUrl = new URL(decodeURIComponent(launch.tryScheme.split('&url=')[1]))
+  assert.equal(bridgeUrl.pathname, '/alipay-cashier.html')
+  assert.equal(bridgeUrl.hash.length > 1, true)
+  const hashParams = new URLSearchParams(bridgeUrl.hash.slice(1))
+  assert.equal(hashParams.get('orderStr'), sdkParam)
+  assert.equal(hashParams.get('amount'), '3.50')
 
   const h5 = getWashPayLaunch('https://openapi.alipay.com/gateway.do?method=alipay.trade.wap.pay&sign=x')
   assert.equal(h5.reliable, true)
@@ -44,6 +54,145 @@ test('wash pay launch distinguishes H5 cashier URL from SDK orderString and maps
   assert.equal(washOrderStatusText(3), '已完成')
   assert.equal(isWashPaidStatus(2), true)
   assert.equal(isWashPaidStatus(0), false)
+})
+
+test('alipay-cashier.html bridge page invokes tradePay with exact orderStr and handles 9000/6001 codes', async () => {
+  const require = createRequire(new URL('../../pwa/package.json', import.meta.url))
+  const { JSDOM } = require('jsdom')
+  const html = await readFile(new URL('../../pwa/public/alipay-cashier.html', import.meta.url), 'utf8')
+  const js = await readFile(new URL('../../pwa/public/alipay-cashier.js', import.meta.url), 'utf8')
+  assert.ok(html.includes('src="./alipay-cashier.js"'))
+  assert.ok(!/<script>/.test(html), 'bridge page must use external script so strict CSP cannot block it')
+
+  const orderStr = 'app_id=2024&method=alipay.trade.app.pay&sign=abc+def%2Bg=='
+  const hash = new URLSearchParams({ orderStr, amount: '4.50' }).toString()
+  const dom = new JSDOM(html, { url: `https://app.nishiapp.app/alipay-cashier.html#${hash}`, runScripts: 'outside-only' })
+  const w = dom.window
+  const calls = []
+  w.AlipayJSBridge = {
+    call(name, params, cb) {
+      calls.push({ name, params })
+      if (name === 'tradePay') cb({ resultCode: '6001' })
+      if (name === 'popWindow') w.__popped = true
+    },
+  }
+  w.eval(js)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].name, 'tradePay')
+  assert.equal(calls[0].params.orderStr, orderStr)
+  assert.equal(w.document.getElementById('amount').textContent, '¥4.50')
+  assert.match(w.document.getElementById('title').textContent, /取消/)
+  assert.equal(w.document.getElementById('retry').classList.contains('hidden'), false)
+  assert.equal(w.__popped, undefined)
+
+  // Retry should invoke tradePay again
+  w.AlipayJSBridge.call = (name, params, cb) => {
+    calls.push({ name, params })
+    if (name === 'tradePay') cb({ resultCode: '9000' })
+  }
+  w.document.getElementById('retry').click()
+  assert.equal(calls.at(-1).name, 'tradePay')
+  assert.equal(calls.at(-1).params.orderStr, orderStr)
+  assert.equal(w.document.getElementById('title').textContent, '支付成功')
+  await new Promise(r => setTimeout(r, 700))
+  dom.window.close()
+
+  // Missing orderStr shows honest message without calling tradePay
+  const emptyDom = new JSDOM(html, { url: 'https://app.nishiapp.app/alipay-cashier.html', runScripts: 'outside-only' })
+  let called = 0
+  emptyDom.window.AlipayJSBridge = { call() { called++ } }
+  emptyDom.window.eval(js)
+  assert.equal(called, 0)
+  assert.equal(emptyDom.window.document.getElementById('title').textContent, '缺少支付参数')
+  emptyDom.window.close()
+})
+
+test('wash order validates addons against upstream attachList and rePay/cancel endpoints work', async () => {
+  installMemoryStorage()
+  const origFetch = globalThis.fetch
+  setWashSession({ token: 'wtok', phone: '13800138000' })
+  const calls = []
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url)
+    const params = new URLSearchParams(String(init.body || ''))
+    calls.push({ url: u, params })
+    if (u.endsWith('/goods/normal/skus')) {
+      return mockJsonResponse({
+        code: 0,
+        data: [
+          { skuId: 7, name: '标准洗', price: '3', attach: 1 },
+          { skuId: 55, name: '桶自洁', price: '2', attach: 0 },
+          { skuId: 203, name: '洗衣液SKU', price: '1.5', stockState: 1 },
+        ],
+      })
+    }
+    if (u.endsWith('/goods/attachList/v3')) {
+      return mockJsonResponse({
+        code: 0,
+        data: [
+          { goodsId: '9001', skuId: '9101', name: '消毒液', price: '1.5', description: '1份' },
+          { goodsId: '9001', skuId: '9102', name: '消毒液', price: '2.5', description: '2份' },
+          { goodsId: '9002', skuId: '9201', name: '洗衣液', price: '2', description: '1份' },
+          { goodsId: '', skuId: '', name: '未配置', price: '99', description: '1份' },
+        ],
+      })
+    }
+    if (u.endsWith('/trade/create')) return mockJsonResponse({ code: 0, data: { orderId: 'OID1', tradeNo: 'T1' } })
+    if (u.endsWith('/pay/unify/prePay')) return mockJsonResponse({ code: 0, data: { prepayParam: 'app_id=1&prepay=1' } })
+    if (u.endsWith('/order/cancel')) return mockJsonResponse({ code: 0, data: {} })
+    throw new Error('unexpected ' + u)
+  }
+  try {
+    const parsed = parseWashOfficialAddons(await Promise.resolve([
+      { goodsId: 1, skuId: 2, name: '消毒液', description: '2份', copies: 1 },
+      { goodsId: 1, skuId: 2, name: '消毒液', description: '2份' },
+      { goodsId: 1, skuId: 3, name: '洗衣液', description: '', copies: 0 },
+      { goodsId: '', skuId: 4, name: '空' },
+    ]))
+    assert.equal(parsed.length, 2)
+    assert.equal(parsed[0].copyCount, 2)
+    assert.equal(parsed[1].copyCount, 1)
+
+    // Untimed order with official 洗衣液 + SKU addon; unconfigured SKU 999 ignored
+    const res = await handleDirectServiceApi('/api/wash/order', {
+      goodsId: 88, skuId: 7, categoryCode: '00', orgId: '6601',
+      officialAddonSkuIds: ['9201', '9999'], addonSkuIds: [203, 888],
+    })
+    assert.equal(res.orderNo, 'OID1')
+    assert.equal(res.prepayParam, 'app_id=1&prepay=1')
+    const trade = calls.find(c => c.url.endsWith('/trade/create'))
+    assert.deepEqual(JSON.parse(trade.params.get('items')), [
+      { goodsId: '88', skuId: '7', amount: '1', num: '1', soldType: '1' },
+      { goodsId: '88', skuId: '203', amount: '1', num: '1', soldType: '1' },
+      { goodsId: '9002', skuId: '9201', amount: '1', num: '1', soldType: '1' },
+    ])
+
+    // SKU 55 桶自洁 must NOT include addons
+    calls.length = 0
+    await handleDirectServiceApi('/api/wash/order', {
+      goodsId: 88, skuId: 55, categoryCode: '00', officialAddonSkuIds: ['9201'],
+    })
+    const tradeSelfClean = calls.find(c => c.url.endsWith('/trade/create'))
+    assert.equal(JSON.parse(tradeSelfClean.params.get('items')).length, 1)
+    assert.equal(calls.some(c => c.url.endsWith('/goods/attachList/v3')), false, 'no addon fetch when not needed or ignored')
+
+    // Re-pay existing order sends againFlag=1 and Alipay-only payType=13
+    calls.length = 0
+    await handleDirectServiceApi('/api/wash/prepay', { orderNo: 'OID0' })
+    const pp = calls.find(c => c.url.endsWith('/pay/unify/prePay'))
+    assert.equal(pp.params.get('orderNo'), 'OID0')
+    assert.equal(pp.params.get('payType'), '13')
+    assert.equal(pp.params.get('againFlag'), '1')
+
+    // Cancel calls /order/cancel with orderId
+    calls.length = 0
+    await handleDirectServiceApi('/api/wash/cancel', { orderId: 'OID0' })
+    const cancel = calls.find(c => c.url.endsWith('/order/cancel'))
+    assert.equal(cancel.params.get('orderId'), 'OID0')
+  } finally {
+    globalThis.fetch = origFetch
+    delete globalThis.localStorage
+  }
 })
 
 function installMemoryStorage() {

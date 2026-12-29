@@ -7,7 +7,7 @@ import { api } from '../api'
 import { getWashPayLaunch, isWashExpiredStatus, isWashPaidStatus, washOrderStatusText } from '../washPay'
 import { BottomSheet } from '../components/BottomSheet'
 import { Segmented, SubHeader, maskPhone } from '../components/Primitives'
-import { isTimedWashCategory, isWashDeviceFree } from '../directClients'
+import { isTimedWashCategory, isWashDeviceFree, supportsWashAddons } from '../directClients'
 import type { AccountsSummary, AppState } from '../types'
 import '../styles/wash.css'
 
@@ -31,6 +31,16 @@ interface WashSkuItem {
   isAddon?: boolean
   attach?: number
 }
+interface WashOfficialAddon {
+  goodsId: string
+  skuId: string
+  name: string
+  price: string
+  feature: string
+  description: string
+  copies: number
+  copyCount: number
+}
 interface WashInspectData {
   detail: {
     goodsId: number
@@ -41,6 +51,7 @@ interface WashInspectData {
     orgId?: string
   }
   skus: WashSkuItem[]
+  addons?: WashOfficialAddon[]
 }
 
 function isSkuAvailable(s: WashSkuItem): boolean {
@@ -102,7 +113,20 @@ export function WashPage({
   const [inspected, setInspected] = useState<WashInspectData | null>(null)
   const [selectedSkuId, setSelectedSkuId] = useState<number | null>(null)
   const [selectedMinutes, setSelectedMinutes] = useState<number | null>(null)
-  const [orderDone, setOrderDone] = useState<{ orderNo: string; prepayParam: string; label: string } | null>(null)
+  // 有价加购默认一律不勾选，必须由用户主动点选（与安卓一致）
+  const [selectedAddonKeys, setSelectedAddonKeys] = useState<string[]>([])
+  const [addonQuantityIdx, setAddonQuantityIdx] = useState<Record<string, number>>({})
+  const [selectedAddonSkuIds, setSelectedAddonSkuIds] = useState<number[]>([])
+  const [orderDone, setOrderDone] = useState<{
+    orderNo: string
+    orderId?: string
+    prepayParam: string
+    label: string
+    amount?: string
+  } | null>(null)
+  const [unpaidBusyId, setUnpaidBusyId] = useState('')
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null)
+  const awaitingReturnRef = useRef(false)
   const accountsRef = useRef(accounts)
   accountsRef.current = accounts
 
@@ -191,6 +215,9 @@ export function WashPage({
   const resetSkuSelection = () => {
     setSelectedSkuId(null)
     setSelectedMinutes(null)
+    setSelectedAddonKeys([])
+    setAddonQuantityIdx({})
+    setSelectedAddonSkuIds([])
   }
 
   const inspect = async (input: string) => {
@@ -243,7 +270,62 @@ export function WashPage({
   const canConfirmOrder = Boolean(
     selectedSku && selectedSku.skuId > 0 && isSkuAvailable(selectedSku) && (!skuNeedsTier || selectedTier),
   )
-  const confirmPrice = selectedSku ? (selectedTier ? selectedTier.price : (skuNeedsTier ? null : selectedSku.price)) : null
+
+  // 官方加购（attachList/v3）：按名称分组，组内按份数 copyCount 升序，对应 1份/2份 档位
+  const officialAddonGroups = useMemo(() => {
+    const map = new Map<string, WashOfficialAddon[]>()
+    for (const a of inspected?.addons || []) {
+      const arr = map.get(a.name) || []
+      arr.push(a)
+      map.set(a.name, arr)
+    }
+    return [...map.entries()]
+      .map(([name, variants]) => ({
+        name,
+        variants: [...variants].sort((a, b) => a.copyCount - b.copyCount),
+      }))
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  }, [inspected])
+  const fallbackSkuAddons = useMemo(
+    () => addonSkus.filter(s => isSkuAvailable(s) && s.skuId !== selectedSkuId),
+    [addonSkus, selectedSkuId],
+  )
+  const addonsSupportedForSku = Boolean(selectedSku && !skuNeedsTier && supportsWashAddons(selectedSku))
+  const showAddonSection = officialAddonGroups.length > 0 || fallbackSkuAddons.length > 0
+
+  const chosenOfficialAddons = addonsSupportedForSku
+    ? selectedAddonKeys.map((name) => {
+      const group = officialAddonGroups.find(g => g.name === name)
+      if (!group || !group.variants.length) return null
+      const idx = Math.min(Math.max(0, addonQuantityIdx[name] ?? 0), group.variants.length - 1)
+      return group.variants[idx]
+    }).filter((a): a is WashOfficialAddon => Boolean(a))
+    : []
+  const chosenSkuAddons = addonsSupportedForSku
+    ? fallbackSkuAddons.filter(a => selectedAddonSkuIds.includes(a.skuId))
+    : []
+  const addonExtra = [...chosenOfficialAddons.map(a => a.price), ...chosenSkuAddons.map(a => a.price)]
+    .reduce((sum, p) => sum + (Number(p) || 0), 0)
+
+  const basePrice = selectedSku
+    ? (selectedTier ? Number(selectedTier.price) : (skuNeedsTier ? null : Number(selectedSku.price)))
+    : null
+  const confirmPrice = basePrice !== null && Number.isFinite(basePrice)
+    ? String(Math.round((basePrice + addonExtra) * 100) / 100)
+    : null
+
+  const toggleOfficialAddon = (name: string) => {
+    if (!addonsSupportedForSku || orderBusy) return
+    setSelectedAddonKeys(prev => prev.includes(name) ? prev.filter(n => n !== name) : [...prev, name])
+  }
+  const stepOfficialAddon = (name: string, delta: number, max: number) => {
+    if (!addonsSupportedForSku || orderBusy) return
+    setAddonQuantityIdx(prev => ({ ...prev, [name]: Math.min(max, Math.max(0, (prev[name] ?? 0) + delta)) }))
+  }
+  const toggleSkuAddon = (skuId: number) => {
+    if (!addonsSupportedForSku || orderBusy) return
+    setSelectedAddonSkuIds(prev => prev.includes(skuId) ? prev.filter(id => id !== skuId) : [...prev, skuId])
+  }
 
   const createOrder = async () => {
     if (!inspected || !selectedSku || !canConfirmOrder || orderBusy || busy) return
@@ -252,22 +334,36 @@ export function WashPage({
     setBusy(true)
     try {
       const minutes = skuNeedsTier && selectedTier ? selectedTier.minutes : undefined
-      const res = await api<{ orderNo: string; prepayParam: string }>('/api/wash/order', {
+      const addonLabels = [
+        ...chosenOfficialAddons.map(a => `${a.name}×${a.copyCount}份`),
+        ...chosenSkuAddons.map(a => a.name),
+      ]
+      const res = await api<{ orderNo: string; orderId?: string; prepayParam: string }>('/api/wash/order', {
         goodsId: inspected.detail.goodsId,
         skuId: sku.skuId,
+        skuName: sku.name,
         ...(minutes ? { minutes } : {}),
         categoryCode: categoryCode || '00',
         orgId: inspected.detail.orgId || '',
+        ...(chosenSkuAddons.length ? { addonSkuIds: chosenSkuAddons.map(a => a.skuId) } : {}),
+        ...(chosenOfficialAddons.length ? { officialAddonSkuIds: chosenOfficialAddons.map(a => a.skuId) } : {}),
       })
+      awaitingReturnRef.current = false
       setOrderDone({
         ...res,
-        label: `${sku.name}${minutes ? ` · ${minutes} 分钟` : ''}`,
+        label: [
+          `${sku.name}${minutes ? ` · ${minutes} 分钟` : ''}`,
+          ...(addonLabels.length ? [`加购：${addonLabels.join('、')}`] : []),
+        ].join(' · '),
+        amount: confirmPrice || undefined,
       })
       try {
         const home = await api<WashHomeData>('/api/wash/home')
         onWashHomeChange(home)
       } catch { /* 刷新列表失败不打断收银台 */ }
     } catch (err) {
+      const code = (err as { code?: number })?.code
+      if (code === 2128) setTab('orders')
       handleWashError(err, '下单失败')
     } finally {
       setOrderBusy(false)
@@ -275,11 +371,76 @@ export function WashPage({
     }
   }
 
+  const payExistingOrder = async (o: WashHomeData['orders'][number]) => {
+    if (unpaidBusyId || busy) return
+    const idKey = o.id || o.orderNo
+    setUnpaidBusyId(idKey)
+    try {
+      const res = await api<{ orderNo: string; prepayParam: string }>('/api/wash/prepay', { orderNo: o.orderNo || o.id })
+      awaitingReturnRef.current = false
+      setOrderDone({
+        ...res,
+        label: `${o.machineName || '洗护订单'}${o.machineFunctionName ? ` · ${o.machineFunctionName}` : ''}`,
+        amount: o.payPrice || undefined,
+      })
+    } catch (err) {
+      handleWashError(err, '获取支付参数失败')
+    } finally {
+      setUnpaidBusyId('')
+    }
+  }
+
+  const cancelExistingOrder = async (o: WashHomeData['orders'][number]) => {
+    const idKey = o.id || o.orderNo
+    if (confirmCancelId !== idKey) {
+      setConfirmCancelId(idKey)
+      window.setTimeout(() => setConfirmCancelId(cur => (cur === idKey ? null : cur)), 4000)
+      return
+    }
+    setConfirmCancelId(null)
+    if (unpaidBusyId || busy) return
+    setUnpaidBusyId(idKey)
+    try {
+      await api('/api/wash/cancel', { orderId: o.id || o.orderNo })
+      onToast('订单已取消')
+      await refreshHome()
+    } catch (err) {
+      handleWashError(err, '取消订单失败')
+    } finally {
+      setUnpaidBusyId('')
+    }
+  }
+
   const closeInspect = () => {
     setInspected(null)
     setOrderDone(null)
+    awaitingReturnRef.current = false
     resetSkuSelection()
   }
+
+  // 用户从支付宝收银台返回（页面重新可见）时，自动刷新一次订单状态
+  useEffect(() => {
+    if (!orderDone) return
+    let cooldown = false
+    const onVis = () => {
+      if (document.visibilityState !== 'visible' || !awaitingReturnRef.current || cooldown) return
+      cooldown = true
+      window.setTimeout(() => { cooldown = false }, 3000)
+      api<WashHomeData>('/api/wash/home').then((fresh) => {
+        onWashHomeChange(fresh)
+        const found = (fresh.orders || []).find(o =>
+          o.orderNo === orderDone.orderNo || o.id === orderDone.orderNo || (orderDone.orderId && o.id === orderDone.orderId))
+        if (found && isWashPaidStatus(found.orderStatus)) {
+          awaitingReturnRef.current = false
+          closeInspect()
+          setTab('orders')
+          onToast('支付成功！洗护订单已生效')
+        }
+      }).catch(() => { /* 静默，用户仍可手动点刷新 */ })
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [orderDone])
 
   const sortedDevices = useMemo(() => {
     const list = washHome?.devices || []
@@ -435,6 +596,26 @@ export function WashPage({
                         <span>{o.machineFunctionName || '洗护订单'} · {o.createTime}</span>
                         <span class={`wash-order-status ${o.orderStatus === 0 ? 'unpaid' : ''}`}>{washOrderStatusText(o.orderStatus)}</span>
                       </div>
+                      {o.orderStatus === 0 && (
+                        <div class="wash-order-unpaid-actions">
+                          <button
+                            type="button"
+                            class="btn primary sm"
+                            disabled={Boolean(unpaidBusyId) || busy}
+                            onClick={() => payExistingOrder(o)}
+                          >
+                            {unpaidBusyId === (o.id || o.orderNo) ? <Loader2 size={14} class="spin" /> : null}去支付
+                          </button>
+                          <button
+                            type="button"
+                            class="btn soft sm"
+                            disabled={Boolean(unpaidBusyId) || busy}
+                            onClick={() => cancelExistingOrder(o)}
+                          >
+                            {confirmCancelId === (o.id || o.orderNo) ? '确认取消' : '取消订单'}
+                          </button>
+                        </div>
+                      )}
                     </article>
                   ))}
                 </div>
@@ -455,32 +636,28 @@ export function WashPage({
       </BottomSheet>
 
       <BottomSheet
-        open={Boolean(inspected)}
-        title={orderDone ? '订单已创建' : (inspected?.detail.name || '选择洗护模式')}
+        open={Boolean(inspected || orderDone)}
+        title={orderDone ? '支付宝付款' : (inspected?.detail.name || '选择洗护模式')}
         onClose={closeInspect}
       >
         {orderDone ? (() => {
           const pay = getWashPayLaunch(orderDone.prepayParam)
-          const tryOpenAlipay = () => {
-            window.location.href = pay.tryScheme
-            window.setTimeout(() => {
-              if (!document.hidden) onToast('若未自动唤起支付宝，可在支付宝/微信「企鹅洗衣」小程序待支付订单中完成付款', true)
-            }, 2200)
-          }
+          const alipayHref = pay.directUrl || pay.tryScheme
           const checkPaid = async () => {
             setBusy(true)
             try {
               const fresh = await api<WashHomeData>('/api/wash/home')
               onWashHomeChange(fresh)
-              const found = (fresh.orders || []).find(o => o.orderNo === orderDone.orderNo)
+              const found = (fresh.orders || []).find(o =>
+                o.orderNo === orderDone.orderNo || o.id === orderDone.orderNo || (orderDone.orderId && o.id === orderDone.orderId))
               if (found && isWashPaidStatus(found.orderStatus)) {
                 closeInspect()
                 setTab('orders')
                 onToast('支付成功！洗护订单已生效')
               } else if (found && isWashExpiredStatus(found.orderStatus)) {
-                onToast('该订单已超时关闭，请重新下单', true)
+                onToast('该订单已超时关闭，可在历史订单中取消后重新下单', true)
               } else {
-                onToast('暂未查到扣款到账，若刚付款请稍等几秒再刷新', true)
+                onToast('暂未查到扣款到账，若刚付款请稍等几秒再刷新；也可稍后在「历史订单 → 待支付」继续付款', true)
               }
             } catch (err) {
               handleWashError(err, '刷新订单状态失败')
@@ -491,19 +668,22 @@ export function WashPage({
               <div class="wash-pay-summary">
                 <span class="wash-pay-check"><Check size={20} strokeWidth={2.8} /></span>
                 <div>
-                  <strong>订单已生成，等待支付宝付款</strong>
-                  <p>{orderDone.label} · 订单号 {orderDone.orderNo}</p>
+                  <strong>{orderDone.amount ? `应付 ¥${formatMoney(orderDone.amount)} · 等待支付宝付款` : '订单已生成，等待支付宝付款'}</strong>
+                  <p>{orderDone.label}</p>
+                  <p>订单号 {orderDone.orderNo}</p>
                 </div>
               </div>
               <div class="wash-pay-actions">
-                {pay.reliable && pay.directUrl ? (
-                  <a href={pay.directUrl} class="btn primary full wash-pay-btn">
-                    跳转支付宝收银台付款 <ExternalLink size={15} />
+                {alipayHref ? (
+                  <a
+                    href={alipayHref}
+                    class="btn primary full wash-pay-btn"
+                    onClick={() => { awaitingReturnRef.current = true }}
+                  >
+                    打开支付宝付款 <ExternalLink size={15} />
                   </a>
                 ) : (
-                  <button type="button" class="btn primary full wash-pay-btn" onClick={tryOpenAlipay}>
-                    尝试唤起支付宝付款 <ExternalLink size={15} />
-                  </button>
+                  <div class="wash-inline-error">支付参数无效，请关闭后在「历史订单 → 待支付」重试</div>
                 )}
                 <button type="button" class="btn soft full wash-pay-btn" onClick={checkPaid} disabled={busy}>
                   {busy ? <Loader2 size={16} class="spin" /> : <RefreshCw size={16} />}我已完成付款 · 刷新订单状态
@@ -515,11 +695,10 @@ export function WashPage({
                 >
                   <Copy size={15} />复制订单号
                 </button>
-                {!pay.reliable && (
-                  <div class="wash-pay-guide">
-                    <strong>未拉起支付宝？</strong>在支付宝或微信搜索「企鹅洗衣」小程序 → <strong>我的订单 → 待支付</strong>，找到刚才生成的订单即可直接付款，无需手动支付定金或重复下单。
-                  </div>
-                )}
+                <div class="wash-pay-guide">
+                  <strong>只用支付宝付款。</strong>点上方按钮会打开支付宝收银台；付款或取消后回到泥石校园，本页会自动刷新订单状态。<br />
+                  若支付宝未自动弹起收银台，可在支付宝内重新点击一次，或打开「企鹅洗衣/胖乖生活」小程序 → <strong>我的订单 → 待支付</strong> 找到该订单付款；也可以在泥石「历史订单」里继续支付或取消。
+                </div>
               </div>
             </div>
           )
@@ -569,10 +748,84 @@ export function WashPage({
                 <div class="wash-empty-tonal"><span>暂未获取到可选洗护模式，请刷新或换一台设备试试</span></div>
               )}
 
-              {addonSkus.length > 0 && (
+              {showAddonSection && selectedSku && (
                 <div class="wash-addons">
-                  <p class="wash-addons-title">附加洗护用品（不作为主机模式下单独下单）</p>
-                  {addonSkus.map(a => <span key={a.skuId} class="wash-addon-chip">{a.name} · ¥{a.price}</span>)}
+                  <p class="wash-addons-title">选配洗涤用品（默认不勾选，随主机一起结算）</p>
+                  {!addonsSupportedForSku ? (
+                    <p class="wash-addons-note">
+                      当前所选为按时长计费或桶自洁/单脱水模式，不附带洗涤用品；选择普通洗衣模式即可选购。
+                    </p>
+                  ) : (
+                    <>
+                      {officialAddonGroups.length > 0 ? officialAddonGroups.map((g) => {
+                        const checked = selectedAddonKeys.includes(g.name)
+                        const maxIdx = Math.max(0, g.variants.length - 1)
+                        const idx = Math.min(maxIdx, Math.max(0, addonQuantityIdx[g.name] ?? 0))
+                        const current = g.variants[idx]
+                        return (
+                          <div key={g.name} class={`wash-addon-card ${checked ? 'checked' : ''}`}>
+                            <button
+                              type="button"
+                              class="wash-addon-check"
+                              role="checkbox"
+                              aria-checked={checked}
+                              aria-label={g.name}
+                              disabled={orderBusy}
+                              onClick={() => toggleOfficialAddon(g.name)}
+                            >
+                              <span class="wash-addon-box">{checked ? <Check size={13} strokeWidth={3} /> : null}</span>
+                              <span class="wash-addon-copy">
+                                <strong>{g.name}</strong>
+                                <small>{current.description || `${current.copyCount}份`}{current.feature ? ` · ${current.feature}` : ''}</small>
+                              </span>
+                              <span class="wash-addon-price">¥{formatMoney(current.price)}</span>
+                            </button>
+                            {g.variants.length > 1 && (
+                              <div class="wash-addon-stepper" aria-label={`${g.name}份数`}>
+                                <button
+                                  type="button"
+                                  class="wash-addon-step"
+                                  aria-label={`减少${g.name}份数`}
+                                  disabled={!checked || idx <= 0 || orderBusy}
+                                  onClick={() => stepOfficialAddon(g.name, -1, maxIdx)}
+                                >−</button>
+                                <span class="wash-addon-count">{current.copyCount} 份</span>
+                                <button
+                                  type="button"
+                                  class="wash-addon-step"
+                                  aria-label={`增加${g.name}份数`}
+                                  disabled={!checked || idx >= maxIdx || orderBusy}
+                                  onClick={() => stepOfficialAddon(g.name, 1, maxIdx)}
+                                >+</button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      }) : fallbackSkuAddons.map((a) => {
+                        const checked = selectedAddonSkuIds.includes(a.skuId)
+                        return (
+                          <div key={a.skuId} class={`wash-addon-card ${checked ? 'checked' : ''}`}>
+                            <button
+                              type="button"
+                              class="wash-addon-check"
+                              role="checkbox"
+                              aria-checked={checked}
+                              aria-label={a.name}
+                              disabled={orderBusy}
+                              onClick={() => toggleSkuAddon(a.skuId)}
+                            >
+                              <span class="wash-addon-box">{checked ? <Check size={13} strokeWidth={3} /> : null}</span>
+                              <span class="wash-addon-copy">
+                                <strong>{a.name}</strong>
+                                <small>{a.feature || a.unit || '洗护用品'}</small>
+                              </span>
+                              <span class="wash-addon-price">¥{formatMoney(a.price)}</span>
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </>
+                  )}
                 </div>
               )}
 
@@ -606,7 +859,11 @@ export function WashPage({
                   <div class="wash-footer-price">{confirmPrice !== null ? `¥${formatMoney(confirmPrice)}` : '--'}</div>
                   <div class="wash-footer-label">
                     {selectedSku
-                      ? `${selectedSku.name}${selectedTier ? ` · ${selectedTier.minutes} 分钟` : skuNeedsTier ? ' · 请选择时长' : ''}`
+                      ? [
+                          `${selectedSku.name}${selectedTier ? ` · ${selectedTier.minutes} 分钟` : skuNeedsTier ? ' · 请选择时长' : ''}`,
+                          ...(chosenOfficialAddons.map(a => `${a.name}×${a.copyCount}`)),
+                          ...(chosenSkuAddons.map(a => a.name)),
+                        ].join(' + ')
                       : '先选择一项洗护模式'}
                   </div>
                 </div>

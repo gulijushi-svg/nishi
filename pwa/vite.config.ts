@@ -46,6 +46,8 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return
   const url = new URL(request.url)
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin')) return
+  // 支付宝收银桥页必须直接拉网络 HTML，不能被 PWA 导航回退成 index.html
+  if (url.pathname.endsWith('/alipay-cashier.html')) return
   if (request.mode === 'navigate') {
     event.respondWith(
       caches.open(version).then(async c => (await c.match(new URL('index.html', scope).href)) || fetch(request))

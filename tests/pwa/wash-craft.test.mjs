@@ -68,6 +68,15 @@ test('washInspect parses categoryCode, timeTiers, portAvailable and isAddon', as
         ],
       })
     }
+    if (u.endsWith('/goods/attachList/v3')) {
+      return mockJsonResponse({
+        code: 0,
+        data: [
+          { goodsId: '9001', skuId: '9101', name: '消毒液', price: '1.5', description: '1份', copies: 1 },
+          { goodsId: '9001', skuId: '9102', name: '消毒液', price: '2.5', description: '2份', copies: 2 },
+        ],
+      })
+    }
     throw new Error('unexpected ' + u)
   }
   try {
@@ -76,6 +85,8 @@ test('washInspect parses categoryCode, timeTiers, portAvailable and isAddon', as
     assert.equal(res.detail.categoryCode, '02')
     assert.equal(res.detail.orgId, '6601')
     assert.equal(res.skus.length, 4)
+    assert.equal(res.addons.length, 2)
+    assert.deepEqual(res.addons.map(a => a.copyCount), [1, 2])
     const dry = res.skus[0]
     assert.equal(dry.portAvailable, true)
     assert.equal(dry.isAddon, false)
@@ -107,6 +118,18 @@ test('wash order payload: timed uses minutes and empty promotions; untimed uses 
     calls.push({ url: u, params })
     if (u.endsWith('/trade/create')) return mockJsonResponse({ code: 0, data: { orderId: 'NO123' } })
     if (u.endsWith('/pay/unify/prePay')) return mockJsonResponse({ code: 0, data: { prepayParam: 'pay-param-1' } })
+    if (u.endsWith('/goods/normal/skus')) {
+      return mockJsonResponse({
+        code: 0,
+        data: [{ skuId: 7, name: '标准洗', price: '3', attach: 1 }],
+      })
+    }
+    if (u.endsWith('/goods/attachList/v3')) {
+      return mockJsonResponse({
+        code: 0,
+        data: [{ goodsId: '9001', skuId: '9102', name: '消毒液', price: '2.5', description: '2份' }],
+      })
+    }
     throw new Error('unexpected ' + u)
   }
   try {
@@ -132,6 +155,16 @@ test('wash order payload: timed uses minutes and empty promotions; untimed uses 
     assert.deepEqual(JSON.parse(trade2.params.get('items')), [{
       goodsId: '55', skuId: '7', amount: '1', num: '1', soldType: '1',
     }])
+
+    calls.length = 0
+    await handleDirectServiceApi('/api/wash/order', {
+      goodsId: 55, skuId: 7, orgId: '6601', officialAddonSkuIds: ['9102'],
+    })
+    const tradeAddons = calls.find(c => c.url.endsWith('/trade/create'))
+    assert.deepEqual(JSON.parse(tradeAddons.params.get('items')), [
+      { goodsId: '55', skuId: '7', amount: '1', num: '1', soldType: '1' },
+      { goodsId: '9001', skuId: '9102', amount: '2', num: '1', soldType: '1' },
+    ])
 
     calls.length = 0
     await assert.rejects(
@@ -251,6 +284,11 @@ async function mountWashUi(t, {
   home = sampleHome(),
   skus = sampleSkus,
   detail = { goodsId: 101, name: '滚筒洗衣机', orgName: '东区一楼', soldState: 1, categoryCode: '02', orgId: '6601' },
+  officialAddons = [
+    { goodsId: '9001', skuId: '9101', name: '消毒液', price: '1.5', description: '1份', copies: 1 },
+    { goodsId: '9001', skuId: '9102', name: '消毒液', price: '2.5', description: '2份', copies: 2 },
+    { goodsId: '9002', skuId: '9201', name: '洗衣液', price: '2', description: '1份', copies: 1 },
+  ],
   upstreamOverrides = {},
 } = {}) {
   const errors = []
@@ -299,6 +337,8 @@ async function mountWashUi(t, {
       if (path === '/order/list') return mockJsonResponse({ code: 0, data: { items: (home?.orders || []) } })
       if (path === '/goods/normal/details') return mockJsonResponse({ code: 0, data: detail })
       if (path === '/goods/normal/skus') return mockJsonResponse({ code: 0, data: skus })
+      if (path === '/goods/attachList/v3') return mockJsonResponse({ code: 0, data: officialAddons })
+      if (path === '/order/cancel') return mockJsonResponse({ code: 0, data: {} })
       if (path === '/trade/create') return mockJsonResponse({ code: 0, data: { orderId: 'ORD9001', tradeNo: 'ORD9001' } })
       if (path === '/pay/unify/prePay') return mockJsonResponse({ code: 0, data: { prepayParam: 'app_id=2024&method=alipay.trade.app.pay&sign=abc' } })
       if (path === '/common/sms/sendCode') return mockJsonResponse({ code: 0, data: {} })
@@ -483,4 +523,109 @@ test('WashPage untimed order sends no minutes and resets to login card on wash s
   await ui.waitFor(() => ui.$('.wash-login-card'), 'login card shown after session expiry')
   assert.equal(ui.callbacks.accounts.at(-1).wash.connected, false)
   assert.equal(ui.callbacks.homes.at(-1), null)
+})
+
+test('WashPage official addons default unchecked, stepper updates price and items, Alipay link uses url= bridge', async t => {
+  const ui = await mountWashUi(t, {
+    detail: { goodsId: 101, name: '滚筒洗衣机', orgName: '东区一楼', soldState: 1, categoryCode: '00', orgId: '6601' },
+  })
+  await ui.waitFor(() => ui.$('.wash-hero-num'), 'hero mounted')
+  await ui.click(ui.$$('.wash-device-main')[0])
+  await ui.waitFor(() => ui.$$('.wash-sku-option').length >= 2, 'SKU options rendered')
+
+  const normalSku = ui.$$('.wash-sku-option').find(b => b.textContent.includes('标准洗'))
+  await ui.click(normalSku)
+
+  // Official addon cards from attachList/v3 render, default unchecked
+  const cards = () => ui.$$('.wash-addon-card')
+  await ui.waitFor(() => cards().length === 2, '消毒液 and 洗衣液 addon cards')
+  const checkboxes = () => ui.$$('[role="checkbox"]')
+  assert.ok(checkboxes().every(c => c.getAttribute('aria-checked') === 'false'), 'addons must never be pre-checked')
+  assert.equal(ui.$('.wash-footer-price').textContent, '¥3')
+
+  // Select 消毒液 (second group by name sort: 洗衣液 first, 消毒液 second) and step up to 2份
+  await ui.click(ui.$('[role="checkbox"][aria-label="消毒液"]'))
+  assert.equal(ui.$('.wash-footer-price').textContent, '¥4.5')
+  await ui.click('增加消毒液份数')
+  assert.equal(ui.$('.wash-footer-price').textContent, '¥5.5')
+  assert.match(ui.$('.wash-addon-count').textContent, /2 份/)
+
+  // Select 洗衣液 too
+  await ui.click(ui.$('[role="checkbox"][aria-label="洗衣液"]'))
+  assert.equal(ui.$('.wash-footer-price').textContent, '¥7.5')
+  assert.equal(ui.orderCalls().length, 0, 'selecting addons must not create orders')
+
+  await ui.click('确认下单')
+  await ui.waitFor(() => ui.$('.wash-pay-summary'), 'order done view')
+  assert.equal(ui.orderCalls().length, 1)
+  const tradeReq = ui.requests.find(r => r.path === '/trade/create')
+  assert.deepEqual(JSON.parse(tradeReq.body.items), [
+    { goodsId: '101', skuId: '201', amount: '1', num: '1', soldType: '1' },
+    { goodsId: '9001', skuId: '9102', amount: '2', num: '1', soldType: '1' },
+    { goodsId: '9002', skuId: '9201', amount: '1', num: '1', soldType: '1' },
+  ])
+  const primaryLink = ui.$('.sheet-panel a.btn.primary')
+  assert.ok(primaryLink)
+  assert.match(primaryLink.textContent, /支付宝/)
+  const href = primaryLink.getAttribute('href')
+  assert.match(href, /^alipays:\/\/platformapi\/startapp\?appId=20000067&startMultApp=YES&url=/)
+  const decoded = new URL(decodeURIComponent(href.split('&url=')[1]))
+  assert.equal(decoded.pathname, '/alipay-cashier.html')
+  const orderStr = new URLSearchParams(decoded.hash.slice(1)).get('orderStr')
+  assert.equal(orderStr, 'app_id=2024&method=alipay.trade.app.pay&sign=abc')
+  assert.ok(ui.findBtn('我已完成付款 · 刷新订单状态'))
+  assert.ok(ui.findBtn('复制订单号'))
+})
+
+test('WashPage timed SKU notes addons not applicable and sends no addon items', async t => {
+  const ui = await mountWashUi(t)
+  await ui.waitFor(() => ui.$('.wash-hero-num'), 'hero mounted')
+  await ui.click(ui.$$('.wash-device-main')[0])
+  await ui.waitFor(() => ui.$$('.wash-sku-option').length >= 2, 'SKU options rendered')
+  await ui.click(ui.$$('.wash-sku-option').find(b => b.textContent.includes('2号烘干口')))
+  assert.ok(ui.$('.wash-addons-note'))
+  assert.equal(ui.$$('[role="checkbox"]').length, 0)
+  await ui.click('确认下单')
+  await ui.waitFor(() => ui.$('.wash-pay-summary'), 'order done view')
+  const tradeReq = ui.requests.find(r => r.path === '/trade/create')
+  assert.deepEqual(JSON.parse(tradeReq.body.items), [{
+    goodsId: '101', skuId: '202', amount: '60', num: '60', soldType: '1',
+  }])
+})
+
+test('WashPage history unpaid orders support re-prepay and two-tap cancel', async t => {
+  const home = sampleHome()
+  home.orders = [{
+    id: 'OID777', orderNo: 'NO777', orderStatus: 0, createTime: '2026-12-29 12:00',
+    payPrice: '3.5', machineName: '东1洗衣机', machineFunctionName: '标准洗',
+  }]
+  let cancelled = false
+  const ui = await mountWashUi(t, {
+    home,
+    upstreamOverrides: {
+      '/order/cancel': async () => {
+        cancelled = true
+        home.orders = [{ ...home.orders[0], orderStatus: 1 }]
+        return null
+      },
+    },
+  })
+  await ui.waitFor(() => ui.$('.seg-track'), 'segmented tabs')
+  await ui.click('历史订单')
+  await ui.waitFor(() => ui.$('.wash-order-unpaid-actions'), 'unpaid order actions')
+  assert.ok(ui.$('.wash-order-status.unpaid'))
+
+  await ui.click('去支付')
+  await ui.waitFor(() => ui.$('.wash-pay-summary'), 'prepay cashier view')
+  assert.ok(ui.requests.some(r => r.path === '/pay/unify/prePay' && r.body.orderNo === 'NO777' && r.body.againFlag === '1'))
+  assert.equal(ui.orderCalls().length, 0, 're-pay existing order must not create a new trade')
+
+  await ui.click(() => ui.$('.sheet-head button[aria-label="关闭"]'))
+  await ui.waitFor(() => !ui.$('.sheet-panel'), 'sheet closed')
+  await ui.click('取消订单')
+  assert.equal(cancelled, false, 'first tap only asks for confirmation')
+  await ui.click('确认取消')
+  await ui.waitFor(() => cancelled, 'cancel request sent')
+  assert.ok(ui.requests.some(r => r.path === '/order/cancel' && r.body.orderId === 'OID777'))
+  await ui.waitFor(() => ui.findBtn('确认取消') === undefined && ui.$('.wash-order-status')?.textContent === '已超时', 'history refreshed after cancel')
 })

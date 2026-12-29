@@ -186,7 +186,17 @@ export async function washReq(path: string, params: (string | number)[][], token
     setWashSession(null)
     throw Object.assign(new Error('洗衣账户登录已失效，请重新登录'), { status: 401 })
   }
-  if (Number(json?.code) !== 0) throw new Error(String(json?.msg || '洗衣服务操作失败'))
+  if (Number(json?.code) !== 0) {
+    const code = Number(json?.code)
+    const rawMsg = String(json?.msg || json?.message || '').trim()
+    if (code === 2128) {
+      throw Object.assign(
+        new Error('你有一笔待支付的洗衣订单还没处理，请先到「历史订单」里完成付款或取消订单后再下单'),
+        { code, data: json?.data },
+      )
+    }
+    throw Object.assign(new Error(rawMsg || `洗衣服务操作失败（${code}）`), { code, data: json?.data })
+  }
   return json?.data
 }
 
@@ -216,6 +226,80 @@ export async function washHome(token: string) {
   }
 }
 
+export interface WashOfficialAddon {
+  goodsId: string
+  skuId: string
+  name: string
+  price: string
+  feature: string
+  description: string
+  copies: number
+  copyCount: number
+}
+
+/** 与 Android WashTrade.kt supportsWashAddons() 一致。 */
+export function supportsWashAddons(sku: { name?: string; attach?: number } | null | undefined): boolean {
+  if (!sku) return false
+  if (Number(sku.attach || 0) !== 0) return true
+  const name = String(sku.name || '')
+  return Boolean(name) && !name.includes('桶自洁') && !name.includes('单脱水')
+}
+
+/** 与 Android WashRepository.fetchAddons 一致：过滤未配置项、按 goodsId:skuId 去重、份数取 description 里的「N份」。 */
+export function parseWashOfficialAddons(list: unknown): WashOfficialAddon[] {
+  if (!Array.isArray(list)) return []
+  const seen = new Set<string>()
+  const out: WashOfficialAddon[] = []
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue
+    const r = raw as Record<string, any>
+    const goodsId = String(r.goodsId ?? '').trim()
+    const skuId = String(r.skuId ?? '').trim()
+    const name = String(r.name ?? '').trim()
+    if (!goodsId || !skuId || !name) continue
+    const key = `${goodsId}:${skuId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const copies = Math.max(1, Number(r.copies) || 1)
+    const match = /(\d+)\s*份/.exec(String(r.description ?? ''))
+    const parsedCount = match ? Number(match[1]) : 0
+    out.push({
+      goodsId,
+      skuId,
+      name,
+      price: String(r.price ?? '0'),
+      feature: String(r.feature ?? ''),
+      description: String(r.description ?? ''),
+      copies,
+      copyCount: parsedCount > 0 ? parsedCount : copies,
+    })
+  }
+  return out
+}
+
+function mapWashSku(s: any) {
+  const name = String(s?.name || '')
+  const unit = String(s?.unit || '')
+  const feature = String(s?.feature || '')
+  const stockState = s?.stockState === null || s?.stockState === undefined ? null : Number(s.stockState)
+  const extRoot = parseWashExtAttr(s?.extAttr)
+  const scanFlag = jsonFlagOrNull(s?.scanAvailable ?? extRoot?.scanAvailable)
+  const portAvailable = (stockState === null ? true : stockState === 1) && scanFlag !== false
+  const isAddon = /消毒|洗衣液|洗衣粉|柔顺|除菌|护理/i.test(`${name} ${feature} ${unit}`)
+  return {
+    skuId: Number(s?.skuId) || 0,
+    name,
+    price: String(s?.price ?? ''),
+    unit,
+    feature,
+    stockState,
+    portAvailable,
+    timeTiers: parseWashTimeTiers(s?.extAttr),
+    isAddon,
+    attach: Number(s?.attach) || 0,
+  }
+}
+
 async function washInspect(token: string, input: string) {
   const parsed = parseWashDeviceInput(input, true)
   if (!parsed) throw new Error('请输入有效的洗衣机编号或二维码链接')
@@ -227,9 +311,10 @@ async function washInspect(token: string, input: string) {
     if (!goodsId) throw new Error('未识别到该洗衣设备')
     scanCategoryCode = scan?.categoryCode
   }
-  const [detail, skus] = await Promise.all([
+  const [detail, skus, attachList] = await Promise.all([
     washReq('/goods/normal/details', [['goodsId', String(goodsId)], ['token', token]], token),
     washReq('/goods/normal/skus', [['goodsId', String(goodsId)], ['token', token]], token),
+    washReq('/goods/attachList/v3', [['goodsId', String(goodsId)], ['token', token]], token).catch(() => []),
   ])
   const categoryCode = normalizeWashCategory(detail?.categoryCode) || normalizeWashCategory(scanCategoryCode) || '00'
   return {
@@ -241,29 +326,19 @@ async function washInspect(token: string, input: string) {
       categoryCode,
       orgId: String(detail?.orgId || ''),
     },
-    skus: Array.isArray(skus) ? skus.map((s: any) => {
-      const name = String(s.name || '')
-      const unit = String(s.unit || '')
-      const feature = String(s.feature || '')
-      const stockState = s.stockState === null || s.stockState === undefined ? null : Number(s.stockState)
-      const extRoot = parseWashExtAttr(s.extAttr)
-      const scanFlag = jsonFlagOrNull(s.scanAvailable ?? extRoot?.scanAvailable)
-      const portAvailable = (stockState === null ? true : stockState === 1) && scanFlag !== false
-      const isAddon = /消毒|洗衣液|洗衣粉|柔顺|除菌|护理/i.test(`${name} ${feature} ${unit}`)
-      return {
-        skuId: Number(s.skuId) || 0,
-        name,
-        price: String(s.price ?? ''),
-        unit,
-        feature,
-        stockState,
-        portAvailable,
-        timeTiers: parseWashTimeTiers(s.extAttr),
-        isAddon,
-        attach: Number(s.attach) || 0,
-      }
-    }) : [],
+    skus: Array.isArray(skus) ? skus.map(mapWashSku) : [],
+    addons: parseWashOfficialAddons(attachList),
   }
+}
+
+async function washPrepay(token: string, orderNo: string, again = false) {
+  const params: (string | number)[][] = [['orderNo', orderNo], ['payType', '13']]
+  if (again) params.push(['againFlag', '1'])
+  params.push(['token', token])
+  const pay = await washReq('/pay/unify/prePay', params, token)
+  const prepayParam = String(pay?.prepayParam || '')
+  if (!prepayParam) throw new Error('未获取到支付宝支付参数，请稍后重试')
+  return { prepayParam }
 }
 
 async function washOrder(token: string, body: {
@@ -273,6 +348,8 @@ async function washOrder(token: string, body: {
   categoryCode?: string | number | null
   orgId?: string | number | null
   skuName?: string
+  addonSkuIds?: (number | string)[]
+  officialAddonSkuIds?: (string | number)[]
 }) {
   const { goodsId, skuId } = body || ({} as typeof body)
   const categoryCode = normalizeWashCategory(body?.categoryCode)
@@ -289,14 +366,53 @@ async function washOrder(token: string, body: {
       assetId: '0', oldPromotionId: '3482', orgId: String(body.orgId), promotionId: '0', promotionType: '4',
     }])
   }
-  const items = JSON.stringify([{
+
+  const requestedSkuAddons = Array.isArray(body?.addonSkuIds) ? body.addonSkuIds.map(v => Number(v)).filter(n => Number.isInteger(n) && n > 0) : []
+  const requestedOfficialAddons = Array.isArray(body?.officialAddonSkuIds) ? body.officialAddonSkuIds.map(v => String(v).trim()).filter(Boolean) : []
+  const items: Record<string, string>[] = [{
     goodsId: String(goodsId), skuId: String(skuId), amount: quantity, num: quantity, soldType: '1',
-  }])
-  const trade = await washReq('/trade/create', [['promotions', promotions], ['items', items], ['token', token]], token)
+  }]
+
+  // 加购严格对齐 Android：只有非计时单且当前模式支持加购时才放进 items，并由服务端重新拉取官方加购表校验，绝不盲信客户端价格/份数。
+  if (!timed && (requestedSkuAddons.length || requestedOfficialAddons.length)) {
+    const rawSkus = await washReq('/goods/normal/skus', [['goodsId', String(goodsId)], ['token', token]], token).catch(() => [])
+    const allSkus = Array.isArray(rawSkus) ? rawSkus.map(mapWashSku) : []
+    const primarySku = allSkus.find(s => s.skuId === Number(skuId)) || { name: String(body?.skuName || ''), attach: 0 }
+    if (supportsWashAddons(primarySku)) {
+      const attachList = requestedOfficialAddons.length
+        ? await washReq('/goods/attachList/v3', [['goodsId', String(goodsId)], ['token', token]], token).catch(() => [])
+        : []
+      const addedKeys = new Set<string>()
+      for (const addonId of requestedSkuAddons) {
+        const addon = allSkus.find(s => s.isAddon && s.skuId === addonId && s.skuId !== Number(skuId))
+        if (!addon || (addon.stockState !== null && addon.stockState !== 1)) continue
+        const key = `sku:${addon.skuId}`
+        if (addedKeys.has(key)) continue
+        addedKeys.add(key)
+        items.push({ goodsId: String(goodsId), skuId: String(addon.skuId), amount: '1', num: '1', soldType: '1' })
+      }
+      const official = parseWashOfficialAddons(attachList)
+      for (const addonSku of requestedOfficialAddons) {
+        const addon = official.find(a => a.skuId === addonSku)
+        if (!addon) continue
+        const key = `${addon.goodsId}:${addon.skuId}`
+        if (addedKeys.has(key)) continue
+        addedKeys.add(key)
+        items.push({ goodsId: addon.goodsId, skuId: addon.skuId, amount: String(addon.copyCount), num: '1', soldType: '1' })
+      }
+    }
+  }
+
+  const trade = await washReq('/trade/create', [['promotions', promotions], ['items', JSON.stringify(items)], ['token', token]], token)
   const orderNo = String(trade?.orderId || trade?.tradeNo || '')
   if (!orderNo) throw new Error('创建洗衣订单失败')
-  const pay = await washReq('/pay/unify/prePay', [['orderNo', orderNo], ['payType', '13'], ['token', token]], token)
-  return { orderNo, prepayParam: String(pay?.prepayParam || '') }
+  const { prepayParam } = await washPrepay(token, orderNo)
+  return {
+    orderNo,
+    orderId: String(trade?.orderId || ''),
+    tradeNo: String(trade?.tradeNo || ''),
+    prepayParam,
+  }
 }
 
 // ---------------- PU 口袋（浏览器直连不发送自定义 X-Sign/User-Agent，官方接口已验证放行） ----------------
@@ -497,6 +613,21 @@ export async function handleDirectServiceApi<T = Record<string, unknown>>(path: 
         const sess = getWashSession()
         if (!sess) throw Object.assign(new Error('请先登录校园洗衣账号'), { status: 401 })
         return { ok: true, ...(await washOrder(sess.token, body)) } as T
+      }
+      case '/api/wash/prepay': {
+        const sess = getWashSession()
+        if (!sess) throw Object.assign(new Error('请先登录校园洗衣账号'), { status: 401 })
+        const orderNo = String(body.orderNo || '').trim()
+        if (!orderNo) throw new Error('缺少订单号')
+        return { ok: true, orderNo, ...(await washPrepay(sess.token, orderNo, true)) } as T
+      }
+      case '/api/wash/cancel': {
+        const sess = getWashSession()
+        if (!sess) throw Object.assign(new Error('请先登录校园洗衣账号'), { status: 401 })
+        const orderId = String(body.orderId || body.orderNo || '').trim()
+        if (!orderId) throw new Error('缺少订单号')
+        await washReq('/order/cancel', [['orderId', orderId], ['token', sess.token]], sess.token)
+        return { ok: true } as T
       }
 
       case '/api/pocket/login': {
