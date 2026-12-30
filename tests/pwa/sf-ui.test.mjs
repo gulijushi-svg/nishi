@@ -35,7 +35,7 @@ function Harness() {
         props.onAccountsChange(acc)
         setAccounts(acc)
       }}
-      onRefreshParcels={() => props.onRefreshParcels()}
+      onRefreshParcels={() => props.onRefreshParcelsImpl ? props.onRefreshParcelsImpl() : props.onRefreshParcels()}
       onToast={(msg: string, err?: boolean) => props.onToast(msg, err)}
     />
   )
@@ -67,7 +67,7 @@ const summary = (sf = { connected: false }) => ({
   pickup: { sf },
 })
 
-async function mount(t, { initial = summary(), routes: customRoutes = {}, sfSeg = '', onSaveSfSegImpl } = {}) {
+async function mount(t, { initial = summary(), routes: customRoutes = {}, sfSeg = '', onSaveSfSegImpl, onRefreshParcelsImpl } = {}) {
   const routes = { sms: { ok: true }, ...customRoutes }
   const errors = []
   const externalScripts = []
@@ -185,6 +185,7 @@ async function mount(t, { initial = summary(), routes: customRoutes = {}, sfSeg 
     },
     onAccountsChange: acc => state.accountsChanges.push(acc),
     onRefreshParcels: async () => { state.refreshes++ },
+    onRefreshParcelsImpl,
     onToast: (msg, err) => state.toasts.push({ msg, err: Boolean(err) }),
   }
 
@@ -344,6 +345,29 @@ test('login saves returned staticSeg, updates accounts, refreshes parcels and us
   await ui.cleanup()
 })
 
+test('YJY-only identity without staticSeg renders raw Code128 barcode inline without saving invalid seg or error toast', async t => {
+  const connectedSummary = summary({ connected: true, mobile: '13700001111', hasYjy: true })
+  const ui = await mount(t, {
+    initial: connectedSummary,
+    routes: {
+      identity: { ok: true, content: 'YJYRAW123', identityCode: 'YJYRAW123', mimpOnline: false },
+    },
+  })
+  await ui.click('更新身份静态段')
+  await ui.wait(() => ui.$('svg[aria-label="条形码 YJYRAW123"]'), 'raw Code128 barcode SVG rendered')
+  assert.ok(ui.state.savedSegs.length === 0, 'no staticSeg saved when server returns raw YJY barcode only')
+  assert.ok(ui.state.toasts.some(x => x.msg === '已获取顺丰在线身份码' && !x.err), 'success toast shown')
+  assert.ok(!ui.state.toasts.some(x => x.msg.includes('服务端未返回静态段') || x.err), 'no static-seg missing error toast')
+  assert.ok(ui.w.document.body.textContent.includes('驿收发在线身份码（静态段不可提取）'))
+
+  // Clicking 从顺丰在线提取 in the section also renders the inline raw barcode.
+  await ui.click('从顺丰在线提取')
+  await ui.wait(() => ui.calls('identity').length === 2, 'second identity call')
+  assert.ok(ui.$('svg[aria-label="条形码 YJYRAW123"]'), 'inline barcode still rendered after second extract')
+  ui.assertNoExternal()
+  await ui.cleanup()
+})
+
 test('connected state: sync parcels, update identity static seg, YJY bind, and unmount', async t => {
   const connectedSummary = summary({ connected: true, mobile: '13700001111', hasYjy: false })
   const yjySummary = summary({ connected: true, mobile: '13700001111', hasYjy: true })
@@ -383,6 +407,69 @@ test('connected state: sync parcels, update identity static seg, YJY bind, and u
   assert.equal(ui.$('input[aria-label="YJY-Auth 凭证"]').value, '')
   assert.ok(ui.$('a[href="https://www.sf-express.com/"]'))
 
+  ui.assertNoExternal()
+  await ui.cleanup()
+})
+
+test('SF-YJY-RAW-CODE-HIDDEN: rawIdentityCode renders even when sfSeg already configured, and clears on new extract start and logout', async t => {
+  let failSecondExtract = false
+  const connectedSummary = summary({ connected: true, mobile: '13700001111', hasYjy: true })
+  const ui = await mount(t, {
+    initial: connectedSummary,
+    sfSeg: '1111222233',
+    routes: {
+      identity: () => {
+        if (failSecondExtract) return Response.json({ ok: false, error: '身份码服务暂时不可用' }, { status: 502 })
+        return { ok: true, content: 'YJYRAW999', identityCode: 'YJYRAW999', mimpOnline: false }
+      },
+      logout: { ok: true, accounts: summary({ connected: false, hasYjy: true }) },
+    },
+  })
+
+  assert.ok(ui.w.document.body.textContent.includes('已配置离线身份码'))
+  assert.equal(ui.$('.sf-raw-identity'), null, 'no raw identity block before extracting')
+
+  await ui.click('更新身份静态段')
+  await ui.wait(() => ui.$('svg[aria-label="条形码 YJYRAW999"]'), 'raw barcode visible with configured sfSeg')
+  assert.ok(ui.w.document.body.textContent.includes('驿收发在线身份码（本机离线静态段保持不变）'), 'caption notes local offline seg unchanged')
+  assert.ok(!ui.w.document.body.textContent.includes('驿收发在线身份码（静态段不可提取）'), 'not the seg-unextractable caption')
+  assert.deepEqual(ui.state.savedSegs, [], 'offline sfSeg not overwritten by raw code')
+
+  // Starting a new extract clears the stale raw barcode immediately; a failed call leaves it cleared.
+  failSecondExtract = true
+  await ui.click('从顺丰在线提取')
+  await ui.wait(() => ui.state.toasts.some(x => x.err && x.msg.includes('身份码服务暂时不可用')), 'failed second extract error toast')
+  assert.equal(ui.$('.sf-raw-identity'), null, 'stale raw identity cleared at start of failed re-extract')
+
+  // Successful extract again then logout clears it too.
+  failSecondExtract = false
+  await ui.click('从顺丰在线提取')
+  await ui.wait(() => ui.$('svg[aria-label="条形码 YJYRAW999"]'), 'raw barcode shown again')
+  await ui.click('解绑顺丰账号')
+  await ui.wait(() => ui.calls('logout').length === 1, 'logout called')
+  await ui.wait(() => !ui.$('.sf-raw-identity'), 'raw identity barcode cleared on logout')
+  assert.equal(ui.state.savedSegs.length, 0, 'logout never overwrites local static segment')
+  ui.assertNoExternal()
+  await ui.cleanup()
+})
+
+test('hasMimp:false with hasYjy:true shows non-blocking MIMP reconnect note while connected card stays rendered; sync failure toasts error', async t => {
+  let failSync = true
+  const yjyOnly = summary({ connected: true, mobile: '13700001111', hasYjy: true, hasMimp: false })
+  const ui = await mount(t, { initial: yjyOnly })
+  // Throw an Error from the JSDOM realm so SfHub's `err instanceof Error` check sees the message.
+  ui.w.__sfProps.onRefreshParcelsImpl = () => (failSync ? Promise.reject(new ui.w.Error('顺丰同步超时')) : Promise.resolve())
+  assert.ok(ui.$('.sf-connected-card'), 'connected card still rendered')
+  assert.ok(ui.w.document.body.textContent.includes('顺丰速运已连接'))
+  assert.ok(ui.w.document.body.textContent.includes('校园取件码通道已断开，可重新短信登录恢复'), 'MIMP dropped hint shown')
+
+  await ui.click('同步顺丰包裹')
+  await ui.wait(() => ui.state.toasts.some(x => x.err && x.msg === '顺丰同步超时'), 'sync error surfaced via error toast')
+  assert.ok(!ui.state.toasts.some(x => x.msg === '顺丰包裹已同步'), 'no success toast when refresh rejects')
+
+  failSync = false
+  await ui.click('同步顺丰包裹')
+  await ui.wait(() => ui.state.toasts.some(x => x.msg === '顺丰包裹已同步' && !x.err), 'success toast only on real success')
   ui.assertNoExternal()
   await ui.cleanup()
 })

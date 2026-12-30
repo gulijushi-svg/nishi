@@ -76,7 +76,8 @@ export async function washDirectSignature(path: string, token: string, timestamp
 }
 
 export function isWashDeviceFree(ws: number): boolean {
-  return Number(ws) === 10 || Number(ws) === 1
+  // 与 Android WashModels 一致：10 = 空闲；其余值按使用中处理。
+  return Number(ws) === 10
 }
 
 /** 品类码归一：3 / '3' / '03' -> '03'，与 Android normalizeWashCategory 一致。 */
@@ -158,6 +159,11 @@ export async function washReq(path: string, params: (string | number)[][], token
   const sign = await washDirectSignature(path, token, timestamp)
   const form = new URLSearchParams()
   for (const [k, v] of params) form.append(String(k), String(v))
+  const expireWashSession = () => {
+    // 只清理本次失败请求使用的 token：避免旧请求覆盖新登录会话，也避免短信/登录请求(token='')误清已有会话。
+    if (token && getWashSession()?.token === token) setWashSession(null)
+    return Object.assign(new Error('洗衣账户登录已失效，请重新登录'), { status: 401, washToken: token })
+  }
   let res: Response
   try {
     res = await fetch(WASH_BASE + path, {
@@ -174,55 +180,90 @@ export async function washReq(path: string, params: (string | number)[][], token
       signal: AbortSignal.timeout(15_000),
     })
   } catch {
-    throw new Error('网络连接洗衣服务失败，请检查网络后重试')
+    throw Object.assign(new Error('网络连接洗衣服务失败，请检查网络后重试'), { uncertain: true })
   }
-  if (res.status === 401 || res.status === 403) {
-    setWashSession(null)
-    throw Object.assign(new Error('洗衣账户登录已失效，请重新登录'), { status: 401 })
+  if (res.status === 401 || res.status === 403) throw expireWashSession()
+  if (!res.ok) throw Object.assign(new Error(`洗衣服务连接失败（HTTP ${res.status}）`), { uncertain: true })
+  let json: any
+  try {
+    json = await res.json()
+  } catch {
+    throw Object.assign(new Error('洗衣服务返回异常，请稍后重试'), { uncertain: true })
   }
-  if (!res.ok) throw new Error(`洗衣服务连接失败（HTTP ${res.status}）`)
-  const json = await res.json()
-  if (Number(json?.code) === 2) {
-    setWashSession(null)
-    throw Object.assign(new Error('洗衣账户登录已失效，请重新登录'), { status: 401 })
-  }
-  if (Number(json?.code) !== 0) {
-    const code = Number(json?.code)
-    const rawMsg = String(json?.msg || json?.message || '').trim()
+  const code = json?.code === undefined || json?.code === null || json?.code === '' ? NaN : Number(json.code)
+  const rawMsg = String(json?.msg || json?.message || '').trim()
+  if (code === 2 || code === 401) throw expireWashSession()
+  if (code !== 0) {
+    // 对齐 Android 1.3.5 WashRepository.looksAuthError：排除验证码/优惠券与非登录态前缀，
+    // 避免「优惠券已过期」「支付链接已失效」「订单已过期」「二维码已失效」等业务错误误杀会话。
+    const looksAuthError = token !== '' && code !== 2128
+      && !rawMsg.includes('验证码') && !rawMsg.includes('优惠券')
+      && !/^(订单|优惠券|二维码|支付链接|活动)/.test(rawMsg)
+      && (rawMsg.includes('登录') || /token/i.test(rawMsg) || rawMsg.includes('认证') || rawMsg.includes('过期'))
+    if (looksAuthError) throw expireWashSession()
     if (code === 2128) {
       throw Object.assign(
         new Error('你有一笔待支付的洗衣订单还没处理，请先到「历史订单」里完成付款或取消订单后再下单'),
         { code, data: json?.data },
       )
     }
-    throw Object.assign(new Error(rawMsg || `洗衣服务操作失败（${code}）`), { code, data: json?.data })
+    throw Object.assign(new Error(rawMsg || `洗衣服务操作失败（${Number.isFinite(code) ? code : '未知'}）`), { code: Number.isFinite(code) ? code : json?.code, data: json?.data })
   }
   return json?.data
 }
 
+function mapWashOrderRow(o: any) {
+  return {
+    id: String(o?.id || ''),
+    orderNo: String(o?.orderNo || ''),
+    orderStatus: Number(o?.orderStatus ?? -1),
+    createTime: String(o?.createTime || ''),
+    payPrice: String(o?.payPrice || o?.markPrice || ''),
+    machineName: String(o?.machineName || ''),
+    machineFunctionName: String(o?.machineFunctionName || ''),
+  }
+}
+
+export async function washOrders(token: string, page = 1, pageSize = 20) {
+  const p = Number.isFinite(Number(page)) && Number(page) > 0 ? Math.floor(Number(page)) : 1
+  const size = Number.isFinite(Number(pageSize)) && Number(pageSize) > 0 ? Math.floor(Number(pageSize)) : 20
+  const data = await washReq('/order/list', [['page', String(p)], ['pageSize', String(size)], ['orderStatus', ''], ['token', token]], token)
+  const items = Array.isArray(data?.items) ? data.items : []
+  return {
+    orders: items.map(mapWashOrderRow),
+    orderHasMore: items.length >= size,
+  }
+}
+
 export async function washHome(token: string) {
-  const [info, devices, orders] = await Promise.all([
+  const [info, devicesRes, ordersRes] = await Promise.all([
     washReq('/user/info', [['token', token]], token),
-    washReq('/goods/latestUsed', [['categoryCode', '001'], ['token', token]], token).catch(() => []),
-    washReq('/order/list', [['page', '1'], ['pageSize', '10'], ['orderStatus', ''], ['token', token]], token).catch(() => ({ items: [] })),
+    washReq('/goods/latestUsed', [['categoryCode', '001'], ['token', token]], token).catch((err: any) => {
+      if (err?.status === 401) throw err
+      return { __loadError: String(err?.message || '设备列表加载失败') }
+    }),
+    washOrders(token, 1, 20).catch((err: any) => {
+      if (err?.status === 401) throw err
+      return { __loadError: String(err?.message || '订单列表加载失败') }
+    }),
   ])
+  const devicesFailed = Boolean(devicesRes && !Array.isArray(devicesRes) && '__loadError' in (devicesRes as object))
+  const ordersFailed = Boolean(ordersRes && !('orders' in (ordersRes as object)))
+  const rawDevices = !devicesFailed && Array.isArray(devicesRes) ? devicesRes : []
   return {
     user: { id: String(info?.id || ''), phone: String(info?.phone || ''), balance: String(info?.balance || '0') },
-    devices: Array.isArray(devices) ? devices.map((d: any) => ({
+    devices: rawDevices.map((d: any) => ({
       goodsId: Number(d.goodsId) || 0,
       goodsName: String(d.goodsName || '洗衣机'),
       orgName: String(d.orgName || ''),
       workStatus: Number(d.workStatus) || 0,
-    })) : [],
-    orders: Array.isArray(orders?.items) ? orders.items.map((o: any) => ({
-      id: String(o.id || ''),
-      orderNo: String(o.orderNo || ''),
-      orderStatus: Number(o.orderStatus ?? -1),
-      createTime: String(o.createTime || ''),
-      payPrice: String(o.payPrice || o.markPrice || ''),
-      machineName: String(o.machineName || ''),
-      machineFunctionName: String(o.machineFunctionName || ''),
-    })) : [],
+    })),
+    devicesError: devicesFailed ? String((devicesRes as any).__loadError) : null,
+    devicesLoaded: !devicesFailed,
+    orders: !ordersFailed ? (ordersRes as { orders: ReturnType<typeof mapWashOrderRow>[] }).orders : [],
+    ordersError: ordersFailed ? String((ordersRes as any).__loadError) : null,
+    ordersLoaded: !ordersFailed,
+    orderHasMore: !ordersFailed ? Boolean((ordersRes as { orderHasMore: boolean }).orderHasMore) : false,
   }
 }
 
@@ -314,7 +355,10 @@ async function washInspect(token: string, input: string) {
   const [detail, skus, attachList] = await Promise.all([
     washReq('/goods/normal/details', [['goodsId', String(goodsId)], ['token', token]], token),
     washReq('/goods/normal/skus', [['goodsId', String(goodsId)], ['token', token]], token),
-    washReq('/goods/attachList/v3', [['goodsId', String(goodsId)], ['token', token]], token).catch(() => []),
+    washReq('/goods/attachList/v3', [['goodsId', String(goodsId)], ['token', token]], token).catch((err: any) => {
+      if (err?.status === 401) throw err
+      return []
+    }),
   ])
   const categoryCode = normalizeWashCategory(detail?.categoryCode) || normalizeWashCategory(scanCategoryCode) || '00'
   return {
@@ -341,6 +385,264 @@ async function washPrepay(token: string, orderNo: string, again = false) {
   return { prepayParam }
 }
 
+// ---------------- 待核对洗衣订单本地账本（与 Android WashTradeJournal 对齐） ----------------
+
+const WASH_PENDING_TRADE_KEY = 'nishi.wash.pendingTrade.v1'
+const WASH_PENDING_TRADE_PREFIX = 'nishi.wash.pendingTrade.v1.'
+
+export interface PendingWashTradeRecord {
+  id: string
+  phoneKey: string
+  device: string
+  references: string[]
+  createdAt: number
+  stage: 'reserved' | 'created'
+}
+
+export type WashReconcileOutcome = 'RESOLVED' | 'MATCHED_PENDING' | 'UNMATCHED'
+
+function washJournalPhoneKey(): string {
+  const sess = getWashSession()
+  const seed = sess?.phone || sess?.token || ''
+  // FNV-1a 32-bit 同步哈希：按手机号绑定账户，token 轮换不影响恢复，也不落盘明文手机号/token。
+  let h = 0x811c9dc5
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+
+function washJournalStorageKey(phoneKey = washJournalPhoneKey()): string {
+  return WASH_PENDING_TRADE_PREFIX + phoneKey
+}
+
+function newWashJournalId(): string {
+  try {
+    if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID()
+  } catch { /* ignore */ }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function normalizePendingWashRecord(v: any): PendingWashTradeRecord | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  if (typeof v.id !== 'string' || !v.id) return null
+  if (typeof v.phoneKey !== 'string' || !v.phoneKey) return null
+  if (!Array.isArray(v.references)) return null
+  if (v.stage !== 'reserved' && v.stage !== 'created') return null
+  return {
+    id: v.id,
+    phoneKey: v.phoneKey,
+    device: String(v.device ?? ''),
+    references: v.references.map((r: unknown) => String(r).trim()).filter(Boolean),
+    createdAt: Number(v.createdAt) || 0,
+    stage: v.stage,
+  }
+}
+
+function parseWashJournalAtKey(ls: Storage, key: string): { record: PendingWashTradeRecord | null; unavailable: boolean } {
+  const raw = ls.getItem(key)
+  if (raw === null) return { record: null, unavailable: false }
+  const parsed = normalizePendingWashRecord(JSON.parse(raw))
+  if (!parsed) return { record: null, unavailable: true }
+  return { record: parsed, unavailable: false }
+}
+
+/** 将旧的单一全局 key 迁移到按账户隔离的 key；损坏的旧数据原样保留但绝不阻塞当前账户。 */
+function migrateLegacyWashJournal(ls: Storage, accountKey: string, phoneKey: string) {
+  try {
+    const legacyRaw = ls.getItem(WASH_PENDING_TRADE_KEY)
+    if (legacyRaw === null) return
+    const rec = normalizePendingWashRecord(JSON.parse(legacyRaw))
+    if (!rec) return
+    if (rec.phoneKey === phoneKey) {
+      if (ls.getItem(accountKey) === null) {
+        ls.setItem(accountKey, JSON.stringify(rec))
+        ls.removeItem(WASH_PENDING_TRADE_KEY)
+      }
+    } else {
+      const otherKey = washJournalStorageKey(rec.phoneKey)
+      if (ls.getItem(otherKey) === null) {
+        ls.setItem(otherKey, JSON.stringify(rec))
+        ls.removeItem(WASH_PENDING_TRADE_KEY)
+      }
+    }
+  } catch { /* 迁移失败不影响当前账户 key 的读取 */ }
+}
+
+function readWashJournalRaw(): { record: PendingWashTradeRecord | null; unavailable: boolean } {
+  try {
+    const ls = globalThis.localStorage
+    if (!ls) return { record: null, unavailable: true }
+    const phoneKey = washJournalPhoneKey()
+    const key = washJournalStorageKey(phoneKey)
+    migrateLegacyWashJournal(ls, key, phoneKey)
+    return parseWashJournalAtKey(ls, key)
+  } catch {
+    return { record: null, unavailable: true }
+  }
+}
+
+function writeWashJournalRaw(record: PendingWashTradeRecord | null) {
+  // 故意不用吞异常的 storageSet：落盘失败必须阻止下单（对齐 Android writeFailurePreventsTradeCreation）。
+  const ls = globalThis.localStorage
+  if (!ls) throw new Error('无法保存待核对订单记录，已暂停下单')
+  const key = washJournalStorageKey(record?.phoneKey || washJournalPhoneKey())
+  if (record === null) ls.removeItem(key)
+  else ls.setItem(key, JSON.stringify(record))
+  try {
+    const verify = parseWashJournalAtKey(ls, key)
+    if (verify.unavailable || (record === null ? verify.record !== null : verify.record?.id !== record.id)) {
+      throw new Error('无法保存待核对订单记录，已暂停下单')
+    }
+  } catch (e) {
+    if (e instanceof Error && e.message.includes('无法保存待核对订单记录')) throw e
+    throw new Error('无法保存待核对订单记录，已暂停下单')
+  }
+}
+
+export function getPendingWashTrade(): { record: PendingWashTradeRecord | null; unavailable: boolean } {
+  const { record, unavailable } = readWashJournalRaw()
+  if (unavailable || !record) return { record: null, unavailable }
+  if (record.phoneKey !== washJournalPhoneKey()) return { record: null, unavailable: false }
+  return { record, unavailable: false }
+}
+
+function reserveWashTrade(device: string | number): PendingWashTradeRecord {
+  // 同步临界区：先读后写之间无 await，同标签页内原子执行；跨标签页先落盘者胜出。
+  const existing = readWashJournalRaw()
+  if (existing.unavailable) throw new Error('无法安全读取待核对订单记录，已暂停下单')
+  if (existing.record) {
+    throw new Error('存在上一笔待核对订单，请先核对历史订单后再下单')
+  }
+  const record: PendingWashTradeRecord = {
+    id: newWashJournalId(),
+    phoneKey: washJournalPhoneKey(),
+    device: String(device),
+    references: [],
+    createdAt: Date.now(),
+    stage: 'reserved',
+  }
+  writeWashJournalRaw(record)
+  return record
+}
+
+function attachWashTrade(reservation: PendingWashTradeRecord, references: string[]): PendingWashTradeRecord {
+  const current = readWashJournalRaw()
+  if (current.unavailable || !current.record || current.record.id !== reservation.id) {
+    throw new Error('待核对订单记录已变化，请先核对历史订单')
+  }
+  const refs = [...new Set(references.map(s => String(s).trim()).filter(Boolean))]
+  if (!refs.length) throw new Error('订单编号未确认')
+  const updated: PendingWashTradeRecord = { ...current.record, references: refs, stage: 'created' }
+  writeWashJournalRaw(updated)
+  return updated
+}
+
+function releaseWashTrade(expectedId: string): boolean {
+  const current = readWashJournalRaw()
+  if (current.unavailable || !current.record || current.record.id !== expectedId) return false
+  writeWashJournalRaw(null)
+  return true
+}
+
+function isWashResolvedStatus(status: unknown): boolean {
+  return [1, 2, 3, 4].includes(Number(status))
+}
+
+export interface WashReconcileResult {
+  rows: ReturnType<typeof mapWashOrderRow>[]
+  matched: ReturnType<typeof mapWashOrderRow>[]
+  outcome: WashReconcileOutcome
+  resolved: boolean
+  released: boolean
+  canConfirmMissing: boolean
+  unavailable: boolean
+}
+
+export async function reconcilePendingWashTrade(): Promise<WashReconcileResult> {
+  const pending = getPendingWashTrade()
+  if (pending.unavailable) {
+    const sess = getWashSession()
+    if (!sess) throw Object.assign(new Error('请先登录校园洗衣账号'), { status: 401 })
+    // 账本损坏时仍拉取实时订单列表供 UI 展示核对，但绝不自动释放或允许一键解除。
+    let rows: ReturnType<typeof mapWashOrderRow>[]
+    try {
+      rows = (await washOrders(sess.token, 1, 20)).orders
+    } catch (err) {
+      if ((err as any)?.status === 401) throw err
+      return { rows: [], matched: [], outcome: 'UNMATCHED', resolved: false, released: false, canConfirmMissing: false, unavailable: true }
+    }
+    return { rows, matched: [], outcome: 'UNMATCHED', resolved: false, released: false, canConfirmMissing: false, unavailable: true }
+  }
+  if (!pending.record) {
+    return { rows: [], matched: [], outcome: 'UNMATCHED', resolved: false, released: false, canConfirmMissing: false, unavailable: false }
+  }
+  const sess = getWashSession()
+  if (!sess) throw Object.assign(new Error('请先登录校园洗衣账号'), { status: 401 })
+  const record = pending.record
+
+  let rows: ReturnType<typeof mapWashOrderRow>[]
+  try {
+    // 直连 /order/list（不经 washHome 缓存/降级），取 20 条与 Android 一致；绝不调用 /trade/create 或 prePay。
+    rows = (await washOrders(sess.token, 1, 20)).orders
+  } catch (err) {
+    if ((err as any)?.status === 401) throw err
+    return { rows: [], matched: [], outcome: 'UNMATCHED', resolved: false, released: false, canConfirmMissing: false, unavailable: true }
+  }
+
+  const refs = record.references.map(r => String(r).trim()).filter(Boolean)
+  const matches = (o: { id?: unknown; orderNo?: unknown } | null | undefined): boolean => Boolean(
+    o && ((o.id && refs.includes(String(o.id).trim())) || (o.orderNo && refs.includes(String(o.orderNo).trim()))),
+  )
+  const matched = rows.filter(o => matches(o))
+  let outcome: WashReconcileOutcome = 'UNMATCHED'
+  if (matched.length > 0) {
+    outcome = matched.every(o => isWashResolvedStatus(o.orderStatus)) ? 'RESOLVED' : 'MATCHED_PENDING'
+  } else if (refs.length > 0) {
+    // 对齐 origin/main WashPendingReconcile.kt：列表未命中时遍历全部 references 回查 /order/detail。
+    let sawMatchedPending = false
+    for (const ref of record.references) {
+      let detail: any
+      try {
+        detail = await washReq('/order/detail', [['orderId', ref], ['token', sess.token]], sess.token)
+      } catch (err) {
+        if ((err as any)?.status === 401) throw err
+        continue
+      }
+      if (detail && matches(detail)) {
+        const lineItems = Array.isArray(detail.lineItems) ? detail.lineItems : null
+        const deviceMatches = !lineItems || lineItems.length === 0
+          || lineItems.some((it: any) => String(it?.goodsId ?? '') === String(record.device))
+        if (isWashResolvedStatus(detail.orderStatus) && deviceMatches) {
+          outcome = 'RESOLVED'
+          break
+        }
+        sawMatchedPending = true
+      }
+    }
+    if (outcome !== 'RESOLVED') outcome = sawMatchedPending ? 'MATCHED_PENDING' : 'UNMATCHED'
+  }
+
+  let released = false
+  if (outcome === 'RESOLVED' && getWashSession()?.token === sess.token) {
+    try { released = releaseWashTrade(record.id) } catch { released = false }
+  }
+  const canConfirmMissing = outcome !== 'MATCHED_PENDING'
+    && record.references.length === 0
+    && rows.every(o => isWashResolvedStatus(o.orderStatus))
+
+  return {
+    rows,
+    matched,
+    outcome,
+    resolved: outcome === 'RESOLVED',
+    released,
+    canConfirmMissing,
+    unavailable: false,
+  }
+}
+
 async function washOrder(token: string, body: {
   goodsId: number | string
   skuId: number | string
@@ -352,19 +654,51 @@ async function washOrder(token: string, body: {
   officialAddonSkuIds?: (string | number)[]
 }) {
   const { goodsId, skuId } = body || ({} as typeof body)
-  const categoryCode = normalizeWashCategory(body?.categoryCode)
-  const minutes = body?.minutes
-  const timed = isTimedWashCategory(categoryCode) || Boolean(minutes)
+  const goodsNum = Number(goodsId)
+  const skuNum = Number(skuId)
+  if (!Number.isInteger(goodsNum) || goodsNum <= 0 || !Number.isInteger(skuNum) || skuNum <= 0) {
+    throw new Error('设备或套餐参数无效')
+  }
+  // 已有待核对记录时在任何上游请求前快速失败（原子占位仍在 /trade/create 前的 reserveWashTrade 完成）。
+  const priorJournal = getPendingWashTrade()
+  if (priorJournal.unavailable) throw new Error('无法安全读取待核对订单记录，已暂停下单')
+  if (priorJournal.record) throw new Error('存在上一笔待核对订单，请先核对历史订单后再下单')
+
+  // 下单前重新拉取上游详情与 SKU，主 SKU/时长/品类/orgId 绝不盲信客户端；拉取失败直接关闭下单。
+  let freshDetail: any
+  let rawSkus: any
+  try {
+    ;[freshDetail, rawSkus] = await Promise.all([
+      washReq('/goods/normal/details', [['goodsId', String(goodsId)], ['token', token]], token),
+      washReq('/goods/normal/skus', [['goodsId', String(goodsId)], ['token', token]], token),
+    ])
+  } catch (err) {
+    if ((err as any)?.status === 401) throw err
+    throw Object.assign(new Error('设备信息获取失败，请稍后重试'), { uncertain: Boolean((err as any)?.uncertain) })
+  }
+
+  const allSkus = Array.isArray(rawSkus) ? rawSkus.map(mapWashSku) : []
+  const primarySku = allSkus.find(s => s.skuId === skuNum)
+  if (!primarySku || primarySku.isAddon) throw new Error('设备或套餐已变化，请重新选择')
+
+  const categoryCode = normalizeWashCategory(freshDetail?.categoryCode)
+  const timed = primarySku.timeTiers.length > 0 || isTimedWashCategory(categoryCode)
   let quantity = '1'
   let promotions = '[]'
   if (timed) {
-    const m = Number(minutes)
+    if (!primarySku.portAvailable) throw new Error('这个出风口暂不可用')
+    const m = Number(body?.minutes)
     if (!Number.isInteger(m) || m <= 0) throw new Error('请选择时长')
+    if (!primarySku.timeTiers.some(t => t.minutes === m && t.enabled)) throw new Error('请选择能用的时长')
     quantity = String(m)
-  } else if (body?.orgId) {
-    promotions = JSON.stringify([{
-      assetId: '0', oldPromotionId: '3482', orgId: String(body.orgId), promotionId: '0', promotionType: '4',
-    }])
+  } else {
+    const rawOrgId = freshDetail?.orgId
+    const orgId = rawOrgId !== undefined && rawOrgId !== null ? String(rawOrgId) : ''
+    if (orgId) {
+      promotions = JSON.stringify([{
+        assetId: '0', oldPromotionId: '3482', orgId, promotionId: '0', promotionType: '4',
+      }])
+    }
   }
 
   const requestedSkuAddons = Array.isArray(body?.addonSkuIds) ? body.addonSkuIds.map(v => Number(v)).filter(n => Number.isInteger(n) && n > 0) : []
@@ -373,45 +707,87 @@ async function washOrder(token: string, body: {
     goodsId: String(goodsId), skuId: String(skuId), amount: quantity, num: quantity, soldType: '1',
   }]
 
-  // 加购严格对齐 Android：只有非计时单且当前模式支持加购时才放进 items，并由服务端重新拉取官方加购表校验，绝不盲信客户端价格/份数。
-  if (!timed && (requestedSkuAddons.length || requestedOfficialAddons.length)) {
-    const rawSkus = await washReq('/goods/normal/skus', [['goodsId', String(goodsId)], ['token', token]], token).catch(() => [])
-    const allSkus = Array.isArray(rawSkus) ? rawSkus.map(mapWashSku) : []
-    const primarySku = allSkus.find(s => s.skuId === Number(skuId)) || { name: String(body?.skuName || ''), attach: 0 }
-    if (supportsWashAddons(primarySku)) {
-      const attachList = requestedOfficialAddons.length
-        ? await washReq('/goods/attachList/v3', [['goodsId', String(goodsId)], ['token', token]], token).catch(() => [])
-        : []
-      const addedKeys = new Set<string>()
-      for (const addonId of requestedSkuAddons) {
-        const addon = allSkus.find(s => s.isAddon && s.skuId === addonId && s.skuId !== Number(skuId))
-        if (!addon || (addon.stockState !== null && addon.stockState !== 1)) continue
-        const key = `sku:${addon.skuId}`
-        if (addedKeys.has(key)) continue
-        addedKeys.add(key)
-        items.push({ goodsId: String(goodsId), skuId: String(addon.skuId), amount: '1', num: '1', soldType: '1' })
+  // 加购严格对齐 Android：只有非计时单且当前 SKU 支持加购时才放进 items。
+  // 官方加购必须在 reserveWashTrade 之前完成拉取与校验：401 或所选加购缺失绝不静默降级成无加购下单。
+  if (!timed && (requestedSkuAddons.length || requestedOfficialAddons.length) && supportsWashAddons(primarySku)) {
+    let official: WashOfficialAddon[] = []
+    if (requestedOfficialAddons.length) {
+      let attachList: unknown
+      try {
+        attachList = await washReq('/goods/attachList/v3', [['goodsId', String(goodsId)], ['token', token]], token)
+      } catch (err) {
+        if ((err as any)?.status === 401) throw err
+        throw new Error('洗护用品信息获取失败，请重试或取消勾选后下单')
       }
-      const official = parseWashOfficialAddons(attachList)
+      official = parseWashOfficialAddons(attachList)
       for (const addonSku of requestedOfficialAddons) {
-        const addon = official.find(a => a.skuId === addonSku)
-        if (!addon) continue
-        const key = `${addon.goodsId}:${addon.skuId}`
-        if (addedKeys.has(key)) continue
-        addedKeys.add(key)
-        items.push({ goodsId: addon.goodsId, skuId: addon.skuId, amount: String(addon.copyCount), num: '1', soldType: '1' })
+        if (!official.some(a => a.skuId === addonSku)) {
+          throw new Error('所选洗护用品已失效，请刷新后重新选择')
+        }
       }
+    }
+    const addedKeys = new Set<string>()
+    for (const addonId of requestedSkuAddons) {
+      const addon = allSkus.find(s => s.isAddon && s.skuId === addonId && s.skuId !== skuNum)
+      if (!addon || (addon.stockState !== null && addon.stockState !== 1)) continue
+      const key = `sku:${addon.skuId}`
+      if (addedKeys.has(key)) continue
+      addedKeys.add(key)
+      items.push({ goodsId: String(goodsId), skuId: String(addon.skuId), amount: '1', num: '1', soldType: '1' })
+    }
+    for (const addonSku of requestedOfficialAddons) {
+      const addon = official.find(a => a.skuId === addonSku)
+      if (!addon) continue
+      const key = `${addon.goodsId}:${addon.skuId}`
+      if (addedKeys.has(key)) continue
+      addedKeys.add(key)
+      items.push({ goodsId: addon.goodsId, skuId: addon.skuId, amount: String(addon.copyCount), num: '1', soldType: '1' })
     }
   }
 
-  const trade = await washReq('/trade/create', [['promotions', promotions], ['items', JSON.stringify(items)], ['token', token]], token)
-  const orderNo = String(trade?.orderId || trade?.tradeNo || '')
-  if (!orderNo) throw new Error('创建洗衣订单失败')
-  const { prepayParam } = await washPrepay(token, orderNo)
-  return {
-    orderNo,
-    orderId: String(trade?.orderId || ''),
-    tradeNo: String(trade?.tradeNo || ''),
-    prepayParam,
+  // 所有本地校验通过后才登记待核对记录（在任何上游请求前拦截重复下单）；
+  // 注意 reserveWashTrade 同步执行，确保双标签页并发时第二个请求在 /trade/create 前失败。
+  const reservation = reserveWashTrade(String(goodsNum))
+  let created = false
+  let orderId = ''
+  let tradeNo = ''
+  let orderNo = ''
+  try {
+    const trade = await washReq('/trade/create', [['promotions', promotions], ['items', JSON.stringify(items)], ['token', token]], token)
+    created = true
+    orderId = String(trade?.orderId || '')
+    tradeNo = String(trade?.tradeNo || '')
+    orderNo = String(trade?.orderId || trade?.tradeNo || '')
+    const refs = [...new Set([orderId.trim(), tradeNo.trim()].filter(Boolean))]
+    if (!orderNo || !refs.length) {
+      throw Object.assign(new Error('创建洗衣订单失败，请先核对历史订单'), { uncertain: true })
+    }
+    // 先记录订单引用再请求支付参数：prePay 失败也能凭 orderNo 走历史订单「去支付」。
+    attachWashTrade(reservation, refs)
+    const { prepayParam } = await washPrepay(token, orderNo)
+    // 正常返回 prepayParam 时不立即释放 journal：待 /order/list 显示 orderStatus in 1..3 后由 reconcile 自动释放，
+    // 这样支付未完成或结果未知期间仍禁止再开新单，避免重复付款。
+    return {
+      orderNo,
+      orderId,
+      tradeNo,
+      prepayParam,
+    }
+  } catch (err) {
+    const e = err instanceof Error ? err : new Error(String(err))
+    if (created) {
+      // create 已成功但 prePay 失败：抛出携带 orderNo/orderCreated 的错误，绝不自动重试 /trade/create。
+      // 订单列表核对前保留账本，防止重复下单。
+      throw Object.assign(e, { orderNo, orderId, orderCreated: true })
+    }
+    // 显式服务端业务拒绝（非 uncertain 且带业务 code）：上游未创建订单，释放占位避免 phantom 锁死账户。
+    // 网络/超时/5xx/JSON 解析失败（uncertain=true）保留 reserved 账本供 reconcile 核对。
+    const errCode = (err as any)?.code
+    const hasExplicitCode = errCode !== undefined && errCode !== null && errCode !== ''
+    if (!created && hasExplicitCode && !(err as any)?.uncertain) {
+      try { releaseWashTrade(reservation.id) } catch { /* 释放失败时保留账本，仍可人工核对 */ }
+    }
+    throw e
   }
 }
 
@@ -603,6 +979,73 @@ export async function handleDirectServiceApi<T = Record<string, unknown>>(path: 
         const sess = getWashSession()
         if (!sess) throw Object.assign(new Error('请先登录校园洗衣账号'), { status: 401 })
         return { ok: true, ...(await washHome(sess.token)) } as T
+      }
+      case '/api/wash/orders': {
+        const sess = getWashSession()
+        if (!sess) throw Object.assign(new Error('请先登录校园洗衣账号'), { status: 401 })
+        const page = Number(body?.page)
+        return { ok: true, ...(await washOrders(sess.token, Number.isFinite(page) && page > 0 ? Math.floor(page) : 1, 20)) } as T
+      }
+      case '/api/wash/reconcile': {
+        const sess = getWashSession()
+        if (!sess) throw Object.assign(new Error('请先登录校园洗衣账号'), { status: 401 })
+        return { ok: true, ...(await reconcilePendingWashTrade()) } as T
+      }
+      case '/api/wash/release-pending': {
+        const sess = getWashSession()
+        if (!sess) throw Object.assign(new Error('请先登录校园洗衣账号'), { status: 401 })
+        const current = getPendingWashTrade()
+        if (current.unavailable) {
+          // 损坏账本仅在用户显式 confirm + clearUnreadable、实时订单全部终态且会话未变时清除当前账户 key。
+          if (body?.confirm !== true || body?.clearUnreadable !== true) return { ok: true, released: false } as T
+          const beforeSess = getWashSession()
+          let rows: ReturnType<typeof mapWashOrderRow>[]
+          try {
+            rows = (await washOrders(sess.token, 1, 20)).orders
+          } catch (err) {
+            if ((err as any)?.status === 401) throw err
+            return { ok: true, released: false } as T
+          }
+          if (rows.some(o => !isWashResolvedStatus(o.orderStatus))) return { ok: true, released: false } as T
+          const afterSess = getWashSession()
+          if (!beforeSess || !afterSess || beforeSess.token !== afterSess.token || beforeSess.phone !== afterSess.phone) {
+            return { ok: true, released: false } as T
+          }
+          try {
+            globalThis.localStorage?.removeItem(washJournalStorageKey(washJournalPhoneKey()))
+          } catch {
+            return { ok: true, released: false } as T
+          }
+          return { ok: true, released: true } as T
+        }
+        if (!current.record) return { ok: true, released: false } as T
+        const rec = current.record
+        if (body?.confirm !== true) return { ok: true, released: false } as T
+        if (body?.expectedId !== undefined && body?.expectedId !== null && String(body.expectedId) !== rec.id) {
+          return { ok: true, released: false } as T
+        }
+        if (rec.references.length !== 0) return { ok: true, released: false } as T
+        // 释放前必须实时复核上游订单列表：拉取失败或存在待支付(orderStatus===0)订单都绝不释放。
+        let rows: ReturnType<typeof mapWashOrderRow>[]
+        try {
+          rows = (await washOrders(sess.token, 1, 20)).orders
+        } catch (err) {
+          if ((err as any)?.status === 401) throw err
+          return { ok: true, released: false } as T
+        }
+        if (rows.some(o => !isWashResolvedStatus(o.orderStatus))) return { ok: true, released: false } as T
+        // 二次确认账本与会话未被其他请求变更。
+        const latestSess = getWashSession()
+        if (!latestSess || latestSess.token !== sess.token || latestSess.phone !== sess.phone) {
+          return { ok: true, released: false } as T
+        }
+        const latest = getPendingWashTrade()
+        if (latest.unavailable || !latest.record || latest.record.id !== rec.id || latest.record.references.length !== 0) {
+          return { ok: true, released: false } as T
+        }
+        let released = false
+        try { released = releaseWashTrade(rec.id) } catch { released = false }
+        return { ok: true, released } as T
       }
       case '/api/wash/inspect': {
         const sess = getWashSession()
@@ -877,13 +1320,25 @@ export async function handleDirectServiceApi<T = Record<string, unknown>>(path: 
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : '请求失败'
-    // 登录态失效时同步清理本地缓存，让界面准确显示未连接
-    if (msg.includes('洗衣账户登录已失效')) setWashSession(null)
+    const hasWashToken = Boolean(err && typeof err === 'object' && 'washToken' in (err as any))
+    const failedWashToken = (err as any)?.washToken
+    // 登录态失效时同步清理本地缓存：必须匹配失败请求的 token，避免旧会话响应或短信/登录(token='')误删当前 token。
+    if (msg.includes('洗衣账户登录已失效')) {
+      if (hasWashToken) {
+        if (failedWashToken && getWashSession()?.token === failedWashToken) setWashSession(null)
+      } else if ((err as any)?.status === 401) {
+        setWashSession(null)
+      }
+    }
     if (msg.includes('PU 口袋登录已过期')) {
       const p = getPocketLocal()
       if (p?.session) setPocketLocal({ ...p, session: null })
     }
-    throw Object.assign(err instanceof Error ? err : new Error(msg), { status: /过期|失效|请先登录/.test(msg) ? 401 : (err as any)?.status || 400 })
+    const explicitStatus = Number((err as any)?.status)
+    const status = explicitStatus > 0
+      ? explicitStatus
+      : (/洗衣账户登录已失效|请先登录校园洗衣账号|PU 口袋登录已过期/.test(msg) ? 401 : 400)
+    throw Object.assign(err instanceof Error ? err : new Error(msg), { status })
   }
 }
 

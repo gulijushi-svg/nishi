@@ -319,6 +319,206 @@ test('legacy storage and backups cannot restore remote parcels', async t => {
   assert.deepEqual(restore({ ...emptyState(), format: BACKUP, parcels }).parcels, [manual])
 })
 
+test('PickupPage shows transit tab with 运输中 badge and labels PDD timeout as 超时 instead of 已取出', async t => {
+  const pendingItem = { ...parcel('1-1-1', 'YT1'), id: 'tb-T1' }
+  const transitItem = { ...parcel('', 'YT2', 'pdd'), id: 'pdd-T2', transit: true }
+  const timeoutItem = { ...parcel('', 'SF3', 'pdd'), id: 'pdd-T3', status: '已签收', statusText: '已超时/退回' }
+  const ui = await mount(t, {
+    initial: '账号甲',
+    routes: {
+      packages: { items: [pendingItem, transitItem, timeoutItem] },
+      '/api/pickup/sf/packages': { items: [] },
+      '/api/pickup/pdd/packages': { items: [] },
+    },
+  })
+  await ui.wait(() => ui.codes().includes('1-1-1'), 'pending item visible on default tab')
+  // Default 待取件 tab: only YT1, badges show 1 / 1 / 1.
+  assert.deepEqual(ui.codes(), ['1-1-1'])
+  const subtabs = () => [...ui.w.document.querySelectorAll('.pickup-subtabs button')]
+  assert.deepEqual(subtabs().map(b => b.textContent.replace(/\s+/g, ' ').trim()), ['待取件 1', '运输中 1', '已签收 1'])
+  assert.ok(!ui.w.document.body.textContent.includes('YT2'), 'transit parcel hidden from pending tab')
+
+  // Click 运输中 tab: transit item visible with 运输中 label, 标记已取, no 亮码取件, not 已取出.
+  await ui.click('运输中')
+  await ui.wait(() => ui.w.document.body.textContent.includes('YT2'), 'transit item shown on transit tab')
+  assert.deepEqual(ui.codes(), ['待入库 / 无取件码'])
+  const transitCard = ui.$('.parcel-ticket')
+  assert.equal(transitCard.querySelector('.ticket-done-state')?.textContent, '运输中')
+  assert.ok(transitCard.textContent.includes('标记已取'))
+  assert.ok(!transitCard.textContent.includes('已取出'))
+  assert.equal(transitCard.querySelector('.ticket-act.primary'), null, 'in-transit card has no 亮码取件 button')
+
+  // Done tab: timeout item badge says 超时, not 已取出.
+  await ui.click('已签收')
+  await ui.wait(() => ui.$('.ticket-done-state'), 'done badge')
+  assert.equal(ui.$('.ticket-done-state').textContent, '超时')
+  assert.ok(!ui.w.document.body.textContent.includes('已取出'))
+
+  // Mark transit parcel as picked -> moves to 已签收 and persists a local override, never AppState.parcels.
+  await ui.click('运输中')
+  await ui.click(() => ui.$('.parcel-ticket .ticket-mark'))
+  await ui.wait(() => !ui.w.document.body.textContent.includes('YT2'), 'marked transit item leaves 运输中 tab')
+  await ui.click('已签收')
+  await ui.wait(() => ui.w.document.body.textContent.includes('YT2'), 'marked transit item in 已签收')
+  const ovrRaw = ui.w.localStorage.getItem('nishi.pwa.pickup.overrides.v1')
+  assert.ok(ovrRaw && ovrRaw.includes('YT2'), 'local override recorded for transit pick')
+  assert.ok(!ovrRaw.includes('PDD') && !ovrRaw.includes('多多'), 'override has no pickup code or station')
+  assert.deepEqual(ui.saved().parcels, [], 'remote items never written into AppState.parcels')
+})
+
+test('marking remote picked/delete does not resurrect local SMS duplicate, and manual re-add resets both overrides', async t => {
+  const localCopy = parcel('L-333', remote.trackingNo.toLowerCase(), 'local')
+  const ui = await mount(t, { initial: '账号甲', parcels: [localCopy] })
+  await ui.wait(() => ui.codes().includes(remote.code), 'remote synced and local duplicate hidden')
+  assert.deepEqual(ui.codes(), [remote.code], 'only one pending card for the shared waybill')
+
+  // Click 标记已取 explicitly on the REMOTE card (not :last-child local card).
+  await ui.click(() => [...ui.w.document.querySelectorAll('.parcel-ticket')]
+    .find(el => el.textContent.includes(remote.code))?.querySelector('.ticket-mark'))
+  await ui.wait(() => ui.codes().length === 0, 'no pending duplicate after remote mark-picked')
+  await ui.click('已签收')
+  await ui.wait(() => ui.codes().includes(remote.code), 'remote shown once in 已签收')
+  assert.deepEqual(ui.codes(), [remote.code], 'remote shown once in 已签收, local duplicate not listed')
+  assert.deepEqual(ui.saved().parcels, [localCopy], 'AppState.parcels keeps untouched local SMS record')
+
+  // Delete remote from 已签收 -> still no ghost local duplicate.
+  await ui.click(() => ui.$('.parcel-ticket .ticket-del'))
+  await ui.wait(() => ui.codes().length === 0, 'remote deleted')
+  await ui.wait(() => ui.$('.pickup-empty-card'), 'empty state shown')
+  assert.deepEqual(ui.codes(), [], 'deleted remote does not resurrect local SMS duplicate')
+  const deletedOvr = JSON.parse(ui.w.localStorage.getItem('nishi.pwa.pickup.overrides.v1'))
+  assert.ok(Object.values(deletedOvr.accounts).some(m => m.deleted[remote.trackingNo]), 'deleted override recorded')
+
+  // Manual re-add of a previously picked+deleted waybill clears BOTH picked and deleted overrides
+  // so the local entry is visible in 待取件 instead of staying hidden in localStorage.
+  await ui.click('手动添码')
+  await ui.input('.sheet-panel input[placeholder*="12-3"]', 'M-777')
+  await ui.input('.sheet-panel input[placeholder="可选，用于对照核对"]', remote.trackingNo)
+  await ui.click('保存到待取列表')
+  await ui.wait(() => ui.codes().includes('M-777'), 're-added manual entry visible in 待取件 after reset')
+  await ui.wait(() => ui.saved().parcels.some(p => p.code === 'M-777'), 're-added manual entry persisted to localStorage')
+  const resetOvr = JSON.parse(ui.w.localStorage.getItem('nishi.pwa.pickup.overrides.v1'))
+  for (const m of Object.values(resetOvr.accounts)) {
+    assert.equal(m.deleted[remote.trackingNo] || 0, 0, 'deleted override cleared by reset')
+    assert.equal(m.picked[remote.trackingNo] || 0, 0, 'picked override also cleared by reset')
+  }
+})
+
+test('PICKUP-02: re-adding a previously picked or deleted waybill via SMS paste and batch import makes it visible in 待取件', async t => {
+  // SMS text carries a real waybill via 单号: label so parcelKey matches the override key.
+  const sms1 = '【菜鸟驿站】您的包裹取件码 8-2-1001 已到，单号: ZTO111111111111'
+  const sms2 = '【顺丰速运】您的包裹取件码 5-3-2002 已到，单号: SF9988776655443322'
+  const sms3 = '【中通快递】您的包裹取件码 6-4-3003 已到，单号: ZTO333333333333'
+  const ui = await mount(t, { initial: '账号甲', routes: {
+    packages: { items: [parcel('A-111', 'ZTO111111111111'), parcel('B-555', 'SF9988776655443322')] },
+  } })
+  await ui.wait(() => ui.codes().includes('A-111') && ui.codes().includes('B-555'), 'initial remote parcels synced')
+
+  // 1. Mark ZTO111111111111 picked -> override.picked set.
+  await ui.click(() => [...ui.w.document.querySelectorAll('.parcel-ticket')]
+    .find(el => el.textContent.includes('A-111'))?.querySelector('.ticket-mark'))
+  await ui.wait(() => !ui.codes().includes('A-111'), 'waybill 1 marked picked')
+
+  // 2. Delete SF9988776655443322 -> override.deleted set (and removed from remote memory).
+  await ui.click(() => [...ui.w.document.querySelectorAll('.parcel-ticket')]
+    .find(el => el.textContent.includes('B-555'))?.querySelector('.ticket-del'))
+  await ui.wait(() => !ui.codes().includes('B-555'), 'waybill 2 deleted')
+
+  // 3. Paste SMS for the deleted waybill via quick input -> clears deleted so local card is visible.
+  await ui.input('.pickup-omni input', sms2)
+  await ui.click('存码')
+  await ui.wait(() => ui.codes().includes('5-3-2002'), 'SMS re-add of deleted waybill visible in 待取件')
+  assert.deepEqual(ui.codes(), ['5-3-2002'], 'picked waybill 1 still hidden until re-added')
+
+  // 4. Re-sync remote: server still reports ZTO111111111111 as 待取件, but picked override keeps it in 已签收.
+  await ui.click('同步驿站')
+  await ui.wait(() => ui.calls('packages').length >= 2, 're-synced packages')
+  await delay(50)
+  assert.ok(!ui.codes().includes('A-111'), 'picked override still hides re-synced remote parcel before reset')
+
+  // 5. Batch import SMS for that picked waybill -> 'reset' clears picked override, so remote 待取件 card reappears.
+  //    ('undelete' alone would leave override.picked intact and A-111 hidden.)
+  await ui.click('批量识别')
+  await ui.input('.sheet-panel textarea', `${sms1}\n${sms3}`)
+  await ui.click('识别并加入待取列表')
+  await ui.wait(() => ui.codes().includes('A-111') && ui.codes().includes('6-4-3003'), 'batch re-add of picked waybill restores 待取件 card')
+  const ovr = JSON.parse(ui.w.localStorage.getItem('nishi.pwa.pickup.overrides.v1'))
+  for (const m of Object.values(ovr.accounts)) {
+    assert.equal(m.picked['ZTO111111111111'] || 0, 0, 'picked override cleared by batch reset')
+    assert.equal(m.deleted['SF9988776655443322'] || 0, 0, 'deleted override cleared by earlier SMS reset')
+  }
+  assert.ok(ui.saved().parcels.every(p => p.source === 'local'), 'only local SMS items saved to AppState.parcels')
+})
+
+test('quick waybill search and missing-code backfill only query SF for SF-prefixed waybills', async t => {
+  const fullAccounts = {
+    teaching: { connected: false }, xuexitong: { connected: false }, water: { connected: false },
+    pickup: {
+      taobao: { connected: true, nick: '账号甲' },
+      sf: { connected: true, phone: '13800000000' },
+      pdd: { connected: true, userId: 'pdd-1' },
+    },
+  }
+  const ytItem = { ...parcel('', 'YT1234567890'), id: 'tb-yt' }
+  const sfItem = { ...parcel('', 'SF123456789012'), id: 'tb-sf' }
+  const ui = await mount(t, {
+    routes: {
+      '/api/bootstrap': { accounts: fullAccounts },
+      packages: { items: [ytItem, sfItem] },
+      search: { item: null },
+      '/api/pickup/sf/packages': { items: [] },
+      '/api/pickup/pdd/packages': { items: [] },
+      '/api/pickup/pdd/search': { item: null },
+      '/api/pickup/sf/search': { item: null },
+    },
+  })
+  await ui.wait(() => ui.codes().length >= 2, 'missing-code parcels synced')
+  // Backfill for YT1234567890 queries PDD only; SF123456789012 queries both.
+  await ui.wait(() => ui.calls('/api/pickup/pdd/search').some(r => r.body?.trackingNo === 'YT1234567890')
+    && ui.calls('/api/pickup/pdd/search').some(r => r.body?.trackingNo === 'SF123456789012'), 'backfill PDD queries')
+  await ui.wait(() => ui.calls('/api/pickup/sf/search').length > 0, 'backfill SF query for SF waybill')
+  assert.equal(ui.calls('/api/pickup/sf/search').some(r => r.body?.trackingNo === 'YT1234567890'), false, 'backfill skips SF for non-SF waybill')
+  assert.equal(ui.calls('/api/pickup/sf/search').some(r => r.body?.trackingNo === 'SF123456789012'), true, 'backfill queries SF for SF waybill')
+
+  // Quick search for YT waybill: taobao + pdd called, SF search NOT called for YT.
+  const sfBaseline = ui.calls('/api/pickup/sf/search').length
+  const pddBaseline = ui.calls('/api/pickup/pdd/search').length
+  await ui.input('.pickup-omni input', 'YT1234567890')
+  await ui.click('查询')
+  await ui.wait(() => ui.calls('/api/pickup/pdd/search').length > pddBaseline, 'quick search queried PDD for YT')
+  await delay(30)
+  assert.equal(ui.calls('/api/pickup/sf/search').length, sfBaseline, 'quick search does NOT call SF search for YT waybill')
+
+  // Quick search for SF waybill: SF search IS called.
+  await ui.input('.pickup-omni input', 'SF123456789012')
+  await ui.click('查询')
+  await ui.wait(() => ui.calls('/api/pickup/sf/search').some(r => r.body?.trackingNo === 'SF123456789012'), 'quick search calls SF for SF waybill')
+})
+
+test('YJY-only SF identity without staticSeg opens fullscreen Code128 barcode overlay without saving invalid staticSeg', async t => {
+  const accountsWithSf = {
+    teaching: { connected: false }, xuexitong: { connected: false }, water: { connected: false },
+    pickup: { taobao: { connected: false }, sf: { connected: true, hasYjy: true }, pdd: { connected: false } },
+  }
+  const ui = await mount(t, {
+    routes: {
+      '/api/bootstrap': { accounts: accountsWithSf },
+      '/api/pickup/sf/packages': { items: [] },
+      '/api/pickup/sf/identity': { ok: true, content: 'YJYRAW123', identityCode: 'YJYRAW123', mimpOnline: false },
+    },
+  })
+  await ui.click('驿站身份码')
+  await ui.click('顺丰身份码')
+  await ui.click('从已登录顺丰在线提取身份码')
+  await ui.wait(() => ui.$('.bright-pass-overlay'), 'fullscreen bright pass opened')
+  assert.equal(ui.$('.bright-pass-val')?.textContent, 'YJYRAW123')
+  assert.equal(ui.$('.bright-pass-code svg')?.getAttribute('aria-label'), '条形码 YJYRAW123')
+  assert.ok(ui.$('.bright-pass-card')?.textContent.includes('驿收发在线身份码'))
+  assert.equal(ui.w.localStorage.getItem('nishi.pwa.sfStaticSeg'), null, 'raw non-ACS code not saved as sfStaticSeg')
+  await ui.click(() => ui.$('.bright-pass-close'))
+  await ui.wait(() => !ui.$('.bright-pass-overlay'), 'fullscreen overlay closed')
+})
+
 test('SF fullscreen barcode and text stay in sync on the next tick and when resuming', async t => {
   const sf = '0000000123'
   const ui = await mount(t, { sf })
@@ -341,4 +541,78 @@ test('SF fullscreen barcode and text stay in sync on the next tick and when resu
   await delay(0)
   assert.equal(ui.$('.bright-pass-val').textContent, buildSfIdentityCode(seconds, sf))
   await check()
+})
+
+test('PICKUP-06: PDD connect in PddAccountCard and modal does not fire stale-session sync; PDD manual sync toasts error on failure', async t => {
+  const pddDisconnected = {
+    teaching: { connected: false }, xuexitong: { connected: false }, water: { connected: false },
+    pickup: { taobao: { connected: false }, sf: { connected: false }, pdd: { connected: false } },
+  }
+  const pddConnected = {
+    teaching: { connected: false }, xuexitong: { connected: false }, water: { connected: false },
+    pickup: { taobao: { connected: false }, sf: { connected: false }, pdd: { connected: true, userId: 'u-99' } },
+  }
+  let failPdd = true
+  const ui = await mount(t, { routes: {
+    '/api/bootstrap': { accounts: pddDisconnected },
+    '/api/pickup/pdd/qr/start': { qrContent: 'https://mobile.yangkeduo.com/down_scan.html?secret_key=test', expireInSec: 120 },
+    '/api/pickup/pdd/qr/poll': { status: 'connected', accounts: pddConnected },
+    '/api/pickup/pdd/packages': () => failPdd
+      ? Response.json({ ok: false, error: '多多驿站繁忙' }, { status: 502 })
+      : { items: [{ source: 'pdd', code: 'P-123', carrier: '极兔速递', station: '多多驿站', trackingNo: 'JT1234567890', status: '待取件', receivedAt: 2000 }] },
+  } })
+
+  // Open account sheet -> PDD tab -> QR login (PddLoginModal default poll interval is 3s).
+  await ui.click('绑定账号')
+  await ui.click(() => [...ui.w.document.querySelectorAll('button[role="tab"]')].find(b => b.textContent.includes('拼多多')))
+  await ui.click('扫码登录拼多多')
+  await ui.wait(() => ui.$('.pdd-modal-backdrop'), 'PDD QR modal open')
+  await ui.wait(() => ui.$('.pickup-acct-pill')?.textContent === '多多已连', 'PDD session connected (session change closes acct sheet)')
+  await ui.wait(() => ui.calls('/api/pickup/pdd/packages').length >= 1, 'auto syncExtras on session change')
+  await delay(100)
+  assert.equal(ui.calls('/api/pickup/pdd/packages').length, 1, 'connect triggers only the automatic session sync, no redundant manual sync')
+
+  // Reopen account sheet -> PDD tab for manual sync tests.
+  await ui.click('多多已连')
+  await ui.click(() => [...ui.w.document.querySelectorAll('button[role="tab"]')].find(b => b.textContent.includes('拼多多')))
+  await ui.wait(() => ui.$('.pdd-account-actions')?.textContent.includes('同步多多驿站'), 'PDD card shows connected sync button')
+
+  // Manual 同步多多驿站 while PDD packages endpoint fails -> error toast, NEVER success toast.
+  const findToast = (text, errOnly = false) =>
+    [...ui.w.document.querySelectorAll('.island-toast')].find(el => el.textContent.includes(text) && (!errOnly || el.classList.contains('err')))
+  await ui.click('同步多多驿站')
+  await ui.wait(() => findToast('多多驿站繁忙', true), 'PDD sync failure toast shown')
+  assert.ok(!findToast('多多驿站包裹已同步'), 'no false success toast on failed PDD sync')
+
+  // Now let sync succeed -> manual sync toasts success and parcel appears.
+  failPdd = false
+  await ui.click('同步多多驿站')
+  await ui.wait(() => [...ui.w.document.querySelectorAll('.island-toast')].some(el => el.textContent.includes('多多驿站包裹已同步')), 'PDD success toast on real success')
+  assert.ok(ui.codes().includes('P-123'), 'synced PDD parcel visible')
+})
+
+test('PICKUP-06: SfHub manual 同步顺丰包裹 wired to PickupPage syncConnectedParcels surfaces error, not 顺丰包裹已同步', async t => {
+  const sfAccounts = {
+    teaching: { connected: false }, xuexitong: { connected: false }, water: { connected: false },
+    pickup: { taobao: { connected: false }, sf: { connected: true, phone: '13800000000' }, pdd: { connected: false } },
+  }
+  let failSf = true
+  const ui = await mount(t, { routes: {
+    '/api/bootstrap': { accounts: sfAccounts },
+    '/api/pickup/sf/packages': () => failSf
+      ? Response.json({ ok: false, error: '顺丰接口超时' }, { status: 502 })
+      : { items: [parcel('SF-99', 'SF123456789012', 'sf')] },
+  } })
+  await ui.click(() => ui.$('.pickup-acct-pill'))
+  await ui.click(() => [...ui.w.document.querySelectorAll('button[role="tab"]')].find(b => b.textContent.includes('顺丰')))
+  await ui.wait(() => ui.$('.sf-connected-card'), 'SfHub connected card rendered')
+
+  await ui.click('同步顺丰包裹')
+  await ui.wait(() => [...ui.w.document.querySelectorAll('.island-toast')].some(el => el.classList.contains('err') && el.textContent.includes('顺丰接口超时')), 'SF failure error toast from PickupPage sync callback')
+  assert.ok(![...ui.w.document.querySelectorAll('.island-toast')].some(el => el.textContent.includes('顺丰包裹已同步')), 'no 顺丰包裹已同步 success toast on failure')
+
+  failSf = false
+  await ui.click('同步顺丰包裹')
+  await ui.wait(() => [...ui.w.document.querySelectorAll('.island-toast')].some(el => el.textContent.includes('顺丰包裹已同步')), 'SF success toast on real success')
+  await ui.wait(() => ui.codes().includes('SF-99'), 'SF parcel rendered after successful manual sync')
 })

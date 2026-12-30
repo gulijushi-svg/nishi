@@ -359,13 +359,23 @@ export function PddLoginModal({
     const gen = genRef.current
     setBusy(true)
     try {
-      const res = await api<{ connected?: boolean; accounts?: AccountsSummary }>(
+      const res = await api<{ connected?: boolean; verifyKind?: string; officialUrl?: string; message?: string; accounts?: AccountsSummary }>(
         '/api/pickup/pdd/verify/sms',
         { code },
       )
       if (gen !== genRef.current || !mountedRef.current) return
       if (res.connected) {
         completeLogin(res.accounts)
+      } else if (res.verifyKind === 'text') {
+        setMessage(res.message || '需要继续完成短信验证，请输入验证码')
+        setSmsCode('')
+        setVerifyFailed(false)
+        setPhase('verify-text')
+      } else if (res.verifyKind === 'official') {
+        setOfficialUrl(res.officialUrl || OFFICIAL_FALLBACK_URL)
+        setMessage(res.message || '')
+        setVerifyFailed(false)
+        setPhase('verify-official')
       } else {
         cbRef.current.onToast('验证未通过，请检查验证码', true)
       }
@@ -525,10 +535,12 @@ export function PddLoginModal({
 
 export function PddIdentityCard({
   connected,
+  accountKey,
   onLoginClick,
   onToast,
 }: {
   connected: boolean
+  accountKey?: string
   onLoginClick: () => void
   onToast: (msg: string, err?: boolean) => void
 }) {
@@ -574,7 +586,7 @@ export function PddIdentityCard({
     }
   }, [])
 
-  // Fetch once per connected mount.
+  // Fetch once per connected mount and refetch when the PDD account identity changes.
   useEffect(() => {
     reqIdRef.current += 1
     setIdentity(null)
@@ -584,7 +596,7 @@ export function PddIdentityCard({
     lastAutoFetchRef.current = 0
     if (connected) fetchIdentity()
     return () => { reqIdRef.current += 1 }
-  }, [connected, fetchIdentity])
+  }, [connected, accountKey, fetchIdentity])
 
   const expired = Boolean(identity && identity.expireAt <= now)
   const remainingSec = identity ? Math.max(0, Math.ceil((identity.expireAt - now) / 1000)) : 0

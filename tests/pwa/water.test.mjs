@@ -6,6 +6,7 @@ import {
   WaterApiError,
   PAYMENT_FALLBACK_CODES,
   WATER_START_COOLDOWN_MS,
+  normalizeWaterDeviceId,
 } from '../../pwa/server/services.mjs'
 
 const WATER_GATEWAY = 'https://i.ilife798.com/api/v1'
@@ -133,6 +134,9 @@ test('deviceStatus maps link/gene combinations and rejects NaN link or mismatche
     [{ status: 0, gene: 99 }, { link: 0, gene: 99, offline: true, disabled: false, available: false }],
     [{ status: 1, gene: 98 }, { link: 1, gene: 98, offline: false, disabled: true, available: false }],
     [{ status: 2, gene: 1 }, { link: 2, gene: 1, offline: false, disabled: false, available: false }],
+    [{ status: '1', gene: 99 }, { link: 1, gene: 99, offline: false, disabled: false, available: true }],
+    [{ status: ' 1 ', gene: 99 }, { link: 1, gene: 99, offline: false, disabled: false, available: true }],
+    [{ status: '0', gene: 99 }, { link: 0, gene: 99, offline: true, disabled: false, available: false }],
     // gene missing / non-numeric falls back to 0 (busy/unknown, never available)
     [{ status: 1, omitGene: true }, { link: 1, gene: 0, offline: false, disabled: false, available: false }],
     [{ status: 1, gene: 'abc' }, { link: 1, gene: 0, offline: false, disabled: false, available: false }],
@@ -156,6 +160,16 @@ test('deviceStatus maps link/gene combinations and rejects NaN link or mismatche
     { status: null },
     { status: '' },
     { status: '   ' },
+    { status: true },
+    { status: false },
+    { status: 1.5 },
+    { status: '1.5' },
+    { status: '0x1' },
+    { status: '1e2' },
+    { status: '99999999999999999999999999999' },
+    { status: {} },
+    { status: [] },
+    { status: [1] },
   ]) {
     const { fakeFetch } = makeFakeFetch([['/ui/app/dev/status', async () => statusResponse(bad)]])
     const client = new WaterClient(fakeFetch)
@@ -201,6 +215,8 @@ test('startDeviceSafe blocks missing token and precheck offline/disabled/busy/st
     ['busy (gene!=99)', statusResponse({ status: 1, gene: 5 }), '设备忙或状态未知，本次未启动'],
     ['busy (link>1 && gene!=99)', statusResponse({ status: 3, gene: 2 }), '设备忙或状态未知，本次未启动'],
     ['NaN link status', statusResponse({ omitStatus: true }), '无法确认饮水机状态，本次未启动，请稍后刷新'],
+    ['boolean true link status', statusResponse({ status: true, gene: 99 }), '无法确认饮水机状态，本次未启动，请稍后刷新'],
+    ['float string link status', statusResponse({ status: '1.5', gene: 99 }), '无法确认饮水机状态，本次未启动，请稍后刷新'],
     ['mismatched id', statusResponse({ id: 'OTHER001', status: 1, gene: 99 }), '无法确认饮水机状态，本次未启动，请稍后刷新'],
     ['http 500 status', jsonResponse({ code: 0 }, 500), '无法确认饮水机状态，本次未启动，请稍后刷新'],
     ['business error status', jsonResponse({ code: -19 }), '无法确认饮水机状态，本次未启动，请稍后刷新'],
@@ -289,6 +305,99 @@ test('startDeviceSafe persists cooldown before sending, enforces 10s cooldown pe
   sessionA.lastControlAttempt = Date.now() - (WATER_START_COOLDOWN_MS + 100)
   await observedClient.startDeviceSafe(sessionA, DEVICE_ID)
   assert.equal(startCalls(calls).length, 3)
+})
+
+test('startDeviceSafe per-session in-flight lock blocks concurrent starts with 429 and never serializes startInFlight', async t => {
+  withBlockedGlobalFetch(t)
+  let releaseStatus
+  const statusGate = new Promise(resolve => { releaseStatus = resolve })
+  let statusCalls = 0
+  const { fakeFetch, calls } = makeFakeFetch([
+    ['/ui/app/dev/status', async () => {
+      statusCalls++
+      await statusGate
+      return statusResponse()
+    }],
+    ['/dev/start', async () => jsonResponse({ code: 0 })],
+  ])
+  const client = new WaterClient(fakeFetch)
+  const sessionWater = { token: 'tok-lock', phone: '13800000009' }
+  const otherSession = { token: 'tok-other', phone: '13800000008' }
+
+  const first = client.startDeviceSafe(sessionWater, DEVICE_ID)
+  // Synchronously flagged before first await
+  assert.equal(sessionWater.startInFlight, true)
+  assert.ok(!Object.keys(sessionWater).includes('startInFlight'), 'startInFlight must be non-enumerable')
+  assert.ok(!JSON.stringify(sessionWater).includes('startInFlight'), 'JSON.stringify must not persist startInFlight')
+
+  const second = client.startDeviceSafe(sessionWater, DEVICE_ID)
+  await assert.rejects(second, err => {
+    assert.equal(err.httpStatus, 429)
+    assert.equal(err.retryAfterSec, 5)
+    assert.equal(err.message, '饮水操作正在进行，请稍后再试')
+    return true
+  })
+  assert.equal(statusCalls, 1, 'in-flight lock rejected second call before precheck')
+  assert.equal(startCalls(calls).length, 0)
+
+  // Different sessionWater object is independent of this session's lock (also proves cooldown lock is per-session)
+  // (otherSession completes while first is still blocked)
+  releaseStatus()
+  await Promise.all([first, client.startDeviceSafe(otherSession, DEVICE_ID)])
+  assert.equal(startCalls(calls).length, 2)
+
+  // Lock released after settle (and after a cooldown rejection)
+  assert.equal('startInFlight' in sessionWater, false)
+  await assert.rejects(client.startDeviceSafe(sessionWater, DEVICE_ID), err => err.httpStatus === 429 && /刚发送过启动请求/.test(err.message))
+  assert.equal('startInFlight' in sessionWater, false)
+
+  // Precheck failure also releases startInFlight
+  const failSession = { token: 'tok-fail' }
+  const { fakeFetch: offlineFetch } = makeFakeFetch([
+    ['/ui/app/dev/status', async () => statusResponse({ status: 0, gene: 99 })],
+  ])
+  const offlineClient = new WaterClient(offlineFetch)
+  await assert.rejects(offlineClient.startDeviceSafe(failSession, DEVICE_ID), /设备当前不在线/)
+  assert.equal('startInFlight' in failSession, false)
+  assert.equal(failSession.lastControlAttempt, undefined)
+})
+
+test('startDeviceSafe checks isSessionActive after precheck before cooldown write and /dev/start (logout/account switch -> 409, zero start)', async t => {
+  withBlockedGlobalFetch(t)
+  let active = true
+  let checkCalls = 0
+  const { fakeFetch, calls } = makeFakeFetch([
+    ['/ui/app/dev/status', async () => {
+      // Simulate logout/account switch completing while first precheck network request is in flight
+      if (checkCalls === 0) active = false
+      return statusResponse()
+    }],
+    ['/dev/start', async () => jsonResponse({ code: 0 })],
+  ])
+  const client = new WaterClient(fakeFetch)
+  const sessionWater = { token: 'tok-A' }
+  let persisted = null
+
+  await assert.rejects(
+    client.startDeviceSafe(sessionWater, DEVICE_ID, ts => { persisted = ts }, () => { checkCalls++; return active }),
+    err => {
+      assert.equal(err.httpStatus, 409)
+      assert.equal(err.message, '饮水登录状态已变化，本次未启动')
+      assert.equal(err.sessionExpired, undefined)
+      return true
+    },
+  )
+  assert.equal(checkCalls, 1, 'isSessionActive consulted after precheck passes')
+  assert.equal(startCalls(calls).length, 0, 'no /dev/start after session logout')
+  assert.equal(sessionWater.lastControlAttempt, undefined, 'cooldown not consumed when session became inactive')
+  assert.equal(persisted, null, 'cooldown not persisted when session became inactive')
+  assert.equal('startInFlight' in sessionWater, false, 'in-flight flag cleared in finally after 409')
+
+  // Subsequent start when session is active again succeeds with 4th arg omitted or true
+  active = true
+  const ok = await client.startDeviceSafe(sessionWater, DEVICE_ID, undefined, () => active)
+  assert.equal(ok.cooldownSec, 10)
+  assert.equal(startCalls(calls).length, 1)
 })
 
 test('startDeviceSafe falls back from ptype=91 to ptype=21 only for -82/-88/-20 with exact URLs', async t => {
@@ -459,9 +568,10 @@ test('bindDevice resolves /qr/use resiliently, falls back on non-session errors,
       ['/dev/favo', async () => jsonResponse({ code: 0 })],
     ])
     const client = new WaterClient(fakeFetch)
-    const out = await client.bindDevice('tok', 'QR流水号XYZ', false)
+    const out = await client.bindDevice('tok', 'QR-FLOW-123', false)
     assert.deepEqual(out, { id: '87654321' })
     assert.equal(calls.length, 2)
+    assert.ok(calls[0].url.includes('/qr/use?id=QR-FLOW-123'))
   }
 
   // 4. /qr/use business failure falls back to normalized raw id and still binds
@@ -512,6 +622,56 @@ test('bindDevice resolves /qr/use resiliently, falls back on non-session errors,
     const client = new WaterClient(fakeFetch)
     await assert.rejects(client.bindDevice('tok', '   ', true), /请输入有效的饮水设备编号/)
     assert.equal(calls.length, 0)
+  }
+})
+
+test('normalizeWaterDeviceId and bindDevice handle hnkzy URLs, JSON keys, and reject foreign URLs (WE-02)', async t => {
+  withBlockedGlobalFetch(t)
+  assert.equal(normalizeWaterDeviceId('https://www.hnkzy.com/device/12345678/info'), '12345678')
+  assert.equal(normalizeWaterDeviceId('https://www.hnkzy.com/q/12345678'), '12345678')
+  assert.equal(normalizeWaterDeviceId('https://hnkzy.com/foo/87654321/bar'), '87654321')
+  assert.equal(normalizeWaterDeviceId('https://example.com/q/ABCDEF12'), 'ABCDEF12')
+  assert.equal(normalizeWaterDeviceId('https://example.com/?did=12345678'), '12345678')
+  assert.equal(normalizeWaterDeviceId('{"did":"12345678"}'), '12345678')
+  assert.equal(normalizeWaterDeviceId('{id:12345678}'), '12345678')
+  assert.equal(normalizeWaterDeviceId('{ID:87654321}'), '87654321')
+  assert.equal(normalizeWaterDeviceId('https://example.com/help'), 'https://example.com/help')
+  assert.equal(normalizeWaterDeviceId('https://example.com/help123'), 'https://example.com/help123')
+  assert.equal(normalizeWaterDeviceId('   '), '')
+
+  // Foreign / non-device URLs and strings without digits or invalid chars must be rejected locally with ZERO upstream calls
+  for (const badInput of [
+    'https://example.com/help',
+    'https://example.com/help123',
+    'QR流水号XYZ',
+    '12345',
+    'a'.repeat(65) + '1',
+    'abcdef',
+  ]) {
+    const { fakeFetch, calls } = makeFakeFetch([])
+    const client = new WaterClient(fakeFetch)
+    await assert.rejects(client.bindDevice('tok', badInput, false), /未识别到有效设备编号/, badInput)
+    assert.equal(calls.length, 0, `${badInput} must make zero upstream calls`)
+  }
+
+  // fromScan=true with pure 8-digit numeric serial MUST resolve via /qr/use before /dev/favo
+  {
+    const { fakeFetch, calls } = makeFakeFetch([
+      ['/qr/use', async u => {
+        assert.ok(u.includes('/qr/use?id=12345678'))
+        return jsonResponse({ code: 0, data: { dev: { id: '76543210' } } })
+      }],
+      ['/dev/favo', async u => {
+        assert.ok(u.includes('/dev/favo?did=76543210&remove=0'))
+        return jsonResponse({ code: 0 })
+      }],
+    ])
+    const client = new WaterClient(fakeFetch)
+    const out = await client.bindDevice('tok', '12345678', true)
+    assert.deepEqual(out, { id: '76543210' })
+    assert.equal(calls.length, 2)
+    assert.ok(calls[0].url.includes('/qr/use?id=12345678'))
+    assert.ok(calls[1].url.includes('/dev/favo?did=76543210&remove=0'))
   }
 })
 

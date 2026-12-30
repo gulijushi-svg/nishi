@@ -91,6 +91,7 @@ export function sessionSummary(entry) {
         phone: entry.pickup.sf.phone || '',
         mobile: entry.pickup.sf.phone || '',
         hasYjy: Boolean(entry.pickup.sf.yjyToken),
+        hasMimp: Boolean(entry.pickup.sf.mimpCookieHeader),
       } : { connected: false },
       pdd: entry.pickup?.pdd?.cred?.token ? {
         connected: true,

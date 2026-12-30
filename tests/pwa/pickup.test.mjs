@@ -9,6 +9,7 @@ import {
   extractWaybill, extractSfStaticSeg, buildSfIdentityCode,
 } from '../../pwa/pickup.js'
 import { createAppServer } from '../../pwa/server/index.mjs'
+import { TaobaoPickupClient } from '../../pwa/server/pickup.mjs'
 
 test('parsePickupSms extracts code, carrier, station, and waybill while rejecting OTP messages', () => {
   const res = parsePickupSms('【菜鸟驿站】您的顺丰包裹（运单号 SF1234567890123）已到达东门菜鸟驿站，凭取件码 A-12-0345 取件。', 1700000000000)
@@ -233,5 +234,300 @@ test('Taobao/Cainiao pickup server API supports SMS multi-account login, mtop to
   } finally {
     await new Promise(r => server.close(r))
     fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('parsePickupSms skips calendar dates in parcel context while keeping explicit codes', () => {
+  assert.equal(parsePickupSms('快递将在12-12-2026送达'), null)
+  assert.equal(parsePickupSms('取件码 12-12-2026')?.code, '12-12-2026')
+  assert.equal(parsePickupSms('妈妈驿站 12-12-2026，凭442-2-809到店领取')?.code, '442-2-809')
+  assert.equal(parsePickupSms('菜鸟驿站 A1-3-0543')?.code, 'A1-3-0543')
+  assert.equal(parsePickupSms('包裹预计12-12-2026到，货架5-1-88')?.code, '5-1-88')
+  assert.equal(parsePickupSms('菜鸟驿站 4-56-789＊'), null)
+  assert.equal(parsePickupSms('中通包裹 *4-56-789'), null)
+  assert.equal(parsePickupSms('取件码 4-xx-789'), null)
+})
+
+test('Taobao fetchCainiaoOutbound and fetchTaobaoIdentity match Android validation guards', async () => {
+  const cred = {}
+  const makeClient = (apiResponses) => {
+    const client = new TaobaoPickupClient()
+    client.mtopRequest = async (_c, api) => apiResponses[api]
+    return client
+  }
+  const OUTBOUND = 'mtop.cainiao.nbpickup.identitycode.get'
+  const TBID = 'mtop.cainiao.pickup.identity.getIdentityMessage'
+  const wrapModel = model => ({ ret: ['SUCCESS::调用成功'], data: { data: { model } } })
+  const allDenied = { certificated: false, weakCertificated: '0', xnCertificated: 0 }
+
+  // 1. All-denied + non-issued code -> CHECK_WEB guidance without leaking code
+  await assert.rejects(
+    () => makeClient({ [OUTBOUND]: wrapModel({ ...allDenied, identityCode: 'OLD-001', expireTime: 30 }) }).fetchCainiaoOutbound(cred),
+    err => err.message.includes('请在菜鸟网页查看出库码') && !err.message.includes('OLD-001'),
+  )
+
+  // 2. All-denied but issued barcode + valid TTL -> succeeds
+  for (const [identityCode, ttl, expectedMs] of [['CNDEMO0123456789TEST', '600', 600000], ['AB123456789', 30, 30000]]) {
+    const client = makeClient({ [OUTBOUND]: wrapModel({ ...allDenied, identityCode, expireTime: ttl }) })
+    const before = Date.now()
+    const res = await client.fetchCainiaoOutbound(cred)
+    assert.equal(res.content, identityCode)
+    assert.ok(res.expireAt >= before + expectedMs && res.expireAt <= Date.now() + expectedMs)
+  }
+
+  // 3. All-denied + valid issued code but invalid TTL -> CHECK_WEB message
+  for (const badTtl of [undefined, 0, '10.5', true]) {
+    const model = { ...allDenied, identityCode: 'CSDEMO0123456789TEST', expireTime: badTtl }
+    await assert.rejects(
+      () => makeClient({ [OUTBOUND]: wrapModel(model) }).fetchCainiaoOutbound(cred),
+      err => err.message.includes('请在菜鸟网页查看出库码'),
+    )
+  }
+
+  // 4. Non-uncertain flags with invalid TTL values -> generic rejection
+  for (const badTtl of ['10.5', 0.1, true, 0, 86401]) {
+    await assert.rejects(
+      () => makeClient({ [OUTBOUND]: wrapModel({ identityCode: 'CN9081726354', expireTime: badTtl }) }).fetchCainiaoOutbound(cred),
+      /菜鸟出库码暂不可用/,
+    )
+  }
+  const okClient = makeClient({ [OUTBOUND]: wrapModel({ identityCode: 'CN9081726354', expireTime: '120' }) })
+  assert.equal((await okClient.fetchCainiaoOutbound(cred)).content, 'CN9081726354')
+
+  // 5. Explicit needVerify wins over uncertain flags
+  await assert.rejects(
+    () => makeClient({
+      [OUTBOUND]: { ret: ['SUCCESS::调用成功'], data: { data: { model: { ...allDenied, needVerify: true, identityCode: 'OLD-001', expireTime: 30 } } } },
+    }).fetchCainiaoOutbound(cred),
+    /请在淘宝\/菜鸟官方页面完成身份验证/,
+  )
+
+  // 6. Taobao QR char checks
+  const wrapTb = value => ({ ret: ['SUCCESS::调用成功'], data: { data: { identityCode: value } } })
+  for (const bad of ['中文取件码测试123', 'XNST 987654321', 'XNST**987654', 'XNST 987654']) {
+    await assert.rejects(() => makeClient({ [TBID]: wrapTb(bad) }).fetchTaobaoIdentity(cred), /未获取到有效的淘宝取件身份码/)
+  }
+  assert.equal((await makeClient({ [TBID]: wrapTb('XNST9876543210ABCDEF') }).fetchTaobaoIdentity(cred)).content, 'XNST9876543210ABCDEF')
+})
+
+test('Taobao searchWaybill falls back to station lists for missing/masked codes with bounded pages', async () => {
+  const no = 'YT123456789012'
+  const wrapPkgs = pkgs => ({
+    ret: ['SUCCESS::调用成功'],
+    data: { data: { stationPackageAssembleList: [{ stationMessageDTO: { stationName: '测试驿站' }, groupList: [{ certainPickupWaybillList: pkgs }] }] } },
+  })
+  const wrapSearch = pkgs => ({
+    ret: ['SUCCESS::调用成功'],
+    data: { data: { pkgResultResps: pkgs.length ? [{ stationName: '搜索驿站', certainPickupWaybillList: pkgs }] : [] } },
+  })
+
+  const runScenario = async ({ searchPkgs, stationByType, listRejects = false }) => {
+    const client = new TaobaoPickupClient()
+    const calls = []
+    client.mtopRequest = async (_cred, api, _v, params) => {
+      if (api === 'mtop.cainiao.pickup.search.multiOneSearch') return wrapSearch(searchPkgs)
+      if (api === 'mtop.cainiao.pickup.search.queryMultiStationPackages') {
+        calls.push({ stationType: params.stationType, pageNo: params.pageNo })
+        if (listRejects) throw new Error('network down')
+        const pageData = stationByType[params.stationType]?.[params.pageNo] || []
+        return wrapPkgs(pageData)
+      }
+      throw new Error('unexpected api ' + api)
+    }
+    const res = await client.searchWaybill({}, no)
+    return { res, calls }
+  }
+
+  // Case A: empty and masked codes refill from raw stationType 'YZ' only
+  for (const pickupCode of ['', '1-**-1234']) {
+    const { res, calls } = await runScenario({
+      searchPkgs: [{ waybillNo: no, status: '3', stationType: 'YZ', pickupCode }],
+      stationByType: { YZ: { 1: [{ waybillNo: no, status: '3', stationType: 'YZ', pickupCode: '3-2-1001', stationId: 'st_1', upCpCode: 'YTO' }] } },
+    })
+    assert.equal(res.code, '3-2-1001')
+    assert.equal(res.status, '待取件')
+    assert.equal(res.rawMeta.stationId, 'st_1')
+    assert.ok(calls.length > 0 && calls.every(c => c.stationType === 'YZ'))
+  }
+
+  // Case B: usable code present -> zero station-list requests
+  {
+    const { res, calls } = await runScenario({
+      searchPkgs: [{ waybillNo: no, status: '3', stationType: 'YZ', pickupCode: '5-2-1099' }],
+      stationByType: {},
+    })
+    assert.equal(res.code, '5-2-1099')
+    assert.equal(calls.length, 0)
+  }
+
+  // Case C: missing raw stationType -> queries STATION_TYPES and finds under XN
+  {
+    const { res, calls } = await runScenario({
+      searchPkgs: [{ waybillNo: no, status: '3', pickupCode: '' }],
+      stationByType: { XN: { 1: [{ waybillNo: no, status: '3', stationType: 'XN', pickupCode: '7-1-200', stationId: 'st_xn' }] } },
+    })
+    assert.equal(res.code, '7-1-200')
+    assert.deepEqual([...new Set(calls.map(c => c.stationType))], ['XY', 'YZ', 'XN'])
+  }
+
+  // Case D: repeated non-matching pages stop at 5 pages per stationType / early on repeated batch
+  {
+    const other = [{ waybillNo: 'YT000000000001', status: '3', pickupCode: '1-1-1' }]
+    const { calls } = await runScenario({
+      searchPkgs: [{ waybillNo: no, status: '3', stationType: 'YZ', pickupCode: '' }],
+      stationByType: { YZ: { 1: other, 2: other, 3: other, 4: other, 5: other } },
+    })
+    assert.equal(calls.filter(c => c.stationType === 'YZ').length, 2, 'stops on no-progress page 2 instead of paging to 5')
+  }
+  {
+    // Different tracking numbers per page to avoid no-progress break -> capped at 5 pages
+    const client = new TaobaoPickupClient()
+    let pages = 0
+    client.fetchStationPage = async (_c, _st, page) => {
+      pages++
+      return [{ trackingNo: `YT0000000000${page}X`, status: '待取件', code: '1-1-1' }]
+    }
+    const out = await client.findInStationList({}, no, ['YZ'])
+    assert.equal(out, null)
+    assert.equal(pages, 5)
+  }
+
+  // Case E: non-ParseFailed list error (e.g. network) on a codeless search match -> still returns original match;
+  // but an actionable auth/bind/rate-limit error propagates rather than returning a misleading codeless card.
+  {
+    const { res } = await runScenario({
+      searchPkgs: [{ waybillNo: no, status: '3', stationType: 'YZ', pickupCode: '' }],
+      stationByType: {},
+      listRejects: true,
+    })
+    assert.ok(res)
+    assert.equal(res.trackingNo, no)
+    assert.equal(res.code, '')
+  }
+
+  // Case F: multiOneSearch returns no match but list has it (or empty -> null)
+  {
+    const { res } = await runScenario({
+      searchPkgs: [],
+      stationByType: { XY: { 1: [{ waybillNo: no, status: '3', stationType: 'XY', pickupCode: '9-3-77' }] } },
+    })
+    assert.equal(res.code, '9-3-77')
+  }
+  {
+    const { res } = await runScenario({ searchPkgs: [], stationByType: {} })
+    assert.equal(res, null)
+  }
+})
+
+test('Taobao searchWaybill/findInStationList fallback distinguishes ParseFailed from auth/bind/rate-limit', async () => {
+  const no = 'YT123456789012'
+  const wrapPkgs = pkgs => ({
+    ret: ['SUCCESS::调用成功'],
+    data: { data: { stationPackageAssembleList: pkgs.length ? [{ stationMessageDTO: { stationName: '列表驿站' }, groupList: [{ certainPickupWaybillList: pkgs }] }] : [] } },
+  })
+  const wrapSearch = pkgs => ({
+    ret: ['SUCCESS::调用成功'],
+    data: { data: { pkgResultResps: pkgs.length ? [{ stationName: '搜索驿站', certainPickupWaybillList: pkgs }] : [] } },
+  })
+
+  const makeClient = ({ searchError, searchPkgs = [], listBehavior }) => {
+    const client = new TaobaoPickupClient()
+    client.mtopRequest = async (_cred, api, _v, params) => {
+      if (api === 'mtop.cainiao.pickup.search.multiOneSearch') {
+        if (searchError) throw searchError
+        return wrapSearch(searchPkgs)
+      }
+      if (api === 'mtop.cainiao.pickup.search.queryMultiStationPackages') {
+        return listBehavior(params.stationType, params.pageNo)
+      }
+      throw new Error('unexpected api ' + api)
+    }
+    return client
+  }
+
+  // 1. multiOneSearch ParseFailed (business fail / non-JSON / success:false) -> falls back to station list
+  for (const msg of ['淘宝暂未返回可用数据，请稍后重试', '淘宝响应格式异常', '平台暂未返回可用数据，请稍后重试']) {
+    const client = makeClient({
+      searchError: new Error(msg),
+      listBehavior: (st, page) => (st === 'XY' && page === 1)
+        ? wrapPkgs([{ waybillNo: no, status: '3', stationType: 'XY', pickupCode: '4-2-88' }])
+        : wrapPkgs([]),
+    })
+    const res = await client.searchWaybill({}, no)
+    assert.equal(res?.code, '4-2-88')
+  }
+
+  // 1b. multiOneSearch checkCainiaoAccess success:false (ParseFailed) with empty list -> returns null
+  {
+    const client = new TaobaoPickupClient()
+    client.mtopRequest = async (_c, api) => {
+      if (api === 'mtop.cainiao.pickup.search.multiOneSearch') return { ret: ['SUCCESS::调用成功'], data: { success: false } }
+      return wrapPkgs([])
+    }
+    assert.equal(await client.searchWaybill({}, no), null)
+  }
+
+  // 2. multiOneSearch auth / bind / rate-limit errors must STILL rethrow (no list fallback)
+  for (const msg of ['淘宝登录态已过期，请重新登录', '请在淘宝/菜鸟官方页面绑定手机号后再试', '请在淘宝/菜鸟官方页面完成身份验证', '菜鸟驿站暂无档案，请先在淘宝或菜鸟打开一次驿站页', '请在淘宝/菜鸟官方页面确认授权', '请求过于频繁，请稍后再试', '淘宝接口限流，请稍后再试', 'network down']) {
+    let listCalled = false
+    const client = makeClient({
+      searchError: new Error(msg),
+      listBehavior: () => { listCalled = true; return wrapPkgs([]) },
+    })
+    await assert.rejects(() => client.searchWaybill({}, no), new RegExp(msg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    assert.equal(listCalled, false, `should not fall back to station list for ${msg}`)
+  }
+
+  // 3. multiOneSearch empty result -> list auth/bind/rate-limit/unsupported error handling
+  for (const msg of ['请在淘宝/菜鸟官方页面绑定手机号后再试', '淘宝登录态已过期，请重新登录', '请求过于频繁，请稍后再试', '请在淘宝/菜鸟官方页面确认授权']) {
+    const client = makeClient({
+      searchPkgs: [],
+      listBehavior: st => { if (st === 'XY') throw new Error(msg); return wrapPkgs([]) },
+    })
+    await assert.rejects(() => client.searchWaybill({}, no), new RegExp(msg))
+  }
+  // Unsupported station type / ParseFailed on one station type is swallowed; other station types still searched.
+  {
+    const client = makeClient({
+      searchPkgs: [],
+      listBehavior: (st, page) => {
+        if (st === 'XY') throw new Error('不支持的站点类型: XY')
+        if (st === 'YZ' && page === 1) throw new Error('淘宝暂未返回可用数据，请稍后重试')
+        if (st === 'XN' && page === 1) return wrapPkgs([{ waybillNo: no, status: '3', pickupCode: '6-1-9' }])
+        return wrapPkgs([])
+      },
+    })
+    assert.equal((await client.searchWaybill({}, no))?.code, '6-1-9')
+  }
+
+  // 4. Masked/codeless 待取件 search match + list finds nothing:
+  //    - actionable list error (even non-auth network or rate-limit? -> actionable auth/bind/rate-limit) surfaces
+  //    - list completes cleanly -> returns original search match
+  {
+    const masked = [{ waybillNo: no, status: '3', stationType: 'YZ', pickupCode: '' }]
+    const authErr = new Error('请在淘宝/菜鸟官方页面绑定手机号后再试')
+    const c1 = makeClient({
+      searchPkgs: masked,
+      listBehavior: () => { throw authErr },
+    })
+    await assert.rejects(() => c1.searchWaybill({}, no), /绑定手机号/)
+
+    const rateErr = new Error('请求过于频繁，请稍后再试')
+    const c2 = makeClient({ searchPkgs: masked, listBehavior: () => { throw rateErr } })
+    await assert.rejects(() => c2.searchWaybill({}, no), /过于频繁/)
+
+    const c3 = makeClient({ searchPkgs: masked, listBehavior: () => wrapPkgs([]) })
+    const kept = await c3.searchWaybill({}, no)
+    assert.equal(kept?.trackingNo, no)
+    assert.equal(kept?.code, '')
+  }
+
+  // 5. findInStationList direct: rethrowAuth true still swallows ParseFailed, rethrows auth errors (broadened regex)
+  {
+    const client = new TaobaoPickupClient()
+    client.fetchStationPage = async () => { throw new Error('请在淘宝/菜鸟官方页面确认授权') }
+    await assert.rejects(() => client.findInStationList({}, no, ['YZ']), /确认授权/)
+    client.fetchStationPage = async () => { throw new Error('站点类型不支持') }
+    assert.equal(await client.findInStationList({}, no, ['YZ'], { rethrowAuth: true }), null)
   }
 })

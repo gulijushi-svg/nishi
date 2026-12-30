@@ -160,6 +160,15 @@ export function createAppServer({
   const sfPickup = sfClient || new SfServerClient(fetchImpl)
   const pddPickup = pddClient || new PddServerClient(fetchImpl)
 
+  async function fetchWaterDevicesAfterAuth(token) {
+    try {
+      return { devices: await water.fetchDevices(token) }
+    } catch (err) {
+      if (err?.sessionExpired || err?.httpStatus === 401 || err?.name === 'WaterSessionExpired') throw err
+      return { devices: null, refreshFailed: true }
+    }
+  }
+
   const checkAdmin = req => {
     const auth = String(req.headers.authorization || '')
     const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : String(req.headers['x-admin-token'] || '').trim()
@@ -403,8 +412,7 @@ export function createAppServer({
         const { phone, code } = await readJsonBody(req)
         session.water = await water.login(phone, code)
         store.scheduleSave()
-        const devices = await water.fetchDevices(session.water.token).catch(() => [])
-        return done(200, { ok: true, accounts: sessionSummary(session), devices })
+        return done(200, { ok: true, accounts: sessionSummary(session), ...(await fetchWaterDevicesAfterAuth(session.water.token)) })
       }
       if (req.method === 'POST' && pathname === '/api/water/logout') {
         session.water = null
@@ -412,27 +420,32 @@ export function createAppServer({
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'GET' && pathname === '/api/water/devices') {
-        if (!session.water) return done(401, { ok: false, error: '请先登录慧生活798账号' })
+        if (!session.water) return done(401, { ok: false, error: '请先登录慧生活798账号', accounts: sessionSummary(session) })
         return done(200, { ok: true, devices: await water.fetchDevices(session.water.token) })
       }
       if (req.method === 'POST' && pathname === '/api/water/status') {
-        if (!session.water) return done(401, { ok: false, error: '请先登录慧生活798账号' })
+        if (!session.water) return done(401, { ok: false, error: '请先登录慧生活798账号', accounts: sessionSummary(session) })
         const { id } = await readJsonBody(req)
         return done(200, { ok: true, status: await water.deviceStatus(session.water.token, id) })
       }
       if (req.method === 'POST' && pathname === '/api/water/bind') {
-        if (!session.water) return done(401, { ok: false, error: '请先登录慧生活798账号' })
+        if (!session.water) return done(401, { ok: false, error: '请先登录慧生活798账号', accounts: sessionSummary(session) })
         const body = await readJsonBody(req)
         const bound = await water.bindDevice(session.water.token, body.id, Boolean(body.fromScan))
-        const devices = await water.fetchDevices(session.water.token).catch(() => [])
         store.scheduleSave()
-        return done(200, { ok: true, ...bound, devices })
+        return done(200, { ok: true, ...bound, ...(await fetchWaterDevicesAfterAuth(session.water.token)) })
       }
       if (req.method === 'POST' && pathname === '/api/water/start') {
-        if (!session.water?.token) return done(401, { ok: false, error: '请先登录慧生活798账号' })
+        if (!session.water?.token) return done(401, { ok: false, error: '请先登录慧生活798账号', accounts: sessionSummary(session) })
         const { id } = await readJsonBody(req)
         if (!String(id || '').trim()) return done(400, { ok: false, error: '请先选择饮水机' })
-        const out = await water.startDeviceSafe(session.water, String(id).trim(), () => store.scheduleSave())
+        const sw = session.water
+        const out = await water.startDeviceSafe(
+          sw,
+          String(id).trim(),
+          () => store.scheduleSave(),
+          () => session.water === sw && session.water.token === sw.token,
+        )
         store.scheduleSave()
         return done(200, { ok: true, ...out })
       }
@@ -533,7 +546,7 @@ export function createAppServer({
         const pending = session.pickup?.taobao?.pending
         const outcome = await taobaoPickup.completeSmsLogin(pending, code)
         if (outcome.status === 'select') {
-          session.pickup.taobao.pending = outcome.pending
+          session.pickup = { ...(session.pickup || {}), taobao: { ...(session.pickup?.taobao || {}), pending: outcome.pending } }
           return done(200, { ok: true, needsAccountSelect: true, accounts: outcome.accounts })
         }
         if (outcome.status === 'risk') {
@@ -568,14 +581,14 @@ export function createAppServer({
       }
       if (req.method === 'GET' && pathname === '/api/pickup/taobao/packages') {
         const cred = session.pickup?.taobao?.cred
-        if (!cred?.cookieHeader) return done(401, { ok: false, error: '请先登录淘宝账号' })
+        if (!cred?.cookieHeader) return done(401, { ok: false, error: '请先登录淘宝账号', accounts: sessionSummary(session) })
         const items = await taobaoPickup.fetchPackages(cred)
         store.scheduleSave()
         return done(200, { ok: true, items })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/taobao/search') {
         const cred = session.pickup?.taobao?.cred
-        if (!cred?.cookieHeader) return done(401, { ok: false, error: '请先登录淘宝账号' })
+        if (!cred?.cookieHeader) return done(401, { ok: false, error: '请先登录淘宝账号', accounts: sessionSummary(session) })
         const { trackingNo } = await readJsonBody(req)
         const item = await taobaoPickup.searchWaybill(cred, trackingNo)
         store.scheduleSave()
@@ -583,7 +596,7 @@ export function createAppServer({
       }
       if (req.method === 'POST' && pathname === '/api/pickup/taobao/detail') {
         const cred = session.pickup?.taobao?.cred
-        if (!cred?.cookieHeader) return done(401, { ok: false, error: '请先登录淘宝账号' })
+        if (!cred?.cookieHeader) return done(401, { ok: false, error: '请先登录淘宝账号', accounts: sessionSummary(session) })
         const body = await readJsonBody(req)
         const detail = await taobaoPickup.fetchDetail(cred, body)
         store.scheduleSave()
@@ -591,7 +604,7 @@ export function createAppServer({
       }
       if (req.method === 'GET' && pathname === '/api/pickup/taobao/identity') {
         const cred = session.pickup?.taobao?.cred
-        if (!cred?.cookieHeader) return done(401, { ok: false, error: '请先登录淘宝账号' })
+        if (!cred?.cookieHeader) return done(401, { ok: false, error: '请先登录淘宝账号', accounts: sessionSummary(session) })
         const kind = url.searchParams.get('kind') === 'cainiao' ? 'cainiao' : 'taobao'
         const identity = kind === 'cainiao'
           ? await taobaoPickup.fetchCainiaoOutbound(cred)
@@ -619,14 +632,32 @@ export function createAppServer({
         store.scheduleSave()
         return done(200, {
           ok: true, accounts: sessionSummary(session),
-          staticSeg: out?.staticSeg || session.pickup?.sf?.staticSeg || null,
+          staticSeg: out?.staticSeg || null,
         })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/sf/identity') {
         const st = session.pickup?.sf
         if (!st?.mimpCookieHeader) {
           if (st?.staticSeg) return done(200, { ok: true, staticSeg: st.staticSeg, mimpOnline: false })
-          return done(401, { ok: false, error: '请先登录顺丰账号' })
+          if (st?.yjyToken) {
+            try {
+              const out = await sfPickup.fetchYjyIdentity(st)
+              store.scheduleSave()
+              return done(200, {
+                ok: true,
+                content: out.content,
+                identityCode: out.identityCode,
+                ...(out.staticSeg ? { staticSeg: out.staticSeg } : {}),
+                type: 'barcode',
+                mimpOnline: false,
+              })
+            } catch (err) {
+              if (err?.sessionExpired || err?.httpStatus === 401) throw err
+              if (st?.staticSeg) return done(200, { ok: true, staticSeg: st.staticSeg, mimpOnline: false })
+              throw err
+            }
+          }
+          return done(401, { ok: false, error: '请先登录顺丰账号', accounts: sessionSummary(session) })
         }
         const out = await sfPickup.refreshIdentity(st)
         store.scheduleSave()
@@ -644,20 +675,27 @@ export function createAppServer({
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'GET' && pathname === '/api/pickup/sf/packages') {
-        if (!hasSf()) return done(401, { ok: false, error: '请先登录顺丰账号' })
+        if (!hasSf()) return done(401, { ok: false, error: '请先登录顺丰账号', accounts: sessionSummary(session) })
         const items = await sfPickup.fetchPackages(session.pickup.sf)
         store.scheduleSave()
-        return done(200, { ok: true, items: Array.isArray(items) ? items : [] })
+        return done(200, {
+          ok: true,
+          items: Array.isArray(items) ? [...items] : (items || []),
+          accounts: sessionSummary(session),
+          ...(Array.isArray(items?.failedSources) && items.failedSources.length
+            ? { failedSources: [...items.failedSources], channelStatus: items.channelStatus || undefined }
+            : {}),
+        })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/sf/search') {
-        if (!hasSf()) return done(401, { ok: false, error: '请先登录顺丰账号' })
+        if (!hasSf()) return done(401, { ok: false, error: '请先登录顺丰账号', accounts: sessionSummary(session) })
         const { trackingNo } = await readJsonBody(req)
         const item = await sfPickup.searchWaybill(session.pickup.sf, String(trackingNo || '').trim())
         store.scheduleSave()
         return done(200, { ok: true, item: item || null })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/sf/detail') {
-        if (!hasSf()) return done(401, { ok: false, error: '请先登录顺丰账号' })
+        if (!hasSf()) return done(401, { ok: false, error: '请先登录顺丰账号', accounts: sessionSummary(session) })
         const { trackingNo } = await readJsonBody(req)
         const detail = await sfPickup.fetchDetail(session.pickup.sf, String(trackingNo || '').trim())
         store.scheduleSave()
@@ -687,11 +725,11 @@ export function createAppServer({
       if (req.method === 'POST' && pathname === '/api/pickup/pdd/verify/sms') {
         const { code } = await readJsonBody(req)
         const res = await pddPickup.submitVerifySms(session.pickup?.pdd, String(code || '').trim())
-        if (res?.connected) {
+        if (res?.connected || res?.status === 'connected') {
           store.scheduleSave()
           return done(200, { ok: true, connected: true, accounts: sessionSummary(session) })
         }
-        return done(200, { ok: true, connected: false })
+        return done(200, { ok: true, ...res, connected: false })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/pdd/verify/finish') {
         const res = await pddPickup.retryOfficialVerify(session.pickup?.pdd)
@@ -707,24 +745,24 @@ export function createAppServer({
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'GET' && pathname === '/api/pickup/pdd/packages') {
-        if (!hasPdd()) return done(401, { ok: false, error: '请先扫码登录拼多多' })
+        if (!hasPdd()) return done(401, { ok: false, error: '请先扫码登录拼多多', accounts: sessionSummary(session) })
         const items = await pddPickup.fetchPackages(session.pickup.pdd)
         return done(200, { ok: true, items: Array.isArray(items) ? items : [] })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/pdd/search') {
-        if (!hasPdd()) return done(401, { ok: false, error: '请先扫码登录拼多多' })
+        if (!hasPdd()) return done(401, { ok: false, error: '请先扫码登录拼多多', accounts: sessionSummary(session) })
         const { trackingNo } = await readJsonBody(req)
         const item = await pddPickup.searchWaybill(session.pickup.pdd, String(trackingNo || '').trim())
         return done(200, { ok: true, item: item || null })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/pdd/detail') {
-        if (!hasPdd()) return done(401, { ok: false, error: '请先扫码登录拼多多' })
+        if (!hasPdd()) return done(401, { ok: false, error: '请先扫码登录拼多多', accounts: sessionSummary(session) })
         const body = await readJsonBody(req)
         const detail = await pddPickup.fetchDetail(session.pickup.pdd, body)
         return done(200, { ok: true, detail })
       }
       if (req.method === 'GET' && pathname === '/api/pickup/pdd/identity') {
-        if (!hasPdd()) return done(401, { ok: false, error: '请先扫码登录拼多多' })
+        if (!hasPdd()) return done(401, { ok: false, error: '请先扫码登录拼多多', accounts: sessionSummary(session) })
         const identity = await pddPickup.fetchIdentity(session.pickup.pdd)
         return done(200, { ok: true, identity })
       }
@@ -732,17 +770,30 @@ export function createAppServer({
       return done(404, { ok: false, error: '未找到接口' })
     } catch (err) {
       const msg = err instanceof Error ? err.message : '服务请求失败'
+      const isWaterRoute = pathname.startsWith('/api/water/')
+      const isWaterSessionExpiry = Boolean(err?.sessionExpired || err?.httpStatus === 401 || err?.name === 'WaterSessionExpired')
       // Explicit structured status wins. -87 代扣签约过期 is a payment contract issue (400), never session logout.
+      // Water routes never infer session expiry from message text (e.g. -87 代扣签约已过期).
       let status
-      if (typeof err?.httpStatus === 'number' && err.httpStatus >= 400 && err.httpStatus < 600) status = err.httpStatus
+      if (Number(err?.code) === -87) status = 400
+      else if (typeof err?.httpStatus === 'number' && err.httpStatus >= 400 && err.httpStatus < 600) status = err.httpStatus
+      else if (isWaterRoute) status = isWaterSessionExpiry ? 401 : 400
       else if (err?.sessionExpired) status = 401
-      else if (Number(err?.code) === -87) status = 400
       else status = /过期|失效|请先登录/.test(msg) ? 401 : 400
 
-      // Only clear the specific credential that produced a 401 (SF YJY vs MIMP cookie are independent).
+      const isStoredTaobaoSessionRoute = pathname === '/api/pickup/taobao/packages'
+        || pathname === '/api/pickup/taobao/search'
+        || pathname === '/api/pickup/taobao/detail'
+        || pathname === '/api/pickup/taobao/identity'
+
+      // Only clear the specific credential that produced a session-expiry 401.
+      // Non-session auth endpoints (/taobao/select, /login, /sms, /cookie) never wipe stored Taobao cred.
       if (status === 401) {
-        if (pathname.startsWith('/api/water/') && session.water) {
+        if (isWaterRoute && session.water && isWaterSessionExpiry) {
           session.water = null
+          store.scheduleSave()
+        } else if (isStoredTaobaoSessionRoute && session.pickup?.taobao) {
+          session.pickup.taobao.cred = null
           store.scheduleSave()
         } else if (pathname.startsWith('/api/pickup/sf/') && session.pickup?.sf) {
           if (pathname === '/api/pickup/sf/yjy' || err?.fromYjy) session.pickup.sf.yjyToken = undefined
@@ -754,6 +805,9 @@ export function createAppServer({
         }
       }
       const payload = { ok: false, error: msg }
+      if (status === 401 && (pathname.startsWith('/api/pickup/') || pathname.startsWith('/api/water/'))) {
+        payload.accounts = sessionSummary(session)
+      }
       if (err?.code !== undefined && err?.code !== '') payload.code = err.code
       if (err?.retryAfterSec) payload.retryAfterSec = err.retryAfterSec
       return done(status, payload)

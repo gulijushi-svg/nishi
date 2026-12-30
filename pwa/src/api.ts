@@ -1,5 +1,5 @@
 import {
-  handleDirectServiceApi, isDirectServicePath, withLocalServiceAccounts,
+  getWashSession, handleDirectServiceApi, isDirectServicePath, withLocalServiceAccounts,
 } from './directClients'
 import type { AccountsSummary } from './types'
 
@@ -12,7 +12,10 @@ export class ApiError extends Error {
 let lastServerAccounts: AccountsSummary | undefined
 let pickupRevision = 0
 const PICKUP_CHANGE = 'nishi.pwa.pickup.change'
+const SERVICE_ACCOUNTS_EVENT = 'nishi:service-accounts'
 const disconnected = { taobao: { connected: false } }
+type PickupListener = (pickup: AccountsSummary['pickup']) => void
+const pickupListeners = new Set<PickupListener>()
 
 // The SMS endpoint also calls its list of pending choices "accounts".
 // Only actual session summaries may update the shared service cache.
@@ -27,6 +30,28 @@ function isPickupApi(path: string) {
   return path.startsWith('/api/pickup/')
 }
 
+function currentServiceAccounts(): AccountsSummary {
+  const base: AccountsSummary = lastServerAccounts ? { ...lastServerAccounts } : {
+    teaching: { connected: false }, xuexitong: { connected: false }, water: { connected: false },
+    wash: { connected: false }, pocket: { connected: false }, pickup: disconnected,
+  }
+  return withLocalServiceAccounts({ ...base }) as AccountsSummary
+}
+
+// CustomEvent detail is a complete AccountsSummary (server cache + local wash/pocket sessions).
+// Listeners in App.tsx should simply call setAccounts(event.detail).
+function notifyServiceAccounts() {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent(SERVICE_ACCOUNTS_EVENT, { detail: currentServiceAccounts() }))
+}
+
+function notifyPickupListeners() {
+  const pickup = lastServerAccounts?.pickup ?? disconnected
+  for (const listener of pickupListeners) {
+    try { listener(pickup) } catch { /* isolate listener failures */ }
+  }
+}
+
 function announcePickupChange(connected: boolean) {
   pickupRevision++
   // Notify other tabs using only a one-time marker. Expiry must not trigger
@@ -38,6 +63,7 @@ function announcePickupChange(connected: boolean) {
 }
 
 export function watchPickupSession(onChange: (pickup: AccountsSummary['pickup']) => void) {
+  pickupListeners.add(onChange)
   const reset = () => {
     pickupRevision++
     if (lastServerAccounts) lastServerAccounts = { ...lastServerAccounts, pickup: disconnected }
@@ -60,6 +86,7 @@ export function watchPickupSession(onChange: (pickup: AccountsSummary['pickup'])
   window.addEventListener('pageshow', shown)
   window.addEventListener('nishi:pickup-expired', reset)
   return () => {
+    pickupListeners.delete(onChange)
     window.removeEventListener('storage', storage)
     window.removeEventListener('pageshow', shown)
     window.removeEventListener('nishi:pickup-expired', reset)
@@ -71,13 +98,38 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
   if (isDirectServicePath(path)) {
     try {
       const result = (await handleDirectServiceApi(path, (body ?? {}) as Record<string, unknown>)) as Record<string, unknown>
-      result.accounts = withLocalServiceAccounts(lastServerAccounts && { ...lastServerAccounts })
+      const prevWater = lastServerAccounts?.water?.connected === true
+      const prevWash = lastServerAccounts?.wash?.connected === true
+      const prevPocket = lastServerAccounts?.pocket?.connected === true
+      const merged = withLocalServiceAccounts(lastServerAccounts && { ...lastServerAccounts })
+      if (lastServerAccounts) lastServerAccounts = merged
+      result.accounts = merged
+      if (path.startsWith('/api/wash/') || path.startsWith('/api/pocket/')) {
+        const changed = (merged.water?.connected === true) !== prevWater
+          || (merged.wash?.connected === true) !== prevWash
+          || (merged.pocket?.connected === true) !== prevPocket
+        if (changed) {
+          if (!lastServerAccounts) lastServerAccounts = merged
+          notifyServiceAccounts()
+        }
+      }
       return result as T
     } catch (err) {
       const status = (err as { status?: number })?.status
       if (status === 401 && lastServerAccounts) {
-        if (path.startsWith('/api/wash/')) lastServerAccounts = { ...lastServerAccounts, wash: { connected: false } }
-        if (path.startsWith('/api/pocket/')) lastServerAccounts = { ...lastServerAccounts, pocket: { connected: false } }
+        const failedWashToken = (err as { washToken?: string })?.washToken
+        const currentWashToken = getWashSession()?.token
+        const staleWash401 = Boolean(failedWashToken && currentWashToken && failedWashToken !== currentWashToken)
+        let changed = false
+        if (path.startsWith('/api/wash/') && !staleWash401) {
+          lastServerAccounts = { ...lastServerAccounts, wash: { connected: false } }
+          changed = true
+        }
+        if (path.startsWith('/api/pocket/')) {
+          lastServerAccounts = { ...lastServerAccounts, pocket: { connected: false } }
+          changed = true
+        }
+        if (changed) notifyServiceAccounts()
       }
       throw err
     }
@@ -108,17 +160,60 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
     throw new ApiError('快递账号已更换，请重试', 409)
   }
   if (!res.ok || data?.ok === false) {
-    if (pickupRequest && res.status === 401 && lastServerAccounts?.pickup?.taobao?.connected) {
-      window.dispatchEvent(new Event('nishi:pickup-expired'))
-      announcePickupChange(false)
+    if (path.startsWith('/api/water/') && res.status === 401) {
+      const serverWater = data?.accounts?.water
+      const water = serverWater && typeof serverWater.connected === 'boolean'
+        ? serverWater
+        : { connected: false }
+      lastServerAccounts = lastServerAccounts
+        ? { ...lastServerAccounts, water }
+        : {
+            teaching: { connected: false }, xuexitong: { connected: false }, wash: { connected: false },
+            pocket: { connected: false }, water, pickup: disconnected,
+          }
+      notifyServiceAccounts()
     }
-    // Structured session expiry for secondary pickup platforms: drop just that platform's session cache.
+    // Structured session expiry for secondary pickup platforms: update only that platform's session cache.
     if (!pickupRequest && anyPickupRequest && res.status === 401) {
-      if (lastServerAccounts?.pickup) {
+      if (isAccountSummary(data?.accounts)) {
+        lastServerAccounts = {
+          ...data.accounts,
+          pickup: { ...(lastServerAccounts?.pickup || {}), ...(data.accounts.pickup || {}) },
+        }
+      } else if (lastServerAccounts?.pickup) {
         const next = { ...lastServerAccounts.pickup }
-        if (path.startsWith('/api/pickup/sf/') && next.sf) next.sf = { connected: false }
-        if (path.startsWith('/api/pickup/pdd/') && next.pdd) next.pdd = { connected: false }
+        if (path.startsWith('/api/pickup/sf/')) {
+          const serverSf = data?.accounts?.pickup?.sf
+          if (serverSf && typeof serverSf.connected === 'boolean') next.sf = serverSf
+        }
+        if (path.startsWith('/api/pickup/pdd/')) {
+          const serverPdd = data?.accounts?.pickup?.pdd
+          next.pdd = serverPdd && typeof serverPdd.connected === 'boolean' ? serverPdd : { connected: false }
+        }
         lastServerAccounts = { ...lastServerAccounts, pickup: next }
+      }
+      notifyPickupListeners()
+    }
+    if (pickupRequest && res.status === 401) {
+      if (isAccountSummary(data?.accounts)) {
+        lastServerAccounts = {
+          ...(lastServerAccounts || {} as AccountsSummary),
+          ...data.accounts,
+          pickup: { ...(lastServerAccounts?.pickup || {}), ...(data.accounts.pickup || {}) },
+        }
+        notifyPickupListeners()
+      }
+      const isStoredSessionEndpoint = path.includes('/api/pickup/taobao/packages')
+        || path.includes('/api/pickup/taobao/identity')
+        || path.includes('/api/pickup/taobao/detail')
+        || path.includes('/api/pickup/taobao/search')
+      const serverTaobao = data?.accounts?.pickup?.taobao
+      const taobaoDisconnected = serverTaobao
+        ? serverTaobao.connected === false
+        : Boolean(lastServerAccounts?.pickup?.taobao?.connected)
+      if (isStoredSessionEndpoint && taobaoDisconnected) {
+        window.dispatchEvent(new Event('nishi:pickup-expired'))
+        announcePickupChange(false)
       }
     }
     throw new ApiError(

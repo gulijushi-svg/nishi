@@ -9,7 +9,8 @@ export function washOrderStatusText(status: number): string {
   if (status === 1) return '已超时'
   if (status === 2) return '已支付'
   if (status === 3) return '已完成'
-  return '处理中'
+  if (status === 4) return '已取消'
+  return `订单 ${status}`
 }
 
 export function isWashPaidStatus(status: number): boolean {
@@ -17,7 +18,8 @@ export function isWashPaidStatus(status: number): boolean {
 }
 
 export function isWashExpiredStatus(status: number): boolean {
-  return status === 1
+  // 1 已超时与 4 已取消均为已关闭订单（与 Android 1..4 终态一致）。
+  return status === 1 || status === 4
 }
 
 /** 从 orderStr 的 biz_content 中提取金额用于展示；绝不修改传给 tradePay 的原串。 */

@@ -4,17 +4,38 @@ import {
   PackageCheck, RefreshCw, ShieldCheck, Smartphone, X,
 } from 'lucide-preact'
 import { api } from '../../api'
-import { extractSfStaticSeg } from '../../../pickup.js'
+import { encodeCode128Modules, extractSfStaticSeg } from '../../../pickup.js'
 import type { AccountsSummary } from '../../types'
 import { maskPhone } from '../../components/Primitives'
 import { GeetestCaptcha } from '../../components/GeetestCaptcha'
 import type { GeetestValidate } from '../../components/GeetestCaptcha'
 import '../../styles/sf-hub.css'
 
-type SfAccount = { connected: boolean; phone?: string; mobile?: string; hasYjy?: boolean }
+type SfAccount = { connected: boolean; phone?: string; mobile?: string; hasYjy?: boolean; hasMimp?: boolean }
 
 function readSfAccount(accounts: AccountsSummary): SfAccount | undefined {
   return (accounts?.pickup as { sf?: SfAccount } | undefined)?.sf
+}
+
+function SfInlineBarcode({ value }: { value: string }) {
+  const mods = encodeCode128Modules(value)
+  if (!mods.length) return null
+  const h = 72
+  return (
+    <svg
+      class="pickup-barcode-svg"
+      viewBox={`0 0 ${mods.length} ${h}`}
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={`条形码 ${value}`}
+      style={{ width: '100%', maxWidth: 360, height: 84, display: 'block', margin: '10px auto', background: '#fff' }}
+    >
+      <rect width={mods.length} height={h} fill="#ffffff" />
+      <g fill="#111827">
+        {mods.map((bit, i) => (bit ? <rect key={i} x={i} y={0} width={1} height={h} /> : null))}
+      </g>
+    </svg>
+  )
 }
 
 export function SfHub({
@@ -50,6 +71,7 @@ export function SfHub({
   const segInputRef = useRef<HTMLInputElement>(null)
   const [yjyOpen, setYjyOpen] = useState(false)
   const [yjyToken, setYjyToken] = useState('')
+  const [rawIdentityCode, setRawIdentityCode] = useState('')
 
   const mountedRef = useRef(true)
   const cooldownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -177,16 +199,24 @@ export function SfHub({
 
   const handleExtractIdentity = async (source: 'top' | 'seg') => {
     if (busyAction) return
+    setRawIdentityCode('')
     if (source === 'top') setBusyAction('identity')
     else setBusyAction('identity-seg')
     try {
-      const res = await api<{ ok: boolean; staticSeg?: string | null }>('/api/pickup/sf/identity', {}, session)
+      const res = await api<{ ok: boolean; staticSeg?: string | null; content?: string; identityCode?: string }>('/api/pickup/sf/identity', {}, session)
       if (!mountedRef.current) return
       if (typeof res.staticSeg === 'string' && res.staticSeg.trim()) {
+        setRawIdentityCode('')
         onSaveSfSeg(res.staticSeg)
         onToast('已更新顺丰离线身份码')
       } else {
-        onToast('服务端未返回静态段，请稍后重试', true)
+        const raw = (res.identityCode || res.content || '').trim()
+        if (raw) {
+          setRawIdentityCode(raw)
+          onToast('已获取顺丰在线身份码')
+        } else {
+          onToast('服务端未返回静态段，请稍后重试', true)
+        }
       }
     } catch (err) {
       if (mountedRef.current) onToast(err instanceof Error ? err.message : '提取身份静态段失败', true)
@@ -201,6 +231,7 @@ export function SfHub({
     try {
       const res = await api<{ ok: boolean; accounts: AccountsSummary }>('/api/pickup/sf/logout', {}, session)
       if (!mountedRef.current) return
+      setRawIdentityCode('')
       if (res.accounts) onAccountsChange(res.accounts)
       onToast(sfSeg ? '已退出顺丰登录（本机离线身份码保留，仍可亮码）' : '已退出顺丰登录')
     } catch (err) {
@@ -263,6 +294,9 @@ export function SfHub({
                 {phoneLabel && <span class="sf-phone">· {maskPhone(phoneLabel)}</span>}
               </div>
               <p>校园待取件与在线身份码已同步，离线亮码可随时使用</p>
+              {sf?.hasMimp === false && sf?.hasYjy && (
+                <p class="sf-note" role="status">校园取件码通道已断开，可重新短信登录恢复</p>
+              )}
             </div>
             {sf?.hasYjy && <span class="sf-badge">驿收发已绑</span>}
           </div>
@@ -394,6 +428,15 @@ export function SfHub({
             保存静态段
           </button>
         </div>
+        {rawIdentityCode && (
+          <div class="sf-raw-identity" style={{ marginTop: 10, padding: 10, background: '#fff', borderRadius: 12 }}>
+            <SfInlineBarcode value={rawIdentityCode} />
+            <strong class="pass-scan-text mono" style={{ display: 'block', textAlign: 'center' }}>{rawIdentityCode}</strong>
+            <p class="sf-note" style={{ textAlign: 'center', margin: '6px 0 0' }}>
+              {segConfigured ? '驿收发在线身份码（本机离线静态段保持不变）' : '驿收发在线身份码（静态段不可提取）'}
+            </p>
+          </div>
+        )}
         <div class="sf-seg-foot">
           <span>静态段仅保存在本机，用于本地按秒计算离线身份码</span>
           {connected && (
