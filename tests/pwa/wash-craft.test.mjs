@@ -1,3 +1,4 @@
+import { mockWashBatch } from './wash-fixtures.mjs'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -226,7 +227,7 @@ test('wash 401 and code 2 clear local wash token and throw status 401; pocket 40
   const origFetch = globalThis.fetch
   try {
     setWashSession({ token: 'expired-token', phone: '13800138000' })
-    globalThis.fetch = async () => mockJsonResponse({ msg: 'Unauthorized' }, 401)
+    globalThis.fetch = mockWashBatch(() => mockJsonResponse({ msg: 'Unauthorized' }, 401))
     await assert.rejects(
       () => handleDirectServiceApi('/api/wash/inspect', { input: '88' }),
       err => {
@@ -238,7 +239,7 @@ test('wash 401 and code 2 clear local wash token and throw status 401; pocket 40
     assert.equal(getWashSession(), null)
 
     setWashSession({ token: 'code2-token', phone: '13800138000' })
-    globalThis.fetch = async () => mockJsonResponse({ code: 2, msg: 'token invalid' }, 200)
+    globalThis.fetch = mockWashBatch(() => mockJsonResponse({ code: 2, msg: 'token invalid' }, 200))
     await assert.rejects(() => handleDirectServiceApi('/api/wash/home', {}), /已失效/)
     assert.equal(getWashSession(), null)
 

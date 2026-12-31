@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'preact/hooks'
+import { useEffect, useMemo, useState } from 'preact/hooks'
 import {
   ArrowRight, Bell, CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp,
   Clock3, Compass, DoorOpen, Droplets, FlaskConical, GraduationCap, KeyRound, MapPin, Megaphone, Package,
@@ -6,6 +6,7 @@ import {
 } from 'lucide-preact'
 import { addDays, coursesOn, dateKey, nextCourse, weekOf, weekday } from '../../calendar.js'
 import { summarizeGrades } from '../../grades.js'
+import { api } from '../api'
 import { useMinute } from '../useMinute'
 import { useServiceReorder } from '../useServiceReorder'
 import type { HomeServiceId } from '../homeServices'
@@ -187,10 +188,58 @@ export function LiveUtilities({ state, accounts, waterSummary, washSummary, onOp
   )
 }
 
+type Today = {
+  date: string
+  week: number | null
+  sources: { teaching: string; xuexitong: string }
+  courses: Omit<CourseBlock, 'campus'>[]
+  tasks: Omit<AppState['notices']['tasks'][number], 'url'>[]
+}
+
+// Keep the complete local calendar, custom periods and manual edits authoritative.
+// A partial response may fill a missing day, never replace the stored term.
+function useToday(props: HomeProps, today: string) {
+  const { state, accounts } = props
+  const teaching = accounts.teaching.connected ? accounts.teaching.account : ''
+  const xxt = accounts.xuexitong.connected ? accounts.xuexitong.account : ''
+  const missing = !state.courses.length && !state.teachingTerm && Boolean(teaching)
+  const scope = JSON.stringify([today, teaching, xxt, state.demo, state.notices.syncedAt])
+  const [last, setLast] = useState<{ scope: string; value: Today } | null>(null)
+  useEffect(() => {
+    if (state.demo || (!missing && !xxt)) return
+    const ac = new AbortController()
+    // Give a pending full schedule sync a chance to finish first.
+    const timer = window.setTimeout(() => {
+      api<Today>('/api/campus/today', undefined, ac.signal).then(value => {
+        if (!ac.signal.aborted && value.date === today) setLast({ scope, value })
+      }).catch(() => { /* retain the offline view */ })
+    }, missing ? 1500 : 0)
+    return () => { window.clearTimeout(timer); ac.abort() }
+  }, [scope, missing])
+
+  return useMemo(() => {
+    if (!last || last.scope !== scope) return state
+    const { value } = last
+    const useCourses = missing && value.sources.teaching === 'ok'
+      && value.week === weekOf(state.termStart, today) && Array.isArray(value.courses)
+    const useTasks = xxt && value.sources.xuexitong === 'ok' && Array.isArray(value.tasks)
+    return {
+      ...state,
+      courses: useCourses ? value.courses.map(c => ({ ...c, campus: '' })) : state.courses,
+      notices: useTasks ? { ...state.notices, tasks: value.tasks.map(t => ({ ...t, url: '' })) } : state.notices,
+    }
+  }, [last, scope, state, today, missing, xxt])
+}
+
 export function HomeView(props: HomeProps) {
-  const { state, accounts, announcement, onOpenSchedule, onSelectCourse, onOpenAnnouncement, onOpenDemoSheet } = props
+  const { accounts, announcement, onOpenSchedule, onOpenAnnouncement, onOpenDemoSheet } = props
   const now = useMinute()
   const today = dateKey(now)
+  const state = useToday(props, today)
+  const onSelectCourse = (course: CourseBlock) => {
+    if (props.state.courses.includes(course)) props.onSelectCourse(course)
+    else onOpenSchedule(today)
+  }
   const hour = now.getHours()
   const nowMinutes = hour * 60 + now.getMinutes()
   const greet = hour < 6 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好'
@@ -579,7 +628,7 @@ export function HomeView(props: HomeProps) {
           </button>
         )}
 
-        <LiveUtilities {...props} />
+        <LiveUtilities {...props} state={state} />
 
         <div class={`home-ledger-grid ${prioritizeTodos ? 'todos-first' : ''}`}>
           {prioritizeTodos ? [todoSection, todaySection] : [todaySection, todoSection]}

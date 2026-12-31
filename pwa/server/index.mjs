@@ -12,6 +12,42 @@ import { ElectricityClient, WaterClient, WashClient, PocketClient, createService
 import { TaobaoPickupClient } from './pickup.mjs'
 import { SfServerClient } from './sf.mjs'
 import { PddServerClient } from './pdd.mjs'
+import {
+  accountRevision,
+  accountChanged,
+  assertBoundAccountCurrent,
+  assertPickupCurrent,
+  assertPocketCurrent,
+  assertServiceSessionCurrent,
+  assertSfCurrent,
+  bumpAccountRevision,
+  clonePddState,
+  cloneSfState,
+  isAccountChangedError,
+  isBoundAccountCurrent,
+  isPddCurrent,
+  isPocketCurrent,
+  isPickupCurrent,
+  isServiceSessionCurrent,
+  isSfCurrent,
+  mergeSfState,
+  snapshotPocket,
+  snapshotPdd,
+  snapshotPickup,
+  snapshotServiceSession,
+  snapshotSf,
+  snapshotTeaching,
+  snapshotXuexitong,
+} from './accountGuards.mjs'
+import {
+  TODAY_UPSTREAM_TIMEOUT_MS,
+  buildTodayView,
+  cloneCookieJar,
+  createAbortableFetch,
+  normalizePickupIdentity,
+  parseIdentityProvider,
+  withTimeout,
+} from './campus.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PWA_ROOT = path.resolve(__dirname, '..')
@@ -35,6 +71,8 @@ const MIME = {
   '.ico': 'image/x-icon',
 }
 
+// A request can outlive a login change while reading its body or waiting for an upstream.
+const stillCurrent = Symbol('stillCurrent')
 async function readJsonBody(req) {
   const chunks = []
   let total = 0
@@ -43,6 +81,7 @@ async function readJsonBody(req) {
     if (total > MAX_BODY_BYTES) throw new Error('请求体过大')
     chunks.push(chunk)
   }
+  if (req[stillCurrent] && !req[stillCurrent]()) throw accountChanged()
   const text = Buffer.concat(chunks).toString('utf8').trim()
   if (!text) return {}
   try { return JSON.parse(text) } catch { throw new Error('请求 JSON 格式错误') }
@@ -138,6 +177,15 @@ async function serveStatic(res, staticDir, pathname) {
   }
 }
 
+// Login normally mints an additional identity. The PWA uses SF only for parcels.
+// Keep a separate client so a legacy login in flight retains its original behavior.
+class ParcelOnlySfClient extends SfServerClient {
+  async refreshIdentity(state) {
+    delete state.staticSeg
+    return { staticSeg: null }
+  }
+}
+
 export function createAppServer({
   fetchImpl = fetch,
   staticDir = DEFAULT_STATIC_DIR,
@@ -149,6 +197,7 @@ export function createAppServer({
   electricityOptions,
   sfClient,
   pddClient,
+  todayTimeoutMs = TODAY_UPSTREAM_TIMEOUT_MS,
 } = {}) {
   const store = new PersistentStore({ dataDir, sessionSecret, adminToken })
   const serviceFetch = createServiceFetch(fetchImpl, { relayUrl, relaySecret })
@@ -158,7 +207,110 @@ export function createAppServer({
   const pocket = new PocketClient(serviceFetch)
   const taobaoPickup = new TaobaoPickupClient(fetchImpl)
   const sfPickup = sfClient || new SfServerClient(fetchImpl)
+  const sfParcels = sfClient || new ParcelOnlySfClient(fetchImpl)
   const pddPickup = pddClient || new PddServerClient(fetchImpl)
+  const todayTimeout = Number.isFinite(Number(todayTimeoutMs)) && Number(todayTimeoutMs) > 0
+    ? Number(todayTimeoutMs)
+    : TODAY_UPSTREAM_TIMEOUT_MS
+
+  // Run a read against a captured account/credential snapshot and re-check the
+  // reference on both success and failure. A stale result must never be returned
+  // or allowed to mutate the account that replaced it.
+  async function guardedRead(session, snapshot, isCurrent, run) {
+    let value
+    try {
+      value = await run()
+    } catch (err) {
+      if (!isCurrent(session, snapshot)) throw accountChanged()
+      throw err
+    }
+    if (!isCurrent(session, snapshot)) throw accountChanged()
+    return value
+  }
+
+  // SF reads execute on a shallow copy of the SF state. On a current-account
+  // failure, merge the copy back as well so cookie refreshes and failed-channel
+  // cleanup keep the same semantics as the original in-place client calls.
+  async function guardedSfRead(session, snapshot, working, run) {
+    let value
+    try {
+      value = await run()
+    } catch (err) {
+      if (!isSfCurrent(session, snapshot)) throw accountChanged()
+      mergeSfState(session, snapshot, working)
+      throw err
+    }
+    if (!isSfCurrent(session, snapshot)) throw accountChanged()
+    mergeSfState(session, snapshot, working)
+    return value
+  }
+
+  const sfHolderOf = session => session?.pickup?.sf || null
+
+  // SF operations share one holder object, so serialize same-session reads:
+  // one read's legitimate cookie/static-segment refresh must not make a queued
+  // same-account read look like an account switch. Login/YJY/SMS replace the
+  // holder; the pre-lock reference check still turns those into 409 for reads
+  // that were already pending.
+  const sfReadQueues = new WeakMap()
+  async function runSfReadLocked(session, run) {
+    const beforeHolder = sfHolderOf(session)
+    const previous = sfReadQueues.get(session) || Promise.resolve()
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const tail = previous.catch(() => {}).then(() => gate)
+    sfReadQueues.set(session, tail)
+    await previous.catch(() => {})
+    try {
+      if (sfHolderOf(session) !== beforeHolder) throw accountChanged()
+      return await run()
+    } finally {
+      release()
+      if (sfReadQueues.get(session) === tail) sfReadQueues.delete(session)
+    }
+  }
+
+  async function withSfHolderUnchanged(session, baselineHolder, baselineRevision, run) {
+    const isCurrent = () => (
+      sfHolderOf(session) === baselineHolder
+      && accountRevision(session, 'sf') === baselineRevision
+    )
+    let value
+    try {
+      value = await run()
+    } catch (err) {
+      if (!isCurrent()) throw accountChanged()
+      throw err
+    }
+    if (!isCurrent()) throw accountChanged()
+    return value
+  }
+
+  async function guardedPddMutation(session, snapshot, baselineRevision, working, run, { commitOnError = false } = {}) {
+    const isCurrent = () => (
+      isPddCurrent(session, snapshot)
+      && accountRevision(session, 'pdd') === baselineRevision
+    )
+    let value
+    try {
+      value = await run()
+    } catch (err) {
+      if (!isCurrent()) throw accountChanged()
+      if (commitOnError && working) {
+        if (!session.pickup) session.pickup = {}
+        session.pickup.pdd = working
+        bumpAccountRevision(session, 'pdd')
+      }
+      throw err
+    }
+    if (!isCurrent()) throw accountChanged()
+    if (working) {
+      if (!session.pickup) session.pickup = {}
+      session.pickup.pdd = working
+      bumpAccountRevision(session, 'pdd')
+    }
+    return value
+  }
 
   async function fetchWaterDevicesAfterAuth(token) {
     try {
@@ -223,6 +375,11 @@ export function createAppServer({
     const session = resolveSession(store, req, res)
     const ua = req.headers['user-agent'] || ''
     const done = (status, payload) => {
+      if (req[stillCurrent] && !req[stillCurrent]()) {
+        const err = accountChanged()
+        status = err.httpStatus
+        payload = { ok: false, code: err.code, error: err.message }
+      }
       store.recordActivity(session.id, ua, pathname, status >= 200 && status < 400)
       return sendJson(res, status, payload)
     }
@@ -256,114 +413,323 @@ export function createAppServer({
         return done(200, { ok: true, ticket, items: store.listFeedbackForClient(session.id) })
       }
 
+      // ---- 校园首页聚合（只读；不触发支付、设备、短信或驿站出码） ----
+      if (req.method === 'GET' && pathname === '/api/campus/today') {
+        const nowMs = Date.now()
+        const teachingSnap = snapshotTeaching(session)
+        const xuexitongSnap = snapshotXuexitong(session)
+
+        const runSource = async (snap, load) => {
+          if (!snap.present) return { source: 'disconnected', value: null }
+          const controller = new AbortController()
+          let pending
+          try {
+            pending = load(controller.signal)
+          } catch {
+            return { source: 'error', value: null }
+          }
+          try {
+            const value = await withTimeout(
+              pending,
+              todayTimeout,
+              snap.key,
+              () => controller.abort(),
+            )
+            return { source: 'ok', value }
+          } catch {
+            return { source: 'error', value: null }
+          }
+        }
+
+        // Both reads start synchronously and each has its own finite deadline.
+        const [teachingResult, xuexitongResult] = await Promise.all([
+          runSource(teachingSnap, signal => new TeachingClient(
+            createAbortableFetch(fetchImpl, signal),
+            cloneCookieJar(teachingSnap.jar),
+          ).fetchSchedule()),
+          runSource(xuexitongSnap, signal => new XuexitongClient(
+            createAbortableFetch(fetchImpl, signal),
+            cloneCookieJar(xuexitongSnap.jar),
+          ).fetchNotices(2)),
+        ])
+
+        // Any account change involving either source discards the whole result,
+        // including the other source's otherwise usable data.
+        if (!isBoundAccountCurrent(session, teachingSnap) || !isBoundAccountCurrent(session, xuexitongSnap)) {
+          throw accountChanged()
+        }
+
+        return done(200, buildTodayView({
+          nowMs,
+          schedule: teachingResult.source === 'ok' ? teachingResult.value : null,
+          notices: xuexitongResult.source === 'ok' ? xuexitongResult.value : null,
+          sources: { teaching: teachingResult.source, xuexitong: xuexitongResult.source },
+        }))
+      }
+
+      // ---- 校园快递身份码（菜鸟/多多；按需新鲜获取，不缓存、不落盘） ----
+      if (req.method === 'GET' && pathname === '/api/campus/pickup/identity') {
+        const provider = parseIdentityProvider(url.searchParams)
+        if (!provider) {
+          return done(400, { ok: false, error: '仅支持 provider=cainiao 或 provider=pdd', code: 'INVALID_PROVIDER' })
+        }
+
+        const platform = provider === 'cainiao' ? 'taobao' : 'pdd'
+        const snapshot = snapshotPickup(session, platform)
+        const cred = snapshot.cred
+        if (provider === 'cainiao' && !cred?.cookieHeader) {
+          return done(401, { ok: false, error: '请先登录淘宝账号', code: 'NOT_CONNECTED' })
+        }
+        if (provider === 'pdd' && !cred?.token) {
+          return done(401, { ok: false, error: '请先扫码登录拼多多', code: 'NOT_CONNECTED' })
+        }
+
+        let raw
+        try {
+          raw = provider === 'cainiao'
+            ? await taobaoPickup.fetchCainiaoOutbound(cred)
+            : await pddPickup.fetchIdentity(snapshot.holder)
+        } catch (err) {
+          if (isAccountChangedError(err)) throw err
+          // A stale failure (including a late 401) must become 409 and must not
+          // clear the replacement credential or leak upstream text.
+          assertPickupCurrent(session, snapshot)
+          const providerMessage = err instanceof Error ? err.message : ''
+          const authExpired = Boolean(
+            err?.sessionExpired
+            || Number(err?.httpStatus) === 401
+            || err?.code === 'NEED_LOGIN'
+            || /登录[^，。；\n]{0,8}(?:过期|失效)|请先登录|未登录/.test(providerMessage),
+          )
+          if (authExpired) {
+            // Match legacy session-expiry semantics for the current account:
+            // clear only the expired provider credential so the user can log in
+            // again instead of being stuck on repeated 502 responses.
+            if (snapshot.holder && snapshot.holder.cred === snapshot.cred) snapshot.holder.cred = null
+            bumpAccountRevision(session, platform)
+            store.scheduleSave()
+            return done(401, {
+              ok: false,
+              error: provider === 'cainiao' ? '淘宝登录态已过期，请重新登录' : '拼多多登录已过期，请重新扫码登录',
+              code: 'SESSION_EXPIRED',
+            })
+          }
+          return done(502, {
+            ok: false,
+            error: provider === 'cainiao'
+              ? '菜鸟出库码暂时不可用，请稍后重试'
+              : '多多驿站身份码暂时不可用，请稍后重试',
+            code: 'IDENTITY_UNAVAILABLE',
+          })
+        }
+
+        assertPickupCurrent(session, snapshot)
+        const identity = normalizePickupIdentity(raw, provider)
+        if (!identity) {
+          return done(502, {
+            ok: false,
+            error: provider === 'cainiao'
+              ? '菜鸟出库码暂时不可用，请稍后重试'
+              : '多多驿站身份码暂时不可用，请稍后重试',
+            code: 'IDENTITY_UNAVAILABLE',
+          })
+        }
+        return done(200, { ok: true, identity })
+      }
+
       // ---- 1. 正方教务直连 ----
       if (req.method === 'POST' && pathname === '/api/teaching/login') {
+        const baseline = snapshotTeaching(session)
+        const baselineRevision = accountRevision(session, 'teaching')
         const { account, password } = await readJsonBody(req)
+        if (!isBoundAccountCurrent(session, baseline) || accountRevision(session, 'teaching') !== baselineRevision) {
+          throw accountChanged()
+        }
         const jar = new CookieJar()
         const client = new TeachingClient(fetchImpl, jar)
-        await client.login(account, password)
-        session.teaching = { account: String(account).trim(), jar, student: null }
+        try {
+          await client.login(account, password)
+        } catch (err) {
+          if (!isBoundAccountCurrent(session, baseline) || accountRevision(session, 'teaching') !== baselineRevision) {
+            throw accountChanged()
+          }
+          throw err
+        }
+        if (!isBoundAccountCurrent(session, baseline) || accountRevision(session, 'teaching') !== baselineRevision) {
+          throw accountChanged()
+        }
+        const nextTeaching = { account: String(account).trim(), jar, student: null }
+        session.teaching = nextTeaching
+        bumpAccountRevision(session, 'teaching')
+        const ownSnapshot = snapshotTeaching(session)
+        const ownRevision = accountRevision(session, 'teaching')
         let schedule = null
         let scheduleError = ''
         try {
           schedule = await client.fetchSchedule()
-          if (schedule.student) session.teaching.student = schedule.student
-          if (!schedule.courses?.length) {
-            scheduleError = '教务登录成功，但本学期暂未读取到课程，可在日程页重试同步'
-          }
         } catch (err) {
+          if (!isBoundAccountCurrent(session, ownSnapshot) || accountRevision(session, 'teaching') !== ownRevision) {
+            throw accountChanged()
+          }
           scheduleError = err instanceof Error ? err.message : '课表同步失败，可在日程页重试同步'
+        }
+        if (!isBoundAccountCurrent(session, ownSnapshot) || accountRevision(session, 'teaching') !== ownRevision) {
+          throw accountChanged()
+        }
+        if (schedule?.student) nextTeaching.student = schedule.student
+        if (schedule && !schedule.courses?.length) {
+          scheduleError = '教务登录成功，但本学期暂未读取到课程，可在日程页重试同步'
         }
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session), schedule, scheduleError })
       }
       if (req.method === 'POST' && pathname === '/api/teaching/logout') {
         session.teaching = null
+        bumpAccountRevision(session, 'teaching')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'POST' && pathname === '/api/teaching/keepalive') {
-        if (!session.teaching) return done(200, { ok: true, alive: false })
-        const client = new TeachingClient(fetchImpl, session.teaching.jar)
-        const alive = await client.keepAlive().catch(() => false)
-        if (!alive) session.teaching = null
+        const snapshot = snapshotTeaching(session)
+        if (!snapshot.present) return done(200, { ok: true, alive: false })
+        const client = new TeachingClient(fetchImpl, snapshot.ref.jar)
+        let alive = false
+        try {
+          alive = await client.keepAlive()
+        } catch {
+          if (!isBoundAccountCurrent(session, snapshot)) throw accountChanged()
+          alive = false
+        }
+        if (!isBoundAccountCurrent(session, snapshot)) throw accountChanged()
+        if (!alive) {
+          session.teaching = null
+          bumpAccountRevision(session, 'teaching')
+        }
         store.scheduleSave()
         return done(200, { ok: true, alive, accounts: sessionSummary(session) })
       }
       if (req.method === 'POST' && pathname === '/api/teaching/schedule') {
-        if (!session.teaching) return done(401, { ok: false, error: '请先登录郑州师范学院教务账号' })
+        const snapshot = snapshotTeaching(session)
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录郑州师范学院教务账号' })
         const body = await readJsonBody(req)
-        const client = new TeachingClient(fetchImpl, session.teaching.jar)
-        const result = await client.fetchSchedule(body)
-        if (result.student) session.teaching.student = result.student
+        assertBoundAccountCurrent(session, snapshot)
+        const client = new TeachingClient(fetchImpl, snapshot.ref.jar)
+        const result = await guardedRead(session, snapshot, isBoundAccountCurrent, () => client.fetchSchedule(body))
+        if (result.student) snapshot.ref.student = result.student
         store.scheduleSave()
         const scheduleError = result.courses?.length ? '' : '该学期暂未读取到课程，请确认所选学期是否已排课'
         return done(200, { ok: true, ...result, scheduleError, accounts: sessionSummary(session) })
       }
       if (req.method === 'POST' && pathname === '/api/teaching/grades') {
-        if (!session.teaching) return done(401, { ok: false, error: '请先登录郑州师范学院教务账号' })
+        const snapshot = snapshotTeaching(session)
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录郑州师范学院教务账号' })
         const body = await readJsonBody(req)
-        const client = new TeachingClient(fetchImpl, session.teaching.jar)
-        const result = await client.fetchGrades(body)
+        assertBoundAccountCurrent(session, snapshot)
+        const client = new TeachingClient(fetchImpl, snapshot.ref.jar)
+        const result = await guardedRead(session, snapshot, isBoundAccountCurrent, () => client.fetchGrades(body))
         store.scheduleSave()
         return done(200, { ok: true, ...result })
       }
       if (req.method === 'POST' && pathname === '/api/teaching/exams') {
-        if (!session.teaching) return done(401, { ok: false, error: '请先登录郑州师范学院教务账号' })
+        const snapshot = snapshotTeaching(session)
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录郑州师范学院教务账号' })
         const body = await readJsonBody(req)
-        const client = new TeachingClient(fetchImpl, session.teaching.jar)
-        const result = await client.fetchExams(body)
+        assertBoundAccountCurrent(session, snapshot)
+        const client = new TeachingClient(fetchImpl, snapshot.ref.jar)
+        const result = await guardedRead(session, snapshot, isBoundAccountCurrent, () => client.fetchExams(body))
         store.scheduleSave()
         return done(200, { ok: true, ...result })
       }
       if (req.method === 'POST' && pathname === '/api/teaching/classroom/meta') {
-        if (!session.teaching) return done(401, { ok: false, error: '请先登录郑州师范学院教务账号' })
+        const snapshot = snapshotTeaching(session)
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录郑州师范学院教务账号' })
         const body = await readJsonBody(req)
-        const client = new TeachingClient(fetchImpl, session.teaching.jar)
-        return done(200, { ok: true, ...(await client.fetchClassroomMeta(body)) })
+        assertBoundAccountCurrent(session, snapshot)
+        const client = new TeachingClient(fetchImpl, snapshot.ref.jar)
+        const result = await guardedRead(session, snapshot, isBoundAccountCurrent, () => client.fetchClassroomMeta(body))
+        return done(200, { ok: true, ...result })
       }
       if (req.method === 'POST' && pathname === '/api/teaching/classroom/query') {
-        if (!session.teaching) return done(401, { ok: false, error: '请先登录郑州师范学院教务账号' })
+        const snapshot = snapshotTeaching(session)
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录郑州师范学院教务账号' })
         const body = await readJsonBody(req)
-        const client = new TeachingClient(fetchImpl, session.teaching.jar)
-        return done(200, { ok: true, ...(await client.queryEmptyClassrooms(body)) })
+        assertBoundAccountCurrent(session, snapshot)
+        const client = new TeachingClient(fetchImpl, snapshot.ref.jar)
+        const result = await guardedRead(session, snapshot, isBoundAccountCurrent, () => client.queryEmptyClassrooms(body))
+        return done(200, { ok: true, ...result })
       }
 
       // ---- 2. 学习通通知中心 & 备用课表 ----
       if (req.method === 'POST' && pathname === '/api/xuexitong/login') {
+        const baseline = snapshotXuexitong(session)
+        const baselineRevision = accountRevision(session, 'xuexitong')
         const { account, password } = await readJsonBody(req)
+        if (!isBoundAccountCurrent(session, baseline) || accountRevision(session, 'xuexitong') !== baselineRevision) {
+          throw accountChanged()
+        }
         const jar = new CookieJar()
         const client = new XuexitongClient(fetchImpl, jar)
-        await client.login(account, password)
+        try {
+          await client.login(account, password)
+        } catch (err) {
+          if (!isBoundAccountCurrent(session, baseline) || accountRevision(session, 'xuexitong') !== baselineRevision) {
+            throw accountChanged()
+          }
+          throw err
+        }
+        if (!isBoundAccountCurrent(session, baseline) || accountRevision(session, 'xuexitong') !== baselineRevision) {
+          throw accountChanged()
+        }
         session.xuexitong = { account: String(account).trim(), jar }
+        bumpAccountRevision(session, 'xuexitong')
+        const ownSnapshot = snapshotXuexitong(session)
+        const ownRevision = accountRevision(session, 'xuexitong')
         let notices = null
-        try { notices = await client.fetchNotices(2) } catch { /* 登录后可单独刷新 */ }
+        try {
+          notices = await client.fetchNotices(2)
+        } catch (err) {
+          if (!isBoundAccountCurrent(session, ownSnapshot) || accountRevision(session, 'xuexitong') !== ownRevision) {
+            throw accountChanged()
+          }
+          /* 登录后可单独刷新 */
+        }
+        if (!isBoundAccountCurrent(session, ownSnapshot) || accountRevision(session, 'xuexitong') !== ownRevision) {
+          throw accountChanged()
+        }
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session), notices })
       }
       if (req.method === 'POST' && pathname === '/api/xuexitong/logout') {
         session.xuexitong = null
+        bumpAccountRevision(session, 'xuexitong')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'POST' && pathname === '/api/xuexitong/notices') {
-        if (!session.xuexitong) return done(401, { ok: false, error: '请先登录学习通账号' })
+        const snapshot = snapshotXuexitong(session)
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录学习通账号' })
         const { maxPages = 2 } = await readJsonBody(req)
-        const client = new XuexitongClient(fetchImpl, session.xuexitong.jar)
-        const data = await client.fetchNotices(maxPages)
+        assertBoundAccountCurrent(session, snapshot)
+        const client = new XuexitongClient(fetchImpl, snapshot.ref.jar)
+        const data = await guardedRead(session, snapshot, isBoundAccountCurrent, () => client.fetchNotices(maxPages))
         store.scheduleSave()
         return done(200, { ok: true, ...data })
       }
       if (req.method === 'POST' && pathname === '/api/xuexitong/schedule') {
-        if (!session.xuexitong) return done(401, { ok: false, error: '请先登录学习通账号' })
-        const client = new XuexitongClient(fetchImpl, session.xuexitong.jar)
-        const data = await client.fetchFullSchedule()
+        const snapshot = snapshotXuexitong(session)
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录学习通账号' })
+        const client = new XuexitongClient(fetchImpl, snapshot.ref.jar)
+        const data = await guardedRead(session, snapshot, isBoundAccountCurrent, () => client.fetchFullSchedule())
         store.scheduleSave()
         return done(200, { ok: true, ...data })
       }
 
       // ---- 3. 宿舍电费 ----
       if (req.method === 'POST' && pathname.startsWith('/api/electricity/')) {
+        const snapshot = snapshotTeaching(session)
+        const revision = accountRevision(session, 'teaching')
+        req[stillCurrent] = () => isBoundAccountCurrent(session, snapshot)
+          && accountRevision(session, 'teaching') === revision
         if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
           return done(415, { ok: false, error: '请使用 JSON 请求' })
         }
@@ -409,43 +775,106 @@ export function createAppServer({
         return done(200, { ok: true })
       }
       if (req.method === 'POST' && pathname === '/api/water/login') {
+        const baseline = snapshotServiceSession(session, 'water')
+        const baselineRevision = accountRevision(session, 'water')
         const { phone, code } = await readJsonBody(req)
-        session.water = await water.login(phone, code)
+        if (!isServiceSessionCurrent(session, baseline) || accountRevision(session, 'water') !== baselineRevision) {
+          throw accountChanged()
+        }
+        let loggedIn
+        try {
+          loggedIn = await water.login(phone, code)
+        } catch (err) {
+          if (!isServiceSessionCurrent(session, baseline) || accountRevision(session, 'water') !== baselineRevision) {
+            throw accountChanged()
+          }
+          throw err
+        }
+        if (!isServiceSessionCurrent(session, baseline) || accountRevision(session, 'water') !== baselineRevision) {
+          throw accountChanged()
+        }
+        session.water = loggedIn
+        bumpAccountRevision(session, 'water')
+        const ownSnapshot = snapshotServiceSession(session, 'water')
         store.scheduleSave()
-        return done(200, { ok: true, accounts: sessionSummary(session), ...(await fetchWaterDevicesAfterAuth(session.water.token)) })
+        const devices = await guardedRead(
+          session,
+          ownSnapshot,
+          isServiceSessionCurrent,
+          () => fetchWaterDevicesAfterAuth(ownSnapshot.ref.token),
+        )
+        return done(200, { ok: true, accounts: sessionSummary(session), ...devices })
       }
       if (req.method === 'POST' && pathname === '/api/water/logout') {
         session.water = null
+        bumpAccountRevision(session, 'water')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'GET' && pathname === '/api/water/devices') {
-        if (!session.water) return done(401, { ok: false, error: '请先登录慧生活798账号', accounts: sessionSummary(session) })
-        return done(200, { ok: true, devices: await water.fetchDevices(session.water.token) })
+        const snapshot = snapshotServiceSession(session, 'water')
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录慧生活798账号', accounts: sessionSummary(session) })
+        const devices = await guardedRead(
+          session,
+          snapshot,
+          isServiceSessionCurrent,
+          () => water.fetchDevices(snapshot.token),
+        )
+        return done(200, { ok: true, devices })
       }
       if (req.method === 'POST' && pathname === '/api/water/status') {
-        if (!session.water) return done(401, { ok: false, error: '请先登录慧生活798账号', accounts: sessionSummary(session) })
+        const snapshot = snapshotServiceSession(session, 'water')
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录慧生活798账号', accounts: sessionSummary(session) })
         const { id } = await readJsonBody(req)
-        return done(200, { ok: true, status: await water.deviceStatus(session.water.token, id) })
+        assertServiceSessionCurrent(session, snapshot)
+        const status = await guardedRead(
+          session,
+          snapshot,
+          isServiceSessionCurrent,
+          () => water.deviceStatus(snapshot.token, id),
+        )
+        return done(200, { ok: true, status })
       }
       if (req.method === 'POST' && pathname === '/api/water/bind') {
-        if (!session.water) return done(401, { ok: false, error: '请先登录慧生活798账号', accounts: sessionSummary(session) })
+        const snapshot = snapshotServiceSession(session, 'water')
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录慧生活798账号', accounts: sessionSummary(session) })
         const body = await readJsonBody(req)
-        const bound = await water.bindDevice(session.water.token, body.id, Boolean(body.fromScan))
+        assertServiceSessionCurrent(session, snapshot)
+        const bound = await guardedRead(
+          session,
+          snapshot,
+          isServiceSessionCurrent,
+          () => water.bindDevice(snapshot.token, body.id, Boolean(body.fromScan)),
+        )
         store.scheduleSave()
-        return done(200, { ok: true, ...bound, ...(await fetchWaterDevicesAfterAuth(session.water.token)) })
+        const devices = await guardedRead(
+          session,
+          snapshot,
+          isServiceSessionCurrent,
+          () => fetchWaterDevicesAfterAuth(snapshot.token),
+        )
+        return done(200, { ok: true, ...bound, ...devices })
       }
       if (req.method === 'POST' && pathname === '/api/water/start') {
-        if (!session.water?.token) return done(401, { ok: false, error: '请先登录慧生活798账号', accounts: sessionSummary(session) })
+        const snapshot = snapshotServiceSession(session, 'water')
+        if (!snapshot.ref?.token) return done(401, { ok: false, error: '请先登录慧生活798账号', accounts: sessionSummary(session) })
         const { id } = await readJsonBody(req)
+        assertServiceSessionCurrent(session, snapshot)
         if (!String(id || '').trim()) return done(400, { ok: false, error: '请先选择饮水机' })
-        const sw = session.water
-        const out = await water.startDeviceSafe(
-          sw,
-          String(id).trim(),
-          () => store.scheduleSave(),
-          () => session.water === sw && session.water.token === sw.token,
-        )
+        const sw = snapshot.ref
+        let out
+        try {
+          out = await water.startDeviceSafe(
+            sw,
+            String(id).trim(),
+            () => store.scheduleSave(),
+            () => session.water === sw && session.water.token === snapshot.token,
+          )
+        } catch (err) {
+          if (isServiceSessionCurrent(session, snapshot) || err?.httpStatus === 409) throw err
+          throw accountChanged()
+        }
+        assertServiceSessionCurrent(session, snapshot)
         store.scheduleSave()
         return done(200, { ok: true, ...out })
       }
@@ -457,42 +886,108 @@ export function createAppServer({
         return done(200, { ok: true })
       }
       if (req.method === 'POST' && pathname === '/api/wash/login') {
+        const baseline = snapshotServiceSession(session, 'wash')
+        const baselineRevision = accountRevision(session, 'wash')
         const { phone, code } = await readJsonBody(req)
-        session.wash = await wash.login(phone, code)
+        if (!isServiceSessionCurrent(session, baseline) || accountRevision(session, 'wash') !== baselineRevision) {
+          throw accountChanged()
+        }
+        let loggedIn
+        try {
+          loggedIn = await wash.login(phone, code)
+        } catch (err) {
+          if (!isServiceSessionCurrent(session, baseline) || accountRevision(session, 'wash') !== baselineRevision) {
+            throw accountChanged()
+          }
+          throw err
+        }
+        if (!isServiceSessionCurrent(session, baseline) || accountRevision(session, 'wash') !== baselineRevision) {
+          throw accountChanged()
+        }
+        session.wash = loggedIn
+        bumpAccountRevision(session, 'wash')
+        const ownSnapshot = snapshotServiceSession(session, 'wash')
         store.scheduleSave()
-        const data = await wash.home(session.wash.token).catch(() => null)
+        const data = await guardedRead(
+          session,
+          ownSnapshot,
+          isServiceSessionCurrent,
+          () => wash.home(ownSnapshot.ref.token).catch(() => null),
+        )
         return done(200, { ok: true, accounts: sessionSummary(session), data })
       }
       if (req.method === 'POST' && pathname === '/api/wash/logout') {
         session.wash = null
+        bumpAccountRevision(session, 'wash')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'GET' && pathname === '/api/wash/home') {
-        if (!session.wash) return done(401, { ok: false, error: '请先登录校园洗衣账号' })
-        return done(200, { ok: true, ...(await wash.home(session.wash.token)) })
+        const snapshot = snapshotServiceSession(session, 'wash')
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录校园洗衣账号' })
+        const data = await guardedRead(
+          session,
+          snapshot,
+          isServiceSessionCurrent,
+          () => wash.home(snapshot.token),
+        )
+        return done(200, { ok: true, ...data })
       }
       if (req.method === 'POST' && pathname === '/api/wash/inspect') {
-        if (!session.wash) return done(401, { ok: false, error: '请先登录校园洗衣账号' })
+        const snapshot = snapshotServiceSession(session, 'wash')
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录校园洗衣账号' })
         const { input } = await readJsonBody(req)
-        return done(200, { ok: true, ...(await wash.inspectDevice(session.wash.token, input)) })
+        assertServiceSessionCurrent(session, snapshot)
+        const data = await guardedRead(
+          session,
+          snapshot,
+          isServiceSessionCurrent,
+          () => wash.inspectDevice(snapshot.token, input),
+        )
+        return done(200, { ok: true, ...data })
       }
       if (req.method === 'POST' && pathname === '/api/wash/order') {
-        if (!session.wash) return done(401, { ok: false, error: '请先登录校园洗衣账号' })
+        const snapshot = snapshotServiceSession(session, 'wash')
+        if (!snapshot.present) return done(401, { ok: false, error: '请先登录校园洗衣账号' })
         const body = await readJsonBody(req)
-        return done(200, { ok: true, ...(await wash.createAndPrePay(session.wash.token, body)) })
+        assertServiceSessionCurrent(session, snapshot)
+        const data = await guardedRead(
+          session,
+          snapshot,
+          isServiceSessionCurrent,
+          () => wash.createAndPrePay(snapshot.token, body),
+        )
+        return done(200, { ok: true, ...data })
       }
 
       // ---- 6. PU 口袋第二课堂 ----
       if (req.method === 'POST' && pathname === '/api/pocket/login') {
+        const baseline = snapshotPocket(session)
+        const baselineRevision = accountRevision(session, 'pocket')
         const { account, password } = await readJsonBody(req)
-        const outcome = await pocket.login(account, password)
+        if (!isPocketCurrent(session, baseline) || accountRevision(session, 'pocket') !== baselineRevision) {
+          throw accountChanged()
+        }
+        let outcome
+        try {
+          outcome = await pocket.login(account, password)
+        } catch (err) {
+          if (!isPocketCurrent(session, baseline) || accountRevision(session, 'pocket') !== baselineRevision) {
+            throw accountChanged()
+          }
+          throw err
+        }
+        if (!isPocketCurrent(session, baseline) || accountRevision(session, 'pocket') !== baselineRevision) {
+          throw accountChanged()
+        }
         if (outcome.challenge) {
           session.pocket = { session: null, studentId: String(account).trim(), pendingChallenge: outcome.challenge }
+          bumpAccountRevision(session, 'pocket')
           store.scheduleSave()
           return done(200, { ok: true, needsSms: true, challenge: outcome.challenge })
         }
         session.pocket = { session: outcome.session, studentId: String(account).trim(), pendingChallenge: null }
+        bumpAccountRevision(session, 'pocket')
         store.scheduleSave()
         return done(200, { ok: true, needsSms: false, accounts: sessionSummary(session) })
       }
@@ -504,131 +999,232 @@ export function createAppServer({
         return done(200, { ok: true })
       }
       if (req.method === 'POST' && pathname === '/api/pocket/sms-login') {
+        const baseline = snapshotPocket(session)
+        const baselineRevision = accountRevision(session, 'pocket')
         const { code } = await readJsonBody(req)
-        const ch = session.pocket?.pendingChallenge
+        if (!isPocketCurrent(session, baseline) || accountRevision(session, 'pocket') !== baselineRevision) {
+          throw accountChanged()
+        }
+        const ch = baseline.pendingChallenge
         if (!ch) throw new Error('请先输入 PU 口袋账号和密码')
-        const outcome = await pocket.loginSms({ ...ch, code, account: session.pocket.studentId })
+        let outcome
+        try {
+          outcome = await pocket.loginSms({ ...ch, code, account: baseline.studentId })
+        } catch (err) {
+          if (!isPocketCurrent(session, baseline) || accountRevision(session, 'pocket') !== baselineRevision) {
+            throw accountChanged()
+          }
+          throw err
+        }
+        if (!isPocketCurrent(session, baseline) || accountRevision(session, 'pocket') !== baselineRevision) {
+          throw accountChanged()
+        }
         if (!outcome.session) throw new Error('短信验证未通过，请重试')
-        session.pocket = { session: outcome.session, studentId: session.pocket.studentId, pendingChallenge: null }
+        session.pocket = { session: outcome.session, studentId: baseline.studentId, pendingChallenge: null }
+        bumpAccountRevision(session, 'pocket')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'POST' && pathname === '/api/pocket/logout') {
         session.pocket = null
+        bumpAccountRevision(session, 'pocket')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'POST' && pathname === '/api/pocket/overview') {
-        if (!session.pocket?.session) return done(401, { ok: false, error: '请先登录 PU 口袋账号' })
+        const snapshot = snapshotPocket(session)
+        if (!snapshot.sessionRef) return done(401, { ok: false, error: '请先登录 PU 口袋账号' })
         const body = await readJsonBody(req)
-        return done(200, { ok: true, ...(await pocket.overview(session.pocket.session, body)) })
+        assertPocketCurrent(session, snapshot)
+        const data = await guardedRead(session, snapshot, isPocketCurrent, () => pocket.overview(snapshot.sessionRef, body))
+        return done(200, { ok: true, ...data })
       }
       if (req.method === 'POST' && pathname === '/api/pocket/activity') {
-        if (!session.pocket?.session) return done(401, { ok: false, error: '请先登录 PU 口袋账号' })
+        const snapshot = snapshotPocket(session)
+        if (!snapshot.sessionRef) return done(401, { ok: false, error: '请先登录 PU 口袋账号' })
         const { id } = await readJsonBody(req)
-        return done(200, { ok: true, detail: await pocket.activityDetail(session.pocket.session, id) })
+        assertPocketCurrent(session, snapshot)
+        const detail = await guardedRead(session, snapshot, isPocketCurrent, () => pocket.activityDetail(snapshot.sessionRef, id))
+        return done(200, { ok: true, detail })
       }
       if (req.method === 'POST' && pathname === '/api/pocket/action') {
-        if (!session.pocket?.session) return done(401, { ok: false, error: '请先登录 PU 口袋账号' })
+        const snapshot = snapshotPocket(session)
+        if (!snapshot.sessionRef) return done(401, { ok: false, error: '请先登录 PU 口袋账号' })
         const body = await readJsonBody(req)
-        return done(200, { ok: true, ...(await pocket.perform(session.pocket.session, body)) })
+        assertPocketCurrent(session, snapshot)
+        const data = await guardedRead(session, snapshot, isPocketCurrent, () => pocket.perform(snapshot.sessionRef, body))
+        return done(200, { ok: true, ...data })
       }
 
       // ---- 7. 快递取件（淘宝 / 菜鸟驿站真实协议） ----
       if (req.method === 'POST' && pathname === '/api/pickup/taobao/sms') {
+        const baseline = snapshotPickup(session, 'taobao')
+        const baselineRevision = accountRevision(session, 'taobao')
+        const isCurrent = target => (
+          isPickupCurrent(target, baseline) && accountRevision(target, 'taobao') === baselineRevision
+        )
         const { phone } = await readJsonBody(req)
-        const pending = await taobaoPickup.startSmsLogin(phone)
-        session.pickup = { ...(session.pickup || {}), taobao: { ...(session.pickup?.taobao || {}), pending } }
+        if (!isCurrent(session)) throw accountChanged()
+        const pending = await guardedRead(
+          session,
+          baseline,
+          isCurrent,
+          () => taobaoPickup.startSmsLogin(phone),
+        )
+        session.pickup = { ...(session.pickup || {}), taobao: { ...(baseline.holder || {}), pending } }
+        bumpAccountRevision(session, 'taobao')
         return done(200, { ok: true })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/taobao/login') {
+        const baseline = snapshotPickup(session, 'taobao')
+        const baselineRevision = accountRevision(session, 'taobao')
+        const isCurrent = target => (
+          isPickupCurrent(target, baseline) && accountRevision(target, 'taobao') === baselineRevision
+        )
         const { code } = await readJsonBody(req)
-        const pending = session.pickup?.taobao?.pending
-        const outcome = await taobaoPickup.completeSmsLogin(pending, code)
+        if (!isCurrent(session)) throw accountChanged()
+        const pending = baseline.holder?.pending
+        const outcome = await guardedRead(
+          session,
+          baseline,
+          isCurrent,
+          () => taobaoPickup.completeSmsLogin(pending, code),
+        )
         if (outcome.status === 'select') {
-          session.pickup = { ...(session.pickup || {}), taobao: { ...(session.pickup?.taobao || {}), pending: outcome.pending } }
+          session.pickup = { ...(session.pickup || {}), taobao: { ...(baseline.holder || {}), pending: outcome.pending } }
+          bumpAccountRevision(session, 'taobao')
           return done(200, { ok: true, needsAccountSelect: true, accounts: outcome.accounts })
         }
         if (outcome.status === 'risk') {
           return done(200, { ok: false, riskCheck: true, error: outcome.message })
         }
         session.pickup = { ...(session.pickup || {}), taobao: { cred: outcome.cred, pending: null } }
+        bumpAccountRevision(session, 'taobao')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/taobao/select') {
+        const baseline = snapshotPickup(session, 'taobao')
+        const baselineRevision = accountRevision(session, 'taobao')
+        const isCurrent = target => (
+          isPickupCurrent(target, baseline) && accountRevision(target, 'taobao') === baselineRevision
+        )
         const { uniqId } = await readJsonBody(req)
-        const pending = session.pickup?.taobao?.pending
-        const outcome = await taobaoPickup.selectAccount(pending, uniqId)
+        if (!isCurrent(session)) throw accountChanged()
+        const pending = baseline.holder?.pending
+        const outcome = await guardedRead(
+          session,
+          baseline,
+          isCurrent,
+          () => taobaoPickup.selectAccount(pending, uniqId),
+        )
         if (outcome.status === 'risk') {
           return done(200, { ok: false, riskCheck: true, error: outcome.message })
         }
         session.pickup = { ...(session.pickup || {}), taobao: { cred: outcome.cred, pending: null } }
+        bumpAccountRevision(session, 'taobao')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/taobao/cookie') {
+        const baseline = snapshotPickup(session, 'taobao')
+        const baselineRevision = accountRevision(session, 'taobao')
+        const isCurrent = target => (
+          isPickupCurrent(target, baseline) && accountRevision(target, 'taobao') === baselineRevision
+        )
         const { cookie } = await readJsonBody(req)
-        const cred = await taobaoPickup.verifyImportedCookie(cookie)
+        if (!isCurrent(session)) throw accountChanged()
+        const cred = await guardedRead(
+          session,
+          baseline,
+          isCurrent,
+          () => taobaoPickup.verifyImportedCookie(cookie),
+        )
         session.pickup = { ...(session.pickup || {}), taobao: { cred, pending: null } }
+        bumpAccountRevision(session, 'taobao')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/taobao/logout') {
         if (session.pickup) session.pickup.taobao = null
+        bumpAccountRevision(session, 'taobao')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'GET' && pathname === '/api/pickup/taobao/packages') {
-        const cred = session.pickup?.taobao?.cred
+        const snapshot = snapshotPickup(session, 'taobao')
+        const cred = snapshot.cred
         if (!cred?.cookieHeader) return done(401, { ok: false, error: '请先登录淘宝账号', accounts: sessionSummary(session) })
-        const items = await taobaoPickup.fetchPackages(cred)
+        const items = await guardedRead(session, snapshot, isPickupCurrent, () => taobaoPickup.fetchPackages(cred))
         store.scheduleSave()
         return done(200, { ok: true, items })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/taobao/search') {
-        const cred = session.pickup?.taobao?.cred
+        const snapshot = snapshotPickup(session, 'taobao')
+        const cred = snapshot.cred
         if (!cred?.cookieHeader) return done(401, { ok: false, error: '请先登录淘宝账号', accounts: sessionSummary(session) })
         const { trackingNo } = await readJsonBody(req)
-        const item = await taobaoPickup.searchWaybill(cred, trackingNo)
+        assertPickupCurrent(session, snapshot)
+        const item = await guardedRead(session, snapshot, isPickupCurrent, () => taobaoPickup.searchWaybill(cred, trackingNo))
         store.scheduleSave()
         return done(200, { ok: true, item })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/taobao/detail') {
-        const cred = session.pickup?.taobao?.cred
+        const snapshot = snapshotPickup(session, 'taobao')
+        const cred = snapshot.cred
         if (!cred?.cookieHeader) return done(401, { ok: false, error: '请先登录淘宝账号', accounts: sessionSummary(session) })
         const body = await readJsonBody(req)
-        const detail = await taobaoPickup.fetchDetail(cred, body)
+        assertPickupCurrent(session, snapshot)
+        const detail = await guardedRead(session, snapshot, isPickupCurrent, () => taobaoPickup.fetchDetail(cred, body))
         store.scheduleSave()
         return done(200, { ok: true, detail })
       }
       if (req.method === 'GET' && pathname === '/api/pickup/taobao/identity') {
-        const cred = session.pickup?.taobao?.cred
+        const snapshot = snapshotPickup(session, 'taobao')
+        const cred = snapshot.cred
         if (!cred?.cookieHeader) return done(401, { ok: false, error: '请先登录淘宝账号', accounts: sessionSummary(session) })
         const kind = url.searchParams.get('kind') === 'cainiao' ? 'cainiao' : 'taobao'
-        const identity = kind === 'cainiao'
-          ? await taobaoPickup.fetchCainiaoOutbound(cred)
-          : await taobaoPickup.fetchTaobaoIdentity(cred)
+        const identity = await guardedRead(session, snapshot, isPickupCurrent, () => (
+          kind === 'cainiao'
+            ? taobaoPickup.fetchCainiaoOutbound(cred)
+            : taobaoPickup.fetchTaobaoIdentity(cred)
+        ))
         store.scheduleSave()
         return done(200, { ok: true, identity })
       }
 
       // ---- 7b. 顺丰速运（MIMP 校园取件码 + 离线身份静态段 + 驿收发 YJY 运单轨迹） ----
-      const ensureSf = () => {
-        if (!session.pickup) session.pickup = {}
-        if (!session.pickup.sf) session.pickup.sf = {}
-        return session.pickup.sf
-      }
-      const hasSf = () => Boolean(session.pickup?.sf?.mimpCookieHeader || session.pickup?.sf?.yjyToken)
       if (req.method === 'POST' && pathname === '/api/pickup/sf/sms') {
+        const baselineHolder = sfHolderOf(session)
+        const baselineRevision = accountRevision(session, 'sf')
         const { phone, captcha } = await readJsonBody(req)
+        if (sfHolderOf(session) !== baselineHolder || accountRevision(session, 'sf') !== baselineRevision) {
+          throw accountChanged()
+        }
         if (!/^1\d{10}$/.test(String(phone || '').trim())) return done(400, { ok: false, error: '请输入 11 位顺丰绑定手机号' })
-        await sfPickup.sendSmsCode(ensureSf(), String(phone).trim(), captcha)
+        const working = cloneSfState({ present: Boolean(baselineHolder), holder: baselineHolder })
+        await withSfHolderUnchanged(session, baselineHolder, baselineRevision, () => (
+          sfPickup.sendSmsCode(working, String(phone).trim(), captcha)
+        ))
+        if (!session.pickup) session.pickup = {}
+        session.pickup.sf = working
+        bumpAccountRevision(session, 'sf')
         return done(200, { ok: true })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/sf/login') {
-        const { phone, code } = await readJsonBody(req)
-        const out = await sfPickup.loginByMobile(ensureSf(), String(phone || '').trim(), String(code || '').trim())
+        const baselineHolder = sfHolderOf(session)
+        const baselineRevision = accountRevision(session, 'sf')
+        const { phone, code, parcelsOnly } = await readJsonBody(req)
+        if (sfHolderOf(session) !== baselineHolder || accountRevision(session, 'sf') !== baselineRevision) {
+          throw accountChanged()
+        }
+        const working = cloneSfState({ present: Boolean(baselineHolder), holder: baselineHolder })
+        const out = await withSfHolderUnchanged(session, baselineHolder, baselineRevision, () => (
+          (parcelsOnly === true ? sfParcels : sfPickup).loginByMobile(working, String(phone || '').trim(), String(code || '').trim())
+        ))
+        if (!session.pickup) session.pickup = {}
+        session.pickup.sf = working
+        bumpAccountRevision(session, 'sf')
         store.scheduleSave()
         return done(200, {
           ok: true, accounts: sessionSummary(session),
@@ -636,86 +1232,148 @@ export function createAppServer({
         })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/sf/identity') {
-        const st = session.pickup?.sf
-        if (!st?.mimpCookieHeader) {
-          if (st?.staticSeg) return done(200, { ok: true, staticSeg: st.staticSeg, mimpOnline: false })
-          if (st?.yjyToken) {
-            try {
-              const out = await sfPickup.fetchYjyIdentity(st)
-              store.scheduleSave()
-              return done(200, {
-                ok: true,
-                content: out.content,
-                identityCode: out.identityCode,
-                ...(out.staticSeg ? { staticSeg: out.staticSeg } : {}),
-                type: 'barcode',
-                mimpOnline: false,
-              })
-            } catch (err) {
-              if (err?.sessionExpired || err?.httpStatus === 401) throw err
-              if (st?.staticSeg) return done(200, { ok: true, staticSeg: st.staticSeg, mimpOnline: false })
-              throw err
+        return await runSfReadLocked(session, async () => {
+          const snapshot = snapshotSf(session)
+          const st = snapshot.holder
+          if (!st?.mimpCookieHeader) {
+            if (st?.staticSeg) return done(200, { ok: true, staticSeg: st.staticSeg, mimpOnline: false })
+            if (st?.yjyToken) {
+              const working = cloneSfState(snapshot)
+              try {
+                const out = await guardedSfRead(session, snapshot, working, () => sfPickup.fetchYjyIdentity(working))
+                store.scheduleSave()
+                return done(200, {
+                  ok: true,
+                  content: out.content,
+                  identityCode: out.identityCode,
+                  ...(out.staticSeg ? { staticSeg: out.staticSeg } : {}),
+                  type: 'barcode',
+                  mimpOnline: false,
+                })
+              } catch (err) {
+                if (isAccountChangedError(err)) throw err
+                if (err?.sessionExpired || err?.httpStatus === 401) throw err
+                if (st?.staticSeg) return done(200, { ok: true, staticSeg: st.staticSeg, mimpOnline: false })
+                throw err
+              }
             }
+            return done(401, { ok: false, error: '请先登录顺丰账号', accounts: sessionSummary(session) })
           }
-          return done(401, { ok: false, error: '请先登录顺丰账号', accounts: sessionSummary(session) })
-        }
-        const out = await sfPickup.refreshIdentity(st)
-        store.scheduleSave()
-        return done(200, { ok: true, ...out })
+          const working = cloneSfState(snapshot)
+          const out = await guardedSfRead(session, snapshot, working, () => sfPickup.refreshIdentity(working))
+          store.scheduleSave()
+          return done(200, { ok: true, ...out })
+        })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/sf/yjy') {
+        const baselineHolder = sfHolderOf(session)
+        const baselineRevision = accountRevision(session, 'sf')
         const { token } = await readJsonBody(req)
-        await sfPickup.loginYjy(ensureSf(), token)
+        if (sfHolderOf(session) !== baselineHolder || accountRevision(session, 'sf') !== baselineRevision) {
+          throw accountChanged()
+        }
+        const working = cloneSfState({ present: Boolean(baselineHolder), holder: baselineHolder })
+        await withSfHolderUnchanged(session, baselineHolder, baselineRevision, () => sfPickup.loginYjy(working, token))
+        if (!session.pickup) session.pickup = {}
+        session.pickup.sf = working
+        bumpAccountRevision(session, 'sf')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/sf/logout') {
         if (session.pickup) session.pickup.sf = null
+        bumpAccountRevision(session, 'sf')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'GET' && pathname === '/api/pickup/sf/packages') {
-        if (!hasSf()) return done(401, { ok: false, error: '请先登录顺丰账号', accounts: sessionSummary(session) })
-        const items = await sfPickup.fetchPackages(session.pickup.sf)
-        store.scheduleSave()
-        return done(200, {
-          ok: true,
-          items: Array.isArray(items) ? [...items] : (items || []),
-          accounts: sessionSummary(session),
-          ...(Array.isArray(items?.failedSources) && items.failedSources.length
-            ? { failedSources: [...items.failedSources], channelStatus: items.channelStatus || undefined }
-            : {}),
+        return await runSfReadLocked(session, async () => {
+          const snapshot = snapshotSf(session)
+          const st = snapshot.holder
+          if (!st?.mimpCookieHeader && !st?.yjyToken) {
+            return done(401, { ok: false, error: '请先登录顺丰账号', accounts: sessionSummary(session) })
+          }
+          const working = cloneSfState(snapshot)
+          const items = await guardedSfRead(session, snapshot, working, () => sfPickup.fetchPackages(working))
+          store.scheduleSave()
+          return done(200, {
+            ok: true,
+            items: Array.isArray(items) ? [...items] : (items || []),
+            accounts: sessionSummary(session),
+            ...(Array.isArray(items?.failedSources) && items.failedSources.length
+              ? { failedSources: [...items.failedSources], channelStatus: items.channelStatus || undefined }
+              : {}),
+          })
         })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/sf/search') {
-        if (!hasSf()) return done(401, { ok: false, error: '请先登录顺丰账号', accounts: sessionSummary(session) })
-        const { trackingNo } = await readJsonBody(req)
-        const item = await sfPickup.searchWaybill(session.pickup.sf, String(trackingNo || '').trim())
-        store.scheduleSave()
-        return done(200, { ok: true, item: item || null })
+        return await runSfReadLocked(session, async () => {
+          const snapshot = snapshotSf(session)
+          const st = snapshot.holder
+          if (!st?.mimpCookieHeader && !st?.yjyToken) {
+            return done(401, { ok: false, error: '请先登录顺丰账号', accounts: sessionSummary(session) })
+          }
+          const { trackingNo } = await readJsonBody(req)
+          assertSfCurrent(session, snapshot)
+          const working = cloneSfState(snapshot)
+          const item = await guardedSfRead(
+            session,
+            snapshot,
+            working,
+            () => sfPickup.searchWaybill(working, String(trackingNo || '').trim()),
+          )
+          store.scheduleSave()
+          return done(200, { ok: true, item: item || null })
+        })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/sf/detail') {
-        if (!hasSf()) return done(401, { ok: false, error: '请先登录顺丰账号', accounts: sessionSummary(session) })
-        const { trackingNo } = await readJsonBody(req)
-        const detail = await sfPickup.fetchDetail(session.pickup.sf, String(trackingNo || '').trim())
-        store.scheduleSave()
-        return done(200, { ok: true, detail })
+        return await runSfReadLocked(session, async () => {
+          const snapshot = snapshotSf(session)
+          const st = snapshot.holder
+          if (!st?.mimpCookieHeader && !st?.yjyToken) {
+            return done(401, { ok: false, error: '请先登录顺丰账号', accounts: sessionSummary(session) })
+          }
+          const { trackingNo } = await readJsonBody(req)
+          assertSfCurrent(session, snapshot)
+          const working = cloneSfState(snapshot)
+          const detail = await guardedSfRead(
+            session,
+            snapshot,
+            working,
+            () => sfPickup.fetchDetail(working, String(trackingNo || '').trim()),
+          )
+          store.scheduleSave()
+          return done(200, { ok: true, detail })
+        })
       }
 
       // ---- 7c. 拼多多 / 多多驿站（扫码登录，不挤掉 App；短信登录故意不提供） ----
-      const ensurePdd = () => {
-        if (!session.pickup) session.pickup = {}
-        if (!session.pickup.pdd) session.pickup.pdd = { cred: null, pendingQr: null }
-        return session.pickup.pdd
-      }
-      const hasPdd = () => Boolean(session.pickup?.pdd?.cred?.token)
       if (req.method === 'POST' && pathname === '/api/pickup/pdd/qr/start') {
-        const res = await pddPickup.startQr(ensurePdd())
+        const snapshot = snapshotPdd(session)
+        const baselineRevision = accountRevision(session, 'pdd')
+        const working = clonePddState(snapshot)
+        const res = await guardedPddMutation(
+          session,
+          snapshot,
+          baselineRevision,
+          working,
+          () => pddPickup.startQr(working),
+        )
         return done(200, { ok: true, qrContent: res.qrContent, createdAt: res.createdAt, expireInSec: res.expireInSec || 120 })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/pdd/qr/poll') {
         if (!session.pickup?.pdd?.pendingQr) return done(200, { ok: true, status: 'expired' })
-        const res = await pddPickup.pollQr(session.pickup.pdd)
+        const snapshot = snapshotPdd(session)
+        const baselineRevision = accountRevision(session, 'pdd')
+        const working = clonePddState(snapshot)
+        const res = await guardedPddMutation(
+          session,
+          snapshot,
+          baselineRevision,
+          working,
+          () => pddPickup.pollQr(working),
+          { commitOnError: true },
+        )
         if (res.status === 'connected') {
           store.scheduleSave()
           return done(200, { ok: true, status: 'connected', accounts: sessionSummary(session) })
@@ -723,8 +1381,21 @@ export function createAppServer({
         return done(200, { ok: true, ...res })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/pdd/verify/sms') {
+        const snapshot = snapshotPdd(session)
+        const baselineRevision = accountRevision(session, 'pdd')
         const { code } = await readJsonBody(req)
-        const res = await pddPickup.submitVerifySms(session.pickup?.pdd, String(code || '').trim())
+        if (!isPddCurrent(session, snapshot) || accountRevision(session, 'pdd') !== baselineRevision) {
+          throw accountChanged()
+        }
+        const working = snapshot.present ? clonePddState(snapshot) : null
+        const res = await guardedPddMutation(
+          session,
+          snapshot,
+          baselineRevision,
+          working,
+          () => pddPickup.submitVerifySms(working || undefined, String(code || '').trim()),
+          { commitOnError: true },
+        )
         if (res?.connected || res?.status === 'connected') {
           store.scheduleSave()
           return done(200, { ok: true, connected: true, accounts: sessionSummary(session) })
@@ -732,7 +1403,17 @@ export function createAppServer({
         return done(200, { ok: true, ...res, connected: false })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/pdd/verify/finish') {
-        const res = await pddPickup.retryOfficialVerify(session.pickup?.pdd)
+        const snapshot = snapshotPdd(session)
+        const baselineRevision = accountRevision(session, 'pdd')
+        const working = snapshot.present ? clonePddState(snapshot) : null
+        const res = await guardedPddMutation(
+          session,
+          snapshot,
+          baselineRevision,
+          working,
+          () => pddPickup.retryOfficialVerify(working || undefined),
+          { commitOnError: true },
+        )
         if (res?.connected) {
           store.scheduleSave()
           return done(200, { ok: true, connected: true, accounts: sessionSummary(session) })
@@ -741,29 +1422,38 @@ export function createAppServer({
       }
       if (req.method === 'POST' && pathname === '/api/pickup/pdd/logout') {
         if (session.pickup) session.pickup.pdd = null
+        bumpAccountRevision(session, 'pdd')
         store.scheduleSave()
         return done(200, { ok: true, accounts: sessionSummary(session) })
       }
       if (req.method === 'GET' && pathname === '/api/pickup/pdd/packages') {
-        if (!hasPdd()) return done(401, { ok: false, error: '请先扫码登录拼多多', accounts: sessionSummary(session) })
-        const items = await pddPickup.fetchPackages(session.pickup.pdd)
+        const snapshot = snapshotPickup(session, 'pdd')
+        if (!snapshot.cred?.token) return done(401, { ok: false, error: '请先扫码登录拼多多', accounts: sessionSummary(session) })
+        const items = await guardedRead(session, snapshot, isPickupCurrent, () => pddPickup.fetchPackages(snapshot.holder))
         return done(200, { ok: true, items: Array.isArray(items) ? items : [] })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/pdd/search') {
-        if (!hasPdd()) return done(401, { ok: false, error: '请先扫码登录拼多多', accounts: sessionSummary(session) })
+        const snapshot = snapshotPickup(session, 'pdd')
+        if (!snapshot.cred?.token) return done(401, { ok: false, error: '请先扫码登录拼多多', accounts: sessionSummary(session) })
         const { trackingNo } = await readJsonBody(req)
-        const item = await pddPickup.searchWaybill(session.pickup.pdd, String(trackingNo || '').trim())
+        assertPickupCurrent(session, snapshot)
+        const item = await guardedRead(session, snapshot, isPickupCurrent, () => (
+          pddPickup.searchWaybill(snapshot.holder, String(trackingNo || '').trim())
+        ))
         return done(200, { ok: true, item: item || null })
       }
       if (req.method === 'POST' && pathname === '/api/pickup/pdd/detail') {
-        if (!hasPdd()) return done(401, { ok: false, error: '请先扫码登录拼多多', accounts: sessionSummary(session) })
+        const snapshot = snapshotPickup(session, 'pdd')
+        if (!snapshot.cred?.token) return done(401, { ok: false, error: '请先扫码登录拼多多', accounts: sessionSummary(session) })
         const body = await readJsonBody(req)
-        const detail = await pddPickup.fetchDetail(session.pickup.pdd, body)
+        assertPickupCurrent(session, snapshot)
+        const detail = await guardedRead(session, snapshot, isPickupCurrent, () => pddPickup.fetchDetail(snapshot.holder, body))
         return done(200, { ok: true, detail })
       }
       if (req.method === 'GET' && pathname === '/api/pickup/pdd/identity') {
-        if (!hasPdd()) return done(401, { ok: false, error: '请先扫码登录拼多多', accounts: sessionSummary(session) })
-        const identity = await pddPickup.fetchIdentity(session.pickup.pdd)
+        const snapshot = snapshotPickup(session, 'pdd')
+        if (!snapshot.cred?.token) return done(401, { ok: false, error: '请先扫码登录拼多多', accounts: sessionSummary(session) })
+        const identity = await guardedRead(session, snapshot, isPickupCurrent, () => pddPickup.fetchIdentity(snapshot.holder))
         return done(200, { ok: true, identity })
       }
 
@@ -791,16 +1481,20 @@ export function createAppServer({
       if (status === 401) {
         if (isWaterRoute && session.water && isWaterSessionExpiry) {
           session.water = null
+          bumpAccountRevision(session, 'water')
           store.scheduleSave()
         } else if (isStoredTaobaoSessionRoute && session.pickup?.taobao) {
           session.pickup.taobao.cred = null
+          bumpAccountRevision(session, 'taobao')
           store.scheduleSave()
         } else if (pathname.startsWith('/api/pickup/sf/') && session.pickup?.sf) {
           if (pathname === '/api/pickup/sf/yjy' || err?.fromYjy) session.pickup.sf.yjyToken = undefined
           else session.pickup.sf.mimpCookieHeader = undefined
+          bumpAccountRevision(session, 'sf')
           store.scheduleSave()
         } else if (pathname.startsWith('/api/pickup/pdd/') && session.pickup?.pdd && !pathname.includes('/qr/')) {
           session.pickup.pdd.cred = null
+          bumpAccountRevision(session, 'pdd')
           store.scheduleSave()
         }
       }

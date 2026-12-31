@@ -10,6 +10,7 @@ export interface CourseBlock {
   endPeriod: number
   weeks: number[]
   sample?: boolean
+  source?: 'manual' | 'teaching'
 }
 
 export interface CourseNote {
@@ -27,6 +28,7 @@ export interface GradeRecord {
   credit: number
   gradePoint: number | null
   sample?: boolean
+  source?: 'manual' | 'teaching'
 }
 
 export interface ExamItem {
@@ -147,6 +149,8 @@ export interface AppState {
   starredWater: string
   starredWash: number[]
   studentName: string
+  teachingAccount?: string
+  academicVault?: Record<string, { courses: CourseBlock[]; grades: GradeRecord[] }>
   showWeekend: boolean
   demo: boolean
   onboarded: boolean

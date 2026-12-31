@@ -1,3 +1,4 @@
+import { mockWashBatch } from './wash-fixtures.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
@@ -908,7 +909,9 @@ test('WASH-06 washHome surfaces ordersError/devicesError instead of fake empty l
     assert.equal(p1.orderHasMore, true)
 
     // Session expiry in /order/list (code 2 or HTTP 401) propagates 401 and clears stored wash token.
+    const replyForOrder = globalThis.fetch
     for (const mode of ['code2', 'http401']) {
+      globalThis.fetch = mockWashBatch(replyForOrder)
       setWashSession({ token: 'wtok-home', phone: '13800138000' })
       orderMode = mode
       await assert.rejects(handleDirectServiceApi('/api/wash/home'), err => { assert.equal(err.status, 401); return true })
@@ -1212,7 +1215,7 @@ test('WASH-BUSINESS-MSG-FALSE-401 coupon/order/link/QR expiry messages never bec
       () => mockJsonResponse({}, 401),
     ]) {
       setWashSession({ token: 'tok-real-exp', phone: '13800138000' })
-      globalThis.fetch = mock
+      globalThis.fetch = mockWashBatch(mock)
       await assert.rejects(
         () => handleDirectServiceApi('/api/wash/home'),
         err => { assert.equal(err.status, 401); return true },

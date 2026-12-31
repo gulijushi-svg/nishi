@@ -1,6 +1,7 @@
 import { DEFAULT_PERIODS, dateKey, addDays, monday, weekday, defaultTerm, defaultTermStart, weekOf } from './calendar.js'
 import { parseCourses } from './import.js'
 import { normalizeGrade } from './grades.js'
+import { normalizeAcademicVault } from './server/academicState.mjs'
 
 
 export const TYPES = ['作业', '笔记', '考点']
@@ -47,6 +48,8 @@ export function emptyState() {
     starredWater: '',
     starredWash: [],
     studentName: '',
+    teachingAccount: '',
+    academicVault: {},
     showWeekend: true,
     demo: false,
     onboarded: false,
@@ -169,9 +172,18 @@ export function restore(raw) {
     courses: raw.courses.map(c => {
       const blocks = parseCourses({ courses: [c] })
       if (blocks.length !== 1) throw new Error('备份中的课程格式异常')
-      return blocks[0]
+      const block = blocks[0]
+      return c?.source === 'teaching' || c?.source === 'manual'
+        ? { ...block, source: c.source }
+        : block
     }),
-    notes: raw.notes.map(normalizeNote), grades: raw.grades.map(normalizeGrade),
+    notes: raw.notes.map(normalizeNote),
+    grades: raw.grades.map(g => {
+      const grade = normalizeGrade(g)
+      return g?.source === 'teaching' || g?.source === 'manual'
+        ? { ...grade, source: g.source }
+        : grade
+    }),
     exams: Array.isArray(raw.exams) ? raw.exams : [],
     notices: raw.notices && typeof raw.notices === 'object'
       ? raw.notices : { tasks: [], changes: [], notices: [], syncedAt: 0 },
@@ -181,6 +193,8 @@ export function restore(raw) {
     starredWater: typeof raw.starredWater === 'string' ? raw.starredWater : '',
     starredWash: Array.isArray(raw.starredWash) ? raw.starredWash : [],
     studentName: typeof raw.studentName === 'string' ? raw.studentName : '',
+    teachingAccount: typeof raw.teachingAccount === 'string' ? raw.teachingAccount.trim() : '',
+    academicVault: normalizeAcademicVault(raw.academicVault),
     showWeekend: typeof raw.showWeekend === 'boolean' ? raw.showWeekend : true,
     demo: false,
     onboarded: true,

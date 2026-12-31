@@ -41,7 +41,7 @@ function SfInlineBarcode({ value }: { value: string }) {
 export function SfHub({
   accounts,
   session,
-  sfSeg,
+  sfSeg = '',
   onSaveSfSeg,
   onAccountsChange,
   onRefreshParcels,
@@ -49,8 +49,8 @@ export function SfHub({
 }: {
   accounts: AccountsSummary
   session: AbortSignal
-  sfSeg: string
-  onSaveSfSeg: (seg: string) => void
+  sfSeg?: string
+  onSaveSfSeg?: (seg: string) => void
   onAccountsChange: (acc: AccountsSummary) => void
   onRefreshParcels: () => Promise<void> | void
   onToast: (msg: string, err?: boolean) => void
@@ -162,13 +162,13 @@ export function SfHub({
     try {
       const res = await api<{ ok: boolean; accounts: AccountsSummary; staticSeg?: string | null }>(
         '/api/pickup/sf/login',
-        { phone: normalizedPhone, code: normalizedCode },
+        { phone: normalizedPhone, code: normalizedCode, ...(!onSaveSfSeg && { parcelsOnly: true }) },
         session,
       )
       if (!mountedRef.current) return
       if (res.accounts) onAccountsChange(res.accounts)
       if (typeof res.staticSeg === 'string' && res.staticSeg.trim()) {
-        onSaveSfSeg(res.staticSeg)
+        onSaveSfSeg?.(res.staticSeg)
       }
       setCode('')
       onToast('顺丰登录成功')
@@ -207,7 +207,7 @@ export function SfHub({
       if (!mountedRef.current) return
       if (typeof res.staticSeg === 'string' && res.staticSeg.trim()) {
         setRawIdentityCode('')
-        onSaveSfSeg(res.staticSeg)
+        onSaveSfSeg?.(res.staticSeg)
         onToast('已更新顺丰离线身份码')
       } else {
         const raw = (res.identityCode || res.content || '').trim()
@@ -247,7 +247,7 @@ export function SfHub({
       onToast('未识别到有效的 10 位静态段，请检查输入', true)
       return
     }
-    onSaveSfSeg(seg)
+    onSaveSfSeg?.(seg)
     setSegInput('')
     onToast('离线身份码静态段已保存')
   }
@@ -293,7 +293,7 @@ export function SfHub({
                 <strong>顺丰速运已连接</strong>
                 {phoneLabel && <span class="sf-phone">· {maskPhone(phoneLabel)}</span>}
               </div>
-              <p>校园待取件与在线身份码已同步，离线亮码可随时使用</p>
+              <p>同步待取件包裹，查看物流轨迹</p>
               {sf?.hasMimp === false && sf?.hasYjy && (
                 <p class="sf-note" role="status">校园取件码通道已断开，可重新短信登录恢复</p>
               )}
@@ -310,7 +310,7 @@ export function SfHub({
               <RefreshCw size={15} class={busyAction === 'refresh' ? 'sf-spin' : undefined} />
               同步顺丰包裹
             </button>
-            <button
+            {onSaveSfSeg && <button
               type="button"
               class="btn soft"
               disabled={Boolean(busyAction)}
@@ -318,7 +318,7 @@ export function SfHub({
             >
               <KeyRound size={15} />
               更新身份静态段
-            </button>
+            </button>}
           </div>
           <div class="sf-danger-row">
             <button
@@ -339,8 +339,8 @@ export function SfHub({
               <Smartphone size={20} />
             </span>
             <div class="sf-card-titles">
-              <strong>顺丰校园包裹与身份码</strong>
-              <p>短信验证码登录顺丰，自动同步校园待取件与离线身份码</p>
+              <strong>顺丰校园包裹</strong>
+              <p>短信登录后自动同步校园待取件</p>
             </div>
           </div>
           <div class="field">
@@ -390,7 +390,7 @@ export function SfHub({
         </section>
       )}
 
-      <section class="sf-section sf-seg-section" aria-label="身份静态段设置">
+      {onSaveSfSeg && <section class="sf-section sf-seg-section" aria-label="身份静态段设置">
         <div class="sf-section-head">
           <div>
             <strong>身份静态段设置</strong>
@@ -450,7 +450,7 @@ export function SfHub({
             </button>
           )}
         </div>
-      </section>
+      </section>}
 
       <section class="sf-section sf-yjy-section" aria-label="驿收发凭证导入">
         <button
@@ -469,7 +469,7 @@ export function SfHub({
         {yjyOpen && (
           <div class="sf-yjy-body" id="sf-yjy-body">
             <p class="sf-note">
-              顺丰短信通道提供校园取件码与身份码；若有运单号列表与物流轨迹需求，可粘贴驿收发小程序的 YJY-Auth 凭证（加密存于服务端，随时可解绑）。
+              顺丰短信通道提供校园取件码。若有运单号列表与物流轨迹需求，可粘贴驿收发小程序的 YJY-Auth 凭证（加密存于服务端，随时可解绑）。
             </p>
             <div class="sf-sms-row">
               <input
@@ -493,14 +493,6 @@ export function SfHub({
           </div>
         )}
       </section>
-
-      <footer class="sf-official-footer">
-        <a href="https://www.sf-express.com/" target="_blank" rel="noopener noreferrer">
-          顺丰速运官网
-          <ExternalLink size={13} aria-hidden="true" />
-        </a>
-        <span>微信搜索「顺丰速运+」小程序可查看完整包裹与身份码</span>
-      </footer>
 
       {geetestOpen && (
         <div class="sf-gt-overlay" onClick={e => { if (e.target === e.currentTarget) setGeetestOpen(false) }}>

@@ -4,7 +4,9 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { BACKUP, emptyState, restore, STORAGE_KEY } from '../../pwa/data.js'
-import { buildSfIdentityCode } from '../../pwa/pickup.js'
+const cainiao = '/api/campus/pickup/identity?provider=cainiao'
+const pdd = '/api/campus/pickup/identity?provider=pdd'
+const live = (kind, content, ttl = 60000) => ({ identity: { kind, content, type: 'barcode', expireAt: Date.now() + ttl } })
 
 // Run the real Preact entry point, including the router, fetch adapter and sheets.
 // No HTTP connections, real SMS, cookies, or identity codes are used.
@@ -269,19 +271,20 @@ test('a new session with the same display name cannot inherit parcels if its syn
 test('login on the identity tab loads both services and ignores an older identity reply', async t => {
   const slow = Promise.withResolvers()
   const ui = await mount(t, { routes: {
-    'identity?kind=cainiao': () => slow.promise,
-    'identity?kind=taobao': { identity: {
-      type: 'qr', kind: 'taobao', content: 'TEST-QR', label: '测试身份码', expireAt: Date.now() + 60000,
-    } },
+    login: { accounts: { ...summary('账号甲'), pickup: { taobao: { connected: true, nick: '账号甲' }, pdd: { connected: true } } } },
+    '/api/pickup/pdd/packages': { items: [] },
+    [cainiao]: () => slow.promise,
+    [pdd]: () => live('pdd', 'PDD123456'),
   } })
   await ui.click('驿站身份码')
   await ui.login()
-  await ui.wait(() => ui.calls('identity?kind=cainiao').length, 'first identity')
-  await ui.click('淘宝身份码')
-  await ui.wait(() => ui.$('.pass-scan-text')?.textContent === 'TEST-QR', 'QR identity')
-  slow.resolve({ identity: { type: 'barcode', kind: 'cainiao', content: 'STALE' } })
+  await ui.wait(() => ui.calls(cainiao).length, 'first identity')
+  await ui.click('拼多多')
+  await ui.wait(() => ui.$('.pass-scan-text')?.textContent === 'PDD123456', 'PDD identity')
+  slow.resolve(live('cainiao', 'STALE123'))
   await delay(20)
-  assert.equal(ui.$('.pass-scan-text').textContent, 'TEST-QR')
+  assert.equal(ui.$('.pass-scan-text').textContent, 'PDD123456')
+  assert.ok(!JSON.stringify(ui.saved()).includes('PDD123456'))
   await ui.click('包裹取件')
   await ui.wait(() => ui.codes().includes(remote.code), 'synced parcels')
   assert.equal(ui.calls('packages').length, 1)
@@ -500,52 +503,67 @@ test('quick waybill search and missing-code backfill only query SF for SF-prefix
   await ui.wait(() => ui.calls('/api/pickup/sf/search').some(r => r.body?.trackingNo === 'SF123456789012'), 'quick search calls SF for SF waybill')
 })
 
-test('YJY-only SF identity without staticSeg opens fullscreen Code128 barcode overlay without saving invalid staticSeg', async t => {
-  const accountsWithSf = {
-    teaching: { connected: false }, xuexitong: { connected: false }, water: { connected: false },
-    pickup: { taobao: { connected: false }, sf: { connected: true, hasYjy: true }, pdd: { connected: false } },
-  }
-  const ui = await mount(t, {
-    routes: {
-      '/api/bootstrap': { accounts: accountsWithSf },
-      '/api/pickup/sf/packages': { items: [] },
-      '/api/pickup/sf/identity': { ok: true, content: 'YJYRAW123', identityCode: 'YJYRAW123', mimpOnline: false },
-    },
-  })
+test('legacy SF login still syncs parcels but exposes no SF or Taobao identity or outbound links', async t => {
+  const accounts = summary()
+  accounts.pickup.sf = { connected: true, hasYjy: true }
+  const ui = await mount(t, { sf: '1234567890', routes: {
+    '/api/bootstrap': { accounts },
+    '/api/pickup/sf/packages': { items: [parcel('SF-35', 'SF123456789012', 'sf')] },
+  } })
+  await ui.wait(() => ui.codes().includes('SF-35'), 'SF parcel visible')
+  assert.equal(ui.$('.pickup-page a[href]'), null)
   await ui.click('驿站身份码')
-  await ui.click('顺丰身份码')
-  await ui.click('从已登录顺丰在线提取身份码')
-  await ui.wait(() => ui.$('.bright-pass-overlay'), 'fullscreen bright pass opened')
-  assert.equal(ui.$('.bright-pass-val')?.textContent, 'YJYRAW123')
-  assert.equal(ui.$('.bright-pass-code svg')?.getAttribute('aria-label'), '条形码 YJYRAW123')
-  assert.ok(ui.$('.bright-pass-card')?.textContent.includes('驿收发在线身份码'))
-  assert.equal(ui.w.localStorage.getItem('nishi.pwa.sfStaticSeg'), null, 'raw non-ACS code not saved as sfStaticSeg')
-  await ui.click(() => ui.$('.bright-pass-close'))
-  await ui.wait(() => !ui.$('.bright-pass-overlay'), 'fullscreen overlay closed')
+  assert.deepEqual([...ui.w.document.querySelectorAll('.id-plat-btn')].map(b => b.textContent), ['菜鸟驿站', '拼多多'])
+  assert.equal(ui.$('.pickup-page a[href]'), null)
+  assert.equal(ui.calls('/api/pickup/sf/identity').length, 0)
+  await ui.click('顺丰已连')
+  await ui.click(() => [...ui.w.document.querySelectorAll('button[role="tab"]')].find(b => b.textContent.includes('顺丰')))
+  await ui.wait(() => ui.$('.sf-connected-card'), 'SF account')
+  assert.equal(ui.$('.sf-seg-section'), null)
+  assert.equal(ui.buttons('更新身份静态段'), undefined)
 })
 
-test('SF fullscreen barcode and text stay in sync on the next tick and when resuming', async t => {
-  const sf = '0000000123'
-  const ui = await mount(t, { sf })
-  let seconds = 1800000000
-  ui.w.Date.now = () => seconds * 1000
+test('live Cainiao barcode renews in fullscreen, hides in background and clears on account switch', async t => {
+  let n = 0
+  const ui = await mount(t, { initial: '账号甲', routes: {
+    [cainiao]: () => live('cainiao', 'CN12345' + ++n, n === 1 ? 1300 : 60000),
+  } })
+  await ui.wait(() => ui.codes().includes(remote.code), 'logged in')
+  assert.equal(n, 0)
   await ui.click('驿站身份码')
-  await ui.click('顺丰身份码')
   await ui.click('全屏亮码')
-  const check = async () => {
-    const code = buildSfIdentityCode(seconds, sf)
+  const check = async code => {
     await ui.wait(() => ui.$('.bright-pass-val')?.textContent === code, 'updated fullscreen text')
     assert.equal(ui.$('.bright-pass-code svg').getAttribute('aria-label'), '条形码 ' + code)
     assert.equal(ui.$('.pass-scan-text').textContent, code)
   }
-  await check()
-  seconds++
-  await check()
-  seconds += 180
-  ui.w.document.dispatchEvent(new ui.w.Event('visibilitychange'))
-  await delay(0)
-  assert.equal(ui.$('.bright-pass-val').textContent, buildSfIdentityCode(seconds, sf))
-  await check()
+  await check('CN123451')
+  await check('CN123452')
+  ui.w.dispatchEvent(new ui.w.Event('pagehide'))
+  await ui.wait(() => !ui.$('.bright-pass-code svg') && !ui.$('.pass-scan-text'), 'hidden code cleared')
+  ui.w.dispatchEvent(new ui.w.Event('pageshow'))
+  await check('CN123453')
+  ui.w.dispatchEvent(new ui.w.StorageEvent('storage', { key: 'nishi.pwa.pickup.change', newValue: 'reset:test' }))
+  await ui.wait(() => !ui.$('.bright-pass-overlay') && !ui.$('.pass-scan-text'), 'session cleared')
+  assert.ok(!JSON.stringify(ui.saved()).includes('CN12345'))
+})
+
+test('expired PDD credentials offer a new login without disconnecting Cainiao', async t => {
+  const accounts = summary('账号甲')
+  accounts.pickup.pdd = { connected: true }
+  const ui = await mount(t, { routes: {
+    '/api/bootstrap': { accounts },
+    '/api/pickup/pdd/packages': { items: [] },
+    [cainiao]: () => live('cainiao', 'CN909090'),
+    [pdd]: () => Response.json({ ok: false, code: 'SESSION_EXPIRED' }, { status: 401 }),
+  } })
+  await ui.click('驿站身份码')
+  await ui.wait(() => ui.$('.pass-scan-text'), 'Cainiao loaded')
+  await ui.click('拼多多')
+  await ui.wait(() => ui.buttons('扫码登录拼多多'), 'PDD disconnected')
+  assert.equal(ui.$('.pass-scan-text'), null)
+  await ui.click('菜鸟驿站')
+  await ui.wait(() => ui.$('.pass-scan-text')?.textContent === 'CN909090', 'Cainiao still connected')
 })
 
 test('PICKUP-06: PDD connect in PddAccountCard and modal does not fire stale-session sync; PDD manual sync toasts error on failure', async t => {

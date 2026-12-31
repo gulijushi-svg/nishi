@@ -122,26 +122,33 @@ function extractStudent(xsxx) {
 export function parseClassroomMeta(xqjcJson, qtlbJson) {
   const buildings = []
   const seen = new Set()
-  const lhList = Array.isArray(xqjcJson?.lhList) ? xqjcJson.lhList : []
+  const lhList = firstArrayField(xqjcJson, ['lhList']) || []
   for (const item of lhList) {
-    const code = String(item?.JXLDM ?? '').trim()
+    const code = String(item?.JXLDM ?? item?.jxldm ?? item?.code ?? '').trim()
     if (!code || seen.has(code)) continue
     seen.add(code)
     buildings.push({
       code,
-      name: String(item?.JXLMC ?? code).trim(),
-      campusId: String(item?.XQH_ID ?? '').trim(),
+      name: String(item?.JXLMC ?? item?.jxlmc ?? code).trim(),
+      campusId: String(item?.XQH_ID ?? item?.xqh_id ?? '').trim(),
     })
   }
-  const currentWeek = Number(qtlbJson?.DQZC) || null
-  const currentDayOfWeek = Number(qtlbJson?.DQXQ) || null
-  const totalWeeks = Array.isArray(qtlbJson?.nxqzcList) && qtlbJson.nxqzcList.length
-    ? qtlbJson.nxqzcList.length : 18
+  const qtlbRoots = [qtlbJson, qtlbJson?.data].filter(isRecord)
+  const field = key => {
+    for (const root of qtlbRoots) {
+      if (root[key] !== undefined) return root[key]
+    }
+    return undefined
+  }
+  const currentWeek = Number(field('DQZC')) || null
+  const currentDayOfWeek = Number(field('DQXQ')) || null
+  const nxqzcList = firstArrayField(qtlbJson, ['nxqzcList']) || []
+  const totalWeeks = nxqzcList.length || 18
   return { campuses: CAMPUSES, buildings, currentWeek, currentDayOfWeek, totalWeeks }
 }
 
 export function parseEmptyClassrooms(rawJson, { campusId = '', regularOnly = true, query = '' } = {}) {
-  const items = Array.isArray(rawJson?.items) ? rawJson.items : []
+  const items = firstArrayField(rawJson, ['items', 'rows', 'list']) || []
   const q = query.trim().toLowerCase()
   const rooms = []
   for (const o of items) {
@@ -194,6 +201,37 @@ export function parseEmptyClassrooms(rawJson, { campusId = '', regularOnly = tru
       rooms: group.rooms.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true })),
     }))
     .sort((a, b) => b.count - a.count || a.buildingName.localeCompare(b.buildingName, 'zh-CN'))
+}
+
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isBusinessFailure(raw) {
+  if (!isRecord(raw)) return false
+  return [raw, raw.data]
+    .filter(isRecord)
+    .some(source => source.success === false || source.status === false || source.ok === false)
+}
+
+// Find an explicit array in common Zhengfang response envelopes. `null` means
+// the payload was not recognized (error), while `[]` is a valid empty result.
+function firstArrayField(raw, fields) {
+  if (Array.isArray(raw)) return raw
+  if (!isRecord(raw)) return null
+  for (const source of [raw, raw.data]) {
+    if (Array.isArray(source)) return source
+    if (!isRecord(source)) continue
+    for (const field of fields) {
+      if (Array.isArray(source[field])) return source[field]
+    }
+  }
+  return null
+}
+
+function hasReadableClassroomRow(item) {
+  if (!isRecord(item)) return false
+  return Boolean(String(item.cdmc ?? '').trim() || String(item.cdbh ?? '').trim())
 }
 
 export class TeachingClient {
@@ -295,11 +333,13 @@ export class TeachingClient {
     ]
     let lastErr = new Error('未读取到该学期课表')
     let lastValid = null
+    let corruptBeforeEmpty = false
     for (const req of attempts) {
       let res
       try {
         res = await this.send(req.path, { method: 'POST', form: req.form, referer: req.referer, xhr: true })
       } catch (err) {
+        if (!lastValid) corruptBeforeEmpty = true
         lastErr = err
         continue
       }
@@ -307,25 +347,49 @@ export class TeachingClient {
         throw new Error('教务登录已失效，请重新登录')
       }
       if (res.status < 200 || res.status >= 300) {
+        if (!lastValid) corruptBeforeEmpty = true
         lastErr = new Error(`课表接口返回异常（HTTP ${res.status}）`)
         continue
       }
       let raw
-      try { raw = JSON.parse(res.text) } catch { continue }
-      if (!raw || typeof raw !== 'object') continue
+      try { raw = JSON.parse(res.text) } catch {
+        if (!lastValid) corruptBeforeEmpty = true
+        lastErr = new Error('教务课表数据读取失败，请稍后重试')
+        continue
+      }
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || isBusinessFailure(raw)) {
+        if (!lastValid) corruptBeforeEmpty = true
+        lastErr = new Error('教务课表数据读取失败，请稍后重试')
+        continue
+      }
       const student = extractStudent(raw?.xsxx || raw?.data?.xsxx)
       let courses = []
-      const list = raw.kbList || raw?.data?.kbList || raw?.kbxx || raw?.tmp_list
-      if (Array.isArray(list) && list.length === 0) {
-        courses = []
-      } else {
-        try { courses = parseCourses(raw) } catch { courses = [] }
+      const list = firstArrayField(raw, ['kbList', 'kbxx', 'tmp_list'])
+      if (list === null) {
+        if (!lastValid) corruptBeforeEmpty = true
+        lastErr = new Error('教务课表数据读取失败，请稍后重试')
+        continue
+      }
+      if (list.length > 0) {
+        try { courses = parseCourses(raw) } catch {
+          if (!lastValid) corruptBeforeEmpty = true
+          lastErr = new Error('教务课表数据无法识别，请稍后重试')
+          continue
+        }
+        if (!courses.length) {
+          if (!lastValid) corruptBeforeEmpty = true
+          lastErr = new Error('教务课表数据无法识别，请稍后重试')
+          continue
+        }
       }
       lastValid = { courses, student, xnm: target.xnm, term: target.term }
       if (courses.length > 0) return lastValid
     }
+    if (lastValid && lastValid.courses.length === 0 && corruptBeforeEmpty) {
+      throw lastErr || new Error('教务课表数据读取失败，请稍后重试')
+    }
     if (lastValid) return lastValid
-    throw lastErr
+    throw lastErr || new Error('教务课表数据读取失败，请稍后重试')
   }
 
   async fetchSchedule({ xnm, term } = {}) {
@@ -343,8 +407,10 @@ export class TeachingClient {
       }
     } catch { /* 首页不可达时仍按校历学期拉取 */ }
 
-    // 学期末教务下拉框常默认预选「下学期」（课程为空），因此优先按校历当前学期拉取，
-    // 再回退首页预选学期与相邻学期，找到第一个有课程的学期立即返回。
+    // 学期末教务下拉框常默认预选「下学期」（课程为空），因此优先按校历当前学期拉取。
+    // 当前学期必须显式成功（含显式空课表）；当前学期失败时不得回退到相邻学期，
+    // 避免把上一学年的课表当成当前课表。仅当前学期明确为空时，才继续检查首页
+    // 预选学期与相邻学期是否能找到真实课程。
     const rawCandidates = [
       auto,
       discovered,
@@ -363,17 +429,25 @@ export class TeachingClient {
     }
 
     let firstEmpty = null
+    let currentEmpty = null
     let lastErr = null
     for (const target of candidates) {
+      const isCurrent = target.xnm === auto.xnm && target.xqm === auto.xqm
       try {
         const result = await this.queryScheduleTerm(target)
         if (result.courses.length > 0) return result
+        if (isCurrent) currentEmpty = result
         if (!firstEmpty) firstEmpty = result
       } catch (err) {
         if (/登录已失效/.test(String(err?.message))) throw err
+        if (isCurrent) throw err
         lastErr = err
       }
     }
+    // The current school term must succeed explicitly (including an explicit
+    // empty timetable). Only after that may empty results from other candidates
+    // be replaced by non-empty fallback courses above.
+    if (currentEmpty) return { ...currentEmpty, xnm: auto.xnm, term: auto.term }
     if (firstEmpty) return { ...firstEmpty, xnm: auto.xnm, term: auto.term }
     throw lastErr || new Error('未读取到本学期课表，请稍后重试')
   }
@@ -394,20 +468,61 @@ export class TeachingClient {
       time: '0',
     }).toString()
 
+    let firstEmpty = null
+    let corruptBeforeEmpty = false
+    let lastErr = null
     for (const path of [GRADE_1, GRADE_2]) {
-      const res = await this.send(path, { method: 'POST', form, referer: MENU_PATH, xhr: true })
+      let res
+      try {
+        res = await this.send(path, { method: 'POST', form, referer: MENU_PATH, xhr: true })
+      } catch (err) {
+        if (!firstEmpty) corruptBeforeEmpty = true
+        lastErr = err
+        continue
+      }
       if (res.status === 401 || res.status === 901 || res.status === 902 || looksLikeLogin(res.text)) {
         throw new Error('教务登录已失效，请重新登录')
       }
-      if (res.status < 200 || res.status >= 300) continue
+      if (res.status < 200 || res.status >= 300) {
+        if (!firstEmpty) corruptBeforeEmpty = true
+        lastErr = new Error('教务成绩数据读取失败，请稍后重试')
+        continue
+      }
+      let raw
       try {
-        const raw = JSON.parse(res.text)
-        const items = Array.isArray(raw?.items) ? raw.items : []
-        if (!items.length) return { grades: [], xnm: target.xnm, term: target.term }
+        raw = JSON.parse(res.text)
+      } catch {
+        if (!firstEmpty) corruptBeforeEmpty = true
+        lastErr = new Error('教务成绩数据读取失败，请稍后重试')
+        continue
+      }
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || isBusinessFailure(raw)) {
+        if (!firstEmpty) corruptBeforeEmpty = true
+        lastErr = new Error('教务成绩数据读取失败，请稍后重试')
+        continue
+      }
+      const items = firstArrayField(raw, ['items', 'grades', 'records', 'list'])
+      if (items === null) {
+        if (!firstEmpty) corruptBeforeEmpty = true
+        lastErr = new Error('教务成绩数据读取失败，请稍后重试')
+        continue
+      }
+      if (items.length === 0) {
+        if (!firstEmpty) firstEmpty = { grades: [], xnm: target.xnm, term: target.term }
+        continue
+      }
+      try {
         return { grades: parseGrades(raw), xnm: target.xnm, term: target.term }
-      } catch { /* try next endpoint */ }
+      } catch {
+        if (!firstEmpty) corruptBeforeEmpty = true
+        lastErr = new Error('教务成绩数据无法识别，请稍后重试')
+      }
     }
-    throw new Error('未能读取教务成绩数据')
+    if (firstEmpty && corruptBeforeEmpty) {
+      throw lastErr || new Error('教务成绩数据读取失败，请稍后重试')
+    }
+    if (firstEmpty) return firstEmpty
+    throw lastErr || new Error('未能读取教务成绩数据')
   }
 
   async fetchExams({ xnm, term } = {}) {
@@ -432,7 +547,11 @@ export class TeachingClient {
     if (res.status < 200 || res.status >= 300) throw new Error(`考试信息查询失败（HTTP ${res.status}）`)
     let json
     try { json = JSON.parse(res.text) } catch { throw new Error('考试接口返回格式异常') }
-    const items = Array.isArray(json?.items) ? json.items : []
+    if (!json || typeof json !== 'object' || Array.isArray(json) || isBusinessFailure(json)) {
+      throw new Error('教务考试数据读取失败，请稍后重试')
+    }
+    const items = firstArrayField(json, ['items', 'rows', 'list'])
+    if (items === null) throw new Error('教务考试数据读取失败，请稍后重试')
     const exams = items.map(o => ({
       course: String(o?.kcmc || o?.KCMC || '').trim(),
       time: String(o?.kssj || o?.KSSJ || '').trim(),
@@ -441,6 +560,9 @@ export class TeachingClient {
       seat: String(o?.zwh || o?.ZWH || '').trim(),
       examName: String(o?.ksmc || o?.KSMC || '').trim(),
     })).filter(it => it.course)
+    if (exams.length !== items.length) {
+      throw new Error('教务考试数据不完整，请稍后重试')
+    }
     return { exams, xnm: target.xnm, term: target.term }
   }
 
@@ -460,16 +582,40 @@ export class TeachingClient {
     if (xqjcRes.status === 401 || xqjcRes.status === 901 || looksLikeLogin(xqjcRes.text)) {
       throw new Error('教务登录已失效，请重新登录')
     }
+    if (xqjcRes.status < 200 || xqjcRes.status >= 300) {
+      throw new Error(`空教室元数据查询失败（HTTP ${xqjcRes.status}）`)
+    }
     const qtlbRes = await this.send(ROOM_QTLB, {
       method: 'POST',
       form: { xnm: String(t.xnm), xqm: String(t.xqm), xqh_id: campusId },
       referer: ROOM_PAGE,
       xhr: true,
     })
+    if (qtlbRes.status === 401 || qtlbRes.status === 901 || looksLikeLogin(qtlbRes.text)) {
+      throw new Error('教务登录已失效，请重新登录')
+    }
+    if (qtlbRes.status < 200 || qtlbRes.status >= 300) {
+      throw new Error(`空教室元数据查询失败（HTTP ${qtlbRes.status}）`)
+    }
     let xqjcJson = null
     let qtlbJson = null
     try { xqjcJson = JSON.parse(xqjcRes.text) } catch { /* ignore */ }
     try { qtlbJson = JSON.parse(qtlbRes.text) } catch { /* ignore */ }
+    if (!isRecord(xqjcJson) || !isRecord(qtlbJson) || isBusinessFailure(xqjcJson) || isBusinessFailure(qtlbJson)) {
+      throw new Error('空教室元数据读取失败，请稍后重试')
+    }
+    const lhList = firstArrayField(xqjcJson, ['lhList'])
+    const qtlbRoots = [qtlbJson, qtlbJson.data].filter(isRecord)
+    const hasTermFields = qtlbRoots.some(root => ['DQZC', 'DQXQ', 'nxqzcList'].some(key => key in root))
+    if (lhList === null || !hasTermFields) {
+      throw new Error('空教室元数据读取失败，请稍后重试')
+    }
+    const readableBuilding = lhList.some(item => (
+      isRecord(item) && Boolean(String(item.JXLDM ?? item.jxldm ?? item.code ?? '').trim())
+    ))
+    if (lhList.length > 0 && !readableBuilding) {
+      throw new Error('空教室元数据无法识别，请稍后重试')
+    }
     return parseClassroomMeta(xqjcJson, qtlbJson)
   }
 
@@ -515,6 +661,16 @@ export class TeachingClient {
     }
     let json
     try { json = JSON.parse(res.text) } catch { throw new Error('空教室接口返回格式异常') }
+    if (!json || typeof json !== 'object' || Array.isArray(json) || isBusinessFailure(json)) {
+      throw new Error('空教室查询返回格式异常')
+    }
+    const items = firstArrayField(json, ['items', 'rows', 'list'])
+    if (items === null) {
+      throw new Error('空教室查询返回格式异常')
+    }
+    if (items.length > 0 && !items.some(hasReadableClassroomRow)) {
+      throw new Error('空教室查询返回数据无法识别，请稍后重试')
+    }
     const groups = parseEmptyClassrooms(json, { campusId, regularOnly, query })
     const totalRooms = groups.reduce((sum, g) => sum + g.count, 0)
     return { groups, totalRooms, week: wk, weekday: wd, periods: pList.length ? pList : [1] }

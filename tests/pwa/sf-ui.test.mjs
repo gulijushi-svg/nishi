@@ -405,7 +405,7 @@ test('connected state: sync parcels, update identity static seg, YJY bind, and u
   assert.equal(ui.state.refreshes, 2)
   assert.ok(ui.state.toasts.some(x => x.msg === '驿收发已绑定'))
   assert.equal(ui.$('input[aria-label="YJY-Auth 凭证"]').value, '')
-  assert.ok(ui.$('a[href="https://www.sf-express.com/"]'))
+  assert.equal(ui.$('a[href="https://www.sf-express.com/"]'), null)
 
   ui.assertNoExternal()
   await ui.cleanup()

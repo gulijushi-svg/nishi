@@ -27,10 +27,10 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2026-12-31 19:03 (UTC+8)`
-- **Branch / HEAD** `main` — `origin/main` (`d681ce5`) plus a **PWA-only merge** of `chore/per-workspace-env` commits `48ef412` and `6866fcf` (`pwa/` and `tests/pwa/` paths only). NishiLang (`nishi-spec/`, `tools/nishilang/`, `generated/` and `NishiRollout`) remains **excluded from `main`** per user instruction (`no nishilang`); native Android `1.3.5` hardening on `main` is untouched.
-- **Working Tree** Clean on `main` after committing the PWA-only merge and this README update. NishiLang files are NOT tracked on `main`.
-- **Updated By** Claude Code (PWA-only merge `chore/per-workspace-env` → `main`, NishiLang excluded)
+- **Last Updated** `2026-12-31 19:18 (UTC+8)`
+- **Branch / HEAD** `release/campus-pwa`, based on `main` at `68cc8f3`
+- **Working Tree** Release candidate limited to the PWA, its tests and this guide.
+- **Updated By** OpenAI Codex, integrating the DeepSeek Harness academic and campus API work.
 
 ### Component Status Matrix
 
@@ -40,9 +40,9 @@
 | **iOS App** | `ios/` | `1.3.3` (`56`), Swift 5.9, iOS 17+ (`NishiCore` + `NishiApp` + `NishiWidget`) | Stable / Active | Not re-run in this doc turn (macOS/Swift toolchain required) | Tracked; macOS CI builds unsigned & sideload IPAs | Unsigned IPAs require user signing; see `ios/CURSOR_HANDOFF.md` for area ownership |
 | **HarmonyOS App** | `harmony/` | `1.3.2` (`60`), `nishi.harmon.zznu`, ArkTS / ArkUI API 12 | Active on `main` (matches `origin/main` native code) | `TZ=Asia/Shanghai node harmony/scripts/check.mjs`: **513/513 passed** on merged `main` (2026-12-27) | Merged to `main`; `harmony/**` unchanged vs `origin/main` so Harmony CI does not re-trigger on push | Version behind Android (`1.3.2` vs `1.3.5`); unsigned HAP cannot install on regular devices directly |
 | **NishiLang (`nishic`)** *(branch `chore/per-workspace-env` only)* | `tools/nishilang/`, `nishi-spec/` | Node.js 22.18+, 6 modules / 36 generated files | **Removed from `main`** (excluded per user request `no nishilang`); retained on `chore/per-workspace-env` | Revert verified: 0 `nishi-spec/`, `tools/nishilang/` or `*/generated/` files tracked on `main`; 0 code references to `NishiRollout` | Present on `origin/chore/per-workspace-env` only; not on `origin/main` | Re-merging NishiLang into `main` later requires re-syncing generated specs with `origin/main` native security/bug fixes first |
-| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | `v2.0.0` / UI v7 + 洗衣加购/支付宝收银 + 全量洗衣/快递/喝水审计修复（对齐 Android 1.3.5 洗单核对、三分区快递、喝水安全启动锁）, Vite 6, Preact 10, Node server | Live and tracked on `main` | On `main` worktree (`npx tsc --noEmit` 0 errors, `npm test` **266/266 passed**, `npm run build` and `npm run build:electricity` pass — produced `main-Dwaoiv6L.js` byte-identical to live Azure bundle). Real Edge Chromium CDP E2E (`e2e-audit-wave1.mjs` on `chore`, all `userapi.qiekj.com` mocked, 7/7 scenarios pass). | Azure `https://app.nishiapp.app` serves this exact PWA build (`main-Dwaoiv6L.js`, `main-CqFk-Qit.css`), deployed 2026-12-30 07:40 UTC from `chore/per-workspace-env` (`6866fcf`); `nishi-pwa` `active` (`ActiveEnterTimestamp` `Wed 2026-12-30 07:40:25 UTC`), live assets byte-identical to this build (`index.html` sha256 `f41d11a651ba91aa7b64aeb8bb4dd7eeb7783f57fe2d6ecca2067b1b23883b9c`), `.data/` intact, electricity untouched (`/api/electricity/zones` HTTP 200). | Real-device Alipay cashier popup, live SF/PDD logins and real water machine start require user on-device check. Android app on `main` remains native `1.3.5` (its Kotlin sources already contain the `1.3.5` wash journal hardening mirrored in PWA). |
+| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 / campus release candidate | Exam sync, account isolation, daily overview and live pickup barcodes | 347 local tests passed, production bundle and staged startup verified | Awaiting deployment via `deploy-pwa.yml` | Verify authenticated campus data and scanning on a physical device |
 | **PWA Electricity Cloud Function** | `pwa/deploy/electricity-fc-function.mjs`, `pwa/deploy/build-electricity.mjs` | Tencent SCF Guangzhou, Node.js 24.11, 128 MB | Live and tracked locally | ZIP tests passed (`build:electricity` clean of `ilife798.com`). Live `POST /api/electricity/zones` (`{}`) returned HTTP 200 with 3 campuses (`西校区`, `主分区`, `东校区`) after the `nishi-pwa` restart on 2026-12-27. | Existing `nishi-electricity` SCF function remains in use (not re-uploaded; SCF handler unchanged). Locally rebuilt ZIP only verified by tests. | Uses the default HTTPS Function URL. See section 8 for the proposed migration. |
-| **PWA CI** | `.github/workflows/pwa-check.yml` | Ubuntu and Node.js 24 | Hosted CI green on `chore/per-workspace-env` | Ran all five shell steps against a clean `git archive` locally (166/166 tests), **and** GitHub-hosted run [`52114358168`](https://github.com/gulijushi-svg/nishi/actions/runs/52114358168) (`verify`, `ubuntu-latest`, Node 24) succeeded on `46843be` (`npm ci`, `npx tsc --noEmit`, `npm test`, `npm run build`, `npm run build:electricity` all pass). | Runs on relevant pushes, pull requests and manual dispatch. Read-only checkout, no deployment. | `main` branch has not received this branch's commits via push/PR yet. |
+| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | Existing workflow unchanged | Local type check, tests, production build and SCF packaging passed | Branch checks pending at preparation time | Confirm GitHub runner results before deployment |
 | **Orca Workspace Recipe** | `orca.yaml`, `scripts/orca-vm/` | Local Windows Orca runtime + Android SDK bootstrap | Active | Last commits on `chore/per-workspace-env` (`788d5da`) | Tracked on `chore/per-workspace-env` | Branch not yet merged into `main` |
 
 ---
@@ -161,7 +161,7 @@ Understanding how each campus upstream is accessed — especially in the **overs
 | **Self-Service Laundry (企鹅洗衣)** | `https://userapi.qiekj.com` | Direct HTTPS + Alipay SDK | **Browser-direct CORS** (`pwa/src/directClients.ts`) | Overseas server IPs are blocked by upstream WAF. Browser calls official API directly from the user's domestic network; token stays in `localStorage` only. Allowed by `pwa/index.html` CSP `connect-src`. `workStatus` 10 (and 1) treated as idle/free; timed SKU tiers (`perPrice` from `extAttr`) use a two-step `确认下单` flow; `/trade/create` returns `orderId`/`tradeNo`, prePay uses `payType: '13'` (Alipay first); session-expiry errors reset local wash login state. |
 | **PU Pocket (PU 口袋)** | `https://apis.pocketuni.net/` | Direct HTTPS + scoped official H5 WebView (`*.pocketuni.net`) | **Browser-direct CORS** (`pwa/src/directClients.ts`) | Same overseas-IP WAF reason as laundry. Token stays in `localStorage` only. Allowed by `pwa/index.html` CSP `connect-src`. |
 | **Dorm Electricity (完美校园)** | `xqh5.17wanxiao.com` (`jmData` protocol) | Direct HTTPS from device | **Azure Backend → Tencent Cloud SCF (Guangzhou) → 完美校园** | Mobile calls same-origin `/api/electricity/*`. Azure sends authenticated POST (`X-Nishi-Token`) to Tencent Cloud SCF `nishi-electricity`. SCF verifies SHA-256 digest (`NISHI_ELEC_TOKEN_SHA256`) using `timingSafeEqual` before calling upstream. Queries allow manual student ID; `/api/electricity/bind` enforces active `session.teaching` matching the student ID. |
-| **Express Pickup (快递取件)** | Taobao/Cainiao, SF (`mcs-mimp-web.sf-express.com`, `ant.yshoufa.com`), PDD (`mobile.yangkeduo.com/proxy/api`) | Native accounts, parcel lists and identity codes | Same-origin `/api/pickup/taobao/*`, `/api/pickup/sf/*` and `/api/pickup/pdd/*` (server-direct clients `pickup.mjs`, `sf.mjs`, `pdd.mjs`) | Taobao: SMS login, account switching, station sync, waybill lookup, tracking & identity codes; batch SMS paste supported in UI. SF: inline Geetest v4 (`d6ee898c223af2b2374447d5af25d51b`, `product: 'bind'`, loaded in main document — never iframe — allowed by `index.html` CSP `*.geetest.com`) → MIMP SMS login → `staticSeg` + offline per-second rotating ACS barcode + `queryStudentWaittingWaybill` + optional YJY token for tracking. PDD: **QR-code login ONLY** (`uqr` SVG rendered from server QR URL, `node:vm` `anti-content` via `pddAnti.mjs` + `vendor/pdd/module_*.js`, 3s polling, `54002` secondary verification via `/api/pickup/pdd/verify/sms` & `/verify/finish` or official URL fallback — never SMS login, which kicks the PDD App offline). Never send real SMS or log in with real accounts in automated tests. |
+| **Express Pickup (快递取件)** | Taobao/Cainiao, SF, PDD | Native clients unchanged | All three parcel sources, with live barcodes for Cainiao and PDD only | Same-origin requests. Credentials stay on the server. No identity content in browser storage or backups. |
 
 ### PWA Storage, Caching & Security Invariants
 
@@ -309,6 +309,23 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2026-12-31 19:18 (UTC+8) — OpenAI Codex (PWA campus release candidate)
+- **Branch / Base Commit**: `release/campus-pwa` @ `68cc8f3` (dirty during integration)
+- **Scope**: `pwa/server/` (academic state, teaching, account guards, campus, services, SF and router), `pwa/academicState.js`, `pwa/data.js`, `pwa/package.json`, `pwa/src/` (App, types, API, home, pickup, SF, account views and pickup CSS), `tests/pwa/`, `pwa/README.md` and this guide.
+- **Changes**:
+  - Integrated the reviewed academic parsing and account-switch safeguards. Sync exams on login and startup, retry when opening an empty list and keep the prior cache on failure.
+  - Kept home updates read-only. Preserved SF parcel sync and tracking, disabled identity minting for parcel-only SF login, and limited dynamic identity display to Cainiao and PDD. Both barcode views share one expiring value.
+  - A local network guard exposed a race where concurrent mock wash requests could outlive a failed batch. Added a three-request fixture and a loopback-only test preload. Generated synthetic leakage markers at runtime. The SF base client stays unchanged.
+  - Kept the existing electricity client, deployment scripts and cloud configuration unchanged. Request-scoped checks discard replies after a teaching account change.
+- **Verification**:
+  - In `pwa/`, `npm ci --offline --no-audit --no-fund`, `npx tsc --noEmit`, `npm test` (347/347), `npm run build`, `npm run build:electricity` — PASS. Initial type errors and a legacy assertion requiring the SF website link were corrected. One run stopped for an attempted upstream call. The final run passed with external requests blocked and no external attempts observed.
+  - External offline acceptance suite via `node --test` — 66/66 in each of UTC, Asia/Shanghai and America/Los_Angeles.
+  - `git diff --cached --check`, local workflow freeze comparison against base and isolated production package startup — PASS. Homepage and anonymous daily summary returned 200, unconnected providers returned 401 and unsupported SF identity returned 400.
+  - Not run: authenticated upstream requests, physical scans, paid operations, native builds or production deployment at preparation time.
+- **Deployment Status**: Not deployed at preparation time. Last verified production workflow run was `52952477021` for the preceding version.
+- **Remaining Issues / Next Steps**:
+  - Check branch CI and use the manual production workflow with tests enabled. Recheck live assets and routes after deployment.
 
 ### 2026-12-31 19:03 (UTC+8) — Claude Code (Added GitHub Actions PWA production deploy workflow on default branch `main`)
 - **Branch / Base Commit**: `main` @ `f42c630` (+ this commit); same workflow files pushed on `chore/per-workspace-env` (`772c564`).

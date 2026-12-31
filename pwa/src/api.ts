@@ -27,7 +27,7 @@ export function isAccountSummary(value: unknown): value is AccountsSummary {
 }
 
 function isPickupApi(path: string) {
-  return path.startsWith('/api/pickup/')
+  return path.startsWith('/api/pickup/') || path.startsWith('/api/campus/pickup/')
 }
 
 function currentServiceAccounts(): AccountsSummary {
@@ -182,6 +182,8 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
         }
       } else if (lastServerAccounts?.pickup) {
         const next = { ...lastServerAccounts.pickup }
+        if (path === '/api/campus/pickup/identity?provider=cainiao') next.taobao = { connected: false }
+        if (path === '/api/campus/pickup/identity?provider=pdd') next.pdd = { connected: false }
         if (path.startsWith('/api/pickup/sf/')) {
           const serverSf = data?.accounts?.pickup?.sf
           if (serverSf && typeof serverSf.connected === 'boolean') next.sf = serverSf

@@ -39,15 +39,15 @@ export function AccountsPage({
   }[] = [
     {
       key: 'pickup',
-      name: '快递取件 / 淘宝',
+      name: '菜鸟驿站',
       connected: taobaoConnected,
       detail: taobaoConnected
-        ? (accounts.pickup?.taobao?.nick || maskPhone(accounts.pickup?.taobao?.mobile) || '已连接淘宝身份')
-        : '同步淘宝包裹、菜鸟取件码与出库条码',
+        ? (accounts.pickup?.taobao?.nick || maskPhone(accounts.pickup?.taobao?.mobile) || '已连接菜鸟驿站')
+        : '连接淘宝账号，同步包裹和身份码',
       icon: <Package size={18} strokeWidth={1.8} />,
       onOpen: () => onOpenSub('pickup'),
       extra: extraParcelSources.length
-        ? `已同时连接${extraParcelSources.join('、')}包裹源，退出淘宝不影响它们`
+        ? `${extraParcelSources.join('、')}已连接，可在快递页管理`
         : undefined,
     },
     {
@@ -136,7 +136,7 @@ export function AccountsPage({
           ))}
         </div>
 
-        <p class="acct-footnote">快递行的「退出」仅断开淘宝身份同步；菜鸟、顺丰或拼多多等其他来源不受影响。洗衣与 PU 会话仅保存在这台设备上，退出后本机 token 一并清除。</p>
+        <p class="acct-footnote">退出菜鸟驿站不会断开顺丰或拼多多。洗衣与 PU 会话仅保存在这台设备上，退出后本机 token 一并清除。</p>
       </div>
     </div>
   )

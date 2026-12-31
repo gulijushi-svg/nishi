@@ -430,42 +430,53 @@
 .pickup-empty-acts { display: flex; justify-content: center; gap: 8px; margin-top: 14px; }
 
 /* 官方快捷入口（带品牌色点锚定，双列更舒展） */
-.pickup-links {
+.parcel-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.parcel-tools .pickup-station-chips { margin-right: auto; }
+
+.identity-zone { margin: 20px auto; max-width: 440px; }
+.id-platform-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-}
-@media (min-width: 600px) { .pickup-links { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-.pickup-link-chip {
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 12px;
-  background: var(--card-elev);
-  color: var(--ink);
-  font-size: 12.5px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  transition: background 0.14s;
-}
-.pickup-link-chip .pl-ico { color: var(--ink-mid); flex-shrink: 0; }
-.pickup-link-chip span { flex: 1; }
-.pickup-link-chip svg { color: var(--ink-muted); flex-shrink: 0; }
-.pickup-link-chip:hover { background: var(--recess); }
-
-/* ==================== 身份码钱包 ==================== */
-.id-platform-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
   margin-bottom: 14px;
 }
-.id-platform-row.is-four { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.id-platform-row.is-four .id-plat-btn { padding: 10px 4px; }
-.id-platform-row.is-four .id-plat-btn strong { font-size: 12px; white-space: nowrap; }
-.id-platform-row.is-four .id-plat-btn span { font-size: 10.5px; }
-
+.station-pass {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 220px;
+  gap: 12px;
+  color: var(--ink-mid);
+  font-size: 14px;
+}
+.station-code {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  min-width: 0;
+  gap: 16px;
+  padding: 32px 16px 20px;
+  color: #15191e;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+.station-code .pass-scan-text { overflow-wrap: anywhere; max-width: 100%; margin: 0; }
+.station-code span, .station-pass .btn-text {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  min-height: 36px;
+}
+.station-code span { color: #525866; }
 .acct-plat-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

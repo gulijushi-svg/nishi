@@ -626,9 +626,12 @@ export class WaterClient {
       if (!st.available) throw new Error('设备忙或状态未知，本次未启动')
 
       // 预检返回后、扣费指令发出前再次确认会话仍有效（退出登录或切换账号后绝不启动）。
-      if (typeof isSessionActive === 'function' && !isSessionActive()) {
-        throw Object.assign(new Error('饮水登录状态已变化，本次未启动'), { httpStatus: 409 })
+      const assertSessionActive = () => {
+        if (typeof isSessionActive === 'function' && !isSessionActive()) {
+          throw Object.assign(new Error('饮水登录状态已变化，本次未启动'), { httpStatus: 409 })
+        }
       }
+      assertSessionActive()
 
       // 先记录并持久化冷却再发控制指令，超时或重复点击都不能立刻重发。
       sessionWater.lastControlAttempt = Date.now()
@@ -647,6 +650,10 @@ export class WaterClient {
           throw Object.assign(new Error('启动结果未确认，请先查看设备状态，避免重复启动'), { httpStatus: 502, uncertain: true })
         }
         if (!PAYMENT_FALLBACK_CODES.has(e.code)) throw e
+        // A fallback retry is another control command: re-check before sending
+        // so a logout/account switch during the first attempt never starts the
+        // machine under the replacement account.
+        assertSessionActive()
         try {
           await sendStart(21)
         } catch (e2) {
