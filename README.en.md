@@ -320,9 +320,9 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
   - Preserved all existing `main` NishiLang-exclusion and Android 1.3.5 notes unchanged.
 - **Verification**:
   - `bash -n scripts/deploy-pwa-remote.sh` — PASS (LF line endings verified in git index); YAML parse — PASS.
-  - End-to-end test dispatch of `deploy-pwa.yml` on `main` recorded after completion.
+  - End-to-end test dispatch of `deploy-pwa.yml` on `main` PASSED: run `52952477021` deployed `e116a4c` (80s total, live HTTPS 200, `master.key`/`admin.token` unchanged, electricity code unchanged and `/api/electricity/zones` verified). Backup at `/opt/nishi/pwa-backups/gha-20261231-110107-e116a4c`.
   - Not run locally: full `npm test` in this workflow-only commit (identical `pwa/` and `tests/pwa/` tree as `f42c630`, which already passed 266/266 in CI run `52888509169`).
-- **Deployment Status**: Workflow and GitHub Secrets live; live Azure PWA deployment tested via Actions (result recorded in follow-up).
+- **Deployment Status**: Workflow and GitHub Secrets live; live Azure PWA deployment tested via Actions (verified in Actions run `52952477021`, conclusion success).
 - **Remaining Issues / Next Steps**:
   - Agents can deploy with `gh workflow run deploy-pwa.yml --ref main -f branch_to_deploy=main` (or another tested branch).
 
