@@ -27,7 +27,7 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2026-12-31 10:41 (UTC+8)`
+- **Last Updated** `2026-12-31 02:46 (UTC+8)`
 - **Branch / HEAD** `main` — `origin/main` (`d681ce5`) plus a **PWA-only merge** of `chore/per-workspace-env` commits `48ef412` and `6866fcf` (`pwa/` and `tests/pwa/` paths only). NishiLang (`nishi-spec/`, `tools/nishilang/`, `generated/` and `NishiRollout`) remains **excluded from `main`** per user instruction (`no nishilang`); native Android `1.3.5` hardening on `main` is untouched.
 - **Working Tree** Clean on `main` after committing the PWA-only merge and this README update. NishiLang files are NOT tracked on `main`.
 - **Updated By** Claude Code (PWA-only merge `chore/per-workspace-env` → `main`, NishiLang excluded)
@@ -309,6 +309,20 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2026-12-31 02:46 (UTC+8) — Claude Code (Fix CI-only PICKUP-06 timeout; pushed `chore` + `main`)
+- **Branch / Base Commit**: `main` @ `0ba9969` (+ this commit); cherry-pick of `chore/per-workspace-env` `eb0c4f8` (README conflict resolved to keep `main`'s NishiLang-exclusion wording). Note: the previous entry header time `10:41` was a timezone double-conversion typo; real UTC+8 push time was ~02:41.
+- **Scope**: Test-only fix in `tests/pwa/pickup-ui.test.mjs`; push record.
+- **Changes**:
+  - Both requested pushes completed earlier: `origin/chore/per-workspace-env` -> `6866fcf` and `origin/main` -> `0ba9969` (PWA + tests only, zero NishiLang files on `origin/main`, native mobile sources untouched). Mirror to Gitee passed on both.
+  - Fixed GitHub-hosted Linux CI failure `PICKUP-06` (`tests/pwa/pickup-ui.test.mjs`, runs `52887986352` on `chore` and `52888195094` on `main`): PDD QR modal polls at 3000ms, while `mount()`'s `wait` allowed only 200 x 10ms ticks (~2.0s on Linux vs ~3.1s on Windows where timers round up to ~15.6ms). Replaced iteration-count cap with a 6s wall-clock deadline. All assertions unchanged; production code and deployed bundle unchanged.
+- **Verification**:
+  - `npm test` — PASS (266/266, 0 failed, 0 skipped).
+  - `npx tsc --noEmit` — PASS (0 errors).
+  - Not run: native Android/iOS/Harmony local builds, live logins/transactions. Electricity untouched.
+- **Deployment Status**: Pushed to GitHub (`chore/per-workspace-env` and `main`); live Azure bundle unchanged (already runs this exact PWA build from 2026-12-30 07:40 UTC).
+- **Remaining Issues / Next Steps**:
+  - Verify new GitHub Actions `PWA checks` runs pass on both branches; `Android Build & Unit Tests` (`52888195180`) was still in progress on `0ba9969`.
 
 ### 2026-12-31 10:41 (UTC+8) — Claude Code (PWA-only merge to `main`, NishiLang excluded)
 - **Branch / Base Commit**: `main` @ `origin/main` `d681ce5` (merged PWA-only content of `chore/per-workspace-env` `48ef412` and `6866fcf`; pushed to `origin/main` after local CI checks)

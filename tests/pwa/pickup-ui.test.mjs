@@ -68,10 +68,15 @@ async function mount(t, { initial = '', parcels = [], routes = {}, sf = '' } = {
   const buttons = text => [...w.document.querySelectorAll('button')].find(b => b.textContent.includes(text))
   const calls = name => requests.filter(r => r.name === name)
   const wait = async (fn, label) => {
-    for (let i = 0; i < 200; i++) {
+    // Wall-clock budget (not iteration count): on Windows 10ms sleeps round up to ~15.6ms,
+    // which used to give ~3.1s here and barely clear the 3s PDD QR poll, while Linux CI
+    // timed out at exactly 2s. 6s comfortably covers the 3s poll on any runner.
+    const deadline = Date.now() + 6000
+    while (true) {
       if (errors.length) throw errors[0]
       const value = fn()
       if (value) return value
+      if (Date.now() >= deadline) break
       await delay(10)
     }
     assert.fail('Timed out waiting for ' + label + '. Requests: ' + requests.map(r => r.name).join(', '))
