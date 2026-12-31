@@ -40,13 +40,26 @@ final class ReviewGuardTests: XCTestCase {
         XCTAssertNil(try WashTradeJournal(keychain: keys, account: "B")?.load())
         XCTAssertFalse(order.resolved(by: []))
         XCTAssertTrue(start.mayConfirmMissing(in: []))
-        XCTAssertFalse(order.mayConfirmMissing(in: []))
+        XCTAssertTrue(order.mayConfirmMissing(in: []))
+        XCTAssertTrue(order.mayConfirmMissing(in: [WashOrderItem(id: "O2", orderStatus: 2)]))
+        XCTAssertFalse(order.mayConfirmMissing(in: [WashOrderItem(id: "O1", orderStatus: 2)]))
+        XCTAssertFalse(order.mayConfirmMissing(in: [WashOrderItem(id: "O2", orderStatus: 0)]))
         XCTAssertFalse(start.mayConfirmMissing(in: [WashOrderItem(orderStatus: 0)]))
         XCTAssertFalse(order.resolvedDetail(WashOrderDetail(id: "O1", orderStatus: 2, lineItems: [WashOrderLineItem(goodsId: 2)])))
         XCTAssertTrue(order.resolvedDetail(WashOrderDetail(id: "O1", orderStatus: 1, lineItems: [WashOrderLineItem(goodsId: 1)])))
         XCTAssertFalse(order.resolved(by: [WashOrderItem(id: "O1", orderStatus: 0)]))
         XCTAssertFalse(order.resolved(by: [WashOrderItem(id: "O2", orderStatus: 2)]))
         XCTAssertTrue(order.resolved(by: [WashOrderItem(orderNo: "T1", orderStatus: 3)]))
+        XCTAssertFalse(order.resolved(afterLookup: [WashOrderItem(id: "O2", orderStatus: 2)], details: [
+            WashOrderDetail(id: "O2", orderStatus: 2)
+        ]))
+        XCTAssertTrue(order.resolved(afterLookup: [], details: [
+            WashOrderDetail(id: "OTHER", orderStatus: 2),
+            WashOrderDetail(id: "T1", orderStatus: 3, lineItems: [WashOrderLineItem(goodsId: 1)])
+        ]))
+        XCTAssertFalse(order.resolved(afterLookup: [WashOrderItem(id: "O1", orderStatus: 0)], details: [
+            WashOrderDetail(id: "O1", orderStatus: 2)
+        ]))
         try reloaded.release(order)
         _ = try reloaded.reserve(device: 2)
         XCTAssertThrowsError(try a.release(order))

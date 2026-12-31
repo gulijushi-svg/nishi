@@ -271,6 +271,18 @@ class WashOrderHistoryTest {
         }
     }
 
+    @Test fun paidCallbackKeepsHistoryUntilThePendingJournalIsReleased() = runBlocking {
+        val blocked = initial.copy(pendingOrder = "待核对订单 · O1 · 设备 42")
+        val state = MutableStateFlow(blocked)
+        val history = WashOrderHistory(this, state, { "current" }, {
+            WashOrderPage(items = latest)
+        }, { throw it })
+        history.afterPayment("9000", "到账回执")
+        yield()
+        assertTrue(state.value.paymentBlocked)
+        assertTrue(state.value.showOrders)
+    }
+
     @Test fun currentAccountExpiryStillRequiresLogin() = runBlocking {
         val state = MutableStateFlow(initial)
         val errors = mutableListOf<Exception>()

@@ -89,8 +89,11 @@ private fun PendingOrderCard(state: WashUiState, model: WashViewModel) {
         if ((state.allowOrderConfirmation || canConfirmJournal) && !state.ordersLoading && !state.ordersOutdated) {
             TextButton(onClick = { confirm = true }) {
                 Text(
-                    if (state.journalUnavailable) "读取记录异常，已在官方渠道核对"
-                    else "未返回编号，已在官方渠道核对"
+                    when {
+                        state.journalUnavailable -> "读取记录异常，已在官方渠道核对"
+                        state.pendingHasReference -> "已在官方渠道核对"
+                        else -> "未返回编号，已在官方渠道核对"
+                    }
                 )
             }
         }
