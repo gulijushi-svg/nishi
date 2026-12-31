@@ -19,7 +19,6 @@ const upstream = new Map([
   ['class.pocketuni.net', 'PocketFeatures.kt'],
   ['mobile.pocketuni.net', 'PocketFeatures.kt'],
   ['h5.pocketuni.net', 'PocketLinks.kt'],
-  ['img.pocketuni.net', 'PocketProtocol.kt + iOS PocketCreditProtocol.swift media/attachment CDN'],
   ['opendocs.alipay.com', 'Official HarmonyOS cashier SDK README, privacy notice only'],
   ['api.github.com', 'original update checker'],
   ['github.com', 'original update/about link'],

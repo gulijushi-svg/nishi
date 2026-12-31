@@ -2,16 +2,13 @@
 import { strict as assert } from 'node:assert'
 import crypto from 'node:crypto'
 import { test } from 'node:test'
-import { root, useHostKits } from '../integration/host-kits.mjs'
-const hooks = useHostKits({})
-const {
+import {
   ELECTRICITY_DEFAULT_COMMAND, ELECTRICITY_USER_AGENT, ELECTRICITY_SCHOOL_CODE,
   ElectricityClient, ElectricityCrypto, ElectricityError, electricityAccountNormalize,
   electricityBuildingMatches, electricityBuildingNormalize, electricityDecryptEnvelope,
   electricityParse, electricityParseAreas, electricityParseBind, electricityParseJsonObject,
   electricityToParitySnapshot
-} = await import(new URL('features/services/ElectricityClient.ts', root))
-hooks.deregister()
+} from '../../entry/src/main/ets/features/services/ElectricityClient.ts'
 
 class QueueWire {
   constructor(replies) { this.queue = replies.slice(); this.seen = [] }
