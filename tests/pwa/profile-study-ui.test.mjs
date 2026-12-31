@@ -43,6 +43,8 @@ function bundleViews(entries) {
 }
 
 const bundle = bundleViews([
+  { name: 'HomeView', path: 'src/views/HomeView.tsx' },
+  { name: 'ExamsPage', path: 'src/views/academic/ExamsPage.tsx' },
   { name: 'AccountsPage', path: 'src/views/profile/AccountsPage.tsx' },
   { name: 'ProfileTabView', path: 'src/views/profile/ProfileTabView.tsx' },
   { name: 'AppearancePage', path: 'src/views/profile/AppearancePage.tsx' },
@@ -70,7 +72,7 @@ function makeAccounts(overrides = {}) {
   }
 }
 
-async function mountView(t, name, props) {
+async function mountView(t, name, props, clock) {
   const errors = []
   const vc = new VirtualConsole()
   vc.on('jsdomError', err => {
@@ -108,6 +110,12 @@ async function mountView(t, name, props) {
   }
   w.alert = () => { throw new Error('window.alert must never be called') }
 
+  if (clock) {
+    w.Date = class extends w.Date {
+      constructor(...args) { super(...(args.length ? args : [clock.now])) }
+      static now() { return clock.now }
+    }
+  }
   w.eval(bundle)
   w.__mountView(name, props)
   await delay(15)
@@ -294,6 +302,124 @@ test('AppearancePage: live preview uses palette tokens with no #13284d, preview 
   const pineChip = chips.find(c => c.textContent.includes('松烟青'))
   await clickAndFlush(w, pineChip)
   assert.deepEqual(paletteCalls, ['pine'])
+})
+
+test('HomeView shows the nearest dated exam, opens exams and advances on resume', async t => {
+  const clock = { now: new Date(2026, 11, 31, 19).getTime() }
+  const opened = []
+  const exams = [
+    null, // A malformed row from an older backup must not break Home.
+    { time: '2027-01-02 09:00-11:00' },
+    { course: '时间待定', time: '另行通知' },
+    { course: '思政', time: '2027-01-05(09:00-11:00)' },
+    { course: '英语', time: '2027-01-04(09:00-11:00)', campus: '示例校区', place: '教学楼', seat: '座位 01' },
+  ]
+  const w = await mountView(t, 'HomeView', {
+    state: { ...emptyState(), exams }, accounts: makeAccounts(),
+    waterSummary: { deviceName: '' }, washSummary: { freeCount: null },
+    onOpenSub: sub => opened.push(sub),
+  }, clock)
+  const card = () => w.document.querySelector('.home-next-exam')
+  assert.equal(card().querySelector('.home-exam-copy strong').textContent, '英语')
+  assert.equal(card().querySelector('.home-exam-date').textContent, '1月4')
+  assert.match(card().textContent, /周一 09:00–11:00/)
+  assert.match(card().textContent, /示例校区 · 教学楼 · 座位 01/)
+  assert.match(card().textContent, /4 天后/)
+  assert.ok(card().nextElementSibling.classList.contains('util-section'))
+  await clickAndFlush(w, card())
+  assert.deepEqual(opened, ['exams'])
+  for (const [day, hour, text] of [[3, 12, '明天考试'], [4, 8, '今天考试'], [4, 10, '考试进行中'], [4, 11, '思政'], [5, 12, null]]) {
+    clock.now = new Date(2027, 0, day, hour).getTime()
+    w.dispatchEvent(new w.Event('pageshow'))
+    await delay(20)
+    if (text) assert.ok(card().textContent.includes(text), text)
+    else assert.equal(card(), null)
+  }
+})
+
+test('Home, Study and Exams prioritize a timed exam over a same-day date placeholder', async t => {
+  const clock = { now: new Date(2027, 0, 4, 8, 59).getTime() }
+  const exams = [
+    { course: '口试', time: '2027年1月4日' },
+    { course: '高数', time: '2027-01-05 10:00-12:00' },
+    { course: '英语', time: '2027-01-04(09:00-11:00)', place: '教学楼', seat: '座位号：08' },
+  ]
+  const props = {
+    state: { ...emptyState(), exams }, accounts: makeAccounts(),
+    waterSummary: { deviceName: '' }, washSummary: { freeCount: null },
+  }
+  const home = await mountView(t, 'HomeView', props, clock)
+  const study = await mountView(t, 'StudyTabView', props, clock)
+  const detail = await mountView(t, 'ExamsPage', props, clock)
+  const check = (course, second) => {
+    assert.equal(home.document.querySelector('.home-exam-copy strong')?.textContent, course)
+    assert.deepEqual([...study.document.querySelectorAll('.study-exam-row strong')].map(el => el.textContent),
+      [course, second].filter(Boolean))
+    assert.equal(detail.document.querySelector('.exam-hero-course')?.textContent, course)
+    assert.equal(detail.document.querySelector('.exam-ticket-course')?.textContent, course)
+  }
+  const advance = async (day, hour) => {
+    clock.now = new Date(2027, 0, day, hour).getTime()
+    for (const w of [home, study, detail]) w.document.dispatchEvent(new w.Event('visibilitychange'))
+    await delay(20)
+  }
+  check('英语', '口试')
+  for (const w of [home, study, detail]) {
+    assert.match(w.document.body.textContent, /教学楼 · 座位 08/)
+    assert.doesNotMatch(w.document.body.textContent, /座位\s*座位/)
+  }
+  await advance(4, 9)
+  check('英语', '口试')
+  assert.match(detail.document.querySelector('.exam-countdown').textContent, /进行中/)
+  assert.match(study.document.querySelector('.study-exam-row').textContent, /进行中/)
+  await advance(4, 11)
+  check('口试', '高数')
+  assert.match(home.document.querySelector('.home-exam-label').textContent, /时间待定/)
+  assert.doesNotMatch(detail.document.querySelector('.exam-hero').textContent, /进行中/)
+  await advance(5, 0)
+  check('高数')
+})
+
+test('StudyTabView orders the next two exams before truncating and refreshes after returning', async t => {
+  const clock = { now: new Date(2026, 11, 31, 19).getTime() }
+  const exams = [
+    { course: '高数', time: '2027-01-06(09:00-11:00)' },
+    { course: '思政', time: '2027-01-05(09:00-11:00)' },
+    { course: '英语', time: '2027-01-04(09:00-11:00)' },
+  ]
+  const w = await mountView(t, 'StudyTabView', { state: { ...emptyState(), exams }, accounts: makeAccounts() }, clock)
+  const courses = () => [...w.document.querySelectorAll('.study-exam-row strong')].map(el => el.textContent)
+  assert.deepEqual(courses(), ['英语', '思政'])
+  assert.deepEqual(exams.map(ex => ex.course), ['高数', '思政', '英语'])
+  const resume = async (day, hour) => {
+    clock.now = new Date(2027, 0, day, hour).getTime()
+    w.dispatchEvent(new w.Event('pageshow'))
+    await delay(20)
+  }
+  await resume(4, 10)
+  assert.deepEqual(courses(), ['英语', '思政'])
+  await resume(4, 11)
+  assert.deepEqual(courses(), ['思政', '高数'])
+  await resume(5, 12)
+  assert.deepEqual(courses(), ['高数'])
+  assert.equal(w.document.querySelector('.study-exam-list .study-panel-head-text small').textContent, '最近 1 场')
+  await resume(6, 12)
+  assert.deepEqual(courses(), [])
+  assert.match(w.document.querySelector('.study-exam-list').textContent, /已结束/)
+})
+
+test('StudyTabView sorts same-day sittings across a year boundary ahead of pending times', async t => {
+  const exams = [
+    { course: '地点待定', time: '待定' },
+    { course: '上学期', time: '2026-12-30(09:00-11:00)' },
+    { course: '下午场', time: '2027年1月4日（14：00～16：00）' },
+    { course: '上午场', time: '1月4日(09:00-11:00)' },
+  ]
+  const w = await mountView(t, 'StudyTabView', { state: { ...emptyState(), exams }, accounts: makeAccounts() },
+    { now: new Date(2026, 11, 31, 19).getTime() })
+  const rows = [...w.document.querySelectorAll('.study-exam-row')]
+  assert.deepEqual(rows.map(row => row.querySelector('strong').textContent), ['上午场', '下午场'])
+  assert.match(rows[0].textContent, /4 天后/)
 })
 
 test('StudyTabView: surfaces open Xuexitong tasks, preserves original note index, and exam shortcuts', async t => {

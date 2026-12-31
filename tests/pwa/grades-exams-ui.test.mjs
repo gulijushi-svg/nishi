@@ -291,5 +291,17 @@ test('ExamsPage formats MM-DD and M月D日 tickets with month/day/weekday blocks
   assert.equal(Number(t0.querySelector('.exam-date-day').textContent), Number(dd))
   assert.ok($('.exam-hero').textContent.includes('C 语言程序设计'))
   assert.equal(t0.querySelector('.exam-seat-value').textContent, '42')
+  assert.match($('.exam-hero').textContent, /座位 42/)
+  assert.doesNotMatch($('.exam-hero').textContent, /座位\s*座位/)
   assert.equal($$('.exam-ticket').length, 1)
+})
+
+test('ExamsPage retains an unknown date without fabricating a month, day or countdown', async t => {
+  const exams = [{ course: '听力', time: '09:00-11:00', seat: '01' }]
+  const { $ } = await setup(t, 'exams', { exams })
+  assert.match($('.exam-hero').textContent, /日期待定/)
+  assert.match($('.exam-hero').textContent, /09:00–11:00/)
+  assert.doesNotMatch($('.exam-hero').textContent, /null|undefined|NaN|今天考试|距下一场/)
+  assert.equal($('.exam-hero-days-badge'), null)
+  assert.equal($('.exam-status-chip').textContent, '待定')
 })

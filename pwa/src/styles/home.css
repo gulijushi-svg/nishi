@@ -300,6 +300,53 @@
 .home-ann-bar.success { background: var(--ok-soft); color: var(--ok); }
 .home-ann-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.home-next-exam {
+  --exam-tone: var(--accent);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto 16px;
+  align-items: center;
+  gap: 2px 10px;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 12px 12px 12px 14px;
+  border-radius: 16px;
+  background: var(--card-elev);
+  text-align: left;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.home-next-exam.is-near { --exam-tone: var(--warn); }
+.home-next-exam:active { background: var(--recess); }
+.home-exam-date {
+  grid-area: 1 / 1 / 4 / 2;
+  width: 44px;
+  padding: 6px 0;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--exam-tone);
+  background: color-mix(in srgb, var(--exam-tone) 10%, transparent);
+  border-radius: 11px;
+}
+.home-exam-date strong { display: block; font-size: 21px; }
+.home-exam-copy { display: contents; line-height: 1.4; }
+.home-exam-copy strong { grid-area: 2 / 2; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.home-exam-label, .home-exam-place { grid-column: 2 / 4; font-size: 12px; color: var(--ink-mid); overflow-wrap: anywhere; }
+.home-exam-label { grid-row: 1; word-break: keep-all; }
+.home-exam-place { grid-row: 3; text-wrap: pretty; }
+.home-exam-label > span { display: inline-block; }
+.home-exam-countdown { grid-area: 2 / 3; color: var(--exam-tone); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.home-next-exam svg { grid-area: 1 / 4 / 4 / 5; }
+@media (max-width: 379px) {
+  .home-next-exam { column-gap: 7px; padding: 11px 8px 11px 10px; }
+  .home-exam-date { width: 38px; }
+  .home-exam-countdown { font-size: 12px; }
+}
+@media (min-width: 960px) {
+  .home-next-exam { order: 1; column-gap: 16px; padding: 14px 18px; margin-bottom: 16px; }
+}
+
 /* Zone A：常用服务 — 移动端完整可见一排 4 项（零边缘裁切），可一键展开全部 9 项 */
 .util-section {
   padding-bottom: 14px;

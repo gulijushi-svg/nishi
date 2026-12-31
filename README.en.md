@@ -27,10 +27,10 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2026-12-31 19:18 (UTC+8)`
-- **Branch / HEAD** `release/campus-pwa`, based on `main` at `68cc8f3`
-- **Working Tree** Release candidate limited to the PWA, its tests and this guide.
-- **Updated By** OpenAI Codex, integrating the DeepSeek Harness academic and campus API work.
+- **Last Updated** `2027-01-01 00:16 (UTC+8)`
+- **Branch / HEAD** `release/campus-pwa` based on `0037a75`
+- **Working Tree** Exam reminder, exam ordering and regression checks prepared for release.
+- **Updated By** OpenAI Codex, Home exam reminder and chronological exam lists
 
 ### Component Status Matrix
 
@@ -40,9 +40,9 @@
 | **iOS App** | `ios/` | `1.3.3` (`56`), Swift 5.9, iOS 17+ (`NishiCore` + `NishiApp` + `NishiWidget`) | Stable / Active | Not re-run in this doc turn (macOS/Swift toolchain required) | Tracked; macOS CI builds unsigned & sideload IPAs | Unsigned IPAs require user signing; see `ios/CURSOR_HANDOFF.md` for area ownership |
 | **HarmonyOS App** | `harmony/` | `1.3.2` (`60`), `nishi.harmon.zznu`, ArkTS / ArkUI API 12 | Active on `main` (matches `origin/main` native code) | `TZ=Asia/Shanghai node harmony/scripts/check.mjs`: **513/513 passed** on merged `main` (2026-12-27) | Merged to `main`; `harmony/**` unchanged vs `origin/main` so Harmony CI does not re-trigger on push | Version behind Android (`1.3.2` vs `1.3.5`); unsigned HAP cannot install on regular devices directly |
 | **NishiLang (`nishic`)** *(branch `chore/per-workspace-env` only)* | `tools/nishilang/`, `nishi-spec/` | Node.js 22.18+, 6 modules / 36 generated files | **Removed from `main`** (excluded per user request `no nishilang`); retained on `chore/per-workspace-env` | Revert verified: 0 `nishi-spec/`, `tools/nishilang/` or `*/generated/` files tracked on `main`; 0 code references to `NishiRollout` | Present on `origin/chore/per-workspace-env` only; not on `origin/main` | Re-merging NishiLang into `main` later requires re-syncing generated specs with `origin/main` native security/bug fixes first |
-| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 / campus release candidate | Exam sync, account isolation, daily overview and live pickup barcodes | 347 local tests passed, production bundle and staged startup verified | Awaiting deployment via `deploy-pwa.yml` | Verify authenticated campus data and scanning on a physical device |
+| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 | Home, Study and Exams share a live exam timeline | 352/352 local tests in Shanghai and UTC, type check, build and Chrome offline checks passed | Last confirmed deployment `0037a75` | Verify the two new asset hashes after deployment |
 | **PWA Electricity Cloud Function** | `pwa/deploy/electricity-fc-function.mjs`, `pwa/deploy/build-electricity.mjs` | Tencent SCF Guangzhou, Node.js 24.11, 128 MB | Live and tracked locally | ZIP tests passed (`build:electricity` clean of `ilife798.com`). Live `POST /api/electricity/zones` (`{}`) returned HTTP 200 with 3 campuses (`西校区`, `主分区`, `东校区`) after the `nishi-pwa` restart on 2026-12-27. | Existing `nishi-electricity` SCF function remains in use (not re-uploaded; SCF handler unchanged). Locally rebuilt ZIP only verified by tests. | Uses the default HTTPS Function URL. See section 8 for the proposed migration. |
-| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | Existing workflow unchanged | Local type check, tests, production build and SCF packaging passed | Branch checks pending at preparation time | Confirm GitHub runner results before deployment |
+| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | Fixed two date-dependent test fixtures | Local checks passed. [Run 52955716086](https://github.com/gulijushi-svg/nishi/actions/runs/52955716086) passed on the base release. | Base release deployed | Hosted checks pending for the new frontend |
 | **Orca Workspace Recipe** | `orca.yaml`, `scripts/orca-vm/` | Local Windows Orca runtime + Android SDK bootstrap | Active | Last commits on `chore/per-workspace-env` (`788d5da`) | Tracked on `chore/per-workspace-env` | Branch not yet merged into `main` |
 
 ---
@@ -178,10 +178,10 @@ Understanding how each campus upstream is accessed — especially in the **overs
 ## 5. Live Production & Deployment Snapshot (PWA)
 
 - **Public PWA URL**: `https://app.nishiapp.app` (Admin: `https://app.nishiapp.app/admin`)
-- **Live release (latest, deployed 2026-12-30, merged to `main` on 2026-12-31)** PWA full parity audit build (`48ef412` + `6866fcf`, now merged into `main` PWA paths only) is live on Azure `/opt/nishi/pwa`: `main-Dwaoiv6L.js`, `main-CqFk-Qit.css`, `sw.js` version `v5-my9tplqh`, `index.html` sha256 `f41d11a651ba91aa7b64aeb8bb4dd7eeb7783f57fe2d6ecca2067b1b23883b9c`. `nishi-pwa` `active` (`ActiveEnterTimestamp` `Wed 2026-12-30 07:40:25 UTC`, `MainPID` 45963), rollback backup `/opt/nishi/pwa-backups/pre-audit-parity-20261230-074016`, live `POST /api/electricity/zones` HTTP 200. Live content is byte-identical to this `main` PWA merge's `npm run build` output.
+- **Latest confirmed deployment (2026-12-31 19:39 UTC+8)** [Run 52957818451](https://github.com/gulijushi-svg/nishi/actions/runs/52957818451) deployed `release/campus-pwa` at `0037a75` with `assets/main-C3dl-8eh.js`. The Home exam reminder was added after this deployment.
 - **Previous live release (2026-12-27)** On 2026-12-27 the pickup SF/PDD parity + water safe-start + campus craft build (`63d5455`, identical to clean-archive `bfafdbc` frontend dist — `index.html` sha256 `bf7903d06ff779ee89d2c146e70f6e96ad4f83a3e46a535938ece293dbf45e8a`, main script `main-DbrxdVHD.js` sha256 `c2354aed174ddd994ed2c1a9c5bb70d4768903498827524e21134dd6ad885f03`, main CSS `main-CWQca_9F.css` sha256 `a55f8686dd55d0da07e155cfc11793544283d242f7cd495e4ca529be7061930e`, `theme-BNVJTgNd.js`, `theme-Ch1Xrf6Y.css`, Service Worker `v5-my5v707e` sha256 `d8dce4e85d9829ee771d1b6e436a43bc6e37259e913207e3da827cd4f32034c3`) was deployed to Azure `/opt/nishi/pwa` from a clean `git archive` build. Backend `server/` (including new `sf.mjs`, `pdd.mjs`, `pddAnti.mjs`, `vendor/pdd/`, plus updated `index.mjs`, `services.mjs`, `sessions.mjs`, `store.mjs`), root `pickup.js` and `data.js` were also deployed, and `systemd` unit `nishi-pwa` was restarted twice (`ActiveEnterTimestamp` `Sun 2026-12-27 08:47:44 UTC` → `13:11:07 UTC` → `Sun 2026-12-27 13:12:14 UTC` for the final log-redaction upload; `systemctl is-active` = `active`, journal clean, no errors, admin token no longer logged). Earlier hashed main/theme bundles (`main-40kh1Cl3.js`, `main-CE4PvINH.js`, etc.) remain in `assets/` so pages opened before the update keep working.
 - **Rollback backups** On Azure: pre-parity full snapshot (previous `dist/`, `server/`, `pickup.js`, `data.js`, `package.json`) at `/opt/nishi/pwa-backups/pre-parity-20261227-131107-bfafdbc` (`chmod 700`); pre-reorder snapshot at `/opt/nishi/pwa-backups/pre-reorder-20261227-112435-400a905/`; earlier v7 snapshots at `/opt/nishi/pwa-backups/pre-v7ui-20261227-105116/` and `/opt/nishi/pwa-backups/pre-v7ui-20261227-105457/`; pre-v7 v6.3 snapshot at `/opt/nishi/pwa-backups/pre-pickup-20261227-1720-de2ef71/`.
-- **Runtime scope** Both the frontend `dist/` and the backend (`server/`, `pickup.js`, `data.js`) are now in sync with commit `63d5455` and the service has been restarted onto the new backend. `.data/` (83 encrypted sessions, `master.key`, `admin.token`) and `/etc/nishi-pwa-electricity.env` (`root:root`, `0600`) were preserved untouched (`SESSIONS_BEFORE=83 SESSIONS_AFTER=83`). The Tencent SCF electricity function was **not** re-uploaded: `ElectricityClient` and `deploy/electricity-fc-function.mjs` were unchanged (only the Water section of `services.mjs` changed; `npm run build:electricity` still passed locally and the ZIP contains no `ilife798.com`/Water code).
+- **Historical runtime scope (2026-12-27)** Both the frontend `dist/` and the backend (`server/`, `pickup.js`, `data.js`) are now in sync with commit `63d5455` and the service has been restarted onto the new backend. `.data/` (83 encrypted sessions, `master.key`, `admin.token`) and `/etc/nishi-pwa-electricity.env` (`root:root`, `0600`) were preserved untouched (`SESSIONS_BEFORE=83 SESSIONS_AFTER=83`). The Tencent SCF electricity function was **not** re-uploaded: `ElectricityClient` and `deploy/electricity-fc-function.mjs` were unchanged (only the Water section of `services.mjs` changed; `npm run build:electricity` still passed locally and the ZIP contains no `ilife798.com`/Water code).
 - **Domain**: `nishiapp.app` — DNS hosted on Name.com, registered until **`2027-11-27`**.
 - **App Origin Server (Azure)**:
   - Runs `systemd` unit `nishi-pwa` (enabled on boot) serving `/opt/nishi/pwa` (`HOST=127.0.0.1`, `PORT=4173`).
@@ -278,8 +278,8 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 
 ## 8. Known Gaps & Recommended Improvement Backlog
 
-1. **Validate the first hosted PWA check.**
-   - Local verification is complete. After an authorized push, check the first Ubuntu workflow run. A push also invokes the repository's Gitee mirror. A local commit does not publish either copy.
+1. **Verify the exam reminder rollout.**
+   - Check the published asset hashes and service worker after deploying `release/campus-pwa`.
 2. **Eliminate Tencent Cloud SCF test-domain SLA caveat (`Medium Priority`)**:
    - Currently Azure calls SCF via the default public HTTPS Function URL (no SLA). When scaling to wider campus adoption, replace the Function URL call in Azure (`pwa/server/services.mjs`) with signed Tencent Cloud SCF `Invoke` API requests using a least-privilege CAM sub-account (`scf:Invoke` on `nishi-electricity` only) — avoiding both the default-domain caveat and any need to purchase/ICP-file a mainland domain.
 3. **NishiLang on branch `chore/per-workspace-env` (not on `main`)**:
@@ -309,6 +309,34 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2027-01-01 00:16 (UTC+8) — OpenAI Codex
+- **Branch / Base Commit** `release/campus-pwa` @ `0037a75` (dirty during preparation)
+- **Scope** `pwa/src/views/HomeView.tsx`, `pwa/src/views/academic/{examTimeline.ts,StudyTabView.tsx,ExamsPage.tsx}`, `pwa/src/styles/{home,grades-exams}.css`, `tests/pwa/{profile-study-ui,grades-exams-ui,campus-api,notices-classroom-ui}.test.mjs` and `README.en.md`.
+- **Changes**
+  - Home links to the nearest dated exam. Study shows the first two unexpired exams after sorting. All three views refresh at minute boundaries and on resume, keep the cached order intact and display the seat label once.
+  - Put date-only entries after scheduled exams on the same day. Keep undated rows available in Exams without inventing a date. Ignore broken backup rows in the reminder.
+  - Fixed two date-dependent test fixtures for the release checks. The campus timeout test now uses the Thursday in its fixture and the classroom test selects a different weekday even on Fridays. Server, login, electricity and deployment code are unchanged.
+- **Verification**
+  - In an isolated release copy with the tracked native logo, Node 24 `npm ci --offline --no-audit --no-fund`, `npx --offline tsc --noEmit`, `npm run build` and `npm run build:electricity` passed. `TZ=Asia/Shanghai npm test` and `TZ=UTC npm test` passed 352/352 each with external calls blocked.
+  - `TZ=America/Los_Angeles node --import ../tests/pwa/local-only.mjs --test ../tests/pwa/{profile-study-ui,grades-exams-ui,home-services}.test.mjs` passed 23/23. `git diff --check` passed.
+  - Chrome with synthetic responses passed eight viewport and palette combinations, both navigation paths, automatic expiry, resume, offline reload and sync failure. Real student accounts, physical phones and native apps were not tested.
+- **Deployment Status** Local only at preparation. Expected production assets are `main-DuwWHB2T.js` and `main-CWJkw2cJ.css`.
+- **Remaining Issues / Next Steps** Check hosted CI, deploy the release branch with tests enabled and verify the published assets and service worker.
+
+### 2026-12-31 19:54 (UTC+8) — OpenAI Codex
+- **Branch / Base Commit**: `release/campus-pwa` @ `0037a75` (dirty during preparation)
+- **Scope**: `pwa/src/views/HomeView.tsx`, `pwa/src/styles/home.css`, `pwa/src/views/academic/{StudyTabView.tsx,ExamsPage.tsx,examTimeline.ts}`, `tests/pwa/profile-study-ui.test.mjs`, `README.en.md`.
+- **Changes**:
+  - Sort all unexpired exams before taking two for Study. Share date parsing and minute/resume updates with Exams and Home. Keep undated rows after scheduled entries and preserve original cache order.
+  - Display the closest dated exam above Home services with countdown, time, location, seat and navigation to Exams. Hide it when no dated exams remain.
+- **Verification**:
+  - Two new Study cases failed before the fix. In `pwa/`, `node --import ../tests/pwa/local-only.mjs --test ../tests/pwa/{profile-study-ui,grades-exams-ui,home-services}.test.mjs` — PASS (21/21 each in Asia/Shanghai, UTC and America/Los_Angeles).
+  - `node node_modules/typescript/bin/tsc --noEmit`, `node node_modules/vite/bin/vite.js build` and `git diff --check` — PASS.
+  - Not run locally for this change: full server suite (loopback listen restricted), live account checks or physical device testing.
+- **Deployment Status**: Not deployed at preparation time.
+- **Remaining Issues / Next Steps**:
+  - Confirm hosted checks and the live asset after release.
 
 ### 2026-12-31 19:18 (UTC+8) — OpenAI Codex (PWA campus release candidate)
 - **Branch / Base Commit**: `release/campus-pwa` @ `68cc8f3` (dirty during integration)

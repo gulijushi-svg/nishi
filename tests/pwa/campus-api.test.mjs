@@ -666,7 +666,11 @@ test('campus today: one failing source still returns HTTP 200 with the other sou
   })
 })
 
-test('campus today: independent finite todayTimeoutMs bounds hanging sources without late session writes', async () => {
+test('campus today: independent finite todayTimeoutMs bounds hanging sources without late session writes', async t => {
+  // The fixture has a Thursday class in week 17. Keep the timeout itself on real time.
+  t.mock.timers.enable({ apis: ['Date'], now: BEIJING_NOON_UTC })
+  t.after(() => t.mock.timers.reset())
+
   await withCampusServer(async ({ server, call, state }) => {
     state.scheduleCourses = [zfCourse({ name: '数据结构', day: 4, periods: '5', weeks: '17周' })]
     state.noticesList = [xxtNotice({ id: 'n1', title: '作业发布提醒', content: '课程名称：数据结构\n作业名称：二叉树实验\n截止时间：2026-10-30 23:59', attachment: [{ att_web: { title: '二叉树实验', url: 'https://mooc.chaoxing.com/work?taskrefId=abc123', examOrWork: 'work' } }] })]

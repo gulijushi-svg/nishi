@@ -6,6 +6,8 @@ import { summarizeGrades } from '../../../grades.js'
 import { dateKey, diffDays } from '../../../calendar.js'
 import { Segmented } from '../../components/Primitives'
 import type { AccountsSummary, AppState, CourseNote, SubRoute } from '../../types'
+import { useMinute } from '../../useMinute'
+import { useExamTimeline } from './examTimeline'
 import '../../styles/profile-study.css'
 
 function relativeDueLabel(day: string, today: string): string {
@@ -46,16 +48,11 @@ export function StudyTabView({
 
   const openNotes = state.notes.filter(n => !n.done && n.kind !== '笔记').length
   const totalOpen = openNotes + openTasks.length
-  const today = dateKey()
+  const now = useMinute()
+  const { upcoming } = useExamTimeline(state.exams, now)
+  const today = dateKey(now)
   const dueLabel = (day: string) => relativeDueLabel(day, today)
-
-  const upcomingExams = useMemo(() => {
-    return state.exams.slice(0, 2).map(ex => {
-      const m = /(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(ex.time || '')
-      const day = m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : ''
-      return { ex, day }
-    })
-  }, [state.exams])
+  const upcomingExams = upcoming.slice(0, 2)
 
   return (
     <div class="tab-view study-view profile-study-view">
@@ -255,7 +252,7 @@ export function StudyTabView({
               <div class="study-panel-head">
                 <div class="study-panel-head-text">
                   <strong>近期考试</strong>
-                  <small>{upcomingExams.length ? '最近 2 场' : '暂无安排'}</small>
+                  <small>{upcomingExams.length ? `最近 ${upcomingExams.length} 场` : '暂无安排'}</small>
                 </div>
                 <button type="button" class="btn-text" onClick={() => onOpenSub('exams')}>
                   全部<ChevronRight size={14} />
@@ -263,27 +260,21 @@ export function StudyTabView({
               </div>
               {upcomingExams.length ? (
                 <div>
-                  {upcomingExams.map(({ ex, day }, i) => {
-                    const left = day ? diffDays(today, day) : null
-                    const leftText = left === null ? '' : left < 0 ? '已结束' : left === 0 ? '今天考试' : left === 1 ? '明天考试' : `${left} 天后`
-                    return (
-                      <button type="button" key={`${ex.course}-${i}`} class="group-row study-exam-row" onClick={() => onOpenSub('exams')}>
-                        <div class="body">
-                          <strong>{ex.course}</strong>
-                          <span class="study-exam-time">{ex.time || '时间待定'}</span>
-                          {(ex.place || ex.campus || ex.seat) && (
-                            <small>{[ex.campus, ex.place, ex.seat && `座位 ${ex.seat}`].filter(Boolean).join(' · ')}</small>
-                          )}
-                        </div>
-                        {leftText && <span class={left !== null && left >= 0 && left <= 1 ? 'study-note-due-urgent' : 'study-exam-time'} style={{ flexShrink: 0 }}>{leftText}</span>}
-                      </button>
-                    )
-                  })}
+                  {upcomingExams.map(({ ex, idx, days, countdown, time, location }) => (
+                    <button type="button" key={`${ex.course}-${idx}`} class="group-row study-exam-row" onClick={() => onOpenSub('exams')}>
+                      <div class="body">
+                        <strong>{ex.course}</strong>
+                        <span class="study-exam-time">{time}</span>
+                        {location && <small>{location}</small>}
+                      </div>
+                      {countdown && <span class={days !== null && days <= 1 ? 'study-note-due-urgent' : 'study-exam-time'} style={{ flexShrink: 0 }}>{countdown}</span>}
+                    </button>
+                  ))}
                 </div>
               ) : (
                 <button type="button" class="group-row" onClick={() => onOpenSub('exams')}>
                   <span class="ps-row-icon"><BookOpen size={16} /></span>
-                  <div class="body"><small style={{ marginTop: 0 }}>同步教务后可在这里查看最近两场考试倒计时</small></div>
+                  <div class="body"><small style={{ marginTop: 0 }}>{state.exams.length ? '本次同步的考试均已结束，查看全部考试' : '同步教务后可在这里查看最近两场考试倒计时'}</small></div>
                   <ChevronRight size={15} color="var(--ink-muted)" />
                 </button>
               )}

@@ -360,6 +360,7 @@
 /* 考试安排：浅色倒计时 Hero + 撕裂票根 */
 .exam-hero-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 14px;
@@ -419,6 +420,7 @@
 }
 
 .exam-hero-exam-name {
+  overflow-wrap: anywhere;
   margin-top: 3px;
   font-size: 13px;
   color: var(--ink-mid);
@@ -457,6 +459,7 @@
 }
 
 .exam-hero-account {
+  overflow-wrap: anywhere;
   font-size: 12.5px;
   color: var(--ink-muted);
 }
@@ -629,6 +632,8 @@
 
 .exam-seat-block {
   min-width: 52px;
+  max-width: 76px;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -751,6 +756,10 @@
 }
 
 @media (max-width: 370px) {
+  .exam-hero { padding: 16px; }
+  .exam-hero-top { gap: 8px; }
+  .exam-cd-today { font-size: 26px; }
+  .exam-hero-days-badge { padding: 5px 8px; }
   .exam-ticket-main {
     grid-template-columns: 50px minmax(0, 1fr) auto;
     gap: 9px;

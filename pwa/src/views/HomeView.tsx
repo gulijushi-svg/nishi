@@ -8,6 +8,7 @@ import { addDays, coursesOn, dateKey, nextCourse, weekOf, weekday } from '../../
 import { summarizeGrades } from '../../grades.js'
 import { api } from '../api'
 import { useMinute } from '../useMinute'
+import { useExamTimeline } from './academic/examTimeline'
 import { useServiceReorder } from '../useServiceReorder'
 import type { HomeServiceId } from '../homeServices'
 import { buildCourseColorMap } from '../theme'
@@ -229,6 +230,25 @@ function useToday(props: HomeProps, today: string) {
       notices: useTasks ? { ...state.notices, tasks: value.tasks.map(t => ({ ...t, url: '' })) } : state.notices,
     }
   }, [last, scope, state, today, missing, xxt])
+}
+
+function NextExam({ exams, now, onOpen }: { exams: AppState['exams']; now: Date; onOpen: () => void }) {
+  const { upcoming } = useExamTimeline(exams, now)
+  const first = upcoming[0]
+  if (!first || first.info.start === null) return null
+  const { ex, info, countdown, ongoing, days, location } = first
+  return (
+    <button type="button" class={`home-next-exam ${days !== null && days <= 1 ? 'is-near' : ''}`} onClick={onOpen}>
+      <span class="home-exam-date">{info.month}月<strong>{info.day}</strong></span>
+      <span class="home-exam-copy">
+        <span class="home-exam-label">{ongoing ? '考试进行中' : '下一场考试'} · <span>{info.weekday} {info.clock || '时间待定'}</span></span>
+        <strong>{ex.course}</strong>
+        {location && <span class="home-exam-place">{location}</span>}
+      </span>
+      {!ongoing && <span class="home-exam-countdown">{countdown}</span>}
+      <ChevronRight size={16} color="var(--ink-muted)" aria-hidden="true" />
+    </button>
+  )
 }
 
 export function HomeView(props: HomeProps) {
@@ -628,6 +648,7 @@ export function HomeView(props: HomeProps) {
           </button>
         )}
 
+        <NextExam exams={state.exams} now={now} onOpen={() => props.onOpenSub('exams')} />
         <LiveUtilities {...props} state={state} />
 
         <div class={`home-ledger-grid ${prioritizeTodos ? 'todos-first' : ''}`}>

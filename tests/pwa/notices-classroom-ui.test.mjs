@@ -362,11 +362,12 @@ test('ClassroomPage auto-query, exact request fields, debounce on weekday chip a
   assert.ok(h.$('.ui-switch[role="switch"]'))
   assert.ok(h.$('.period-chip.on'))
 
-  // Click weekday chip 星期五 -> debounced (no request before 350ms)
-  await h.click(h.byLabel('星期五'))
+  // Friday may already be selected when the suite runs.
+  const targetDay = b0.weekday === 5 ? 4 : 5
+  await h.click(h.byLabel(targetDay === 4 ? '星期四' : '星期五'))
   assert.equal(h.requests.length, 1, 'debounce must prevent immediate request')
   await h.wait(() => h.requests.length === 2, 'debounced second query')
-  assert.equal(h.requests[1].body.weekday, 5)
+  assert.equal(h.requests[1].body.weekday, targetDay)
   assert.deepEqual(h.requests[1].body.periods, [1, 2])
 
   // Resolve NEWER request (#1) first, then OLDER request (#0)
