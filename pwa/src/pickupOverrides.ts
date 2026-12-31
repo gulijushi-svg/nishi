@@ -74,10 +74,10 @@ export function applyPickupOverrides(items: ParcelItem[], overrides: PickupOverr
   return out
 }
 
-// action: 'pick' | 'restore' | 'delete' | 'undelete'
+// action: 'pick' | 'restore' | 'delete' | 'undelete' | 'reset'
 export function updatePickupOverride(
   target: Pick<ParcelItem, 'trackingNo' | 'code' | 'source'>,
-  action: 'pick' | 'restore' | 'delete' | 'undelete',
+  action: 'pick' | 'restore' | 'delete' | 'undelete' | 'reset',
   accountKey = 'default',
   storage: StorageLike | null = defaultStorage(),
 ): PickupOverrideMap {
@@ -88,6 +88,7 @@ export function updatePickupOverride(
     if (action === 'restore') { delete current.picked[key] }
     if (action === 'delete') { current.deleted[key] = Date.now(); delete current.picked[key] }
     if (action === 'undelete') { delete current.deleted[key] }
+    if (action === 'reset') { delete current.picked[key]; delete current.deleted[key] }
     current.picked = capBucket(current.picked)
     current.deleted = capBucket(current.deleted)
     if (storage) {

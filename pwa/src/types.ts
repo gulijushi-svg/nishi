@@ -160,7 +160,7 @@ export interface AccountsSummary {
   pocket: { connected: boolean; studentId?: string; realname?: string; userName?: string }
   pickup?: {
     taobao?: { connected: boolean; mobile?: string; nick?: string }
-    sf?: { connected: boolean; phone?: string; mobile?: string; hasYjy?: boolean }
+    sf?: { connected: boolean; phone?: string; mobile?: string; hasYjy?: boolean; hasMimp?: boolean }
     pdd?: { connected: boolean; nickname?: string; userId?: string }
   }
 }

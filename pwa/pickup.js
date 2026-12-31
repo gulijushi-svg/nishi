@@ -33,6 +33,9 @@ function explicitWaybill(text) {
   return prefixed && validWaybill(prefixed[1]) ? prefixed[1] : ''
 }
 
+const CALENDAR_DATE = /^(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])-(?:19|20)[0-9]{2}$/
+const SEGMENTED_GLOBAL = /(?:^|[^A-Za-z0-9*＊-])(\d{1,3}-\d{1,3}-\d{2,6}|[A-Za-z]-?\d{1,3}-\d{2,6}|[A-Za-z]\d{1,2}-\d{1,3}-\d{2,6})(?![A-Za-z0-9*＊-])/g
+
 function usableCode(code) {
   return code.length >= 3 && code.length <= 16 && /\d/.test(code)
     && /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(code)
@@ -77,7 +80,7 @@ export function parsePickupSms(raw, now = Date.now()) {
   const namedStation = text.match(/菜鸟驿站|快递驿站|妈妈驿站|丰巢智能柜|多多驿站/)
   const labelledStation = text.match(/(?:站点[:：]|取件点[:：]|已到达?|送至|【)([\u4e00-\u9fa5]{2,12}(?:驿站|快递点|代收点|便利店|智能柜))/)
   const station = namedStation ? namedStation[0] : (labelledStation ? labelledStation[1] : '')
-  const parcelCtx = Boolean(carrier || station || /快递|包裹|驿站|取件/.test(text))
+  const parcelCtx = Boolean(carrier || station || /快递|包裹/.test(text))
 
   let code = ''
   const guided = text.match(/(?:取件码|提货码|凭码|出货码|取货码|取件密码)[\s:：为是【（(「“#]{0,6}([0-9A-Za-z][0-9A-Za-z-]{2,11})(?![0-9A-Za-z*＊-])/)
@@ -86,8 +89,7 @@ export function parsePickupSms(raw, now = Date.now()) {
     const byCode = text.match(/凭\s*([0-9A-Za-z][0-9A-Za-z-]{2,11})\s*(?:取件|提货|取货)/)
     if (byCode) code = byCode[1]
     else if (parcelCtx) {
-      const seg = /(?:^|[^A-Za-z0-9*＊-])(\d{1,3}-\d{1,3}-\d{2,6}|[A-Za-z]-?\d{1,3}-\d{2,6}|[A-Za-z]\d{1,2}-\d{1,3}-\d{2,6})(?![A-Za-z0-9*＊-])/.exec(text)
-      if (seg) code = seg[1]
+      code = Array.from(text.matchAll(SEGMENTED_GLOBAL), m => m[1]).find(c => !CALENDAR_DATE.test(c)) || ''
     }
   }
   if (!usableCode(code)) return null

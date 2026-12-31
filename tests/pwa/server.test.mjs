@@ -341,3 +341,172 @@ test('encrypted session persistence survives server restart, and admin/feedback/
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
+
+test('water routes: fromScan is passed to bindDevice and post-auth fetchDevices failures preserve session/list (or 401 on expiry)', async () => {
+  const urls = []
+  const state = { masterMode: 'ok' }
+  const mockFetch = async (url) => {
+    const u = String(url)
+    urls.push(u)
+    if (u.includes('i.ilife798.com/api/v1/acc/login?')) {
+      return makeRes({ code: 0, data: { al: { token: 'wtok-water-route-test' } } })
+    }
+    if (u.includes('i.ilife798.com/api/v1/ui/app/master')) {
+      if (state.masterMode === '500') return makeRes({ code: 500, msg: 'server error' }, { status: 500 })
+      if (state.masterMode === 'expired') return makeRes({ code: -99, msg: '登录已过期' })
+      return makeRes({ code: 0, data: { account: '138', favos: [{ id: 'DEV01', name: '东区3楼饮水机' }, { id: 'DEV99001', name: '扫码新机器' }] } })
+    }
+    if (u.includes('i.ilife798.com/api/v1/qr/use')) {
+      return makeRes({ code: 0, data: { dev: { id: 'DEV99001' } } })
+    }
+    if (u.includes('i.ilife798.com/api/v1/dev/favo')) {
+      return makeRes({ code: 0 })
+    }
+    return makeRes({ ok: false }, { status: 404 })
+  }
+
+  const server = createAppServer({ fetchImpl: mockFetch })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  let cookie = ''
+  const call = async (p, body) => {
+    const r = await fetch(base + p, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { ...(cookie ? { Cookie: cookie } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const sc = r.headers.get('set-cookie')
+    if (sc) cookie = sc.split(';')[0]
+    return { status: r.status, json: await r.json() }
+  }
+
+  try {
+    const wl = await call('/api/water/login', { phone: '13800138000', code: '1234' })
+    assert.equal(wl.status, 200)
+    assert.equal(wl.json.accounts.water.connected, true)
+    assert.equal(wl.json.devices.length, 2)
+
+    // 1. fromScan: true -> resolves QR serial through /qr/use and binds real device id
+    urls.length = 0
+    const bindScan = await call('/api/water/bind', { id: 'SCAN_SERIAL_001', fromScan: true })
+    assert.equal(bindScan.status, 200)
+    assert.equal(bindScan.json.ok, true)
+    assert.equal(bindScan.json.id, 'DEV99001')
+    assert.ok(Array.isArray(bindScan.json.devices))
+    assert.equal(bindScan.json.refreshFailed, undefined)
+    assert.ok(urls.some(u => u.includes('/qr/use?id=SCAN_SERIAL_001')), 'scan bind queries /qr/use')
+    assert.ok(urls.some(u => u.includes('/dev/favo?did=DEV99')), 'scan bind favorites resolved device')
+
+    // Manual short numeric id without fromScan skips /qr/use
+    urls.length = 0
+    const bindManual = await call('/api/water/bind', { id: '123456', fromScan: false })
+    assert.equal(bindManual.status, 200)
+    assert.equal(bindManual.json.id, '123456')
+    assert.ok(!urls.some(u => u.includes('/qr/use')), 'manual short numeric bind does not query /qr/use')
+
+    // 2. Non-session fetchDevices failure after bind -> 200 with devices:null and refreshFailed:true, water stays connected
+    state.masterMode = '500'
+    const bindRefreshFail = await call('/api/water/bind', { id: 'DEV99001', fromScan: false })
+    assert.equal(bindRefreshFail.status, 200)
+    assert.equal(bindRefreshFail.json.ok, true)
+    assert.equal(bindRefreshFail.json.id, 'DEV99001')
+    assert.equal(bindRefreshFail.json.devices, null)
+    assert.equal(bindRefreshFail.json.refreshFailed, true)
+    const bootAfterFail = await call('/api/bootstrap', undefined)
+    assert.equal(bootAfterFail.json.accounts.water.connected, true, 'non-session refresh failure must not log out water')
+
+    // Login post-fetch non-session failure also returns devices:null + refreshFailed:true and keeps session
+    const loginRefreshFail = await call('/api/water/login', { phone: '13800138000', code: '1234' })
+    assert.equal(loginRefreshFail.status, 200)
+    assert.equal(loginRefreshFail.json.devices, null)
+    assert.equal(loginRefreshFail.json.refreshFailed, true)
+    assert.equal(loginRefreshFail.json.accounts.water.connected, true)
+
+    // 3. Session expiry during post-bind fetchDevices propagates 401 and clears session.water
+    state.masterMode = 'expired'
+    const bindExpired = await call('/api/water/bind', { id: 'DEV99001', fromScan: false })
+    assert.equal(bindExpired.status, 401)
+    assert.equal(bindExpired.json.accounts.water.connected, false, 'water 401 body includes accounts')
+    const bootAfterExpired = await call('/api/bootstrap', undefined)
+    assert.equal(bootAfterExpired.json.accounts.water.connected, false)
+
+    // Session expiry during post-login fetchDevices also returns 401 and leaves water disconnected
+    const loginExpired = await call('/api/water/login', { phone: '13800138000', code: '1234' })
+    assert.equal(loginExpired.status, 401)
+    assert.equal(loginExpired.json.accounts.water.connected, false, 'water login expiry 401 body includes accounts')
+    const bootAfterLoginExpired = await call('/api/bootstrap', undefined)
+    assert.equal(bootAfterLoginExpired.json.accounts.water.connected, false)
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+})
+
+test('water /api/water/start: concurrent starts return one 200 and one 429 (no double upstream start), 401 carries accounts', async () => {
+  let statusInFlight = 0
+  let maxStatusInFlight = 0
+  let startCalls = 0
+  const mockFetch = async (url) => {
+    const u = String(url)
+    if (u.includes('i.ilife798.com/api/v1/acc/login?')) {
+      return makeRes({ code: 0, data: { al: { token: 'wtok-concurrent-start' } } })
+    }
+    if (u.includes('i.ilife798.com/api/v1/ui/app/master')) {
+      return makeRes({ code: 0, data: { account: '138', favos: [{ id: 'DEV01', name: '东区3楼饮水机' }] } })
+    }
+    if (u.includes('i.ilife798.com/api/v1/ui/app/dev/status')) {
+      statusInFlight++
+      maxStatusInFlight = Math.max(maxStatusInFlight, statusInFlight)
+      await new Promise(r => setTimeout(r, 40))
+      statusInFlight--
+      return makeRes({ code: 0, data: { device: { id: 'DEV01', status: 1, gene: { status: 99 } } } })
+    }
+    if (u.includes('i.ilife798.com/api/v1/dev/start')) {
+      startCalls++
+      return makeRes({ code: 0 })
+    }
+    return makeRes({ ok: false }, { status: 404 })
+  }
+
+  const server = createAppServer({ fetchImpl: mockFetch })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  let cookie = ''
+  const call = async (p, body) => {
+    const r = await fetch(base + p, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { ...(cookie ? { Cookie: cookie } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const sc = r.headers.get('set-cookie')
+    if (sc) cookie = sc.split(';')[0]
+    return { status: r.status, json: await r.json() }
+  }
+
+  try {
+    // Unauthenticated 401 early guard includes authoritative accounts summary
+    const anonStart = await call('/api/water/start', { id: 'DEV01' })
+    assert.equal(anonStart.status, 401)
+    assert.equal(anonStart.json.accounts.water.connected, false)
+    const anonDevices = await call('/api/water/devices', undefined)
+    assert.equal(anonDevices.status, 401)
+    assert.equal(anonDevices.json.accounts.water.connected, false)
+
+    const login = await call('/api/water/login', { phone: '13800138000', code: '1234' })
+    assert.equal(login.status, 200)
+    assert.equal(login.json.accounts.water.connected, true)
+
+    const [r1, r2] = await Promise.all([
+      call('/api/water/start', { id: 'DEV01' }),
+      call('/api/water/start', { id: 'DEV01' }),
+    ])
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b)
+    assert.deepEqual(statuses, [200, 429], 'exactly one 200 and one 429 on concurrent start')
+    assert.equal(startCalls, 1, 'upstream /dev/start issued exactly once')
+    assert.equal(maxStatusInFlight, 1, 'second concurrent start rejected before upstream status precheck')
+    const rejected = r1.status === 429 ? r1 : r2
+    assert.equal(typeof rejected.json.retryAfterSec, 'number')
+    assert.equal(rejected.json.accounts, undefined, '429 must NOT attach session-clearing accounts or 401')
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+})

@@ -623,24 +623,39 @@ export class PddServerClient {
     }
   }
 
+  async _freshVatOrCurrent(pddState, ticket, secretKey, fallbackVat) {
+    try {
+      const again = await this._authTicketFlow(pddState, ticket, secretKey, null, null)
+      if (again?.ok) return { ok: true, vat: fallbackVat }
+      if (again?.needVerify && again?.vat) return { ok: false, vat: again.vat }
+    } catch { /* network/upstream failure: keep original vat */ }
+    return { ok: false, vat: fallbackVat }
+  }
+
   async _beginSecondVerify(pddState, vat, secretKey, ticket) {
     const pending = pddState.pendingQr
-    const officialUrl = officialVerifyUrl(vat, secretKey, ticket)
+    const enterOfficial = async () => {
+      const fresh = await this._freshVatOrCurrent(pddState, ticket, secretKey, vat)
+      if (fresh.ok) return { status: 'connected' }
+      if (pending && pddState.pendingQr) {
+        pending.vat = fresh.vat
+        pending.verify = { kind: 'official', vat: fresh.vat }
+      }
+      return {
+        status: 'verify',
+        verifyKind: 'official',
+        officialUrl: officialVerifyUrl(fresh.vat, secretKey, ticket),
+        message: '拼多多要求安全滑块验证，请在官方页面完成后点击继续登录',
+      }
+    }
+
     let pre
     try {
       pre = await this._vcPreCk(vat, pddState)
     } catch {
       pre = null
     }
-    if (!pre?.salt) {
-      pending.verify = { kind: 'official', vat }
-      return {
-        status: 'verify',
-        verifyKind: 'official',
-        officialUrl,
-        message: '拼多多要求安全滑块验证，请在官方页面完成后点击继续登录',
-      }
-    }
+    if (!pre?.salt) return enterOfficial()
 
     let type = -1
     try {
@@ -650,12 +665,14 @@ export class PddServerClient {
     }
 
     if (type === 1 || type === 2 || type === 3) {
-      pending.verify = {
-        kind: 'text',
-        type,
-        salt: pre.salt,
-        keyHex: pre.key.toString('hex'),
-        ivHex: pre.iv.toString('hex'),
+      if (pending) {
+        pending.verify = {
+          kind: 'text',
+          type,
+          salt: pre.salt,
+          keyHex: pre.key.toString('hex'),
+          ivHex: pre.iv.toString('hex'),
+        }
       }
       return {
         status: 'verify',
@@ -665,13 +682,7 @@ export class PddServerClient {
     }
 
     // Slider / puzzle / gesture / quiz etc. are NOT cracked automatically.
-    pending.verify = { kind: 'official', vat }
-    return {
-      status: 'verify',
-      verifyKind: 'official',
-      officialUrl,
-      message: '拼多多要求安全滑块验证，请在官方页面完成后点击继续登录',
-    }
+    return enterOfficial()
   }
 
   async _vcPreCk(vat, pddState) {
@@ -747,10 +758,12 @@ export class PddServerClient {
 
     const res = await this._authTicketFlow(pddState, pending.ticket, pending.secretKey, pending.vat, 1)
     if (res.ok) return { connected: true }
-    if (res.needVerify && res.vat) {
+    if (res.needVerify && res.vat && pddState.pendingQr) {
       pending.vat = res.vat
+      pending.status = 'verify'
+      return await this._beginSecondVerify(pddState, res.vat, pending.secretKey, pending.ticket)
     }
-    return { connected: false }
+    return { connected: false, message: res.message || '' }
   }
 
   async retryOfficialVerify(pddState) {
@@ -781,7 +794,7 @@ export class PddServerClient {
     if (pddStatus === 'TIMEOUT') {
       return { status: '已签收', statusText: '已超时/退回' }
     }
-    if (pddStatus === 'IN_TRANSIT') {
+    if (pddStatus === 'IN_TRANSIT' || pddStatus === 'UNKNOWN') {
       return { status: '待取件', transit: true }
     }
     return { status: '待取件' }
@@ -971,7 +984,7 @@ export class PddServerClient {
       stationErr = err
     }
 
-    if (!out.length) {
+    if (!out.length || (wantNo && !out.some(x => x.code))) {
       const err = assistantErr || stationErr
       if (err) throw err
     }
@@ -1023,6 +1036,7 @@ export class PddServerClient {
       if (isNeedLogin(err)) throw err
     }
 
+    let metaItem = null
     if (searchRows.length) {
       const row = searchRows[0]
       const stationName = nonBlankStr(row.company_name) || nonBlankStr(row.station_name) || ''
@@ -1043,16 +1057,31 @@ export class PddServerClient {
       if (m) {
         try { item.rawMeta.orderSn = decodeURIComponent(m[1]) } catch { item.rawMeta.orderSn = m[1] }
       }
-      return item
+      metaItem = item
     }
 
+    let listItems = null
     try {
-      const list = await this._readParcels(cred, no)
-      return list.find(x => x.trackingNo.toUpperCase() === no) || null
+      listItems = await this._readParcels(cred, no)
     } catch (err) {
       if (isNeedLogin(err)) throw err
-      return null
     }
+    const match = Array.isArray(listItems) ? (listItems.find(x => x.trackingNo.toUpperCase() === no) || null) : null
+    if (match) {
+      if (metaItem) {
+        if (!match.rawMeta.shippingId && metaItem.rawMeta.shippingId) {
+          match.rawMeta.shippingId = metaItem.rawMeta.shippingId
+          match.rawMeta.cpCode = metaItem.rawMeta.cpCode
+        }
+        if (!match.rawMeta.shippingName && metaItem.rawMeta.shippingName) {
+          match.rawMeta.shippingName = metaItem.rawMeta.shippingName
+          if (!match.carrier || match.carrier === '快递') match.carrier = metaItem.rawMeta.shippingName
+        }
+        if (!match.rawMeta.orderSn && metaItem.rawMeta.orderSn) match.rawMeta.orderSn = metaItem.rawMeta.orderSn
+      }
+      return match
+    }
+    return metaItem
   }
 
   async _getMainSiteTrack(cred, no, shippingId, sourceType) {

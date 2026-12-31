@@ -7,11 +7,13 @@ export function BottomSheet({
   open,
   title,
   onClose,
+  closeDisabled = false,
   children,
 }: {
   open: boolean
   title: string
   onClose: () => void
+  closeDisabled?: boolean
   children: ComponentChildren
 }) {
   const [dragY, setDragY] = useState(0)
@@ -19,40 +21,109 @@ export function BottomSheet({
   const [origin, setOrigin] = useState({ x: 0, y: 40, scale: 1 })
   const startY = useRef<number | null>(null)
   const closeTimer = useRef<number | null>(null)
+  const verifyTimer = useRef<number | null>(null)
 
   const panel = useRef<HTMLDivElement>(null)
+  const backdrop = useRef<HTMLDivElement>(null)
   const close = useRef(onClose)
   close.current = onClose
+  const closeDisabledRef = useRef(closeDisabled)
+  closeDisabledRef.current = closeDisabled
+  const openRef = useRef(open)
+  openRef.current = open
+  const closingRef = useRef(false)
+  closingRef.current = closing
+
+  const clearCloseTimers = () => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current)
+      closeTimer.current = null
+    }
+    if (verifyTimer.current !== null) {
+      window.clearTimeout(verifyTimer.current)
+      verifyTimer.current = null
+    }
+  }
+
+  const rollbackClose = () => {
+    clearCloseTimers()
+    closingRef.current = false
+    setClosing(false)
+    setDragY(0)
+    if (backdrop.current) backdrop.current.style.pointerEvents = ''
+    if (panel.current) {
+      panel.current.style.pointerEvents = ''
+      panel.current.style.transform = ''
+      panel.current.removeAttribute('aria-hidden')
+    }
+  }
+
+  const finishClose = () => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current)
+      closeTimer.current = null
+    }
+    if (!openRef.current) {
+      rollbackClose()
+      return
+    }
+    close.current()
+    // 父组件若因忙碌等原因拒绝关闭（open 仍为 true），异步校验后回滚 closing 态，避免弹层永久锁死。
+    if (verifyTimer.current !== null) window.clearTimeout(verifyTimer.current)
+    verifyTimer.current = window.setTimeout(() => {
+      verifyTimer.current = null
+      if (openRef.current && closingRef.current) {
+        rollbackClose()
+      }
+    }, 0)
+  }
 
   const requestClose = () => {
-    if (closing) return
+    if (closingRef.current || closeDisabledRef.current) return
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     if (reduced) {
       close.current()
       return
     }
     setDragY(0)
+    closingRef.current = true
     setClosing(true)
     // 正常情况由 sheet-panel transform transitionend 收尾；4s 兜底仅在 transitionend 未触发时生效
     if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
     closeTimer.current = window.setTimeout(() => {
       closeTimer.current = null
-      close.current()
+      finishClose()
     }, 4000)
   }
   const requestCloseRef = useRef(requestClose)
   requestCloseRef.current = requestClose
 
   useLayoutEffect(() => {
+    closingRef.current = false
     setClosing(false)
+    clearCloseTimers()
+  }, [open, title])
+
+  useLayoutEffect(() => {
+    if (!closeDisabled) return
     if (closeTimer.current !== null) {
       window.clearTimeout(closeTimer.current)
       closeTimer.current = null
     }
-  }, [open, title])
+    if (verifyTimer.current !== null) {
+      window.clearTimeout(verifyTimer.current)
+      verifyTimer.current = null
+    }
+    if (closingRef.current || startY.current !== null) {
+      closingRef.current = false
+      setClosing(false)
+      setDragY(0)
+      startY.current = null
+    }
+  }, [closeDisabled])
 
   useLayoutEffect(() => () => {
-    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
+    clearCloseTimers()
   }, [])
 
   useLayoutEffect(() => {
@@ -119,17 +190,23 @@ export function BottomSheet({
   }
   const onTouchMove = (e: TouchEvent) => {
     if (startY.current === null) return
+    if (closeDisabledRef.current) {
+      setDragY(0)
+      return
+    }
     const dy = (e.touches[0]?.clientY ?? 0) - startY.current
     setDragY(Math.max(0, dy))
   }
   const onTouchEnd = () => {
-    if (dragY > 90) requestClose()
-    else setDragY(0)
+    const shouldClose = dragY > 90
+    setDragY(0)
+    if (shouldClose) requestClose()
     startY.current = null
   }
 
   return createPortal(
     <div
+      ref={backdrop}
       class={`sheet-backdrop ${closing ? 'is-closing' : ''}`}
       style={closing ? { pointerEvents: 'none' } : undefined}
       onClick={e => { if (e.target === e.currentTarget) requestClose() }}
@@ -139,12 +216,8 @@ export function BottomSheet({
         tabIndex={-1}
         class={`sheet-panel ${closing ? 'is-closing' : ''}`}
         onTransitionEnd={e => {
-          if (closing && e.target === panel.current && e.propertyName === 'transform') {
-            if (closeTimer.current !== null) {
-              window.clearTimeout(closeTimer.current)
-              closeTimer.current = null
-            }
-            close.current()
+          if (closingRef.current && e.target === panel.current && e.propertyName === 'transform') {
+            finishClose()
           }
         }}
         style={{
@@ -169,7 +242,7 @@ export function BottomSheet({
         </div>
         <div class="sheet-head">
           <h2>{title}</h2>
-          <button type="button" class="icon-circle" onClick={requestClose} aria-label="关闭">
+          <button type="button" class="icon-circle" onClick={requestClose} aria-label="关闭" disabled={closeDisabled}>
             <X size={17} />
           </button>
         </div>

@@ -15,6 +15,7 @@ interface WaterStatus { link: number; gene: number; offline: boolean; disabled: 
 
 const COOLDOWN_MS = 10_000
 const FEEDBACK_MS = 2_500
+const SMS_COOLDOWN_MS = 60_000
 
 export function WaterPage({
   state,
@@ -46,6 +47,8 @@ export function WaterPage({
   const [justStarted, setJustStarted] = useState(false)
   const [cooldownUntil, setCooldownUntil] = useState(0)
   const [nowMs, setNowMs] = useState(() => Date.now())
+  const [smsCooldownUntil, setSmsCooldownUntil] = useState(0)
+  const [smsNowMs, setSmsNowMs] = useState(() => Date.now())
 
   // 登录表单状态
   const [phone, setPhone] = useState('')
@@ -57,9 +60,20 @@ export function WaterPage({
 
   const startedTimerRef = useRef<number | null>(null)
   const cooldownTimerRef = useRef<number | null>(null)
+  const smsCooldownTimerRef = useRef<number | null>(null)
   const mountedRef = useRef(true)
   const accountsRef = useRef(accounts)
   accountsRef.current = accounts
+  const devicesRef = useRef(devices)
+  devicesRef.current = devices
+  const selectedIdRef = useRef(selectedId)
+  selectedIdRef.current = selectedId
+  const refreshInFlightRef = useRef<Promise<void> | null>(null)
+  // 本地 401 退出后，忽略尚未收到服务端通知的旧 props 把 water.connected 翻回 true
+  const localExpireRef = useRef(false)
+  const localExpirePushRef = useRef(false)
+  // 状态探测序号：只采纳当前选中设备的最新一次探测结果，丢弃乱序返回的旧响应
+  const statusSeqRef = useRef(0)
 
   const clearStartTimers = () => {
     if (startedTimerRef.current !== null) {
@@ -84,6 +98,28 @@ export function WaterPage({
   }, [])
 
   const cooldownSec = cooldownUntil > nowMs ? Math.ceil((cooldownUntil - nowMs) / 1000) : 0
+  const smsCooldownSec = smsCooldownUntil > smsNowMs ? Math.ceil((smsCooldownUntil - smsNowMs) / 1000) : 0
+
+  // 60 秒短信重发倒计时（window.setInterval，随卸载或到期自动清理）
+  useEffect(() => {
+    if (!smsCooldownUntil) return
+    const tick = () => {
+      const t = Date.now()
+      setSmsNowMs(t)
+      if (t >= smsCooldownUntil && smsCooldownTimerRef.current !== null) {
+        window.clearInterval(smsCooldownTimerRef.current)
+        smsCooldownTimerRef.current = null
+      }
+    }
+    tick()
+    smsCooldownTimerRef.current = window.setInterval(tick, 250)
+    return () => {
+      if (smsCooldownTimerRef.current !== null) {
+        window.clearInterval(smsCooldownTimerRef.current)
+        smsCooldownTimerRef.current = null
+      }
+    }
+  }, [smsCooldownUntil])
 
   // 10 秒防连点倒计时（到 0 自动清理 interval）
   useEffect(() => {
@@ -121,10 +157,14 @@ export function WaterPage({
   const current = sortedDevices.find(d => d.id === selectedId) || sortedDevices[0] || null
 
   const expireSession = (message: string) => {
+    localExpireRef.current = true
+    localExpirePushRef.current = false
+    statusSeqRef.current += 1
     resetStartFeedback()
     setDevStatus(null)
     setStatusFailed(false)
-    onAccountsChange({ ...accountsRef.current, water: { connected: false } })
+    accountsRef.current = { ...accountsRef.current, water: { connected: false } }
+    onAccountsChange(accountsRef.current)
     onDevicesChange([])
     onToast(message, true)
   }
@@ -138,33 +178,47 @@ export function WaterPage({
     } catch { /* silent */ }
   }
 
-  const refreshDevices = async () => {
-    setBusy(true)
-    try {
-      const res = await api<{ devices: WaterDevice[] }>('/api/water/devices')
-      onDevicesChange(res.devices || [])
-    } catch (err) {
-      if ((err as { status?: number })?.status === 401) {
-        expireSession(err instanceof Error ? err.message : '喝水登录已过期，请重新登录')
-        return
+  const refreshDevices = (): Promise<void> => {
+    if (refreshInFlightRef.current) return refreshInFlightRef.current
+    const run = (async () => {
+      setBusy(true)
+      try {
+        const res = await api<{ devices: WaterDevice[] }>('/api/water/devices')
+        if (!mountedRef.current || localExpireRef.current || !accountsRef.current.water.connected) return
+        onDevicesChange(res.devices || [])
+      } catch (err) {
+        if (!mountedRef.current) return
+        if ((err as { status?: number })?.status === 401) {
+          expireSession(err instanceof Error ? err.message : '喝水登录已过期，请重新登录')
+          return
+        }
+        onToast(err instanceof Error ? err.message : '读取设备失败', true)
+      } finally {
+        refreshInFlightRef.current = null
+        if (mountedRef.current) setBusy(false)
       }
-      onToast(err instanceof Error ? err.message : '读取设备失败', true)
-    } finally { if (mountedRef.current) setBusy(false) }
+    })()
+    refreshInFlightRef.current = run
+    return run
   }
 
   // 手动刷新：显示 busy 与失败 toast，401 时退出本地登录视图
   const probeStatus = async (id: string) => {
     if (!id) return
+    const seq = ++statusSeqRef.current
     setBusy(true)
     try {
       const res = await api<{ status: WaterStatus }>('/api/water/status', { id })
+      if (!mountedRef.current || seq !== statusSeqRef.current || selectedIdRef.current !== id || localExpireRef.current) return
       setDevStatus(res.status)
       setStatusFailed(false)
     } catch (err) {
+      if (!mountedRef.current || localExpireRef.current) return
       if ((err as { status?: number })?.status === 401) {
         expireSession(err instanceof Error ? err.message : '喝水登录已过期，请重新登录')
         return
       }
+      if (seq !== statusSeqRef.current || selectedIdRef.current !== id) return
       setStatusFailed(true)
       onToast(err instanceof Error ? err.message : '状态查询失败', true)
     } finally { if (mountedRef.current) setBusy(false) }
@@ -173,39 +227,61 @@ export function WaterPage({
   // 静默刷新：不置 busy、失败绝不弹「启动失败」，只把胶囊退回「待刷新」
   const probeStatusSilent = async (id: string) => {
     if (!id) return
+    const seq = ++statusSeqRef.current
     try {
       const res = await api<{ status: WaterStatus }>('/api/water/status', { id })
-      if (!mountedRef.current) return
+      if (!mountedRef.current || seq !== statusSeqRef.current || selectedIdRef.current !== id || localExpireRef.current) return
       setDevStatus(res.status)
       setStatusFailed(false)
     } catch (err) {
       if (!mountedRef.current) return
       if ((err as { status?: number })?.status === 401) {
+        localExpireRef.current = true
+        localExpirePushRef.current = false
+        statusSeqRef.current += 1
         resetStartFeedback()
         setDevStatus(null)
-        onAccountsChange({ ...accountsRef.current, water: { connected: false } })
+        accountsRef.current = { ...accountsRef.current, water: { connected: false } }
+        onAccountsChange(accountsRef.current)
         onDevicesChange([])
         return
       }
+      if (seq !== statusSeqRef.current || selectedIdRef.current !== id || localExpireRef.current) return
       setDevStatus(null)
       setStatusFailed(true)
     }
   }
 
   useEffect(() => {
+    if (localExpireRef.current) {
+      if (accounts.water.connected && !localExpirePushRef.current) {
+        // 旧响应（如洗衣/PU 直连带回过期 accounts）试图把本地已退出的喝水会话翻回已连接时，立即驳回一次
+        localExpirePushRef.current = true
+        const next = { ...accountsRef.current, water: { connected: false } }
+        accountsRef.current = next
+        onAccountsChange(next)
+      }
+      return
+    }
     if (accounts.water.connected) {
-      if (!devices.length) refreshDevices()
+      if (!devicesRef.current.length) void refreshDevices()
     } else {
       loadCaptcha()
     }
   }, [accounts.water.connected])
 
   useEffect(() => {
-    if (current?.id && accounts.water.connected) {
-      setSelectedId(current.id)
-      probeStatus(current.id)
+    if (!accounts.water.connected || localExpireRef.current) return
+    // 若 selectedId 尚未同步进 devices（父组件 props 更新途中），绝不回退覆盖刚选中的新设备
+    if (selectedIdRef.current && !devicesRef.current.some(d => d.id === selectedIdRef.current)) return
+    const targetId = selectedIdRef.current || current?.id
+    if (!targetId) return
+    if (selectedId !== targetId) {
+      selectedIdRef.current = targetId
+      setSelectedId(targetId)
     }
-  }, [current?.id, accounts.water.connected])
+    void probeStatus(targetId)
+  }, [current?.id, accounts.water.connected, devices])
 
   // 切换设备时清掉上一台机器的「已启动」正反馈，保留 10s 防连点冷却
   const selectDevice = (id: string) => {
@@ -214,19 +290,30 @@ export function WaterPage({
       window.clearTimeout(startedTimerRef.current)
       startedTimerRef.current = null
     }
+    selectedIdRef.current = id
+    statusSeqRef.current += 1
     setJustStarted(false)
     setDevStatus(null)
     setStatusFailed(false)
     setSelectedId(id)
   }
 
-  const bindCode = async (raw: string) => {
+  const bindCode = async (raw: string, fromScan = false) => {
     if (busy || justStarted) return
     if (!raw.trim()) return onToast('请输入设备编号或二维码内容', true)
     setBusy(true)
     try {
-      const res = await api<{ id: string; devices: WaterDevice[] }>('/api/water/bind', { id: raw.trim() })
-      onDevicesChange(res.devices || [])
+      const res = await api<{ id: string; devices?: WaterDevice[] | null; refreshFailed?: boolean }>('/api/water/bind', {
+        id: raw.trim(), fromScan,
+      })
+      // 上游收藏列表可能有缓存延迟未包含刚绑定的 res.id；无论如何都必须保证列表含 res.id，
+      // 否则 selectedId 找不到对应项会回退到 sortedDevices[0]（旧机器）导致误启动！
+      const base = Array.isArray(res.devices) ? [...res.devices] : [...devicesRef.current]
+      if (!base.some(d => d.id === res.id)) base.push({ id: res.id, name: '饮水设备' })
+      selectedIdRef.current = res.id
+      statusSeqRef.current += 1
+      onDevicesChange(base)
+      setSelectedId(res.id)
       if (startedTimerRef.current !== null) {
         window.clearTimeout(startedTimerRef.current)
         startedTimerRef.current = null
@@ -234,11 +321,12 @@ export function WaterPage({
       setJustStarted(false)
       setDevStatus(null)
       setStatusFailed(false)
-      setSelectedId(res.id)
       setManualOpen(false)
       setManualCode('')
-      onToast('饮水设备绑定成功')
-      probeStatus(res.id)
+      if (res.refreshFailed) onToast('设备已绑定，列表稍后刷新')
+      else if (!Array.isArray(res.devices)) onToast('设备已绑定，列表更新失败，请刷新重试')
+      else onToast('饮水设备绑定成功')
+      void probeStatus(res.id)
     } catch (err) {
       if ((err as { status?: number })?.status === 401) {
         expireSession(err instanceof Error ? err.message : '喝水登录已过期，请重新登录')
@@ -278,13 +366,19 @@ export function WaterPage({
   }
 
   const sendSms = async () => {
+    if (busy || smsCooldownUntil > Date.now()) return
     if (!/^1\d{10}$/.test(phone.trim())) return onToast('请输入 11 位手机号', true)
     if (!captchaText.trim()) return onToast('请先输入图形验证码', true)
     setBusy(true)
     try {
       await api('/api/water/sms', { phone: phone.trim(), captcha: captchaText.trim(), key: captchaKey })
-      setSmsSent(true)
-      onToast('短信验证码已发送')
+      if (mountedRef.current) {
+        const now = Date.now()
+        setSmsNowMs(now)
+        setSmsCooldownUntil(now + SMS_COOLDOWN_MS)
+        setSmsSent(true)
+        onToast('短信验证码已发送')
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : '发送失败', true)
       loadCaptcha()
@@ -296,11 +390,19 @@ export function WaterPage({
     if (!phone.trim() || !smsCode.trim()) return onToast('请输入手机号与短信验证码', true)
     setBusy(true)
     try {
-      const res = await api<{ accounts: AccountsSummary; devices: WaterDevice[] }>('/api/water/login', {
+      const res = await api<{ accounts: AccountsSummary; devices?: WaterDevice[] | null; refreshFailed?: boolean }>('/api/water/login', {
         phone: phone.trim(), code: smsCode.trim(),
       })
+      localExpireRef.current = false
+      localExpirePushRef.current = false
+      statusSeqRef.current += 1
+      accountsRef.current = res.accounts
       onAccountsChange(res.accounts)
-      onDevicesChange(res.devices || [])
+      if (Array.isArray(res.devices)) onDevicesChange(res.devices)
+      else {
+        onDevicesChange([])
+        void refreshDevices()
+      }
       onToast('慧生活 798 登录成功')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '登录失败', true)
@@ -309,12 +411,16 @@ export function WaterPage({
   }
 
   const logout = async () => {
+    statusSeqRef.current += 1
     resetStartFeedback()
     setBusy(true)
     try {
       const res = await api<{ accounts: AccountsSummary }>('/api/water/logout', {})
+      localExpireRef.current = true
+      localExpirePushRef.current = false
       setDevStatus(null)
       setStatusFailed(false)
+      accountsRef.current = res.accounts
       onAccountsChange(res.accounts)
       onDevicesChange([])
       onToast('已退出喝水账号')
@@ -403,8 +509,8 @@ export function WaterPage({
                   onInput={e => setSmsCode((e.target as HTMLInputElement).value)}
                   placeholder="短信验证码"
                 />
-                <button type="button" class="btn soft water-sms-btn" onClick={sendSms} disabled={busy}>
-                  {smsSent ? '重新获取' : '获取验证码'}
+                <button type="button" class="btn soft water-sms-btn" onClick={sendSms} disabled={busy || smsCooldownSec > 0}>
+                  {smsCooldownSec > 0 ? `${smsCooldownSec}s 后重发` : smsSent ? '重新获取' : '获取验证码'}
                 </button>
               </div>
             </div>
@@ -471,7 +577,7 @@ export function WaterPage({
                 <button
                   type="button"
                   class="btn soft sm"
-                  onClick={() => onOpenScanner(code => bindCode(code))}
+                  onClick={() => onOpenScanner(code => bindCode(code, true))}
                   disabled={lockControls}
                 >
                   <QrCode size={14} />扫码
@@ -543,7 +649,7 @@ export function WaterPage({
                 type="button"
                 class="btn primary full"
                 disabled={busy || justStarted}
-                onClick={() => bindCode(manualCode)}
+                onClick={() => bindCode(manualCode, false)}
               >
                 {busy ? '正在绑定…' : '确认绑定'}
               </button>

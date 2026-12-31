@@ -110,6 +110,7 @@ test('parsePddPickup / extractPddStation match nishi-spec rules', () => {
   assert.equal(extractPddStation('快件已揽收【郑州转运中心】'), null, '揽收 context brackets are not stations')
 
   assert.equal(parsePddPickup({ status_type: 20, tracking_number: 'YT1' }).status, 'IN_TRANSIT')
+  assert.equal(parsePddPickup({ status_type: 999, tracking_number: 'YT1' }).status, 'UNKNOWN')
   assert.equal(parsePddPickup({ status_type_desc: '已退回' }).status, 'TIMEOUT')
   assert.equal(parsePddPickup({ track_desc: '包裹取件码：8-4-209 请及时取件', tracking_number: 'SF999' }).code, '8-4-209')
   // Code equal to tracking number must be rejected
@@ -538,6 +539,61 @@ test('fetchPackages merges express_trackbox/list and station/package with dedupe
   assert.equal(p9.station, '中通服务站')
 })
 
+test('PDD UNKNOWN and IN_TRANSIT map to transit segment (status 待取件, transit true); PICKED/TIMEOUT clear code & transit', async () => {
+  const client = new PddServerClient(async () => { throw new Error('no network') }, fastOpts())
+  const inTransit = client._mapStatusFields('IN_TRANSIT', { status_type: 20 })
+  assert.deepEqual(inTransit, { status: '待取件', transit: true })
+  const unknown = client._mapStatusFields('UNKNOWN', { status_type: 888, status_type_desc: '未知状态' })
+  assert.deepEqual(unknown, { status: '待取件', transit: true })
+
+  const picked = client._mapStatusFields('PICKED', { status_type: 500, status_type_desc: '已签收' })
+  assert.equal(picked.status, '已签收')
+  assert.equal(picked.transit, undefined)
+  const timeout = client._mapStatusFields('TIMEOUT', { status_type: 60 })
+  assert.equal(timeout.status, '已签收')
+  assert.equal(timeout.transit, undefined)
+
+  // UNKNOWN row (unrecognized status_type, no code/station hints) must land in transit via segmentsOf
+  const { item: uItem, rawStatus } = client._buildItem(
+    { tracking_number: 'yt88889999', status_type: 999, status_type_desc: '待处理', shipping_name: '圆通速递' },
+  )
+  assert.equal(rawStatus, 'UNKNOWN')
+  assert.equal(uItem.status, '待取件')
+  assert.equal(uItem.transit, true)
+  assert.equal(uItem.statusText, undefined)
+
+  // searchWaybill also surfaces UNKNOWN items with transit: true, and PICKED/TIMEOUT clear code and status
+  const noU = 'YT888899991'
+  const noP = 'YT888899992'
+  const { fetchImpl } = makeFetchMock(({ url }) => {
+    if (url.includes('/api/express_trackbox/express/tracking/search')) return makeResp({ result: {} })
+    if (url.includes('/api/express_trackbox/list')) {
+      return makeResp({
+        result: {
+          track_info_list: [
+            { tracking_number: noU, status_type: 12345, goods_name: '未知包裹' },
+            { tracking_number: noP, status_type: 500, pick_code: '3-3-333', status_type_desc: '已签收' },
+          ],
+        },
+      })
+    }
+    if (url.includes('/api/express_trackbox/station/package')) return makeResp({ result: { combine_list: [] } })
+    throw new Error('unexpected url ' + url)
+  })
+  const c = new PddServerClient(fetchImpl, fastOpts())
+  const foundU = await c.searchWaybill(loggedInState(), noU)
+  assert.ok(foundU)
+  assert.equal(foundU.status, '待取件')
+  assert.equal(foundU.transit, true)
+  assert.equal(foundU.code, '')
+
+  const foundP = await c.searchWaybill(loggedInState(), noP)
+  assert.ok(foundP)
+  assert.equal(foundP.status, '已签收')
+  assert.equal(foundP.code, '')
+  assert.notEqual(foundP.transit, true)
+})
+
 // ---------- searchWaybill & fetchDetail ----------
 
 test('searchWaybill returns ParcelItem or null without throwing on empty result', async () => {
@@ -637,4 +693,259 @@ test('fetchIdentity returns validated barcode identity with expire_mills', async
     const cb = new PddServerClient(fb, fastOpts())
     await assert.rejects(() => cb.fetchIdentity(loggedInState()), PddError)
   }
+})
+
+// ---------- Official fallback fresh vat & chained SMS verify ----------
+
+function mockPreAndCaptcha(client, captchaTypeByVat) {
+  const key = Buffer.alloc(16, 7)
+  const iv = Buffer.alloc(16, 9)
+  client._vcPreCk = async vat => ({ salt: 'salt_' + vat, key, iv })
+  client._obtainCaptcha = async vat => captchaTypeByVat[vat] ?? -1
+}
+
+test('_beginSecondVerify mints fresh vat for official fallback and handles fallback/ok cases', async () => {
+  let ticketCalls = []
+  const { fetchImpl } = makeFetchMock(({ url, body }) => {
+    if (url.includes('/api/sigerus/auth/ticket')) {
+      ticketCalls.push(body)
+      if (body.verify_auth_token === undefined) {
+        return makeResp({ error_code: 54002, verify_auth_token: 'VAT_FRESH' }, { status: 403 })
+      }
+      if (body.verify_auth_token === 'VAT_FRESH' && body.status === 1) {
+        return makeResp({ error_code: 0 }, { setCookie: ['PDDAccessToken=tok_fresh_done; Path=/'] })
+      }
+    }
+    throw new Error('unexpected url ' + url)
+  })
+  const client = new PddServerClient(fetchImpl, fastOpts())
+  mockPreAndCaptcha(client, { VAT_OLD: 22 })
+  const state = {
+    cred: null,
+    pendingQr: { secretKey: 'sk_f', ticket: 't_f', vat: 'VAT_OLD', status: 'verify' },
+  }
+
+  const res = await client._beginSecondVerify(state, 'VAT_OLD', 'sk_f', 't_f')
+  assert.equal(res.status, 'verify')
+  assert.equal(res.verifyKind, 'official')
+  assert.ok(res.officialUrl.includes('VerifyAuthToken=VAT_FRESH'))
+  assert.equal(state.pendingQr.vat, 'VAT_FRESH')
+  assert.deepEqual(state.pendingQr.verify, { kind: 'official', vat: 'VAT_FRESH' })
+  assert.equal(ticketCalls.length, 1)
+  assert.equal(ticketCalls[0].verify_auth_token, undefined)
+  assert.equal(ticketCalls[0].status, undefined)
+
+  // retryOfficialVerify submits the fresh vat with status:1
+  const done = await client.retryOfficialVerify(state)
+  assert.deepEqual(done, { connected: true })
+  assert.equal(ticketCalls.at(-1).verify_auth_token, 'VAT_FRESH')
+  assert.equal(ticketCalls.at(-1).status, 1)
+
+  // !pre.salt branch also mints fresh vat
+  const state2 = { cred: null, pendingQr: { secretKey: 'sk_f', ticket: 't_f', vat: 'VAT_OLD2', status: 'verify' } }
+  client._vcPreCk = async () => null
+  const res2 = await client._beginSecondVerify(state2, 'VAT_OLD2', 'sk_f', 't_f')
+  assert.equal(res2.verifyKind, 'official')
+  assert.ok(res2.officialUrl.includes('VerifyAuthToken=VAT_FRESH'))
+  assert.equal(state2.pendingQr.vat, 'VAT_FRESH')
+
+  // Plain authTicket throws -> keep original vat without throwing
+  client._authTicketFlow = async () => { throw new Error('network down') }
+  const state3 = { cred: null, pendingQr: { secretKey: 'sk_f', ticket: 't_f', vat: 'VAT_KEEP', status: 'verify' } }
+  client._vcPreCk = async () => ({ salt: 's1', key: Buffer.alloc(16, 1), iv: Buffer.alloc(16, 2) })
+  client._obtainCaptcha = async () => 22
+  const res3 = await client._beginSecondVerify(state3, 'VAT_KEEP', 'sk_f', 't_f')
+  assert.ok(res3.officialUrl.includes('VerifyAuthToken=VAT_KEEP'))
+  assert.equal(state3.pendingQr.vat, 'VAT_KEEP')
+  assert.equal(state3.pendingQr.verify.vat, 'VAT_KEEP')
+
+  // Plain authTicket unexpectedly returns ok:true -> connected and pendingQr cleared
+  client._authTicketFlow = async (s) => {
+    s.cred = { token: 'tok_instant' }
+    s.pendingQr = null
+    return { ok: true }
+  }
+  const state4 = { cred: null, pendingQr: { secretKey: 'sk_f', ticket: 't_f', vat: 'VAT_OLD4', status: 'verify' } }
+  const res4 = await client._beginSecondVerify(state4, 'VAT_OLD4', 'sk_f', 't_f')
+  assert.deepEqual(res4, { status: 'connected' })
+  assert.equal(state4.cred.token, 'tok_instant')
+  assert.equal(state4.pendingQr, null)
+})
+
+test('SMS verify kind does NOT trigger extra plain authTicket for fresh vat', async () => {
+  let ticketCount = 0
+  const { fetchImpl } = makeFetchMock(({ url }) => {
+    if (url.includes('query_qr_code')) return makeResp({ secret_key: 'sk_sms', data: 'https://qr.example/sms' })
+    if (url.includes('check_qr_code')) return makeResp({ ticket: 't_sms' })
+    if (url.includes('auth/ticket')) {
+      ticketCount++
+      return makeResp({ error_code: 54002, verify_auth_token: 'vat_sms_1' }, { status: 403 })
+    }
+    throw new Error('unexpected url ' + url)
+  })
+  const client = new PddServerClient(fetchImpl, fastOpts())
+  mockPreAndCaptcha(client, { vat_sms_1: 1 })
+  const state = { cred: null, pendingQr: null }
+  await client.startQr(state)
+  const res = await client.pollQr(state)
+  assert.equal(res.verifyKind, 'text')
+  assert.equal(ticketCount, 1)
+})
+
+test('submitVerifySms re-enters second verify on follow-up 54002 (official then text then connected)', async () => {
+  const client = new PddServerClient(fetch, fastOpts())
+
+  // (a) follow-up official
+  client._userVerify = async () => true
+  client._authTicketFlow = async () => ({ ok: false, needVerify: true, vat: 'NEW_VAT_OFF' })
+  mockPreAndCaptcha(client, { NEW_VAT_OFF: 22 })
+  const stateA = {
+    cred: null,
+    pendingQr: {
+      secretKey: 'sk_a', ticket: 't_a', vat: 'VAT_1', status: 'verify',
+      verify: { kind: 'text', salt: 'old_salt', keyHex: '11', ivHex: '22' },
+    },
+  }
+  const outA = await client.submitVerifySms(stateA, '123456')
+  assert.equal(outA.status, 'verify')
+  assert.equal(outA.verifyKind, 'official')
+  assert.ok(outA.officialUrl.includes('VerifyAuthToken=NEW_VAT_OFF'))
+  assert.equal(stateA.pendingQr.vat, 'NEW_VAT_OFF')
+  assert.equal(stateA.pendingQr.status, 'verify')
+  assert.deepEqual(stateA.pendingQr.verify, { kind: 'official', vat: 'NEW_VAT_OFF' })
+
+  // (b) follow-up text with new salt/key/iv, and follow-up submit succeeds
+  const newKey = Buffer.alloc(16, 0x3a)
+  const newIv = Buffer.alloc(16, 0x4b)
+  client._vcPreCk = async () => ({ salt: 'new_salt_2', key: newKey, iv: newIv })
+  client._obtainCaptcha = async () => 3
+  let verifyCallsB = 0
+  client._userVerify = async (vat, salt, code, key, iv) => {
+    verifyCallsB++
+    if (verifyCallsB === 1) {
+      assert.equal(vat, 'VAT_B1')
+      assert.equal(salt, 'old_salt')
+      return true
+    }
+    assert.equal(vat, 'NEW_VAT_TXT')
+    assert.equal(salt, 'new_salt_2')
+    assert.deepEqual(key, newKey)
+    assert.deepEqual(iv, newIv)
+    return code === '654321'
+  }
+  let authStepB = 0
+  client._authTicketFlow = async (s) => {
+    authStepB++
+    if (authStepB === 1) return { ok: false, needVerify: true, vat: 'NEW_VAT_TXT' }
+    s.cred = { token: 'tok_reverify_ok' }
+    s.pendingQr = null
+    return { ok: true }
+  }
+  const stateB = {
+    cred: null,
+    pendingQr: {
+      secretKey: 'sk_b', ticket: 't_b', vat: 'VAT_B1', status: 'verify',
+      verify: { kind: 'text', salt: 'old_salt', keyHex: '11', ivHex: '22' },
+    },
+  }
+  const firstB = await client.submitVerifySms(stateB, '123456')
+  assert.equal(firstB.status, 'verify')
+  assert.equal(firstB.verifyKind, 'text')
+  assert.equal(stateB.pendingQr.verify.salt, 'new_salt_2')
+  assert.equal(stateB.pendingQr.verify.keyHex, newKey.toString('hex'))
+  assert.equal(stateB.pendingQr.verify.ivHex, newIv.toString('hex'))
+  const doneB = await client.submitVerifySms(stateB, '654321')
+  assert.deepEqual(doneB, { connected: true })
+  assert.equal(stateB.cred.token, 'tok_reverify_ok')
+
+  // (c) non-needVerify failure returns { connected:false, message } without throwing
+  client._userVerify = async () => true
+  client._authTicketFlow = async () => ({ ok: false, needVerify: false, message: '会话失效' })
+  const stateC = {
+    cred: null,
+    pendingQr: {
+      secretKey: 'sk_c', ticket: 't_c', vat: 'VAT_C', status: 'verify',
+      verify: { kind: 'text', salt: 's', keyHex: 'aa', ivHex: 'bb' },
+    },
+  }
+  assert.deepEqual(await client.submitVerifySms(stateC, '112233'), { connected: false, message: '会话失效' })
+})
+
+// ---------- searchWaybill list-first lookup & _readParcels error parity ----------
+
+test('searchWaybill prefers parcel list pick_code over metadata-only tracking/search and enriches meta', async () => {
+  const no = 'SF123456789012'
+  const { fetchImpl } = makeFetchMock(({ url }) => {
+    if (url.includes('/api/express_trackbox/express/tracking/search')) {
+      return makeResp({
+        result: {
+          tracking_number: no, shipping_id: 'SF', shipping_name: '顺丰速运', status_type: 200,
+          jump_url: 'https://mobile.yangkeduo.com/p?order_sn=PO123&x=1',
+        },
+      })
+    }
+    if (url.includes('/api/express_trackbox/list')) {
+      return makeResp({
+        result: {
+          track_info_list: [{ tracking_number: no, pick_code: '8-2-119', status_type: 40, operation_time: '2026-12-28 10:00:00' }],
+        },
+      })
+    }
+    if (url.includes('/api/express_trackbox/station/package')) return makeResp({ result: { combine_list: [] } })
+    throw new Error('unexpected url ' + url)
+  })
+  const client = new PddServerClient(fetchImpl, fastOpts())
+  const item = await client.searchWaybill(loggedInState(), no)
+  assert.ok(item)
+  assert.equal(item.code, '8-2-119')
+  assert.equal(item.trackingNo, no)
+  assert.equal(item.carrier, '顺丰速运')
+  assert.equal(item.rawMeta.shippingId, 'SF')
+  assert.equal(item.rawMeta.cpCode, 'SF')
+  assert.equal(item.rawMeta.orderSn, 'PO123')
+})
+
+test('searchWaybill returns null on mismatched tracking/search row with no list match', async () => {
+  const no = 'YT999888777666'
+  const { fetchImpl } = makeFetchMock(({ url }) => {
+    if (url.includes('/api/express_trackbox/express/tracking/search')) {
+      return makeResp({ result: { tracking_number: 'YT000000000001', shipping_id: 'YT', status_type: 200 } })
+    }
+    if (url.includes('/api/express_trackbox/list')) return makeResp({ result: { track_info_list: [] } })
+    if (url.includes('/api/express_trackbox/station/package')) return makeResp({ result: { combine_list: [] } })
+    throw new Error('unexpected url ' + url)
+  })
+  const client = new PddServerClient(fetchImpl, fastOpts())
+  assert.equal(await client.searchWaybill(loggedInState(), no), null)
+})
+
+test('_readParcels requestedNo rethrows RATE_LIMIT when only code-less station row exists; searchWaybill degrades gracefully', async () => {
+  const no = 'YT555666777888'
+  const makeScenarioFetch = searchRows => makeFetchMock(({ url }) => {
+    if (url.includes('/api/express_trackbox/express/tracking/search')) {
+      return makeResp({ result: searchRows ? [{ tracking_number: no, pick_code: '6-6-123', status_type: 40 }] : [] })
+    }
+    if (url.includes('/api/express_trackbox/list')) {
+      return makeResp({ error_code: 54001, error_msg: '查询频率太快' }, { status: 200 })
+    }
+    if (url.includes('/api/express_trackbox/station/package')) {
+      return makeResp({
+        result: { combine_list: [{ company_name: '多多驿站', combine_track_list: [{ tracking_number: no, status_type: 40 }] }] },
+      })
+    }
+    throw new Error('unexpected url ' + url)
+  })
+
+  const c1 = new PddServerClient(makeScenarioFetch(false).fetchImpl, fastOpts())
+  await assert.rejects(
+    () => c1._readParcels({ token: 't', cookies: {} }, no),
+    err => err.code === 'RATE_LIMIT' && err.httpStatus === 429,
+  )
+
+  const c2 = new PddServerClient(makeScenarioFetch(true).fetchImpl, fastOpts())
+  const fallbackItem = await c2.searchWaybill(loggedInState(), no)
+  assert.equal(fallbackItem.code, '6-6-123')
+
+  const c3 = new PddServerClient(makeScenarioFetch(false).fetchImpl, fastOpts())
+  assert.equal(await c3.searchWaybill(loggedInState(), no), null)
 })

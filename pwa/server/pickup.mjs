@@ -14,6 +14,17 @@ const APP_KEY = '12574478'
 const STATION_TYPES = ['XY', 'YZ', 'XN']
 const PKG_LIST_KEYS = ['packageList', 'packages', 'pkgList', 'waybillList', 'cabinetPackages', 'packageDTOList', 'mailNoList', 'list']
 const LOGIN_CHECK_RE = /https:\/\/passport\.taobao\.com\/iv\/[^"'\s]+havana_iv_token=[A-Za-z0-9\-_]+/
+const TB_ACTIONABLE_ERROR_RE = /过期|请重新登录|身份验证|绑定手机|暂无档案|确认授权|授权|过于频繁|限流/
+const TB_PARSE_FAILED_RE = /淘宝暂未返回可用数据|淘宝响应格式异常|平台暂未返回可用数据/
+
+// Android TaobaoAdapter swallows only ParseFailed (unsupported station type / non-business parse failure).
+// NeedRelogin, NeedActivate, RateLimited and NetworkError always propagate.
+function isTaobaoParseFailure(err) {
+  if (err?.name === 'ParseFailed' || err?.code === 'PARSE_FAILED' || err?.isParseFailed === true) return true
+  const msg = err?.message || ''
+  if (TB_ACTIONABLE_ERROR_RE.test(msg)) return false
+  return TB_PARSE_FAILED_RE.test(msg) || /站点类型/.test(msg)
+}
 
 const ALLOWED_TAOBAO_HOSTS = new Set([
   'login.m.taobao.com',
@@ -588,7 +599,7 @@ export class TaobaoPickupClient {
     const json = await this.mtopRequest(cred, 'mtop.cainiao.pickup.identity.getIdentityMessage', '1.0', {})
     const { data } = checkCainiaoAccess(json)
     const value = typeof data?.identityCode === 'string' ? data.identityCode.trim() : ''
-    if (value.length < 6 || value.length > 512 || /[* \t\r\n]/.test(value)) {
+    if (value.length < 6 || value.length > 512 || /[^!-~]|\*/.test(value)) {
       throw new Error('未获取到有效的淘宝取件身份码')
     }
     return {
@@ -612,8 +623,15 @@ export class TaobaoPickupClient {
     const { model } = checkCainiaoAccess(json)
     if (!model) throw new Error('菜鸟驿站暂未返回出库码')
     const code = typeof model.identityCode === 'string' ? model.identityCode.trim() : ''
-    const sec = Number(model.expireTime)
-    if (!Number.isFinite(sec) || sec < 1 || sec > 86400 || !/^[A-Za-z0-9_-]{6,80}$/.test(code) || !/\d/.test(code)) {
+    const rawTtl = model.expireTime
+    const ttlText = (typeof rawTtl === 'string' || typeof rawTtl === 'number') ? String(rawTtl).trim() : ''
+    const sec = /^\+\d+$/.test(ttlText) ? Number(ttlText.slice(1)) : (/^\d+$/.test(ttlText) ? Number(ttlText) : NaN)
+    const validTtl = Number.isSafeInteger(sec) && sec >= 1 && sec <= 86400
+    const uncertain = ['certificated', 'weakCertificated', 'xnCertificated'].every(key => falsyFlag(model, key))
+    if (uncertain && (!validTtl || !/^[A-Z]{2}[A-Za-z0-9]{8,62}$/.test(code))) {
+      throw new Error('泥石暂时无法确认认证状态，请在菜鸟网页查看出库码（网页已出码时可直接使用，无需重复绑定）')
+    }
+    if (!validTtl || !/^[A-Za-z0-9_-]{6,80}$/.test(code) || !/\d/.test(code)) {
       throw new Error('菜鸟出库码暂不可用，请在菜鸟官方页面确认')
     }
     return {
@@ -730,37 +748,94 @@ export class TaobaoPickupClient {
     })
   }
 
+  async findInStationList(cred, no, stationTypes, { rethrowAuth = false } = {}) {
+    let fallback = null
+    for (const stType of stationTypes) {
+      const seen = new Set()
+      try {
+        for (let page = 1; page <= 5; page++) {
+          const batch = await this.fetchStationPage(cred, stType, page)
+          if (!batch.length) break
+          let addedNew = false
+          for (const item of batch) {
+            if (!seen.has(item.trackingNo)) { seen.add(item.trackingNo); addedNew = true }
+          }
+          const hits = batch.filter(it => it.trackingNo === no)
+          let hit = null
+          for (const h of hits) hit = hit ? this.mergeItem(hit, h) : h
+          if (hit) {
+            if (hit.status === '已签收' || hit.code) return hit
+            fallback = fallback || hit
+            break
+          }
+          if (!addedNew) break
+        }
+      } catch (err) {
+        // Swallow only ParseFailed-equivalent / unsupported station-type errors (Android parity).
+        // rethrowAuth is retained for call-site compatibility; auth/rate-limit errors always propagate.
+        if (!isTaobaoParseFailure(err)) throw err
+        continue
+      }
+    }
+    return fallback
+  }
+
+  // Lookup waybill via multiOneSearch; fall back to station lists when search misses
+  // the parcel or returns a code-less / masked 待取件 hit (Android lookupWaybill parity).
   async searchWaybill(cred, rawNo) {
     const no = String(rawNo || '').trim().toUpperCase()
     if (!isValidWaybill(no)) throw new Error('请输入完整的快递运单号（6–24 位字母数字）')
-    const ts = Date.now()
-    const rand = crypto.randomBytes(6).toString('hex')
-    const json = await this.mtopRequest(
-      cred,
-      'mtop.cainiao.pickup.search.multiOneSearch',
-      '1.0',
-      {
-        searchValue: no,
-        stationType: 'XN',
-        source: 'DEFAULT',
-        traceId: `${ts}-${rand}`,
-        stationCode: 'POINT_0',
-        searchKey: `ST_${ts}_POINT_0_${Math.floor(Math.random() * 1000)}`,
-      },
-    )
-    checkCainiaoAccess(json)
-    const resps = json?.data?.data?.pkgResultResps
     let match = null
-    if (Array.isArray(resps)) {
-      for (const st of resps) {
-        const name = st?.stationName || '菜鸟驿站'
-        const addr = st?.stationAddress || ''
-        for (const pkg of (st?.certainPickupWaybillList || [])) {
-          if (String(pkg?.waybillNo || '').trim().toUpperCase() !== no) continue
-          const item = this.mapStationItem(pkg, name, addr)
-          if (item) match = match ? this.mergeItem(match, item) : item
+    let rawStationType = ''
+    try {
+      const ts = Date.now()
+      const rand = crypto.randomBytes(6).toString('hex')
+      const json = await this.mtopRequest(
+        cred,
+        'mtop.cainiao.pickup.search.multiOneSearch',
+        '1.0',
+        {
+          searchValue: no,
+          stationType: 'XN',
+          source: 'DEFAULT',
+          traceId: `${ts}-${rand}`,
+          stationCode: 'POINT_0',
+          searchKey: `ST_${ts}_POINT_0_${Math.floor(Math.random() * 1000)}`,
+        },
+      )
+      checkCainiaoAccess(json)
+      const resps = json?.data?.data?.pkgResultResps
+      if (Array.isArray(resps)) {
+        for (const st of resps) {
+          const name = st?.stationName || '菜鸟驿站'
+          const addr = st?.stationAddress || ''
+          for (const pkg of (st?.certainPickupWaybillList || [])) {
+            if (String(pkg?.waybillNo || '').trim().toUpperCase() !== no) continue
+            const pkgSt = String(pkg?.stationType || '').trim()
+            if (!rawStationType && STATION_TYPES.includes(pkgSt)) rawStationType = pkgSt
+            const item = this.mapStationItem(pkg, name, addr)
+            if (item) match = match ? this.mergeItem(match, item) : item
+          }
         }
       }
+    } catch (err) {
+      // Android lookupWaybill catches ParseFailed from multiOneSearch and falls back to station lists.
+      // NetworkError (non-ParseFailed) and auth/activation/rate-limit errors must not be swallowed as ParseFailed.
+      if (!isTaobaoParseFailure(err)) throw err
+    }
+    if (!match) {
+      const listHit = await this.findInStationList(cred, no, STATION_TYPES, { rethrowAuth: true })
+      return listHit || null
+    }
+    if (match.status === '待取件' && !match.code) {
+      let listHit = null
+      try {
+        listHit = await this.findInStationList(cred, no, rawStationType ? [rawStationType] : STATION_TYPES)
+      } catch (err) {
+        // Actionable auth/bind/profile/rate-limit errors surface instead of returning a misleading codeless card.
+        if (TB_ACTIONABLE_ERROR_RE.test(err?.message || '')) throw err
+      }
+      return listHit ? this.mergeItem(match, listHit) : match
     }
     return match
   }

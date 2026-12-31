@@ -33,6 +33,7 @@ const YJY_PATH_LOGIN_USER_INFO = '/e-uc/user/v2/loginUserInfo'
 const YJY_PATH_SEARCH_WAYBILL = '/e-mini/mini/searchWaybill'
 const YJY_PATH_GET_WAYBILL_INFO = '/e-mini/warehouse/getWaybillInfo'
 const YJY_PATH_GET_WAYBILL_PICKUP_CODE_V2 = '/e-mini/warehouse/v2/getWaybillPickupCode'
+const YJY_PATH_CREDENTIAL_PERSON = '/e-mini/mini/credentialPerson'
 const YJY_PATH_ROUTE_DETAIL = '/e-order/order/mini/route/detail'
 const YJY_EXPRESS_BRAND_CODE = 'SF'
 const YJY_PAGE_SIZE = 10
@@ -56,6 +57,12 @@ export class SfError extends Error {
     this.httpStatus = httpStatus
     this.sessionExpired = code === 'NEED_LOGIN'
   }
+}
+
+function yjyNeedLogin(message = '驿收发登录态已失效，请重新导入凭证') {
+  const err = new SfError(message, 'NEED_LOGIN', 401)
+  err.fromYjy = true
+  return err
 }
 
 function md5Hex(text) {
@@ -427,12 +434,14 @@ export class SfServerClient {
       throw new SfError('登录失败：响应未携带 MIMP 会话 Cookie', 'NO_SESSION_COOKIE', 400)
     }
     sfState.phone = mobile
+    let staticSeg = null
     try {
-      await this.refreshIdentity(sfState)
+      staticSeg = (await this.refreshIdentity(sfState)).staticSeg || null
     } catch {
       // 静态段 mint 失败不阻断登录（SfAdapter.kt:131-137），后续 refreshIdentity 可重试
+      sfState.staticSeg = undefined
     }
-    return { phone: sfState.phone, staticSeg: sfState.staticSeg || null }
+    return { phone: sfState.phone, staticSeg }
   }
 
   async refreshIdentity(sfState) {
@@ -538,10 +547,10 @@ export class SfServerClient {
     }
 
     const status = Number(res?.status ?? 200)
-    if (status === 401) throw new SfError('驿收发登录态已失效，请重新导入凭证', 'NEED_LOGIN', 401)
+    if (status === 401) throw yjyNeedLogin()
     if (status >= 300 && status < 400) {
       if (isLoginLocation(headerGet(res?.headers, 'location'))) {
-        throw new SfError('驿收发登录态已失效，请重新导入凭证', 'NEED_LOGIN', 401)
+        throw yjyNeedLogin()
       }
       throw new SfError(`驿收发请求异常重定向 (HTTP ${status})`, 'UPSTREAM_HTTP', 502)
     }
@@ -554,7 +563,7 @@ export class SfServerClient {
 
     const text = await readBodyText(res)
     if (text.trimStart().startsWith('<')) {
-      throw new SfError('驿收发会话已失效，返回 HTML 页面', 'NEED_LOGIN', 401)
+      throw yjyNeedLogin('驿收发会话已失效，返回 HTML 页面')
     }
     const rawEnv = parseJsonObject(text, '驿收发')
     return decryptKvEnvelope(rawEnv)
@@ -567,7 +576,7 @@ export class SfServerClient {
     const code = optStr(env, 'code') || String(env?.code ?? '')
     const msg = optStr(env, 'msg') || optStr(env, 'message') || ''
     if (YJY_AUTH_EXPIRED_CODES.has(code)) {
-      throw new SfError('驿收发登录态已失效，请重新导入凭证', 'NEED_LOGIN', 401)
+      throw yjyNeedLogin()
     }
     throw new SfError(
       msg ? `业务失败 ${code} ${msg}`.replace(/\s+/g, ' ').trim() : `业务失败 ${code || '未知'}`,
@@ -578,7 +587,7 @@ export class SfServerClient {
 
   async _yjyCall(sfState, method, path, bodyObj = null, query = {}) {
     const token = String(sfState?.yjyToken || '').trim()
-    if (!token) throw new SfError('驿收发凭证缺失', 'NEED_LOGIN', 401)
+    if (!token) throw yjyNeedLogin('驿收发凭证缺失')
     const env = await this._yjyRequest(token, method, path, bodyObj, query)
     return { env, data: this._yjyRequireData(env) }
   }
@@ -591,19 +600,46 @@ export class SfServerClient {
     if ((token.startsWith('"') && token.endsWith('"')) || (token.startsWith("'") && token.endsWith("'"))) {
       token = token.slice(1, -1).trim()
     }
-    if (!token) throw new SfError('驿收发凭证无效或已过期', 'NEED_LOGIN', 401)
+    if (!token) throw yjyNeedLogin('驿收发凭证无效或已过期')
     const payload = parseJwtPayload(token)
     if (payload && typeof payload.exp === 'number' && payload.exp > 0 && Math.floor(Date.now() / 1000) >= payload.exp) {
-      throw new SfError('驿收发凭证无效或已过期', 'NEED_LOGIN', 401)
+      throw yjyNeedLogin('驿收发凭证无效或已过期')
     }
     try {
       const env = await this._yjyRequest(token, 'GET', YJY_PATH_LOGIN_USER_INFO, null, {})
       this._yjyRequireData(env)
-    } catch {
-      throw new SfError('驿收发凭证无效或已过期', 'NEED_LOGIN', 401)
+    } catch (e) {
+      if (e instanceof SfError && (e.code === 'NEED_LOGIN' || e.httpStatus === 401)) {
+        e.message = '驿收发凭证无效或已过期'
+        e.fromYjy = true
+      }
+      throw e
     }
     sfState.yjyToken = token
     return { ok: true }
+  }
+
+  async fetchYjyIdentity(sfState) {
+    try {
+      const { data } = await this._yjyCall(sfState, 'POST', YJY_PATH_CREDENTIAL_PERSON, {})
+      const content = (typeof data === 'string' || (typeof data === 'number' && Number.isFinite(data)))
+        ? String(data).trim()
+        : ''
+      if (!content) throw new SfError('驿收发身份码响应缺 data', 'PARSE_FAILED', 502)
+      const seg = extractSfStaticSeg(content)
+      return {
+        content,
+        identityCode: content,
+        staticSeg: seg || null,
+        type: 'barcode',
+        mimpOnline: Boolean(sfState?.mimpCookieHeader),
+      }
+    } catch (err) {
+      if (err?.sessionExpired || err?.httpStatus === 401) {
+        err.fromYjy = true
+      }
+      throw err
+    }
   }
 
   _mapYjyRecord(o) {
@@ -613,9 +649,10 @@ export class SfServerClient {
     const picked = isYjyCollected(o)
     const rawCode = String(o.pickupCode ?? '').trim()
     const code = (!picked && usablePickupCode(rawCode) && rawCode.toLowerCase() !== billCode.toLowerCase()) ? rawCode : ''
+    const state = o.state != null ? String(o.state).trim() : ''
     const station = String(o.stationName || '顺丰驿站').trim() || '顺丰驿站'
     const stationAddress = String(o.stationAddress || o.address || '').trim()
-    return {
+    const item = {
       id: 'sf-yjy-' + billCode,
       source: 'sf',
       code,
@@ -631,6 +668,11 @@ export class SfServerClient {
         cpCode: 'SF',
       },
     }
+    // 对齐 Android SfAdapter.mapExpress：非 wait_out_warehouse 归入运输中；
+    // 仅当 state 字段缺失/为空且存在真实取件码时兜底视为待取件（不标 transit）。
+    const atStation = state === 'wait_out_warehouse' || (!state && Boolean(code))
+    if (!picked && !atStation) item.transit = true
+    return item
   }
 
   _mapMimpRecord(o, index) {
@@ -683,7 +725,7 @@ export class SfServerClient {
       const preferTracking = item.trackingNo ? item : prev
       const other = preferTracking === item ? prev : item
       const picked = item.status === '已签收' || prev.status === '已签收'
-      out[idx] = {
+      const merged = {
         ...preferTracking,
         id: preferTracking.id,
         code: picked ? '' : (item.code || prev.code || ''),
@@ -699,6 +741,9 @@ export class SfServerClient {
           ...(item.rawMeta?.mimp || prev.rawMeta?.mimp ? { mimp: true } : {}),
         },
       }
+      if (!picked && (item.transit || prev.transit)) merged.transit = true
+      else delete merged.transit
+      out[idx] = merged
     }
     return out
   }
@@ -706,31 +751,82 @@ export class SfServerClient {
   async fetchPackages(sfState) {
     const st = sfState && typeof sfState === 'object' ? sfState : {}
     const collected = []
-    if (st.mimpCookieHeader) {
-      const rows = await this._queryMimpWaybills(st)
-      rows.forEach((row, i) => {
-        const item = this._mapMimpRecord(row, i)
-        if (item) collected.push(item)
-      })
+    const channelStatus = {
+      mimpAttempted: Boolean(st.mimpCookieHeader),
+      mimpOk: false,
+      mimpAuthFailed: false,
+      yjyAttempted: Boolean(st.yjyToken),
+      yjyOk: false,
+      yjyAuthFailed: false,
+      clearedMimp: false,
+      clearedYjy: false,
     }
-    if (st.yjyToken) {
-      for (let page = 1; page <= YJY_MAX_PAGES; page++) {
-        const { data } = await this._yjyCall(st, 'POST', YJY_PATH_SEARCH_WAYBILL, {
-          pageNum: page,
-          pageSize: YJY_PAGE_SIZE,
-          scanFlag: false,
-        })
-        const records = Array.isArray(data?.records) ? data.records : []
-        if (!records.length) break
-        for (const rec of records) {
-          const item = this._mapYjyRecord(rec)
-          if (item) collected.push(item)
-        }
-        const totalPages = Number(data?.pages || 0)
-        if (totalPages > 0 && page >= totalPages) break
+    const isAuthError = (err) => Boolean(err?.sessionExpired || err?.httpStatus === 401)
+    let attempted = 0
+    let failed = 0
+    let firstErr = null
+    let authErr = null
+    const noteFailure = (err) => {
+      failed++
+      if (!firstErr) firstErr = err
+      if (isAuthError(err)) {
+        if (!authErr || (authErr.fromYjy && !err.fromYjy)) authErr = err
       }
     }
-    return this._mergeParcelList(collected)
+    if (channelStatus.mimpAttempted) {
+      attempted++
+      try {
+        const rows = await this._queryMimpWaybills(st)
+        rows.forEach((row, i) => {
+          const item = this._mapMimpRecord(row, i)
+          if (item) collected.push(item)
+        })
+        channelStatus.mimpOk = true
+      } catch (err) {
+        noteFailure(err)
+        if (isAuthError(err)) {
+          channelStatus.mimpAuthFailed = true
+          st.mimpCookieHeader = undefined
+          channelStatus.clearedMimp = true
+        }
+      }
+    }
+    if (channelStatus.yjyAttempted) {
+      attempted++
+      try {
+        for (let page = 1; page <= YJY_MAX_PAGES; page++) {
+          const { data } = await this._yjyCall(st, 'POST', YJY_PATH_SEARCH_WAYBILL, {
+            pageNum: page,
+            pageSize: YJY_PAGE_SIZE,
+            scanFlag: false,
+          })
+          const records = Array.isArray(data?.records) ? data.records : []
+          if (!records.length) break
+          for (const rec of records) {
+            const item = this._mapYjyRecord(rec)
+            if (item) collected.push(item)
+          }
+          const totalPages = Number(data?.pages || 0)
+          if (totalPages > 0 && page >= totalPages) break
+        }
+        channelStatus.yjyOk = true
+      } catch (err) {
+        noteFailure(err)
+        if (isAuthError(err)) {
+          channelStatus.yjyAuthFailed = true
+          st.yjyToken = undefined
+          channelStatus.clearedYjy = true
+        }
+      }
+    }
+    if (attempted > 0 && failed === attempted) throw (authErr || firstErr)
+    const failedSources = []
+    if (channelStatus.mimpAttempted && !channelStatus.mimpOk) failedSources.push('mimp')
+    if (channelStatus.yjyAttempted && !channelStatus.yjyOk) failedSources.push('yjy')
+    const result = this._mergeParcelList(collected)
+    Object.defineProperty(result, 'channelStatus', { value: channelStatus, enumerable: false, configurable: true })
+    Object.defineProperty(result, 'failedSources', { value: failedSources, enumerable: false, configurable: true })
+    return result
   }
 
   _applyPickupFromInfo(item, data, billCode) {
@@ -826,7 +922,10 @@ export class SfServerClient {
           }
         }
       } catch (e) {
-        if (e instanceof SfError && e.sessionExpired) throw e
+        if (e instanceof SfError && (e.sessionExpired || e.httpStatus === 401)) {
+          e.fromYjy = true
+          throw e
+        }
         if (e instanceof SfError && YJY_WAYBILL_MISS_CODES.has(e.code)) continue
         continue
       }

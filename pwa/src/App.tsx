@@ -153,6 +153,17 @@ export function App() {
     setToast(t => t.msg ? { ...t, msg: '' } : t)
   }), [])
 
+  // 喝水/洗衣等直连服务会话变更或 401 后同步刷新 React 账号状态（避免 UI 仍显示已连接）
+  useEffect(() => {
+    const onServiceAccounts = (e: Event) => {
+      const detail = (e as CustomEvent<Partial<AccountsSummary>>).detail
+      if (!detail || typeof detail !== 'object') return
+      setAccounts(prev => ({ ...prev, ...detail }))
+    }
+    window.addEventListener('nishi:service-accounts', onServiceAccounts)
+    return () => window.removeEventListener('nishi:service-accounts', onServiceAccounts)
+  }, [])
+
   // 应用 5 套泥石主题与系统深浅监听
   useLayoutEffect(() => {
     setResolvedDark(applyAppearance(appearance.palette, appearance.mode))

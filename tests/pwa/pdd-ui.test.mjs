@@ -328,6 +328,123 @@ test('4b. PddLoginModal text verification submits SMS code via verify/sms', asyn
   assert.deepEqual(env.calls('verify/sms').map(r => r.body.code), ['111111', '246810'])
 })
 
+test('4c. PddLoginModal verify/sms reverifyKind official switches to official URL phase and finish works', async t => {
+  const officialUrl = 'https://mobile.yangkeduo.com/psnl_verification.html?VerifyAuthToken=NEW_VAT&secret_key=sk'
+  let finished = 0
+  const env = await mountEnv(t, entry => {
+    if (entry.path === 'qr/start') {
+      return { qrContent: 'https://mobile.yangkeduo.com/down_scan.html?secret_key=reverify', createdAt: Date.now(), expireInSec: 120 }
+    }
+    if (entry.path === 'qr/poll') {
+      return { status: 'verify', verifyKind: 'text', message: '短信验证码已发送' }
+    }
+    if (entry.path === 'verify/sms') {
+      return { connected: false, verifyKind: 'official', officialUrl, message: '请完成滑块安全验证', status: 'verify' }
+    }
+    if (entry.path === 'verify/finish') {
+      finished++
+      return { connected: true, accounts: mockSummary() }
+    }
+    throw new Error('Unexpected endpoint ' + entry.path)
+  })
+  let closes = 0
+  let connected = 0
+  const toasts = []
+  env.mount('PddLoginModal', {
+    open: true, pollIntervalMs: 25,
+    onClose: () => { closes++ },
+    onConnected: () => { connected++ },
+    onToast: (m, e) => toasts.push([m, Boolean(e)]),
+  })
+  const input = await env.wait(() => env.$('input[placeholder="短信验证码"]'), 'SMS code input')
+  input.value = '111222'
+  input.dispatchEvent(new env.w.Event('input', { bubbles: true }))
+  await delay(20)
+  await env.click('提交验证')
+
+  const link = await env.wait(() => env.$('a.btn.soft[href^="https://mobile.yangkeduo.com/psnl_verification.html"]'), 'official verify link after reverify')
+  assert.equal(link.getAttribute('href'), officialUrl)
+  assert.ok(link.textContent.includes('打开官方验证页'))
+  assert.ok(env.button('我已完成验证，继续登录'))
+  assert.equal(env.$('input[placeholder="短信验证码"]'), null, 'SMS input removed in official verify phase')
+  assert.ok(env.w.document.body.textContent.includes('请完成滑块安全验证'))
+  assert.ok(!toasts.some(([m, err]) => m === '验证未通过，请检查验证码' && err), 'no false wrong-SMS error toast')
+
+  await env.click('我已完成验证，继续登录')
+  await env.wait(() => closes === 1, 'closes after official finish')
+  assert.equal(connected, 1)
+  assert.equal(finished, 1)
+  assert.equal(env.calls('verify/finish').length, 1)
+})
+
+test('4d. PddLoginModal verify/sms verifyKind text refreshes message and clears consumed smsCode', async t => {
+  const env = await mountEnv(t, entry => {
+    if (entry.path === 'qr/start') {
+      return { qrContent: 'https://mobile.yangkeduo.com/down_scan.html?secret_key=textagain', createdAt: Date.now(), expireInSec: 120 }
+    }
+    if (entry.path === 'qr/poll') {
+      return { status: 'verify', verifyKind: 'text', message: '第一次短信验证码已发送' }
+    }
+    if (entry.path === 'verify/sms') {
+      return { connected: false, verifyKind: 'text', message: '继续短信验证：请查收新验证码', status: 'verify' }
+    }
+    throw new Error('Unexpected endpoint ' + entry.path)
+  })
+  const toasts = []
+  env.mount('PddLoginModal', {
+    open: true, pollIntervalMs: 25,
+    onClose: () => {}, onConnected: () => {},
+    onToast: (m, e) => toasts.push([m, Boolean(e)]),
+  })
+  const input = await env.wait(() => env.$('input[placeholder="短信验证码"]'), 'SMS code input')
+  input.value = '333444'
+  input.dispatchEvent(new env.w.Event('input', { bubbles: true }))
+  await delay(20)
+  assert.equal(env.button('提交验证').disabled, false)
+  await env.click('提交验证')
+
+  await env.wait(() => env.w.document.body.textContent.includes('继续短信验证：请查收新验证码'), 'new verify message shown')
+  assert.ok(env.$('input[placeholder="短信验证码"]'), 'stays on SMS phase')
+  assert.equal(env.$('input[placeholder="短信验证码"]').value, '', 'smsCode cleared for fresh challenge')
+  assert.equal(env.button('提交验证').disabled, true, 'submit disabled until new code entered')
+  assert.equal(env.calls('verify/sms').length, 1)
+})
+
+test('5b. PddIdentityCard clears old barcode and refetches when accountKey changes while connected', async t => {
+  const codeA = 'ddAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+  const codeB = 'ddBBBBBBBBBBBBBBBBBBBBBBBBBBBB'
+  let identityCalls = 0
+  let currentCode = codeA
+  const env = await mountEnv(t, entry => {
+    if (entry.path === 'identity') {
+      identityCalls++
+      const thisCode = currentCode
+      if (identityCalls === 2) {
+        // Keep B's response deferred briefly so we can observe immediate clearing.
+        return new Promise(resolve => setTimeout(() => resolve({ identity: { type: 'barcode', content: thisCode, expireAt: Date.now() + 600000 } }), 60))
+      }
+      return { identity: { type: 'barcode', content: thisCode, expireAt: Date.now() + 600000 } }
+    }
+    throw new Error('Unexpected endpoint ' + entry.path)
+  })
+
+  const card = env.mount('PddIdentityCard', {
+    connected: true,
+    accountKey: 'userA',
+    onLoginClick: () => {},
+    onToast: () => {},
+  })
+  await env.wait(() => env.$('.pdd-scan-code')?.textContent === codeA, 'account A barcode')
+
+  currentCode = codeB
+  card.update({ connected: true, accountKey: 'userB' })
+  await env.wait(() => identityCalls === 2, 'identity refetched for new accountKey')
+  assert.equal(env.$('.pdd-scan-code'), null, 'old account barcode cleared immediately on accountKey switch')
+  await env.wait(() => env.$('.pdd-scan-code')?.textContent === codeB, 'account B barcode rendered')
+  assert.equal(env.$$('.pdd-scan-code').length, 1, 'only one barcode shown')
+  assert.equal(identityCalls, 2)
+})
+
 test('5. PddIdentityCard connected renders Code128 barcode & refresh; disconnected renders deep links only', async t => {
   const code = 'dd123456789012345678901234567'
   let identityCalls = 0
@@ -436,4 +553,27 @@ test('6. PddAccountCard & PddOfficialLinks behavior and WeChat copy hint', async
   await env.wait(() => toasts.length >= 0, 'save QR settled', 500)
   await delay(60)
   assert.deepEqual(env.errors, [])
+})
+
+test('7. PddAccountCard handleSync only toasts 多多驿站包裹已同步 on real success and surfaces error message on failure', async t => {
+  const env = await mountEnv(t, () => ({}))
+  const toasts = []
+  let fail = true
+  env.mount('PddAccountCard', {
+    accounts: mockSummary({ connected: true, userId: '556677' }),
+    session: new env.w.AbortController().signal,
+    onAccountsChange: () => {},
+    onSynced: async () => {
+      if (fail) throw new env.w.Error('拼多多包裹同步失败：HTTP 502')
+    },
+    onToast: (m, e) => toasts.push([m, Boolean(e)]),
+  })
+
+  await env.click('同步多多驿站')
+  await env.wait(() => toasts.some(([m, err]) => err && m.includes('拼多多包裹同步失败')), 'error toast from onSynced rejection')
+  assert.ok(!toasts.some(([m]) => m === '多多驿站包裹已同步'), 'no false success toast when sync fails')
+
+  fail = false
+  await env.click('同步多多驿站')
+  await env.wait(() => toasts.some(([m, err]) => m === '多多驿站包裹已同步' && !err), 'success toast when onSynced resolves')
 })

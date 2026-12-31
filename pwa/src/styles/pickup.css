@@ -383,6 +383,8 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
+  white-space: nowrap;
+  padding: 0 6px;
   transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, opacity 0.16s ease;
 }
 .ticket-act:active {

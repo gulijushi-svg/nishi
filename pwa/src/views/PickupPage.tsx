@@ -14,7 +14,7 @@ import { BottomSheet } from '../components/BottomSheet'
 import { Segmented, maskPhone } from '../components/Primitives'
 import { SfHub } from './pickup/SfHub'
 import { PddAccountCard, PddIdentityCard, PddLoginModal, PddOfficialLinks } from './pickup/PddPanel'
-import { groupByStation, hasUsableCode } from '../pickupGroups'
+import { hasUsableCode, isSfWaybill, segmentsOf } from '../pickupGroups'
 import type { AccountsSummary, ParcelItem } from '../types'
 import type { usePickupParcels } from '../usePickupParcels'
 import '../styles/pickup.css'
@@ -149,8 +149,10 @@ export function PickupPage({
   const pddConnected = Boolean(accounts.pickup?.pdd?.connected)
   const anyConnected = tbConnected || sfConnected || pddConnected
   const { session, parcels } = pickup
+  const pickupErrorRef = useRef(pickup.error || '')
+  pickupErrorRef.current = pickup.error || ''
   const [section, setSection] = useState<'packages' | 'identity'>('packages')
-  const [statusTab, setStatusTab] = useState<'待取件' | '已签收'>('待取件')
+  const [statusTab, setStatusTab] = useState<'待取件' | '运输中' | '已签收'>('待取件')
   const [quickInput, setQuickInput] = useState('')
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const [codeFormat, setCodeFormat] = useState<'barcode' | 'qr'>('barcode')
@@ -277,17 +279,19 @@ export function PickupPage({
     return parsePickupSms(quickInput) as ParcelItem | null
   }, [quickInput])
 
-  const segments = useMemo(() => {
-    const list = parcels.filter(p => !p.transit)
-    return { pending: list.filter(p => p.status === '待取件'), done: list.filter(p => p.status === '已签收') }
-  }, [parcels])
+  const segments = useMemo(() => segmentsOf(parcels), [parcels])
   const pending = segments.pending
   const done = segments.done
-  const stationGroups = useMemo(() => groupByStation(statusTab === '待取件' ? pending : done), [pending, done, statusTab])
+  const transit = segments.transit
+  const activeList = statusTab === '待取件' ? pending : statusTab === '运输中' ? transit : done
   const visible = useMemo(
-    () => (stationFilter ? (statusTab === '待取件' ? pending : done).filter(p => (p.station || '').trim() === stationFilter) : (statusTab === '待取件' ? pending : done)),
-    [pending, done, statusTab, stationFilter],
+    () => (stationFilter ? activeList.filter(p => (p.station || '').trim() === stationFilter) : activeList),
+    [activeList, stationFilter],
   )
+  const switchStatusTab = (next: '待取件' | '运输中' | '已签收') => {
+    setStatusTab(next)
+    setStationFilter(null)
+  }
 
   const stationSummary = useMemo(() => {
     const counts = new Map<string, number>()
@@ -298,11 +302,34 @@ export function PickupPage({
     return [...counts.entries()].slice(0, 3)
   }, [pending])
 
+  const failedPlatformsOf = (res: unknown): string[] =>
+    res && typeof res === 'object' && Array.isArray((res as { failedPlatforms?: unknown }).failedPlatforms)
+      ? (res as { failedPlatforms: string[] }).failedPlatforms
+      : []
+
   const syncTaobaoPackages = async () => {
     if (syncing) return
-    const count = await pickup.sync()
-    if (count !== undefined && !session.aborted) {
-      onToast(count !== undefined ? `已同步 ${count} 条淘宝包裹` + (sfConnected || pddConnected ? '（含顺丰/多多同步）' : '') : '已同步顺丰/多多驿站包裹')
+    const res = await pickup.sync()
+    if (session.aborted || failedPlatformsOf(res).length) return
+    const count = typeof res === 'number' ? res : (res && typeof res.count === 'number' ? res.count : undefined)
+    if (count !== undefined) {
+      onToast(`已同步 ${count} 条淘宝包裹` + (sfConnected || pddConnected ? '（含顺丰/多多同步）' : ''))
+    } else if (pickupErrorRef.current) {
+      onToast(pickupErrorRef.current, true)
+    }
+  }
+
+  // Manual refresh entry for SfHub / PddAccountCard: they own the success/error toast,
+  // so a failed sync must reject with the hook's error message instead of resolving silently.
+  const syncConnectedParcels = async () => {
+    const res = await pickup.sync()
+    if (session.aborted) return
+    // Let Preact flush the state written by the failed sync before reading pickup.error.
+    if (pickupErrorRef.current !== undefined) await new Promise<void>(r => window.setTimeout(r, 0))
+    if (session.aborted) return
+    const err = pickupErrorRef.current
+    if (res === undefined || failedPlatformsOf(res).length) {
+      throw new Error(err || '包裹同步失败')
     }
   }
 
@@ -337,7 +364,9 @@ export function PickupPage({
     if (!raw) return
     const parsed = parsePickupSms(raw) as ParcelItem | null
     if (parsed) {
-      onAddParcel({ ...parsed, source: 'local' })
+      const localItem: ParcelItem = { ...parsed, source: 'local' }
+      onAddParcel(localItem)
+      if (localItem.trackingNo) pickup.applyLocalAction(localItem, 'reset')
       setQuickInput('')
       setStatusTab('待取件')
       setExpandedKey(`${parsed.code}-${parsed.receivedAt}`)
@@ -347,7 +376,7 @@ export function PickupPage({
     if (no) {
       const endpoints: string[] = []
       if (tbConnected) endpoints.push('/api/pickup/taobao/search')
-      if (sfConnected) endpoints.push('/api/pickup/sf/search')
+      if (sfConnected && isSfWaybill(no)) endpoints.push('/api/pickup/sf/search')
       if (pddConnected) endpoints.push('/api/pickup/pdd/search')
       if (endpoints.length) {
         if (syncing) return
@@ -409,6 +438,7 @@ export function PickupPage({
       status: '待取件',
     }
     onAddParcel(item)
+    if (item.trackingNo) pickup.applyLocalAction(item, 'reset')
     setManualOpen(false)
     setManualCode('')
     setManualWaybill('')
@@ -564,11 +594,16 @@ export function PickupPage({
 
   const refreshSfSegOnline = async () => {
     try {
-      const res = await api<{ staticSeg?: string | null }>('/api/pickup/sf/identity', {})
+      const res = await api<{ staticSeg?: string | null; content?: string; identityCode?: string }>('/api/pickup/sf/identity', {})
       if (res.staticSeg) {
         persistSfSeg(res.staticSeg)
         onToast('已在线更新顺丰离线身份码')
-      } else onToast('未获取到顺丰身份码，请稍后重试', true)
+      } else {
+        const raw = (res.identityCode || res.content || '').trim()
+        if (raw) {
+          setBrightPass({ title: '顺丰身份码', subtitle: '驿收发在线身份码', type: 'barcode', code: raw })
+        } else onToast('未获取到顺丰身份码，请稍后重试', true)
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : '在线获取顺丰身份码失败', true)
     }
@@ -577,7 +612,11 @@ export function PickupPage({
   const importBatchSms = () => {
     const items = parsePickupSmsBatch(batchText) as ParcelItem[]
     if (!items.length) return onToast('未识别到有效取件短信（登录验证码短信已自动过滤）', true)
-    for (const item of items) onAddParcel({ ...item, source: 'local' })
+    for (const item of items) {
+      const localItem: ParcelItem = { ...item, source: 'local' }
+      onAddParcel(localItem)
+      if (localItem.trackingNo) pickup.applyLocalAction(localItem, 'reset')
+    }
     setBatchOpen(false)
     setBatchText('')
     setStatusTab('待取件')
@@ -695,13 +734,16 @@ export function PickupPage({
               </div>
             )}
 
-            {/* 有记录时才展示 待取件 / 已签收 二级筛选，避免空态重复堆叠 0 件 */}
+            {/* 有记录时才展示 待取件 / 运输中 / 已签收 二级筛选，避免空态重复堆叠 */}
             {parcels.length > 0 && (
               <div class="pickup-subtabs">
-                <button type="button" class={statusTab === '待取件' ? 'active' : ''} onClick={() => setStatusTab('待取件')}>
+                <button type="button" class={statusTab === '待取件' ? 'active' : ''} onClick={() => switchStatusTab('待取件')}>
                   待取件 <em>{pending.length}</em>
                 </button>
-                <button type="button" class={statusTab === '已签收' ? 'active' : ''} onClick={() => setStatusTab('已签收')}>
+                <button type="button" class={statusTab === '运输中' ? 'active' : ''} onClick={() => switchStatusTab('运输中')}>
+                  运输中 <em>{transit.length}</em>
+                </button>
+                <button type="button" class={statusTab === '已签收' ? 'active' : ''} onClick={() => switchStatusTab('已签收')}>
                   已签收 <em>{done.length}</em>
                 </button>
               </div>
@@ -792,10 +834,11 @@ export function PickupPage({
                         )}
                         {p.status === '待取件' ? (
                           <>
+                            {p.transit && <span class="ticket-done-state">运输中</span>}
                             <button type="button" class="ticket-act ticket-mark" onClick={() => onToggleParcel(p)}>
                               <Check size={13} />标记已取
                             </button>
-                            {p.code && (
+                            {p.code && hasUsableCode(p) && (
                               <button
                                 type="button"
                                 class="ticket-act primary"
@@ -812,7 +855,7 @@ export function PickupPage({
                           </>
                         ) : (
                           <>
-                            <span class="ticket-done-state">已取出</span>
+                            <span class="ticket-done-state">{p.statusText === '已超时/退回' ? '超时' : '已取出'}</span>
                             <button type="button" class="ticket-act" onClick={() => onToggleParcel(p)}>恢复待取</button>
                           </>
                         )}
@@ -828,11 +871,13 @@ export function PickupPage({
               <div class="pickup-empty-card">
                 <div class="pickup-empty-ico"><Package size={24} /></div>
                 <strong>{pickup.syncing ? '正在同步驿站包裹…' : pickup.error ? '暂无本地记录'
-                  : statusTab === '待取件' ? '当前没有待取包裹' : '还没有已签收记录'}</strong>
+                  : statusTab === '待取件' ? '当前没有待取包裹' : statusTab === '运输中' ? '暂无运输中包裹' : '还没有已签收记录'}</strong>
                 <p>
                   {statusTab === '待取件'
                     ? (anyConnected ? '点击「同步驿站」拉取最新包裹，或直接粘贴取件短信离线存码。' : '支持绑定淘宝/菜鸟、顺丰或拼多多（多多驿站），也可直接粘贴取件短信离线存码。')
-                    : '取出包裹后点击卡片上的「标记已取」，记录会归档到这里，重新同步也不会重复出现。'}
+                    : statusTab === '运输中'
+                      ? '正在运输途中的包裹会显示在这里，到达驿站后自动转入待取件。'
+                      : '取出包裹后点击卡片上的「标记已取」，记录会归档到这里，重新同步也不会重复出现。'}
                 </p>
                 {statusTab === '待取件' && !anyConnected && (
                   <div class="pickup-empty-acts">
@@ -956,6 +1001,7 @@ export function PickupPage({
             ) : idKind === 'pdd' ? (
               <PddIdentityCard
                 connected={pddConnected}
+                accountKey={`${accounts.pickup?.pdd?.userId || ''}:${accounts.pickup?.pdd?.nickname || ''}`}
                 onLoginClick={() => setPddLoginOpen(true)}
                 onToast={onToast}
               />
@@ -1099,18 +1145,15 @@ export function PickupPage({
             sfSeg={sfSeg}
             onSaveSfSeg={persistSfSeg}
             onAccountsChange={onAccountsChange}
-            onRefreshParcels={async () => { await pickup.sync(); await pickup.syncExtras() }}
+            onRefreshParcels={syncConnectedParcels}
             onToast={onToast}
           />
         ) : acctPlatform === 'pdd' ? (
           <PddAccountCard
             accounts={accounts}
             session={session}
-            onAccountsChange={acc => {
-              onAccountsChange(acc)
-              void pickup.sync()
-            }}
-            onSynced={async () => { await pickup.sync() }}
+            onAccountsChange={acc => { onAccountsChange(acc) }}
+            onSynced={syncConnectedParcels}
             onToast={onToast}
           />
         ) : tbConnected && !switchingTb ? (
@@ -1214,10 +1257,7 @@ export function PickupPage({
       <PddLoginModal
         open={pddLoginOpen}
         onClose={() => setPddLoginOpen(false)}
-        onConnected={acc => {
-          onAccountsChange(acc)
-          void pickup.sync()
-        }}
+        onConnected={acc => { onAccountsChange(acc) }}
         onToast={onToast}
       />
       <BottomSheet

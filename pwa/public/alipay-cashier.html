@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#f3f5f9">
+  <title>泥石校园 · 支付宝收银台</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; min-height: 100%;
+      background: #f3f5f9; color: #182236;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+      padding: 28px 20px calc(28px + env(safe-area-inset-bottom, 0px));
+    }
+    .card {
+      width: 100%; max-width: 360px; background: #ffffff; border-radius: 24px;
+      padding: 28px 22px 22px; box-shadow: 0 10px 32px rgba(24, 45, 88, 0.08);
+    }
+    .top { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+    .badge {
+      width: 42px; height: 42px; border-radius: 12px; background: #1677ff; color: #fff;
+      font-size: 22px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: none;
+    }
+    .brand { font-size: 13px; color: #667085; }
+    .brand strong { display: block; font-size: 15px; color: #182236; margin-bottom: 2px; }
+    .amount { font-size: 36px; font-weight: 750; font-variant-numeric: tabular-nums; margin: 0 0 6px; letter-spacing: -0.5px; }
+    h1 { font-size: 18px; margin: 14px 0 8px; font-weight: 700; }
+    .msg { font-size: 14px; line-height: 1.65; color: #5d6b82; margin: 0 0 22px; }
+    .actions { display: grid; gap: 10px; }
+    button, a {
+      appearance: none; border: 0; border-radius: 14px; min-height: 46px; padding: 12px 16px;
+      font-size: 15px; font-weight: 600; font-family: inherit; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; text-decoration: none; width: 100%;
+      transition: transform .16s cubic-bezier(.22,1,.36,1), opacity .16s ease;
+    }
+    button:active, a:active { transform: scale(.98); }
+    .primary { background: #1677ff; color: #fff; }
+    .soft { background: #f0f4fa; color: #182236; }
+    .hidden { display: none !important; }
+    .note { margin: 18px 0 0; font-size: 12px; color: #8a94a6; line-height: 1.6; text-align: center; }
+    @media (prefers-reduced-motion: reduce) {
+      button, a { transition: opacity .14s ease; }
+      button:active, a:active { transform: none; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <section class="card" aria-live="polite">
+    <div class="top">
+      <span class="badge">支</span>
+      <div class="brand"><strong>支付宝安全收银</strong>泥石校园 · 洗衣服务</div>
+    </div>
+    <p id="amount" class="amount hidden"></p>
+    <h1 id="title">正在准备收银台…</h1>
+    <p id="msg" class="msg">正在连接支付宝支付组件，请稍候。</p>
+    <div class="actions">
+      <button type="button" id="retry" class="primary hidden">重新唤起支付宝收银台</button>
+      <a href="#" id="back" class="soft">关闭此页 · 返回泥石校园</a>
+    </div>
+    <p class="note">付款结果以支付宝账单与泥石校园「历史订单」为准，请勿重复付款。</p>
+  </section>
+</main>
+<script src="./alipay-cashier.js"></script>
+</body>
+</html>

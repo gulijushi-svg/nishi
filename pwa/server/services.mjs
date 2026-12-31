@@ -388,16 +388,45 @@ export function waterLoginSign(phone, code) {
 }
 
 export function normalizeWaterDeviceId(raw) {
-  let text = String(raw ?? '').trim()
+  const text = String(raw ?? '').trim()
   if (!text) return ''
-  try { text = decodeURIComponent(text) } catch { /* keep raw */ }
-  const km = /(?:[?&#;,\s{]|^)["']?(?:did|deviceId|device_id|id)["']?\s*(?:=|:)\s*["']?([^&#/,\s"']+)/.exec(text)
-  let val = km ? km[1] : text
-  if (!km && /^https?:\/\//i.test(text)) {
-    const segs = new URL(text).pathname.split('/').filter(Boolean)
-    if (segs.length) val = segs[segs.length - 1]
+  let decoded = text
+  try { decoded = decodeURIComponent(text) } catch { /* keep raw */ }
+  const km = /(?:[?&#;,\s{]|^)["']?(?:did|deviceId|device_id|id)["']?\s*(?:=|:)\s*["']?([^&#/},\s"']+)/i.exec(decoded)
+  const strong = /^\d{8,32}$/
+  const flexible = v => /^[A-Za-z0-9][A-Za-z0-9_-]{5,63}$/.test(v) && /\d/.test(v)
+  const markers = ['device', 'devices', 'did', 'bind', 'binding', 'q', 'qr']
+  let val = null
+  if (km) {
+    val = km[1]
+  } else if (/^(https?|ilife):\/\//i.test(decoded)) {
+    try {
+      const u = new URL(decoded)
+      const segs = u.pathname.split('/')
+        .map(s => { try { return decodeURIComponent(s) } catch { return s } })
+        .map(s => s.trim())
+        .filter(Boolean)
+      if (segs.length) {
+        const host = (u.hostname || '').toLowerCase()
+        if (host === 'hnkzy.com' || host.endsWith('.hnkzy.com')) {
+          val = [...segs].reverse().find(s => strong.test(s)) ?? null
+        }
+        if (val == null) {
+          let markerIdx = -1
+          for (let i = segs.length - 1; i >= 0; i--) {
+            if (markers.includes(segs[i].toLowerCase())) { markerIdx = i; break }
+          }
+          if (markerIdx >= 0) {
+            for (let i = segs.length - 1; i > markerIdx; i--) {
+              if (flexible(segs[i])) { val = segs[i]; break }
+            }
+          }
+        }
+        if (val == null && strong.test(segs[segs.length - 1])) val = segs[segs.length - 1]
+      }
+    } catch { /* fall back to decoded */ }
   }
-  return val.replace(/^["']|["']$/g, '').replace(/^did:/i, '').slice(0, 160).trim()
+  return (val ?? decoded).trim().replace(/^["']|["']$/g, '').replace(/^did:/i, '').slice(0, 160).trim()
 }
 
 export class WaterSessionExpired extends Error {
@@ -523,10 +552,14 @@ export class WaterClient {
       throw new Error('设备编号不一致，请核对后再试')
     }
     const rawLink = dev.status
-    const link = rawLink === undefined || rawLink === null || (typeof rawLink === 'string' && !rawLink.trim())
-      ? NaN
-      : Number(rawLink)
-    if (!Number.isFinite(link)) throw new Error('设备链路状态未知')
+    let link = NaN
+    if (typeof rawLink === 'number' && Number.isInteger(rawLink)) {
+      link = rawLink
+    } else if (typeof rawLink === 'string') {
+      const s = rawLink.trim()
+      if (/^[+-]?\d+$/.test(s)) link = Number(s)
+    }
+    if (!Number.isSafeInteger(link)) throw new Error('设备链路状态未知')
     const rawGene = Number(dev?.gene?.status ?? 0)
     const gene = Number.isFinite(rawGene) ? rawGene : 0
     return { link, gene, offline: link === 0, disabled: gene === 98, available: link !== 0 && gene === 99 }
@@ -536,6 +569,9 @@ export class WaterClient {
     const isScan = typeof fromScan === 'object' && fromScan !== null ? Boolean(fromScan.fromScan) : Boolean(fromScan)
     const id = normalizeWaterDeviceId(rawId)
     if (!id) throw new Error('请输入有效的饮水设备编号或二维码内容')
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{5,63}$/.test(id) || !/\d/.test(id)) {
+      throw new Error('未识别到有效设备编号，请扫描饮水机二维码')
+    }
     let resolved = id
     // 扫码流水号或非纯短数字编号先经 /qr/use 换取真实设备 ID；手动短数字编号直接收藏。
     if (isScan || !/^\d{1,12}$/.test(id)) {
@@ -558,58 +594,74 @@ export class WaterClient {
    * 与 Android WaterViewModel.startFromWidget 对齐的安全启动协议。
    * 冷却时间戳只保存在当前会话的 sessionWater 上（每个用户独立），绝不挂在共享的 WaterClient 实例上。
    */
-  async startDeviceSafe(sessionWater, id, onPersistAttempt) {
+  async startDeviceSafe(sessionWater, id, onPersistAttempt, isSessionActive = undefined) {
     if (!sessionWater?.token) throw new WaterSessionExpired('饮水账户已退出，请重新登录并绑定')
-
-    const now = Date.now()
-    const last = Number(sessionWater.lastControlAttempt || 0)
-    if (last && now - last < WATER_START_COOLDOWN_MS) {
-      const err = new Error('刚发送过启动请求，请先确认设备状态，避免重复启动')
-      err.httpStatus = 429
-      err.retryAfterSec = Math.ceil((WATER_START_COOLDOWN_MS - (now - last)) / 1000)
-      throw err
+    if (sessionWater.startInFlight) {
+      throw Object.assign(new Error('饮水操作正在进行，请稍后再试'), { httpStatus: 429, retryAfterSec: 5 })
     }
-
-    let st
-    try {
-      st = await this.deviceStatus(sessionWater.token, id)
-    } catch (e) {
-      if (e?.sessionExpired) throw e
-      throw new Error('无法确认饮水机状态，本次未启动，请稍后刷新')
-    }
-    if (st.offline) throw new Error('设备当前不在线，请稍后再试')
-    if (st.disabled) throw new Error('设备已被禁用，请联系管理员')
-    if (!st.available) throw new Error('设备忙或状态未知，本次未启动')
-
-    // 先记录并持久化冷却再发控制指令，超时或重复点击都不能立刻重发。
-    sessionWater.lastControlAttempt = Date.now()
-    if (typeof onPersistAttempt === 'function') onPersistAttempt(sessionWater.lastControlAttempt)
-
-    const sendStart = ptype => this.jsonReq(
-      `/dev/start?did=${encodeURIComponent(id)}&upgrade=true&ptype=${ptype}&rcp=false`,
-      sessionWater.token,
-    )
+    // 非枚举属性：仅存在于内存，绝不写入 session JSON（进程中途崩溃也不会留下卡死的标记）。
+    Object.defineProperty(sessionWater, 'startInFlight', {
+      value: true, writable: true, configurable: true, enumerable: false,
+    })
 
     try {
-      await sendStart(91)
-    } catch (e) {
-      if (e?.sessionExpired) throw e
-      if (e.isNetworkOrTimeout || !(e instanceof WaterApiError)) {
-        throw Object.assign(new Error('启动结果未确认，请先查看设备状态，避免重复启动'), { httpStatus: 502, uncertain: true })
+      const now = Date.now()
+      const last = Number(sessionWater.lastControlAttempt || 0)
+      if (last && now - last < WATER_START_COOLDOWN_MS) {
+        const err = new Error('刚发送过启动请求，请先确认设备状态，避免重复启动')
+        err.httpStatus = 429
+        err.retryAfterSec = Math.ceil((WATER_START_COOLDOWN_MS - (now - last)) / 1000)
+        throw err
       }
-      if (!PAYMENT_FALLBACK_CODES.has(e.code)) throw e
+
+      let st
       try {
-        await sendStart(21)
-      } catch (e2) {
-        if (e2?.sessionExpired) throw e2
-        if (e2.isNetworkOrTimeout || !(e2 instanceof WaterApiError)) {
+        st = await this.deviceStatus(sessionWater.token, id)
+      } catch (e) {
+        if (e?.sessionExpired) throw e
+        throw new Error('无法确认饮水机状态，本次未启动，请稍后刷新')
+      }
+      if (st.offline) throw new Error('设备当前不在线，请稍后再试')
+      if (st.disabled) throw new Error('设备已被禁用，请联系管理员')
+      if (!st.available) throw new Error('设备忙或状态未知，本次未启动')
+
+      // 预检返回后、扣费指令发出前再次确认会话仍有效（退出登录或切换账号后绝不启动）。
+      if (typeof isSessionActive === 'function' && !isSessionActive()) {
+        throw Object.assign(new Error('饮水登录状态已变化，本次未启动'), { httpStatus: 409 })
+      }
+
+      // 先记录并持久化冷却再发控制指令，超时或重复点击都不能立刻重发。
+      sessionWater.lastControlAttempt = Date.now()
+      if (typeof onPersistAttempt === 'function') onPersistAttempt(sessionWater.lastControlAttempt)
+
+      const sendStart = ptype => this.jsonReq(
+        `/dev/start?did=${encodeURIComponent(id)}&upgrade=true&ptype=${ptype}&rcp=false`,
+        sessionWater.token,
+      )
+
+      try {
+        await sendStart(91)
+      } catch (e) {
+        if (e?.sessionExpired) throw e
+        if (e.isNetworkOrTimeout || !(e instanceof WaterApiError)) {
           throw Object.assign(new Error('启动结果未确认，请先查看设备状态，避免重复启动'), { httpStatus: 502, uncertain: true })
         }
-        throw e
+        if (!PAYMENT_FALLBACK_CODES.has(e.code)) throw e
+        try {
+          await sendStart(21)
+        } catch (e2) {
+          if (e2?.sessionExpired) throw e2
+          if (e2.isNetworkOrTimeout || !(e2 instanceof WaterApiError)) {
+            throw Object.assign(new Error('启动结果未确认，请先查看设备状态，避免重复启动'), { httpStatus: 502, uncertain: true })
+          }
+          throw e
+        }
       }
-    }
 
-    return { message: '设备已启动，请在饮水机上选择水温并接水', cooldownSec: 10 }
+      return { message: '设备已启动，请在饮水机上选择水温并接水', cooldownSec: 10 }
+    } finally {
+      delete sessionWater.startInFlight
+    }
   }
 }
 
