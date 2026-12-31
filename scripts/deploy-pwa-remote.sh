@@ -20,12 +20,28 @@ STAGE="/tmp/nishi-pwa-release-${TS}-${SHA:0:7}"
 SMOKE_DIR="/tmp/nishi-pwa-smoke-${TS}"
 SMOKE_PORT=4199
 
-cleanup_stage() {
+stop_smoke() {
   if [ -n "${SMOKE_PID:-}" ] && kill -0 "$SMOKE_PID" 2>/dev/null; then
     kill "$SMOKE_PID" 2>/dev/null || true
-    wait "$SMOKE_PID" 2>/dev/null || true
+    for _ in $(seq 1 20); do
+      kill -0 "$SMOKE_PID" 2>/dev/null || break
+      sleep 0.2
+    done
+    kill -9 "$SMOKE_PID" 2>/dev/null || true
   fi
-  rm -rf "$STAGE" "$SMOKE_DIR" "${PKG:-}" 2>/dev/null || true
+  # The subshell that spawned node may also be cleaning up; ensure port 4199 is free before rm
+  if command -v fuser >/dev/null 2>&1; then fuser -k "$SMOKE_PORT/tcp" 2>/dev/null || true; fi
+  sleep 0.3
+  unset SMOKE_PID
+}
+
+cleanup_stage() {
+  set +e
+  stop_smoke
+  for _ in 1 2 3 4 5; do
+    rm -rf "$STAGE" "$SMOKE_DIR" "${PKG:-}" 2>/dev/null && break
+    sleep 0.4
+  done
 }
 
 rollback() {
@@ -124,9 +140,7 @@ done
 curl -fsS -m 5 "http://127.0.0.1:$SMOKE_PORT/api/status" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);if(!j.ok)process.exit(1);console.log("    Smoke /api/status ok=true")})'
 curl -fsS -m 5 "http://127.0.0.1:$SMOKE_PORT/" > "$SMOKE_DIR/index.html"
 cmp -s "$SMOKE_DIR/index.html" "$STAGE/dist/index.html"
-kill "$SMOKE_PID" 2>/dev/null || true
-wait "$SMOKE_PID" 2>/dev/null || true
-unset SMOKE_PID
+stop_smoke
 rm -rf "$SMOKE_DIR"
 echo "    Smoke test passed."
 
