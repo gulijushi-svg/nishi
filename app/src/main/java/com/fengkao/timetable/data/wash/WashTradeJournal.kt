@@ -24,13 +24,20 @@ internal data class PendingWashTrade(
             detail.orderStatus in TERMINAL_STATUSES &&
             (detail.lineItems.isNullOrEmpty() || detail.lineItems.any { it.goodsId == device })
 
+    /**
+     * Manual release is allowed only after a verified list still cannot identify this trade.
+     * A stored reference that never matches may be confirmed when no unpaid order is visible.
+     * A matched unpaid order, or any 待支付 row, keeps the lock.
+     */
     fun canConfirmMissing(
         rows: List<WashOrderItem>,
         outcome: WashReconcileOutcome = WashReconcileOutcome.UNMATCHED,
-    ): Boolean =
-        references.isEmpty() &&
-            outcome != WashReconcileOutcome.MATCHED_PENDING &&
-            rows.all { it.orderStatus in TERMINAL_STATUSES }
+    ): Boolean {
+        if (outcome == WashReconcileOutcome.MATCHED_PENDING) return false
+        if (rows.any { it.orderStatus == 0 }) return false
+        if (references.isEmpty()) return rows.all { it.orderStatus in TERMINAL_STATUSES }
+        return rows.none(::matches)
+    }
 
     companion object {
         private val TERMINAL_STATUSES = 1..4

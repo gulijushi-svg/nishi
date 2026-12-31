@@ -202,11 +202,12 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                 showPending(null)
                 _state.update {
                     it.copy(
+                        showOrders = false,
                         message = receipt ?: "订单状态已核对，请以历史订单为准",
                         error = false,
                     )
                 }
-                refreshDevices(showLoading = false)
+                refreshDevices(showLoading = _state.value.devices.isEmpty())
             }
         } else {
             _state.update { it.copy(allowOrderConfirmation = order.canConfirmMissing(rows, outcome)) }
@@ -231,11 +232,12 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                                     pendingHasReference = false,
                                     journalUnavailable = false,
                                     allowOrderConfirmation = false,
+                                    showOrders = false,
                                     message = "已按你的核对结果解除提醒",
                                     error = false,
                                 )
                             }
-                            refreshDevices(showLoading = false)
+                            refreshDevices(showLoading = _state.value.devices.isEmpty())
                         }
                     }
                     .onFailure { message("无法更新待核对记录，请刷新订单后重试") }
@@ -250,8 +252,14 @@ class WashViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess {
                     if (account == repository.token() && order == pending) {
                         showPending(null)
-                        _state.update { it.copy(message = "已按你的核对结果解除提醒", error = false) }
-                        refreshDevices(showLoading = false)
+                        _state.update {
+                            it.copy(
+                                showOrders = false,
+                                message = "已按你的核对结果解除提醒",
+                                error = false,
+                            )
+                        }
+                        refreshDevices(showLoading = _state.value.devices.isEmpty())
                     }
                 }
                 .onFailure { message("无法更新待核对记录，请刷新订单后重试") }

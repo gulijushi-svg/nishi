@@ -95,4 +95,38 @@ class WashPendingReconcileTest {
         }.exceptionOrNull()
         assertTrue(thrown is WashSessionExpired)
     }
+
+    @Test fun unmatchedPaidHistoryDoesNotAutoReleaseAndMayBeManuallyConfirmed() = runTest {
+        val order = attachOrder()
+        val history = listOf(
+            WashOrderItem(id = "OLD-1", orderStatus = 2, machineName = "2-1-东南", payPrice = "3.00"),
+            WashOrderItem(id = "OLD-2", orderStatus = 2, shopName = "自助洗衣", payPrice = "0.99"),
+        )
+        val lookedUp = mutableListOf<String>()
+        val outcome = reconcilePendingWashTrade(order, history) { reference ->
+            lookedUp += reference
+            WashOrderDetail(id = "OLD-1", orderNo = "OLD-2", orderStatus = 2)
+        }
+        assertEquals(WashReconcileOutcome.UNMATCHED, outcome)
+        assertEquals(listOf("O1", "T1"), lookedUp)
+        assertTrue(order.canConfirmMissing(history, outcome))
+        assertFalse(order.canConfirmMissing(history + WashOrderItem(id = "OLD-3", orderStatus = 0), outcome))
+        assertEquals(order, journal.load())
+    }
+
+    @Test fun laterStoredReferenceCanResolveWhenTheFirstLookupMisses() = runTest {
+        val order = attachOrder()
+        val lookedUp = mutableListOf<String>()
+        val outcome = reconcilePendingWashTrade(order, emptyList()) { reference ->
+            lookedUp += reference
+            if (reference == "O1") throw IOException("first reference unavailable")
+            WashOrderDetail(
+                id = "T1",
+                orderStatus = 3,
+                lineItems = listOf(WashOrderLineItem(goodsId = 42)),
+            )
+        }
+        assertEquals(WashReconcileOutcome.RESOLVED, outcome)
+        assertEquals(listOf("O1", "T1"), lookedUp)
+    }
 }
