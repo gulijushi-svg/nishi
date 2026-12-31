@@ -27,7 +27,7 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2026-12-31 03:15 (UTC+8)`
+- **Last Updated** `2026-12-31 03:45 (UTC+8)`
 - **Branch / HEAD** `chore/per-workspace-env` — NishiLang removed entirely from this branch (compiler, specs, rollout layer and generated files deleted; native parsers restored to hand-written implementations). `origin/main` (`f42c630`) already contains zero NishiLang files and all Android 1.3.5 native hardening. A separate local branch `hotfix/high-risk-min` (`b79aee6`) holds the superseded interim minimal hotfix.
 - **Working Tree** Clean for tracked files after committing NishiLang removal + `README.en.md`. Untracked local files under `tools/` (`zznu_empty_classroom_probe.py` and probe output) remain untracked and untouched; the untracked NishiLang draft guides `GUIDE_BEGINNER.md` and `GUIDE_FROM_C.md` were deleted along with `tools/nishilang/`. `.oil-ui/` and `pwa/dist/` remain ignored.
 - **Updated By** Claude Code (Orca session handoff)
@@ -293,7 +293,7 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 >   - <open risks, follow-ups, or "None">
 > ```
 
-### 2026-12-31 03:15 (UTC+8) — Claude Code (Removed NishiLang entirely from `chore/per-workspace-env`)
+### 2026-12-31 03:15 (UTC+8, updated 03:45) — Claude Code (Removed NishiLang entirely from `chore/per-workspace-env`)
 - **Branch / Base Commit**: `chore/per-workspace-env` @ `eb0c4f8` (+ this commit); `origin/main` stays at `f42c630` (already zero NishiLang files).
 - **Scope**: Complete removal of NishiLang (`tools/nishilang/`, `nishi-spec/`, `NishiRollout` wrappers, generated parsers and contract/parity tests) per user decision — the DSL had no real user need and was pure AI-generated scope. 149 files changed, net ~44,600 lines deleted.
 - **Changes**:
@@ -308,7 +308,7 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
   - Not run locally: Swift/iOS tests (no Swift toolchain on Windows — dispatched macOS `ios-build.yml` via `workflow_dispatch` on `chore`), Android Lint/APK builds (`android-build.yml` dispatched via `workflow_dispatch` on `chore`). Historical changelog entries below mentioning NishiLang remain unedited as historical record.
 - **Deployment Status**: Pushed to `origin/chore/per-workspace-env`; `origin/main` unchanged (already NishiLang-free); live Azure production unchanged.
 - **Remaining Issues / Next Steps**:
-  - Confirm remote dispatched Android, iOS (macOS Swift tests), and Harmony workflows pass on `chore/per-workspace-env`.
+  - Update (03:45 UTC+8): Remote CI on `e829d07` verified — HarmonyOS Host Checks `52891926269` PASS, Android Build & Unit Tests `52891916616` PASS, Mirror to Gitee `52891911601` PASS, and iOS Build & Test `52891920924` PASS (NishiCore SwiftPM tests + UI screenshot tests + sideload/full IPA packaging all succeeded). On the first iOS attempt `CainiaoCardScriptTests.testReadyHidesSpinnerAndLoginRestoresOfficialPage` hit a 10s WebView timeout (`ios/NishiApp` had zero changes in this commit, and an earlier `main` run `51075539150` also failed); rerunning only the failed job passed with no code changes.
 
 ### 2026-12-31 02:45 (UTC+8) — Claude Code (Pushed chore + PWA-only main merge; fixed CI-only PICKUP-06 timeout)
 - **Branch / Base Commit**: `chore/per-workspace-env` @ `6866fcf` (+ this commit); PWA-only merge on `main` @ `0ba9969`
