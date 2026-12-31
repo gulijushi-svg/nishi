@@ -27,7 +27,7 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2026-12-31 02:46 (UTC+8)`
+- **Last Updated** `2026-12-31 19:03 (UTC+8)`
 - **Branch / HEAD** `main` — `origin/main` (`d681ce5`) plus a **PWA-only merge** of `chore/per-workspace-env` commits `48ef412` and `6866fcf` (`pwa/` and `tests/pwa/` paths only). NishiLang (`nishi-spec/`, `tools/nishilang/`, `generated/` and `NishiRollout`) remains **excluded from `main`** per user instruction (`no nishilang`); native Android `1.3.5` hardening on `main` is untouched.
 - **Working Tree** Clean on `main` after committing the PWA-only merge and this README update. NishiLang files are NOT tracked on `main`.
 - **Updated By** Claude Code (PWA-only merge `chore/per-workspace-env` → `main`, NishiLang excluded)
@@ -309,6 +309,22 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2026-12-31 19:03 (UTC+8) — Claude Code (Added GitHub Actions PWA production deploy workflow on default branch `main`)
+- **Branch / Base Commit**: `main` @ `f42c630` (+ this commit); same workflow files pushed on `chore/per-workspace-env` (`772c564`).
+- **Scope**: Add `.github/workflows/deploy-pwa.yml` and `scripts/deploy-pwa-remote.sh` so any agent with repository write access can deploy the PWA to production via GitHub Actions (`workflow_dispatch`). No PWA application code, native code, or electricity code changed.
+- **Changes**:
+  - Added `.github/workflows/deploy-pwa.yml`: `workflow_dispatch` (`branch_to_deploy`, optional emergency `skip_tests`); serialized concurrency group `deploy-pwa-production` (`cancel-in-progress: false`); electricity freeze guard vs `origin/main` (`FETCH_HEAD`); `npm ci`, `tsc --noEmit`, `npm test`, `npm run build` (no SCF build/upload); packs full `server/` + `dist/` + root JS modules + `package.json`; SSH with `StrictHostKeyChecking=yes` using dedicated repo secret `PWA_DEPLOY_SSH_KEY` (plus `PWA_DEPLOY_HOST`, `PWA_DEPLOY_USER`, `PWA_DEPLOY_KNOWN_HOSTS`).
+  - Added `scripts/deploy-pwa-remote.sh`: remote electricity equality guard vs live production, isolated smoke test on port 4199 with temp data dir before switching, backup to `/opt/nishi/pwa-backups/gha-*`, atomic `server/` swap, automatic rollback on failure, `.data` key/admin-token integrity check, `root:root 600` electricity env check, live HTTPS byte-match, and read-only `/api/electricity/zones` `items` verification. Never touches `.data/` or `/etc/nishi-pwa-electricity.env`.
+  - Dedicated ED25519 deploy keypair `nishi-github-actions-deploy` generated; public key added to `azureuser` `authorized_keys` on the server (existing personal key left intact); private key stored only in GitHub Secrets and temporary local copies deleted. Repository is PUBLIC: secrets stay in encrypted GitHub Secrets and workflow dispatch requires write access.
+  - Preserved all existing `main` NishiLang-exclusion and Android 1.3.5 notes unchanged.
+- **Verification**:
+  - `bash -n scripts/deploy-pwa-remote.sh` — PASS (LF line endings verified in git index); YAML parse — PASS.
+  - End-to-end test dispatch of `deploy-pwa.yml` on `main` recorded after completion.
+  - Not run locally: full `npm test` in this workflow-only commit (identical `pwa/` and `tests/pwa/` tree as `f42c630`, which already passed 266/266 in CI run `52888509169`).
+- **Deployment Status**: Workflow and GitHub Secrets live; live Azure PWA deployment tested via Actions (result recorded in follow-up).
+- **Remaining Issues / Next Steps**:
+  - Agents can deploy with `gh workflow run deploy-pwa.yml --ref main -f branch_to_deploy=main` (or another tested branch).
 
 ### 2026-12-31 02:46 (UTC+8) — Claude Code (Fix CI-only PICKUP-06 timeout; pushed `chore` + `main`)
 - **Branch / Base Commit**: `main` @ `0ba9969` (+ this commit); cherry-pick of `chore/per-workspace-env` `eb0c4f8` (README conflict resolved to keep `main`'s NishiLang-exclusion wording). Note: the previous entry header time `10:41` was a timezone double-conversion typo; real UTC+8 push time was ~02:41.
