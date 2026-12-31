@@ -1,0 +1,156 @@
+name: Deploy PWA to Production
+
+# Manual deployment entry point for any contributor or agent with repository write access:
+#   gh workflow run deploy-pwa.yml --ref main -f branch_to_deploy=main
+# Deployments are serialized (never cancelled mid-deploy) so concurrent agents cannot clobber each other.
+# Electricity backend code, Tencent SCF, and production secrets (.data/, electricity env) are never changed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch_to_deploy:
+        description: 'Git branch to build and deploy (defaults to the branch this workflow was triggered from)'
+        required: false
+        type: string
+      skip_tests:
+        description: 'Skip PWA test suite (NOT recommended; emergency hotfix only)'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: deploy-pwa-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Build, test, and deploy PWA
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DEPLOY_HOST: ${{ secrets.PWA_DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.PWA_DEPLOY_USER }}
+      DEPLOY_KEY: ${{ secrets.PWA_DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.PWA_DEPLOY_KNOWN_HOSTS }}
+    steps:
+      - name: Resolve target branch
+        id: target
+        run: |
+          BR="${{ inputs.branch_to_deploy }}"
+          BR="${BR:-$GITHUB_REF_NAME}"
+          # Only allow safe branch names (no shell metacharacters)
+          if [[ ! "$BR" =~ ^[a-zA-Z0-9/_.-]+$ ]]; then
+            echo "::error::Invalid branch name: $BR"
+            exit 1
+          fi
+          echo "branch=$BR" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.branch }}
+          fetch-depth: 0
+
+      - name: Guard — refuse electricity backend modifications vs main
+        run: |
+          git fetch --no-tags origin main
+          # Compare against origin/main so any branch diverging on electricity fails loudly
+          node --input-type=module -e '
+            import { execSync } from "node:child_process";
+            import fs from "node:fs";
+            function extractBlock(src, name) {
+              const re = new RegExp("^(?:export\\s+)?(?:async\\s+)?(?:function|class)\\s+" + name + "\\b", "m");
+              const m = src.match(re);
+              if (!m) throw new Error("Missing electricity symbol " + name);
+              const b = src.indexOf("{", m.index);
+              let depth = 0;
+              for (let i = b; i < src.length; i++) {
+                if (src[i] === "{") depth++;
+                else if (src[i] === "}" && --depth === 0) return src.slice(m.index, i + 1);
+              }
+            }
+            const baseS = execSync("git show FETCH_HEAD:pwa/server/services.mjs", { encoding: "utf8" });
+            const curS = fs.readFileSync("pwa/server/services.mjs", "utf8");
+            for (const sym of ["unwrapJsonLayers", "parseAreas", "parseElectricityRooms", "ElectricityClient"]) {
+              if (extractBlock(baseS, sym) !== extractBlock(curS, sym)) {
+                throw new Error("Refusing deploy: electricity symbol changed in " + sym);
+              }
+            }
+            for (const kw of ["electric", "Electric", "NISHI_ELEC", "functionUrl", "functionToken"]) {
+              const a = baseS.split(/\r?\n/).filter(l => l.includes(kw)).join("\n");
+              const b = curS.split(/\r?\n/).filter(l => l.includes(kw)).join("\n");
+              if (a !== b) throw new Error("Refusing deploy: electricity lines changed for " + kw);
+            }
+            const diff = execSync("git diff FETCH_HEAD -- pwa/deploy/ | cat", { encoding: "utf8" }).trim();
+            if (diff) throw new Error("Refusing deploy: pwa/deploy/ differs from origin/main (FETCH_HEAD) (electricity deploy frozen)");
+            console.log("Electricity freeze guard passed.");
+          '
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: pwa/package-lock.json
+
+      - name: Install dependencies
+        working-directory: pwa
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: pwa
+        run: npx tsc --noEmit
+
+      - name: Run PWA tests
+        if: ${{ !inputs.skip_tests }}
+        working-directory: pwa
+        run: npm test
+
+      - name: Build PWA (production bundle only; electricity SCF is NOT built or uploaded)
+        working-directory: pwa
+        run: npm run build
+
+      - name: Pack deployment artifact
+        id: pack
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          tar -czf /tmp/pwa-deploy.tar.gz \
+            -C pwa server package.json pickup.js import.js calendar.js grades.js data.js dist
+          ls -lh /tmp/pwa-deploy.tar.gz
+
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+          echo "PWA_DEPLOY_SSH_KEY: GitHub secrets >> ~/.ssh/deploy_key (loaded)" > /dev/null
+
+      - name: Upload artifact and run atomic remote deploy
+        env:
+          SHA: ${{ steps.pack.outputs.sha }}
+          BRANCH: ${{ steps.target.outputs.branch }}
+        run: |
+          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o ConnectTimeout=20 -o BatchMode=yes"
+          scp $SSH_OPTS /tmp/pwa-deploy.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:/tmp/pwa-deploy-$SHA.tar.gz"
+          # Execute remote script from the repo checkout via sudo (stdin keeps shell logic out of argv)
+          ssh $SSH_OPTS "$DEPLOY_USER@$DEPLOY_HOST" "sudo bash -s -- '$SHA' '$BRANCH' '/tmp/pwa-deploy-$SHA.tar.gz'" < scripts/deploy-pwa-remote.sh
+
+      - name: Summarize deployment
+        if: always()
+        env:
+          SHA: ${{ steps.pack.outputs.sha }}
+          BRANCH: ${{ steps.target.outputs.branch }}
+        run: |
+          {
+            echo "### PWA Production Deployment"
+            echo "- Branch: \`$BRANCH\`"
+            echo "- Requested commit: \`$SHA\`"
+            echo "- Job result: ${{ job.status }}"
+            echo "- Target: https://app.nishiapp.app (concurrency group \`deploy-pwa-production\`)"
+          } >> "$GITHUB_STEP_SUMMARY"

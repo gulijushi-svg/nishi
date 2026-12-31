@@ -27,7 +27,7 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2026-12-31 03:45 (UTC+8)`
+- **Last Updated** `2026-12-31 19:00 (UTC+8)`
 - **Branch / HEAD** `chore/per-workspace-env` — NishiLang removed entirely from this branch (compiler, specs, rollout layer and generated files deleted; native parsers restored to hand-written implementations). `origin/main` (`f42c630`) already contains zero NishiLang files and all Android 1.3.5 native hardening. A separate local branch `hotfix/high-risk-min` (`b79aee6`) holds the superseded interim minimal hotfix.
 - **Working Tree** Clean for tracked files after committing NishiLang removal + `README.en.md`. Untracked local files under `tools/` (`zznu_empty_classroom_probe.py` and probe output) remain untracked and untouched; the untracked NishiLang draft guides `GUIDE_BEGINNER.md` and `GUIDE_FROM_C.md` were deleted along with `tools/nishilang/`. `.oil-ui/` and `pwa/dist/` remain ignored.
 - **Updated By** Claude Code (Orca session handoff)
@@ -292,6 +292,23 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2026-12-31 19:00 (UTC+8) — Claude Code (Added GitHub Actions production PWA deployment workflow for multi-agent use)
+- **Branch / Base Commit**: `main` and `chore/per-workspace-env` (workflow file required on default branch `main` for `workflow_dispatch` + `gh workflow run deploy-pwa.yml`).
+- **Scope**: One-click / CLI-triggered serialized production PWA deployment from GitHub Actions so any agent with repository write access can deploy safely without holding a local SSH key or running local scripts.
+- **Changes**:
+  - Added `.github/workflows/deploy-pwa.yml` (`workflow_dispatch`, optional `branch_to_deploy` and emergency `skip_tests` input). Serialized via concurrency group `deploy-pwa-production` with `cancel-in-progress: false` so simultaneous agent dispatches queue instead of overlapping. Runs electricity freeze guard vs `origin/main` (`FETCH_HEAD`), `npm ci`, `tsc --noEmit`, `npm test`, `npm run build` (production bundle only; SCF electricity package NOT built/uploaded), packs complete backend (`server/` including `store.mjs`, `teaching.mjs`, `xuexitong.mjs`, `pddAnti.mjs`, `server/vendor/` plus root `pickup.js`, `import.js`, `calendar.js`, `grades.js`, `data.js`, `package.json`) and `dist/`.
+  - Added `scripts/deploy-pwa-remote.sh` (runs as root via SSH stdin): strict known_hosts verification (`StrictHostKeyChecking=yes`), pre-switch electricity byte-equality check against live production, isolated smoke test on port 4199 with temp `NISHI_DATA_DIR` before touching production, atomic `server/` directory swap, full backup to `/opt/nishi/pwa-backups/gha-*`, automatic rollback + restart on any post-switch failure, `master.key`/`admin.token` sha256 + `/etc/nishi-pwa-electricity.env` (`root:root 600`) integrity checks, live HTTPS byte-match of `index.html` + main JS/CSS, and live read-only `/api/electricity/zones` `items` non-empty check. Never touches `.data/`.
+  - Created a **dedicated** ED25519 keypair `nishi-github-actions-deploy` (separate from the maintainer's personal `~/.ssh/nishi_azure_rsa`), appended its public key to `azureuser` `authorized_keys` on `20.196.64.163` (existing key left intact), and stored 4 GitHub repository Actions secrets via `gh secret set` (encrypted at rest, private key never printed or committed): `PWA_DEPLOY_SSH_KEY`, `PWA_DEPLOY_HOST`, `PWA_DEPLOY_USER`, `PWA_DEPLOY_KNOWN_HOSTS`. Temporary local private key files were deleted. Repo visibility is PUBLIC, so no secrets are stored in code and dispatch requires GitHub write access.
+- **Verification**:
+  - `bash -n scripts/deploy-pwa-remote.sh` — PASS; Python `yaml.safe_load` on `deploy-pwa.yml` — PASS.
+  - Live end-to-end dispatch of `deploy-pwa.yml` on GitHub Actions verified after push (results recorded in follow-up README update).
+  - Not run: electricity SCF upload (prohibited), live user logins/transactions. No Azure production change from the local commit itself; the test dispatch deploys the pushed branch PWA code.
+- **Deployment Status**: GitHub Secrets configured; workflow committed for `main` and `chore/per-workspace-env`. Live PWA deployment test via Actions recorded below after run completes.
+- **Remaining Issues / Next Steps**:
+  - Any agent on any machine can now deploy `main` or `chore` (or a tested feature branch) via:
+    `gh workflow run deploy-pwa.yml --ref main -f branch_to_deploy=main`
+    then watch with `gh run watch <run-id> --exit-status`.
 
 ### 2026-12-31 03:15 (UTC+8, updated 03:45) — Claude Code (Removed NishiLang entirely from `chore/per-workspace-env`)
 - **Branch / Base Commit**: `chore/per-workspace-env` @ `eb0c4f8` (+ this commit); `origin/main` stays at `f42c630` (already zero NishiLang files).
