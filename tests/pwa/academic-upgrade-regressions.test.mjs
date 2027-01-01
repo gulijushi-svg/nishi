@@ -312,11 +312,9 @@ test('restoring a privacy-safe backup merges the local vault instead of erasing 
   assert.deepEqual(mergedOld.B20260002.courses.map(c => c.name), ['B旧备份手工课程'])
 
   const app = fs.readFileSync(new URL('../../pwa/src/App.tsx', import.meta.url), 'utf8')
-  assert.equal(
-    (app.match(/academicVault: mergeAcademicVaults\(prev\.academicVault, next\.academicVault\)/g) || []).length,
-    2,
-    'both restore callbacks must merge the local vault',
-  )
+  assert.equal((app.match(/\{importSheet\}/g) || []).length, 2, 'both views share the same restore path')
+  assert.match(app, /mergeAcademicVaults\(prev\.academicVault, next\.academicVault\)/)
+  assert.match(app, /academicVault: vault/)
   assert.ok(!/onRestoreBackup=\{next => \{\s*invalidateTeachingRequests\(\)\s*setState\(next\)/.test(app))
 })
 

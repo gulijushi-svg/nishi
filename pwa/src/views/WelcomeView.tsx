@@ -1,13 +1,15 @@
+import type { ComponentChildren } from 'preact'
 import { BrandLogo } from '../components/BrandLogo'
 import { useRef, useState } from 'preact/hooks'
 import { ArrowRight, Eye, EyeOff, FileUp, Loader2, LockKeyhole, Moon, Play, RefreshCw, ShieldCheck, Sun, UserRound } from 'lucide-preact'
 import '../styles/welcome.css'
 
 export function WelcomeView({
-  onLogin, onEnterDemo, onOpenImport, onToggleTheme, offline, onUpdate,
+  onLogin, onEnterDemo, onOpenImport, onToggleTheme, offline, onUpdate, storageNotice,
 }: {
   offline: boolean
   onUpdate?: () => void
+  storageNotice?: ComponentChildren
   onLogin: (account: string, password: string) => Promise<void>
   onEnterDemo: () => void
   onOpenImport: () => void
@@ -59,6 +61,7 @@ export function WelcomeView({
               <p class="welcome-sub" role="status">{offline ? '已离线，可体验演示或导入课表' : '使用郑州师范学院教务账号登录'}</p>
             </div>
           </header>
+          {storageNotice}
           <form onSubmit={submit} noValidate onInput={() => setError('')}>
             <label for="login-account">学号</label>
             <div class="sign-field">

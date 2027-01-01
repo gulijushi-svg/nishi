@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
 import { createAppServer } from '../../pwa/server/index.mjs'
+import { defaultTermStart } from '../../pwa/calendar.js'
+import { BACKUP, emptyState, readStoredState, restore, teachingScheduleUpdate } from '../../pwa/data.js'
+import { normalizeAcademicVault } from '../../pwa/academicState.js'
 
 // Independent fixtures for repository-level academic data regression tests.
 // All upstream responses are in-process fakes; no real network or credentials.
@@ -380,6 +383,34 @@ test('teaching schedule: invalid business response fails safely; explicit empty 
   })
 })
 
+test('teaching schedule and login responses carry term start and length metadata consumed by sync', async () => {
+  await withAcademicServer(async ({ call, state }) => {
+    state.schedulePayload = {
+      kbList: [{ kcmc: '长周期课程', xqj: '2', jcs: '3-4', zcd: '1-23周', cdmc: 'A101', xm: '测试老师' }],
+    }
+    const login = await loginTeaching(call)
+    assert.equal(login.json.schedule.weekCount, 23)
+    assert.equal(
+      login.json.schedule.termStart,
+      defaultTermStart({ xnm: login.json.schedule.xnm, term: login.json.schedule.term }),
+      'login backfill must expose the same term metadata as manual sync',
+    )
+
+    const schedule = await call('/api/teaching/schedule', { xnm: 2026, term: 2 })
+    assert.equal(schedule.status, 200)
+    assert.equal(schedule.json.xnm, 2026)
+    assert.equal(schedule.json.term, 2)
+    const expectedStart = defaultTermStart({ xnm: 2026, term: 2 })
+    assert.equal(schedule.json.termStart, expectedStart)
+    assert.equal(schedule.json.weekCount, 23)
+
+    const update = teachingScheduleUpdate(emptyState(), schedule.json)
+    assert.equal(update.patch.termStart, expectedStart)
+    assert.equal(update.patch.weekCount, 23)
+    assert.equal(update.patch.courses[0].name, '长周期课程')
+  })
+})
+
 test('teaching login: invalid schedule response still logs in with a safe scheduleError', async () => {
   await withAcademicServer(async ({ call, state }) => {
     state.schedulePayload = { success: false, message: LOGIN_SCHEDULE_TEST_MARKER }
@@ -563,7 +594,7 @@ test('App.tsx statically wires academicState helpers and academicVault persisten
     'markManual',
     'markSynced',
     'mergeSyncedWithManual',
-    'normalizeAcademicVault',
+    'readStoredState',
   ]) {
     assert.ok(source.includes(helper), `App.tsx must import/use ${helper}`)
     if (helper === 'markSynced') {
@@ -589,16 +620,37 @@ test('App.tsx statically wires academicState helpers and academicVault persisten
   assert.match(source, /teachingAccount: transition\.teachingAccount/)
 
   // The vault is loaded from persisted state and written back on account transitions.
-  assert.match(source, /academicVault: normalizeAcademicVault\(parsed\.academicVault\)/)
+  assert.match(source, /readStoredState\(JSON\.parse\(raw\), onDamage\)/)
   assert.match(source, /academicVault: transition\.vault/)
 
   // The vault/account marker survive backup restore and the shared state schema.
   const dataSource = fs.readFileSync(new URL('../../pwa/data.js', import.meta.url), 'utf8')
   assert.match(dataSource, /academicVault:/)
-  assert.match(dataSource, /academicVault: normalizeAcademicVault\(raw\.academicVault\)/)
+  assert.match(dataSource, /academicVault: readVault\(raw\.academicVault, onDamage\)/)
   const typesSource = fs.readFileSync(new URL('../../pwa/src/types.ts', import.meta.url), 'utf8')
   assert.match(typesSource, /academicVault\?: Record<string, \{ courses: CourseBlock\[\]; grades: GradeRecord\[\] \}>/)
   assert.ok(typesSource.includes('teachingAccount'), 'AppState must declare teachingAccount')
+})
+
+test('validated legacy backup and cache reads preserve account ownership and manual provenance', () => {
+  const course = {
+    name: '保留课', dayOfWeek: 2, startPeriod: 1, endPeriod: 2, weeks: [1, 3],
+    teacher: '', campus: '', place: '', source: 'manual',
+  }
+  const grade = { title: '旧成绩', grade: '通过', credit: 2, gradePoint: null }
+  const academicVault = {
+    A: { courses: [course], grades: [] },
+    B: { courses: [], grades: [grade] },
+  }
+  const backup = { ...emptyState(), format: BACKUP, teachingAccount: 'A', academicVault }
+  const expected = normalizeAcademicVault(academicVault)
+  const restored = restore(backup)
+  const cached = readStoredState(backup, () => assert.fail('a valid vault should remain writable'))
+  for (const state of [restored, cached]) {
+    assert.equal(state.teachingAccount, 'A')
+    assert.deepEqual(state.academicVault, expected)
+    assert.deepEqual(state.academicVault, academicVault)
+  }
 })
 
 // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ export class ApiError extends Error {
 
 let lastServerAccounts: AccountsSummary | undefined
 let pickupRevision = 0
+let teachingRevision = 0
 const PICKUP_CHANGE = 'nishi.pwa.pickup.change'
 const SERVICE_ACCOUNTS_EVENT = 'nishi:service-accounts'
 const disconnected = { taobao: { connected: false } }
@@ -136,6 +137,7 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
   }
 
   const revision = pickupRevision
+  const teachingAtStart = teachingRevision
   const pickupRequest = path.startsWith('/api/pickup/taobao/')
   const anyPickupRequest = isPickupApi(path)
   let res: Response
@@ -158,6 +160,13 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
   const data = await res.json()
   if (anyPickupRequest && revision !== pickupRevision) {
     throw new ApiError('快递账号已更换，请重试', 409)
+  }
+  // Many service responses contain a snapshot of every account. Do not let
+  // an old snapshot revive a teaching session after a logout or switch.
+  const teachingChange = path === '/api/teaching/login' || path === '/api/teaching/logout'
+  const staleTeaching = teachingAtStart !== teachingRevision && !teachingChange
+  if (staleTeaching && isAccountSummary(data?.accounts)) {
+    data.accounts.teaching = lastServerAccounts?.teaching ?? { connected: false }
   }
   if (!res.ok || data?.ok === false) {
     if (path.startsWith('/api/water/') && res.status === 401) {
@@ -224,6 +233,11 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
       data?.code ? String(data.code) : undefined,
       data && typeof data === 'object' ? data as Record<string, unknown> : undefined,
     )
+  }
+  if (teachingChange && isAccountSummary(data?.accounts)) teachingRevision++
+  if (!staleTeaching && path === '/api/teaching/keepalive' && data?.alive === false) {
+    teachingRevision++
+    if (lastServerAccounts) lastServerAccounts = { ...lastServerAccounts, teaching: { connected: false } }
   }
   if (!data?.needsAccountSelect && isAccountSummary(data?.accounts)) {
     // An earlier bootstrap/keepalive must not undo a later logout.

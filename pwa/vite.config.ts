@@ -24,9 +24,13 @@ const version = prefix + '${version}'
 const assets = ${JSON.stringify(precache)}.map(p => new URL(p, scope).href)
 
 self.addEventListener('install', event => {
+  // Keep the current version active until the user accepts or closes all tabs.
   event.waitUntil(caches.open(version)
     .then(c => c.addAll(assets.map(u => new Request(u, { cache: 'reload' }))))
-    .then(() => self.skipWaiting()))
+    .catch(async error => {
+      await caches.delete(version)
+      throw error
+    }))
 })
 
 self.addEventListener('activate', event => {

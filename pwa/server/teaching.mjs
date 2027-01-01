@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import { CookieJar, extractSetCookies } from './sessions.mjs'
 import { parseCourses, parseGrades } from '../import.js'
+import { defaultTerm, defaultTermStart } from '../calendar.js'
 
 export const TEACHING_ORIGIN = 'https://jwgl.zznu.edu.cn'
 const LOGIN_PATH = '/jwglxt/xtgl/login_slogin.html'
@@ -80,6 +81,26 @@ export function termToXqm(term) {
   if (n === 2 || n === 12) return 12
   if (n === 3 || n === 16) return 16
   return 3
+}
+
+// Expose term metadata for manual synchronization and login backfill. The
+// portal does not return real calendar dates, so these values are estimates
+// derived from the established calendar anchors and the highest scheduled
+// week. `termMetadataEstimated` tells the client to keep a same-term user
+// calendar instead of treating the estimates as an explicit school calendar.
+function scheduleTermMetadata(target, courses) {
+  const defaultWeeks = defaultTerm().weekCount
+  const maxWeek = (Array.isArray(courses) ? courses : []).reduce(
+    (max, course) => (Array.isArray(course?.weeks) ? course.weeks : []).reduce(
+      (inner, week) => Math.max(inner, Number(week) || 0), max,
+    ),
+    0,
+  )
+  return {
+    termStart: defaultTermStart({ xnm: target.xnm, term: target.term }),
+    weekCount: Math.min(30, Math.max(defaultWeeks, maxWeek)),
+    termMetadataEstimated: true,
+  }
 }
 
 function parseSelectedTerm(html) {
@@ -382,7 +403,10 @@ export class TeachingClient {
           continue
         }
       }
-      lastValid = { courses, student, xnm: target.xnm, term: target.term }
+      lastValid = {
+        courses, student, xnm: target.xnm, term: target.term,
+        ...scheduleTermMetadata(target, courses),
+      }
       if (courses.length > 0) return lastValid
     }
     if (lastValid && lastValid.courses.length === 0 && corruptBeforeEmpty) {

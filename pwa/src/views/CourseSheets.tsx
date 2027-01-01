@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'preact'
 import { BrandLogo } from '../components/BrandLogo'
-import { useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import {
   BookOpen, Calendar, ChevronDown, Clock, Download, Eye, EyeOff, FlaskConical, Loader2, MapPin,
   Pencil, Plus, Share, Smartphone, Trash2, Upload, User,
@@ -425,11 +425,20 @@ export function TermFormSheetContent({
   )
 }
 
+type PendingImport =
+  | { kind: 'backup'; value: AppState }
+  | { kind: 'courses'; value: CourseBlock[] }
+  | { kind: 'grades'; value: GradeRecord[] }
+
 export function ImportSheetContent({
+  current,
+  checkBackupOwner,
   onImportCourses,
   onImportGrades,
   onRestoreBackup,
 }: {
+  current?: AppState
+  checkBackupOwner?: (next: AppState) => void
   onImportCourses: (courses: CourseBlock[]) => void
   onImportGrades: (grades: GradeRecord[]) => void
   onRestoreBackup: (next: AppState) => void
@@ -437,33 +446,77 @@ export function ImportSheetContent({
   const [text, setText] = useState('')
   const [pasteOpen, setPasteOpen] = useState(false)
   const [err, setErr] = useState('')
+  const [pending, setPending] = useState<PendingImport | null>(null)
+  const readId = useRef(0)
+  useEffect(() => () => { readId.current++ }, [])
+
+  const commit = (item: PendingImport) => {
+    try {
+      if (item.kind === 'backup') onRestoreBackup(item.value)
+      else if (item.kind === 'courses') onImportCourses(item.value)
+      else onImportGrades(item.value)
+    } catch (error) {
+      setPending(null)
+      setErr(error instanceof Error ? error.message : '导入失败，请重试')
+    }
+  }
 
   const handlePayload = (rawText: string) => {
+    readId.current++
     setErr('')
     try {
       const parsed = JSON.parse(rawText)
+      let item: PendingImport
       if (parsed?.format === BACKUP) {
         const restored = restore(parsed) as AppState
-        return onRestoreBackup(restored)
+        checkBackupOwner?.(restored)
+        item = { kind: 'backup', value: restored }
+      } else if (typeof parsed?.format === 'string' && parsed.format.startsWith('nishi-pwa/')) {
+        throw new Error('暂不支持此版本的泥石备份，请更新应用后再试。')
+      } else {
+        try {
+          item = { kind: 'courses', value: parseCourses(parsed) as CourseBlock[] }
+        } catch {
+          item = { kind: 'grades', value: parseGrades(parsed) as GradeRecord[] }
+        }
       }
-      try {
-        const courses = parseCourses(parsed) as CourseBlock[]
-        return onImportCourses(courses)
-      } catch {
-        const grades = parseGrades(parsed) as GradeRecord[]
-        return onImportGrades(grades)
-      }
+      const replaces = current && (item.kind === 'backup'
+        ? current.onboarded
+        : current[item.kind].some(row => !row.sample))
+      if (replaces) setPending(item)
+      else commit(item)
     } catch (e2) {
-      setErr(e2 instanceof Error ? e2.message : '无法识别该 JSON 内容，请确认是课表、成绩或泥石备份')
+      setErr(e2 instanceof SyntaxError ? 'JSON 格式有误，请检查文件是否完整。'
+        : e2 instanceof Error ? e2.message : '无法识别该 JSON 内容，请确认是课表、成绩或泥石备份')
     }
   }
 
   const onFile = async (e: Event) => {
-    const file = (e.target as HTMLInputElement).files?.[0]
+    const input = e.target as HTMLInputElement
+    const file = input.files?.[0]
     if (!file) return
-    const content = await file.text()
-    setText(content)
-    handlePayload(content)
+    input.value = ''
+    const id = ++readId.current
+    try {
+      const content = await file.text()
+      if (readId.current !== id) return
+      handlePayload(content)
+    } catch {
+      if (readId.current === id) setErr('文件读取失败，请重新选择。')
+    }
+  }
+
+  if (pending) {
+    const summary = pending.kind === 'backup'
+      ? `备份包含 ${pending.value.courses.length} 条课程、${pending.value.grades.length} 条成绩和 ${pending.value.notes.length} 条笔记。恢复后会覆盖当前本地数据。`
+      : `将用 ${pending.value.length} 条新记录替换当前全部${pending.kind === 'courses' ? '课程' : '成绩'}，其他数据保留。`
+    return (
+      <div class="cs-import">
+        <p class="cs-import-lead" role="status">{summary}</p>
+        <button type="button" class="btn soft full" onClick={() => setPending(null)}>取消</button>
+        <button type="button" class="btn danger full cs-submit" onClick={() => commit(pending)}>确认替换</button>
+      </div>
+    )
   }
 
   return (
@@ -475,7 +528,7 @@ export function ImportSheetContent({
       <label class="import-drop-card">
         <span class="cs-drop-icon"><Upload size={22} /></span>
         <strong>选择课表 / 成绩 / 备份 JSON</strong>
-        <small>点击选择本地文件，自动识别内容并导入</small>
+        <small>自动识别内容，替换已有记录前会请你确认</small>
         <input type="file" accept=".json,application/json" hidden onChange={onFile} />
       </label>
 

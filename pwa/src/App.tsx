@@ -4,10 +4,11 @@ import {
 } from 'lucide-preact'
 import { HorizonRail } from './components/HorizonRail'
 import { api, watchPickupSession } from './api'
+import { watchAppUpdates, type AppUpdate } from './serviceWorkerUpdate'
 import { isWashDeviceFree, withLocalServiceAccounts } from './directClients'
 import { usePickupParcels } from './usePickupParcels'
 import { dateKey } from '../calendar.js'
-import { BACKUP, STORAGE_KEY, currentWeek, emptyState, exampleState, localParcels, normalizeElectricity, teachingScheduleUpdate, withoutSamples } from '../data.js'
+import { BACKUP, STORAGE_KEY, currentWeek, emptyState, exampleState, normalizeExams, readStoredState, teachingScheduleUpdate, withoutSamples } from '../data.js'
 import {
   applyExamSyncResult,
   applyTeachingAccountSwitch,
@@ -18,7 +19,7 @@ import {
   markSynced,
   mergeAcademicVaults,
   mergeSyncedWithManual,
-  normalizeAcademicVault,
+  stashManualRecords,
 } from '../academicState.js'
 import { applyAppearance, buildCourseColorMap, loadAppearance, type PaletteId, type ThemeMode } from './theme'
 import { BottomSheet } from './components/BottomSheet'
@@ -56,33 +57,65 @@ const EMPTY_ACCOUNTS: AccountsSummary = {
 }
 
 const VALID_TABS: RootTab[] = ['home', 'schedule', 'study', 'profile']
+type TeachingSchedulePatch = NonNullable<ReturnType<typeof teachingScheduleUpdate>['patch']>
+
+// Term length covers the courses actually kept, including manual ones that
+// meet later than the base length.
+function weekCountFor(courses: CourseBlock[], base: number): number {
+  const maxWeek = courses.reduce((max, c) => Math.max(max, ...(c.weeks || [])), base)
+  return Math.min(30, Math.max(base, maxWeek))
+}
+
+// Apply a schedule result (startup, manual sync or login) to saved state. The
+// termStart/teachingTerm come from the patch; its weekCount is the base length
+// recomputed against the courses that are actually kept.
+function scheduleState(prev: AppState, patch: TeachingSchedulePatch, incoming: CourseBlock[], studentName?: string): AppState {
+  const courses = mergeSyncedWithManual(prev.courses, incoming)
+  return {
+    ...(withoutSamples(prev) as AppState),
+    ...patch,
+    courses,
+    weekCount: weekCountFor(courses, patch.weekCount),
+    studentName: studentName || prev.studentName,
+  }
+}
 const VALID_SUBS: Exclude<SubRoute, null>[] = [
   'water', 'wash', 'electricity', 'pickup', 'pocket',
   'classroom', 'grades', 'exams', 'notices', 'notes',
   'feedback', 'appearance', 'accounts',
 ]
 
-function loadState(): AppState {
+function loadState(onDamage: () => void): AppState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw)
-      const base = emptyState() as AppState
-      return {
-        ...base,
-        ...parsed,
-        notices: { ...base.notices, ...(parsed.notices || {}) },
-        electricity: normalizeElectricity(parsed.electricity),
-        doneTaskKeys: Array.isArray(parsed.doneTaskKeys) ? parsed.doneTaskKeys : [],
-        parcels: localParcels(parsed.parcels),
-        starredWash: Array.isArray(parsed.starredWash) ? parsed.starredWash : [],
-        teachingAccount: typeof parsed.teachingAccount === 'string' ? parsed.teachingAccount.trim() : '',
-        academicVault: normalizeAcademicVault(parsed.academicVault),
-        showWeekend: typeof parsed.showWeekend === 'boolean' ? parsed.showWeekend : true,
-      }
-    }
-  } catch { /* fallback to fresh state */ }
+    if (raw !== null) return readStoredState(JSON.parse(raw), onDamage) as AppState
+  } catch { onDamage() }
   return emptyState() as AppState
+}
+
+function StorageNotice({ protectedCache, onSave }: { protectedCache: boolean; onSave: () => void }) {
+  const [confirm, setConfirm] = useState(false)
+  return (
+    <div class="status-bar storage-notice" role="alert">
+      {!protectedCache ? (
+        <>
+          <span>本次修改未保存。请检查浏览器存储空间或导出备份。</span>
+          <button type="button" class="btn-text" onClick={onSave}>重试保存</button>
+        </>
+      ) : confirm ? (
+        <>
+          <span>将用当前内容覆盖原缓存。无法读取的记录会丢失。</span>
+          <button type="button" class="btn-text" onClick={() => setConfirm(false)}>取消</button>
+          <button type="button" class="btn-text" onClick={onSave}>确认覆盖</button>
+        </>
+      ) : (
+        <>
+          <span>部分本地数据无法读取。已保留原缓存，暂停自动保存。</span>
+          <button type="button" class="btn-text" onClick={() => setConfirm(true)}>恢复保存</button>
+        </>
+      )}
+    </div>
+  )
 }
 
 function parseHashRoute(): { tab: RootTab; sub: SubRoute } {
@@ -117,7 +150,10 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export function App() {
-  const [state, setState] = useState<AppState>(loadState)
+  const damagedOnLoad = useRef(false)
+  const [state, setState] = useState<AppState>(() => loadState(() => { damagedOnLoad.current = true }))
+  const [protectedCache, setProtectedCache] = useState(damagedOnLoad.current)
+  const [saveFailed, setSaveFailed] = useState(false)
   const [accounts, setAccounts] = useState<AccountsSummary>(() => withLocalServiceAccounts({ ...EMPTY_ACCOUNTS }))
   const pickup = usePickupParcels(state.parcels, state.onboarded ? accounts.pickup : undefined)
   const homeState = useMemo(() => ({ ...state, parcels: pickup.parcels }), [state, pickup.parcels])
@@ -146,7 +182,7 @@ export function App() {
   const [scanner, setScanner] = useState<{ title: string; onResult: (code: string) => void } | null>(null)
   const [toast, setToast] = useState<{ msg: string; err: boolean }>({ msg: '', err: false })
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && !navigator.onLine)
-  const [swUpdate, setSwUpdate] = useState<ServiceWorker | null>(null)
+  const [swUpdate, setSwUpdate] = useState<AppUpdate | null>(null)
   const installPromptRef = useRef<BeforeInstallPromptEvent | null>(null)
   const [canInstall, setCanInstall] = useState(false)
   const toastTimerRef = useRef<number>(0)
@@ -164,6 +200,14 @@ export function App() {
   useEffect(() => { accountsRef.current = accounts }, [accounts])
   useEffect(() => { stateRef.current = state }, [state])
 
+  const teachingRequestIsCurrent = useCallback((epoch: number, account: string) => {
+    const current = accountsRef.current.teaching
+    return canApplyTeachingResponse({
+      requestEpoch: epoch, currentEpoch: teachingEpochRef.current,
+      requestAccount: account, currentAccount: current.account || '', connected: current.connected,
+    })
+  }, [])
+
   // 考试自动同步：只有当前教务账号仍有效且未切换时，结果才允许覆盖本地考试缓存。
   // 失败只提示并保留上次成功缓存；账号切换/退出通过 teachingEpochRef 作废旧请求。
   const syncExamsFor = useCallback(async (account: string, opts: { auto?: boolean } = {}) => {
@@ -173,28 +217,16 @@ export function App() {
     const epoch = teachingEpochRef.current
     const runPromise = (async () => {
       try {
-        const res = await api<{ exams?: AppState['exams'] }>('/api/teaching/exams', {})
-        const currentTeaching = accountsRef.current.teaching
-        if (!canApplyTeachingResponse({
-          requestEpoch: epoch,
-          currentEpoch: teachingEpochRef.current,
-          requestAccount: expectedAccount,
-          currentAccount: currentTeaching.account || '',
-          connected: currentTeaching.connected,
-        })) return
-        if (!Array.isArray(res.exams)) throw new Error('考试安排返回格式异常，请稍后重试')
-        const exams = res.exams as AppState['exams']
+        const res = await api<{ exams?: AppState['exams']; complete?: boolean; partial?: boolean }>('/api/teaching/exams', {})
+        if (!teachingRequestIsCurrent(epoch, expectedAccount)) return
+        const exams = normalizeExams(res.exams)
+        if (!Array.isArray(res.exams) || exams.length !== res.exams.length || res.complete === false || res.partial) {
+          throw new Error('考试安排返回不完整，请稍后重试')
+        }
         setState(prev => applyExamSyncResult(prev, { success: true, exams }).state)
         if (!opts.auto) showToast(`已同步 ${exams.length} 场考试安排`)
       } catch (err) {
-        const currentTeaching = accountsRef.current.teaching
-        if (!canApplyTeachingResponse({
-          requestEpoch: epoch,
-          currentEpoch: teachingEpochRef.current,
-          requestAccount: expectedAccount,
-          currentAccount: currentTeaching.account || '',
-          connected: currentTeaching.connected,
-        })) return
+        if (!teachingRequestIsCurrent(epoch, expectedAccount)) return
         const message = err instanceof Error ? err.message : '考试安排同步失败，请稍后重试'
         const hasCache = stateRef.current.exams.length > 0
         // Failure is deliberately a no-op on state.exams so cached exams survive.
@@ -207,17 +239,28 @@ export function App() {
       if (examsInFlightRef.current?.promise === runPromise) examsInFlightRef.current = null
     })
     return runPromise
-  }, [showToast])
+  }, [showToast, teachingRequestIsCurrent])
 
   const invalidateTeachingRequests = useCallback(() => {
     teachingEpochRef.current += 1
     examsInFlightRef.current = null
   }, [])
 
-  // 持久化本地状态
-  useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* quota */ }
+  const saveState = useCallback(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+      setSaveFailed(false)
+    } catch { setSaveFailed(true) }
   }, [state])
+  useEffect(() => {
+    if (!protectedCache) saveState()
+  }, [protectedCache, saveState])
+  const storageNotice = (protectedCache || saveFailed) && (
+    <StorageNotice protectedCache={protectedCache} onSave={() => {
+      if (protectedCache) setProtectedCache(false)
+      else saveState()
+    }} />
+  )
 
   useEffect(() => watchPickupSession(next => {
     setAccounts(prev => ({ ...prev, pickup: next }))
@@ -278,28 +321,10 @@ export function App() {
     window.addEventListener('beforeinstallprompt', onInstallPrompt)
 
     const sw = navigator.serviceWorker
-    let controlled = Boolean(sw?.controller)
-    const onControllerChange = () => {
-      // 首次接管时保留输入，只在已有版本升级后刷新。
-      if (controlled) location.reload()
-      controlled = true
-    }
-    if (sw && import.meta.env.PROD) {
-      sw.register('./sw.js').then(reg => {
-        if (reg.waiting) setSwUpdate(reg.waiting)
-        reg.addEventListener('updatefound', () => {
-          const nw = reg.installing
-          if (!nw) return
-          nw.addEventListener('statechange', () => {
-            if (nw.state === 'installed' && sw.controller) setSwUpdate(nw)
-          })
-        })
-      }).catch(() => { /* dev mode without sw.js */ })
-      sw.addEventListener('controllerchange', onControllerChange)
-    }
+    const stopUpdates = sw && import.meta.env.PROD ? watchAppUpdates(sw, setSwUpdate) : undefined
 
     return () => {
-      sw?.removeEventListener('controllerchange', onControllerChange)
+      stopUpdates?.()
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
       history.scrollRestoration = restore
@@ -345,6 +370,7 @@ export function App() {
                 teachingAccount: transition.teachingAccount,
                 academicVault: transition.vault,
                 courses: transition.courses,
+                weekCount: transition.weekCount,
                 grades: transition.grades,
                 exams: transition.exams,
                 electricity: transition.electricity,
@@ -363,24 +389,12 @@ export function App() {
               || scheduleBase.demo) {
               api<TeachingSchedule>('/api/teaching/schedule', {})
                 .then(sch => {
-                  if (teachingEpochRef.current !== epoch
-                    || !accountsRef.current.teaching.connected
-                    || (accountsRef.current.teaching.account || '') !== bootAccount) return
+                  if (!teachingRequestIsCurrent(epoch, bootAccount)) return
                   if (!sch.courses?.length) return
                   const incoming = sch.courses.map(markSynced)
                   const upd = teachingScheduleUpdate(scheduleBase, { ...sch, courses: incoming }, '')
                   if (!upd.patch) return
-                  setState(prev => {
-                    const courses = mergeSyncedWithManual(prev.courses, incoming)
-                    const maxWeek = courses.reduce((max, c) => Math.max(max, ...(c.weeks || [])), upd.patch!.weekCount)
-                    return {
-                      ...prev,
-                      ...upd.patch!,
-                      courses,
-                      weekCount: Math.min(30, Math.max(upd.patch!.weekCount, maxWeek)),
-                      studentName: sch.student?.name || prev.studentName,
-                    }
-                  })
+                  setState(prev => scheduleState(prev, upd.patch!, incoming, sch.student?.name))
                   if (upd.week !== null) setWeek(upd.week)
                 })
                 .catch(() => { /* 保留本地离线数据 */ })
@@ -399,7 +413,7 @@ export function App() {
         if (typeof res.repliedCount === 'number') setRepliedCount(res.repliedCount)
       })
       .catch(() => { /* 离线启动完全可用 */ })
-  }, [syncExamsFor])
+  }, [syncExamsFor, teachingRequestIsCurrent])
 
   // 打开考试页且本地尚无考试缓存时自动补拉；在途自动同步会复用同一个 Promise。
   useEffect(() => {
@@ -411,18 +425,22 @@ export function App() {
   // 15 分钟静默教务保活
   useEffect(() => {
     if (!accounts.teaching.connected) return
+    const account = accounts.teaching.account || ''
     const id = window.setInterval(() => {
+      const epoch = teachingEpochRef.current
       api<{ alive?: boolean; accounts?: AccountsSummary }>('/api/teaching/keepalive', {})
         .then(res => {
-          if (res.accounts) {
-            accountsRef.current = res.accounts
-            setAccounts(res.accounts)
-          }
+          if (!teachingRequestIsCurrent(epoch, account)) return
+          const next = res.alive === false ? { connected: false } : res.accounts?.teaching
+          if (!next || (next.connected && next.account !== account)) return
+          if (!next.connected) invalidateTeachingRequests()
+          accountsRef.current = { ...accountsRef.current, teaching: next }
+          setAccounts(prev => ({ ...prev, teaching: next }))
         })
         .catch(() => {})
     }, 15 * 60 * 1000)
     return () => window.clearInterval(id)
-  }, [accounts.teaching.connected])
+  }, [accounts.teaching.connected, accounts.teaching.account, teachingRequestIsCurrent, invalidateTeachingRequests])
 
   // 导航辅助
   const openTab = (next: RootTab) => {
@@ -465,14 +483,15 @@ export function App() {
     invalidateTeachingRequests()
     accountsRef.current = res.accounts
     setAccounts(res.accounts)
-    const base = { ...(withoutSamples(stateRef.current) as AppState) }
-    const baseTransition = applyTeachingAccountSwitch({
+    const base = withoutSamples(stateRef.current) as AppState
+    const transitionInput = {
       state: base,
       fromAccount: previousAccount,
       toAccount: nextAccount,
       incomingCourses,
       studentName: incomingName,
-    })
+    }
+    const baseTransition = applyTeachingAccountSwitch(transitionInput)
     const scheduleBase = { ...base, ...baseTransition }
     if (baseTransition.accountChanged) delete scheduleBase.teachingTerm
     const markedSchedule = res.schedule
@@ -481,13 +500,7 @@ export function App() {
     const upd = teachingScheduleUpdate(scheduleBase, markedSchedule, res.scheduleError || '')
     setState(prev => {
       const clean = { ...(withoutSamples(prev) as AppState) }
-      const transition = applyTeachingAccountSwitch({
-        state: clean,
-        fromAccount: previousAccount,
-        toAccount: nextAccount,
-        incomingCourses,
-        studentName: incomingName,
-      })
+      const transition = applyTeachingAccountSwitch({ ...transitionInput, state: clean })
       const next: AppState = {
         ...clean,
         onboarded: true,
@@ -504,7 +517,8 @@ export function App() {
       if (upd.patch) {
         next.teachingTerm = upd.patch.teachingTerm
         next.termStart = upd.patch.termStart
-        next.weekCount = Math.min(30, Math.max(upd.patch.weekCount, transition.weekCount))
+        // The saved courses come from this transition, so length is based on them.
+        next.weekCount = weekCountFor(transition.courses, upd.patch.weekCount)
       }
       return next
     })
@@ -522,18 +536,21 @@ export function App() {
       return
     }
     const epoch = teachingEpochRef.current
+    const account = accounts.teaching.account || ''
     try {
-      const res = await api<{
-        courses?: CourseBlock[]; xnm?: number; term?: number
-        student?: { name?: string }; accounts?: AccountsSummary; scheduleError?: string
+      const res = await api<Partial<TeachingSchedule> & {
+        accounts?: AccountsSummary; scheduleError?: string
       }>('/api/teaching/schedule', term ? { xnm: term.xnm, term: term.term } : {})
-      if (teachingEpochRef.current !== epoch || !accountsRef.current.teaching.connected) return
+      if (!teachingRequestIsCurrent(epoch, account)) return
       if (res.accounts) {
+        if (!res.accounts.teaching.connected || res.accounts.teaching.account !== account) {
+          throw new Error('教务账号已变更，请刷新后重试')
+        }
         accountsRef.current = res.accounts
         setAccounts(res.accounts)
       }
       const schedule = res.courses && res.xnm && res.term
-        ? { xnm: res.xnm, term: res.term, courses: res.courses } as TeachingSchedule
+        ? { ...res, xnm: res.xnm, term: res.term, courses: res.courses }
         : null
       const incoming = schedule ? schedule.courses.map(markSynced) : null
       const upd = teachingScheduleUpdate(
@@ -545,21 +562,11 @@ export function App() {
         showToast(upd.error || '未读取到有效课表，请稍后重试', true)
         return
       }
-      setState(prev => {
-        const courses = mergeSyncedWithManual(prev.courses, incoming)
-        const maxWeek = courses.reduce((max, c) => Math.max(max, ...(c.weeks || [])), upd.patch!.weekCount)
-        return {
-          ...(withoutSamples(prev) as AppState),
-          ...upd.patch!,
-          courses,
-          weekCount: Math.min(30, Math.max(upd.patch!.weekCount, maxWeek)),
-          studentName: res.student?.name || prev.studentName,
-        }
-      })
+      setState(prev => scheduleState(prev, upd.patch!, incoming || [], res.student?.name))
       if (upd.week !== null) setWeek(upd.week)
       showToast(`已同步 ${mergeSyncedWithManual(stateRef.current.courses, incoming).length} 条课程`)
     } catch (err) {
-      if (teachingEpochRef.current !== epoch) return
+      if (!teachingRequestIsCurrent(epoch, account)) return
       showToast(err instanceof Error ? err.message : '课表同步失败', true)
     }
   }
@@ -570,10 +577,14 @@ export function App() {
       return
     }
     const epoch = teachingEpochRef.current
+    const account = accountsRef.current.teaching.account || ''
     try {
-      const res = await api<{ grades?: GradeRecord[] }>('/api/teaching/grades', {})
-      if (teachingEpochRef.current !== epoch || !accountsRef.current.teaching.connected) return
-      if (!Array.isArray(res.grades)) throw new Error('成绩数据返回格式异常，请稍后重试')
+      const res = await api<{ grades?: GradeRecord[]; complete?: boolean; partial?: boolean }>('/api/teaching/grades', {})
+      if (!teachingRequestIsCurrent(epoch, account)) return
+      if (!Array.isArray(res.grades) || res.complete === false || res.partial ||
+          res.grades.some(g => typeof g?.title !== 'string' || !g.title.trim() || !String(g.grade ?? '').trim())) {
+        throw new Error('成绩数据返回格式异常，请稍后重试')
+      }
       const incoming = (res.grades as GradeRecord[]).map(markSynced)
       setState(prev => ({
         ...(withoutSamples(prev) as AppState),
@@ -581,7 +592,7 @@ export function App() {
       }))
       showToast(`已同步 ${mergeSyncedWithManual(stateRef.current.grades, incoming).length} 条成绩`)
     } catch (err) {
-      if (teachingEpochRef.current !== epoch) return
+      if (!teachingRequestIsCurrent(epoch, account)) return
       const message = err instanceof Error ? err.message : '成绩同步失败，请稍后重试'
       const hasCache = stateRef.current.grades.length > 0
       showToast(hasCache ? `${message}（已保留上次成绩缓存）` : message, true)
@@ -677,14 +688,63 @@ export function App() {
   const colorMap = useMemo(() => buildCourseColorMap(state.courses), [state.courses])
   const courseNames = useMemo(() => [...new Set(state.courses.map(c => c.name))], [state.courses])
 
+  const checkBackupOwner = (next: AppState) => {
+    const live = accountsRef.current.teaching
+    const owner = live.connected ? live.account?.trim() : ''
+    if (owner && next.teachingAccount && owner !== next.teachingAccount) {
+      throw new Error('备份所属教务账号与当前登录账号不同，请先切换到对应账号再恢复。')
+    }
+    return owner
+  }
+  const importSheet = modal?.type === 'import' && (
+    <ImportSheetContent
+      current={state}
+      checkBackupOwner={checkBackupOwner}
+      onImportCourses={courses => {
+        const manualCourses = courses.map(markManual)
+        setState(prev => ({
+          ...(withoutSamples(prev) as AppState),
+          courses: manualCourses,
+          weekCount: manualCourses.reduce((max, course) => Math.max(max, ...course.weeks), prev.weekCount),
+          onboarded: true,
+        }))
+        setModal(null)
+        showToast(`已导入 ${manualCourses.length} 条课程`)
+      }}
+      onImportGrades={grades => {
+        const manualGrades = grades.map(markManual)
+        setState(prev => ({ ...(withoutSamples(prev) as AppState), grades: manualGrades, onboarded: true }))
+        setModal(null)
+        showToast(`已导入 ${manualGrades.length} 条成绩`)
+      }}
+      onRestoreBackup={next => {
+        const connectedAccount = checkBackupOwner(next)
+        const owner = next.teachingAccount || connectedAccount || ''
+        invalidateTeachingRequests()
+        setState(prev => {
+          const previous = inferPreviousTeachingAccount(prev)
+          let vault = mergeAcademicVaults(prev.academicVault, next.academicVault)
+          if (previous && owner && previous !== owner) {
+            vault = stashManualRecords(vault, previous, prev)
+          }
+          return { ...next, teachingAccount: owner, academicVault: vault }
+        })
+        setWeek(currentWeek(next, dateKey()))
+        setModal(null)
+        showToast('已恢复泥石完整备份')
+      }}
+    />
+  )
+
   // 首次欢迎全屏登录态
   if (!state.onboarded) {
     return (
       <>
         <WelcomeView
           onLogin={handleTeachingLogin}
+          storageNotice={storageNotice}
           offline={offline}
-          onUpdate={swUpdate ? () => swUpdate.postMessage('activate') : undefined}
+          onUpdate={swUpdate?.apply}
           onToggleTheme={() => setAppearance(a => ({ ...a, mode: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' }))}
           onEnterDemo={() => {
             const demo = { ...(exampleState() as AppState), onboarded: true }
@@ -695,30 +755,7 @@ export function App() {
           onOpenImport={() => setModal({ type: 'import' })}
         />
         <BottomSheet open={modal?.type === 'import'} title="离线导入课表或备份" onClose={() => setModal(null)}>
-          <ImportSheetContent
-            onImportCourses={courses => {
-              const manualCourses = courses.map(markManual)
-              setState(prev => ({ ...(withoutSamples(prev) as AppState), courses: manualCourses, onboarded: true }))
-              setModal(null)
-              showToast(`已导入 ${manualCourses.length} 条课程`)
-            }}
-            onImportGrades={grades => {
-              const manualGrades = grades.map(markManual)
-              setState(prev => ({ ...(withoutSamples(prev) as AppState), grades: manualGrades, onboarded: true }))
-              setModal(null)
-              showToast(`已导入 ${manualGrades.length} 条成绩`)
-            }}
-            onRestoreBackup={next => {
-              invalidateTeachingRequests()
-              setState(prev => ({
-                ...next,
-                academicVault: mergeAcademicVaults(prev.academicVault, next.academicVault),
-              }))
-              setWeek(currentWeek(next, dateKey()))
-              setModal(null)
-              showToast('已恢复泥石完整备份')
-            }}
-          />
+          {importSheet}
         </BottomSheet>
         <ToastPill message={toast.msg} error={toast.err} />
       </>
@@ -748,6 +785,7 @@ export function App() {
 
       {/* 主内容舞台（移动端全出血竖向叠层；桌面端右侧重叠上升工作台） */}
       <main class={`stage ${sub ? 'no-dock' : 'stage-' + tab}`}>
+        {storageNotice}
         {offline && (
           <div class="status-bar" style={{ margin: '12px 18px 0' }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--warn)', fontWeight: 500 }}>
@@ -757,8 +795,8 @@ export function App() {
         )}
         {swUpdate && (
           <div class="status-bar" style={{ margin: '12px 18px 0' }}>
-            <span style={{ fontWeight: 500 }}>发现泥石新版本，刷新即可生效</span>
-            <button type="button" class="btn primary sm" onClick={() => swUpdate.postMessage('activate')}>
+            <span style={{ fontWeight: 500 }}>有新版本，请先保存正在编辑的内容</span>
+            <button type="button" class="btn primary sm" onClick={swUpdate.apply}>
               <RefreshCw size={13} />立即更新
             </button>
           </div>
@@ -833,6 +871,7 @@ export function App() {
             onOpenInstall={() => setModal({ type: 'installGuide' })}
             onClearAll={() => {
               invalidateTeachingRequests()
+              setProtectedCache(false)
               const fresh = emptyState() as AppState
               setState(fresh)
               setWeek(currentWeek(fresh, dateKey()))
@@ -1142,32 +1181,7 @@ export function App() {
           />
         )}
 
-        {modal?.type === 'import' && (
-          <ImportSheetContent
-            onImportCourses={courses => {
-              const manualCourses = courses.map(markManual)
-              setState(prev => ({ ...(withoutSamples(prev) as AppState), courses: manualCourses }))
-              setModal(null)
-              showToast(`已导入 ${manualCourses.length} 条课程`)
-            }}
-            onImportGrades={grades => {
-              const manualGrades = grades.map(markManual)
-              setState(prev => ({ ...(withoutSamples(prev) as AppState), grades: manualGrades }))
-              setModal(null)
-              showToast(`已导入 ${manualGrades.length} 条成绩`)
-            }}
-            onRestoreBackup={next => {
-              invalidateTeachingRequests()
-              setState(prev => ({
-                ...next,
-                academicVault: mergeAcademicVaults(prev.academicVault, next.academicVault),
-              }))
-              setWeek(currentWeek(next, dateKey()))
-              setModal(null)
-              showToast('已恢复泥石完整备份')
-            }}
-          />
-        )}
+        {importSheet}
 
         {modal?.type === 'teachingLogin' && <TeachingLoginSheetContent onLogin={handleTeachingLogin} />}
 

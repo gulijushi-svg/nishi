@@ -131,6 +131,7 @@ export interface TeachingSchedule extends TeachingTerm {
   currentWeek?: number | null
   termStart?: string | null
   weekCount?: number | null
+  termMetadataEstimated?: boolean
 }
 
 export interface AppState {

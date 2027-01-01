@@ -27,10 +27,10 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2027-01-01 00:22 (UTC+8)`
-- **Branch / HEAD** `release/campus-pwa`, deployed code `6301cd9`
-- **Working Tree** Documentation update after release. Unrelated local edits excluded.
-- **Updated By** OpenAI Codex, verified production exam reminders
+- **Last Updated** `2027-01-01 07:46 (UTC+8)`
+- **Branch / HEAD** `release/campus-pwa` @ `64ff7ee`, deployed code `6301cd9`
+- **Working Tree** Local changes under review, including the two corrected PWA findings. The teaching login request code and its dedicated test file match the base commit.
+- **Updated By** DeepSeek Harness implemented the fixes. OpenAI Codex reviewed the code, consolidated regression tests and ran independent checks.
 
 ### Component Status Matrix
 
@@ -40,9 +40,9 @@
 | **iOS App** | `ios/` | `1.3.3` (`56`), Swift 5.9, iOS 17+ (`NishiCore` + `NishiApp` + `NishiWidget`) | Stable / Active | Not re-run in this doc turn (macOS/Swift toolchain required) | Tracked; macOS CI builds unsigned & sideload IPAs | Unsigned IPAs require user signing; see `ios/CURSOR_HANDOFF.md` for area ownership |
 | **HarmonyOS App** | `harmony/` | `1.3.2` (`60`), `nishi.harmon.zznu`, ArkTS / ArkUI API 12 | Active on `main` (matches `origin/main` native code) | `TZ=Asia/Shanghai node harmony/scripts/check.mjs`: **513/513 passed** on merged `main` (2026-12-27) | Merged to `main`; `harmony/**` unchanged vs `origin/main` so Harmony CI does not re-trigger on push | Version behind Android (`1.3.2` vs `1.3.5`); unsigned HAP cannot install on regular devices directly |
 | **NishiLang (`nishic`)** *(branch `chore/per-workspace-env` only)* | `tools/nishilang/`, `nishi-spec/` | Node.js 22.18+, 6 modules / 36 generated files | **Removed from `main`** (excluded per user request `no nishilang`); retained on `chore/per-workspace-env` | Revert verified: 0 `nishi-spec/`, `tools/nishilang/` or `*/generated/` files tracked on `main`; 0 code references to `NishiRollout` | Present on `origin/chore/per-workspace-env` only; not on `origin/main` | Re-merging NishiLang into `main` later requires re-syncing generated specs with `origin/main` native security/bug fixes first |
-| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 | Live Home reminder and chronological exam lists | Production assets, signed-in navigation and sorted rows verified. Offline and expiry tests passed locally. | [Deployed 6301cd9](https://github.com/gulijushi-svg/nishi/actions/runs/52998267449) | Physical devices not checked |
+| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 | Both review findings resolved locally | Same-term estimates preserve custom dates and lengths. Invalid legacy vaults are rejected before replacement. Damaged startup data remains protected. | [Live exam release 6301cd9](https://github.com/gulijushi-svg/nishi/actions/runs/52998267449) | No new release. A physical device and the live portal remain untested for this version. |
 | **PWA Electricity Cloud Function** | `pwa/deploy/electricity-fc-function.mjs`, `pwa/deploy/build-electricity.mjs` | Tencent SCF Guangzhou, Node.js 24.11, 128 MB | Live and tracked locally | ZIP tests passed (`build:electricity` clean of `ilife798.com`). Live `POST /api/electricity/zones` (`{}`) returned HTTP 200 with 3 campuses (`西校区`, `主分区`, `东校区`) after the `nishi-pwa` restart on 2026-12-27. | Existing `nishi-electricity` SCF function remains in use (not re-uploaded; SCF handler unchanged). Locally rebuilt ZIP only verified by tests. | Uses the default HTTPS Function URL. See section 8 for the proposed migration. |
-| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | Green on `6301cd9` | [Run 52998086603](https://github.com/gulijushi-svg/nishi/actions/runs/52998086603) passed 352/352 with both builds | Production workflow repeated all tests and passed | None for this release |
+| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | [Last release checks](https://github.com/gulijushi-svg/nishi/actions/runs/52998086603) passed on `6301cd9` | Local checks passed in each of three time zones with 376 project tests, 66 external checks and 37 focused cases. Type checking, both builds and Chrome probes passed. | Local only | No hosted run for these edits. |
 | **Orca Workspace Recipe** | `orca.yaml`, `scripts/orca-vm/` | Local Windows Orca runtime + Android SDK bootstrap | Active | Last commits on `chore/per-workspace-env` (`788d5da`) | Tracked on `chore/per-workspace-env` | Branch not yet merged into `main` |
 
 ---
@@ -310,6 +310,72 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2027-01-01 07:46 (UTC+8) — DeepSeek Harness, reviewed by OpenAI Codex
+- **Branch / Base Commit** `release/campus-pwa` @ `64ff7ee` (dirty)
+- **Scope** `pwa/server/teaching.mjs`, `pwa/data.js`, `pwa/src/App.tsx`, `pwa/src/types.ts`, `tests/pwa/academic-data.test.mjs`, `tests/pwa/storage-recovery.test.mjs` and `README.en.md`.
+- **Changes**
+  - DeepSeek marked computed schedule metadata as estimated. Refreshing a known term respects its saved calendar. A new term or an explicit calendar uses the returned length, extended to cover retained manual and incoming courses.
+  - The hidden account reader checks the raw rows before conversion. Import stops on damage, with a message that omits the account. Startup recovers readable rows and keeps the original cache protected.
+  - Codex reviewed and consolidated the regression fixtures. The previous static check referenced the old, lossy normalizer. The updated check verifies the raw reader and compares valid account data with the shared normalizer on both restore and startup. The teaching login transport and `tests/pwa/teaching-fix.test.mjs` are unchanged from the base.
+- **Verification**
+  - From `pwa/` with Node 24, `node node_modules/typescript/bin/tsc --noEmit`, `npm run build` and `npm run build:electricity` passed. `npm test` passed 376/376 in each of `Asia/Shanghai`, `UTC` and `America/Los_Angeles`. The brand check used the tracked Android logo.
+  - From the repository root in each of the same zones, `node --import ./tests/pwa/local-only.mjs --test ../review-kit/*.test.mjs` passed 66/66 and `node --import ./tests/pwa/local-only.mjs --test ../nishi-fixes-reviewed/checks/*.test.mjs` passed 37/37. The original scoped review snapshot passed 15/37 in the local time zone.
+  - `node --check pwa/data.js`, `node --check pwa/server/teaching.mjs` and `git diff --check` passed. The first full run flagged the stale normalizer assertion before its replacement with the checks above.
+  - With `NISHI_ROOT` set to the built repository, Chrome ran `node <checks>/<probe>.cjs` for `review-browser`, `reconnect-browser`, `switch-browser`, `recovery-browser` and `restore-browser`. Both import surfaces blocked 16 malformed fixtures each. `node ../nishi-pwa-qa/browser/check.cjs` passed all four prior groups including 35 layout cases.
+  - Not run on physical devices, Safari, native clients, live accounts, hosted CI or production.
+- **Deployment Status** Local only. No commit, push, deployment, service restart or workflow change.
+- **Remaining Issues / Next Steps**
+  - Local estimates still come from calendar anchors. No official calendar feed was added. Installed-device validation and live portal checks remain outside this review.
+
+### 2027-01-01 07:20 (UTC+8) — OpenAI Codex, review of DeepSeek Harness follow-up
+- **Branch / Base Commit** `release/campus-pwa` @ `64ff7ee` (isolated dirty snapshot for review)
+- **Scope** The 00:40 change set plus DeepSeek edits in `pwa/server/teaching.mjs`, `pwa/data.js`, `tests/pwa/academic-data.test.mjs`, `tests/pwa/storage-recovery.test.mjs` and the review record in `README.en.md`.
+- **Changes**
+  - This comparison snapshot adds estimated term dates and lengths to teaching results and protects damaged local vaults and invalid notices on startup. The login request code and its test file match the base.
+  - The original working tree was preserved. Review cases and screenshots are kept outside this repository.
+- **Verification**
+  - From `pwa/`, `npm ci --offline --no-audit --no-fund`, `node node_modules/typescript/bin/tsc --noEmit`, `npm run build`, `npm run build:electricity` passed. `npm test` passed 370/370 per time zone in Asia/Shanghai, UTC and America/Los_Angeles with the tracked Android logo present.
+  - From the root, `node --import ./tests/pwa/local-only.mjs --test ../review-kit/*.test.mjs` passed 66/66 in each of the same three time zones. The four earlier Chrome probes passed.
+  - The separate review bundle's `review.test.mjs` passed 6/12 on this snapshot. `review-browser.cjs` reproduced both findings with synthetic data. Identical faults were observed in the original 15-file patch.
+  - Not run on physical devices, Safari, native apps, live accounts, remote CI or production.
+- **Deployment Status** Local review only. No release or infrastructure change.
+- **Remaining Issues / Next Steps**
+  - Retain the user's first Monday and semester length when syncing estimates for the same term. Still extend the term for later scheduled weeks.
+  - Reject broken legacy backup vaults before applying them or preserve the device's intact records for the affected accounts. Repeat both independent probes.
+
+### 2027-01-01 01:00 (UTC+8) — DeepSeek Harness (review follow-up: term metadata & damaged-cache protection)
+- **Branch / Base Commit** `release/campus-pwa` @ `64ff7ee` (dirty; deployed code remains `6301cd9`)
+- **Scope** `pwa/server/teaching.mjs`, `pwa/data.js`, `tests/pwa/academic-data.test.mjs`, `tests/pwa/storage-recovery.test.mjs`, `README.en.md`, and regenerated QA patch/README.
+- **Changes**
+  - **Term calendar metadata**: `TeachingClient.queryScheduleTerm` now attaches `termStart` (from the `calendar.js` anchors for the returned `xnm`/`term`) and `weekCount` (`min(30, max(18, highest scheduled week))`). Both `/api/teaching/schedule` and `/api/teaching/login` therefore return the fields the frontend already forwards to `teachingScheduleUpdate`; manual sync and login backfill now apply the same metadata instead of falling back to stale local values. A real-route JSDOM test logs in through `createAppServer`, clicks manual sync, and verifies the saved `termStart`/`weekCount` (including a 23-week course).
+  - **Damaged cache detection**: startup now validates raw `academicVault` before `normalizeAcademicVault` can silently drop malformed entries (non-object vault, non-array/missing course or grade arrays, dropped rows, `sample:true`, or non-`manual` sources) and reports non-object top-level `notices` as damage. `protectedCache` therefore stays active and the original localStorage entry remains untouched until explicit confirmation. Added unit cases for every malformed shape and mounted-app tests covering vault-only and notices-only damage.
+  - The original 15-file QA snapshot and its counts below describe the earlier, superseded local draft.
+- **Verification**
+  - Working snapshot `TZ=Asia/Shanghai node --import ../tests/pwa/local-only.mjs --test ../tests/pwa/*.test.mjs`: **373/374 passed**, 1 failed only because this snapshot lacks `app/src/main/res/drawable-nodpi/ic_app_logo.png` (`brand.test.mjs`). Clean base + patch with that Android logo: **374/374** in Asia/Shanghai, UTC and America/Los_Angeles.
+  - `node node_modules/typescript/bin/tsc --noEmit`, `node node_modules/vite/bin/vite.js build`, `node deploy/build-electricity.mjs`, `node --check server/teaching.mjs data.js` and `git diff --check` — PASS.
+  - Focused suite `academic-data + storage-recovery + teaching-fix + academic-upgrade-regressions`: **55/55 PASS**.
+  - Chrome QA scripts (`worker`, `recovery`, `accounts`, `layout`) passed on the updated build in the reviewer rerun, including 35 viewport/route combinations and exam rollover; the new vault/notices damage cases are covered by the JSDOM and pure-state tests above. Not run on physical devices, Safari, native apps, live campus services, or hosted CI.
+- **Deployment Status** Local only; no push, deployment, server restart, SCF update or workflow change. Section 5 remains current.
+- **Remaining Issues / Next Steps**
+  - Test an installed PWA on a phone before wider rollout; older unmarked backups still require manual ownership checks.
+  - Term dates remain derived from established `calendar.js` anchors and course weeks, not a live school-calendar feed; an actual non-anchor opening date would still require an explicit calendar configuration.
+
+### 2027-01-01 00:40 (UTC+8) — OpenAI Codex
+- **Branch / Base Commit** `release/campus-pwa` @ `64ff7ee` (dirty)
+- **Scope** `pwa/data.js`, `pwa/vite.config.ts`, `pwa/src/{App.tsx,api.ts,serviceWorkerUpdate.ts,styles/app.css,views/CourseSheets.tsx,views/WelcomeView.tsx}`, `tests/pwa/{academic-data,academic-upgrade-regressions,service-worker,storage-recovery}.test.mjs` and `README.en.md`.
+- **Changes**
+  - Leave upgrades waiting until accepted or all clients close. Reload only the accepting window. Remove incomplete precaches on failure.
+  - Recover readable records from damaged browser data, keep the original until explicit replacement and show write errors with retry. Preserve manual and demo provenance. Validate backups, check explicit account markers and ask before replacing populated collections. Share one import path across Welcome and Profile.
+  - Ignore obsolete teaching responses, retain previous exams on partial results and respect the academic calendar metadata on manual synchronization.
+- **Verification**
+  - Ran from `pwa/` in an isolated archive of the base with only these changes. `npm ci --offline --no-audit --no-fund`, `node node_modules/typescript/bin/tsc --noEmit`, `npm run build`, `npm run build:electricity` and `git diff --check` passed.
+  - `TZ=Asia/Shanghai npm test`, `TZ=UTC npm test` and `TZ=America/Los_Angeles npm test` each passed 366/366, zero skipped. Network access was restricted to loopback.
+  - Local Chrome probes with synthetic data passed two-window activation, offline launch after a failed install, cache recovery, cross-account restore rejection, 35 offline viewport/route combinations, resume and minute rollover. Confirmed the original failure modes before patching.
+  - Not run on physical devices, Safari, native apps, live campus services, or hosted CI.
+- **Deployment Status** Local only. No push, deployment, server or cloud-function change. Section 5 remains current.
+- **Remaining Issues / Next Steps**
+  - Test an installed PWA on a phone before wider rollout. Older unmarked backups cannot prove ownership. Windows already running older JavaScript retain the old refresh behavior until updated.
 
 ### 2027-01-01 00:22 (UTC+8) — OpenAI Codex
 - **Branch / Base Commit** `release/campus-pwa` @ `6301cd9` (dirty locally, documentation only in this follow-up)

@@ -1,7 +1,6 @@
 import { DEFAULT_PERIODS, dateKey, addDays, monday, weekday, defaultTerm, defaultTermStart, weekOf } from './calendar.js'
 import { parseCourses } from './import.js'
 import { normalizeGrade } from './grades.js'
-import { normalizeAcademicVault } from './server/academicState.mjs'
 
 
 export const TYPES = ['作业', '笔记', '考点']
@@ -124,10 +123,19 @@ export function teachingScheduleUpdate(state, schedule, scheduleError = '', toda
   const sameTerm = state.teachingTerm?.xnm === xnm && state.teachingTerm.term === term
   const validWeek = n => Number.isInteger(n) && n >= 1 && n <= 30
   const reportedWeek = validWeek(schedule.currentWeek) ? schedule.currentWeek : 0
-  const termStart = validDate(schedule.termStart) ? monday(schedule.termStart)
+  // For a same-term sync the server's estimated calendar and length never
+  // replace the user's own Monday and length (flags with termMetadataEstimated);
+  // courses meeting in a later week still extend the term below. Responses
+  // without the flag carry an explicit calendar, or none at all, and keep the
+  // previous behavior for first imports and term switches. `keepLocal` only
+  // matters when the server actually supplies valid values.
+  const explicitStart = validDate(schedule.termStart) ? monday(schedule.termStart) : ''
+  const keepLocal = sameTerm && schedule.termMetadataEstimated === true
+  const termStart = explicitStart && !keepLocal ? explicitStart
     : reportedWeek ? addDays(monday(today), -7 * (reportedWeek - 1))
       : sameTerm ? state.termStart : defaultTermStart(schedule)
-  const baseWeeks = validWeek(schedule.weekCount) ? schedule.weekCount : sameTerm ? state.weekCount : 18
+  const baseWeeks = validWeek(schedule.weekCount) && !keepLocal ? schedule.weekCount
+    : sameTerm ? state.weekCount : 18
   const weekCount = courses.reduce((max, c) => Math.max(max, ...c.weeks), Math.max(reportedWeek, baseWeeks))
   const patch = { courses, teachingTerm: { xnm, term }, termStart, weekCount }
   return { error: '', patch, week: currentWeek(patch, today) }
@@ -151,6 +159,7 @@ export function validateTerm({ termStart, weekCount, periods, courses }) {
 
 
 export function normalizeNote(input) {
+  if (!input || typeof input !== 'object') throw new Error('请检查笔记内容、类型和日期')
   const { kind, content, course, due, done } = input
   if (!TYPES.includes(kind) || typeof content !== 'string' || !content.trim() ||
       typeof course !== 'string' || typeof done !== 'boolean' || (due !== '' && !validDate(due))) {
@@ -160,42 +169,231 @@ export function normalizeNote(input) {
 }
 
 
+const list = value => Array.isArray(value) ? value : []
+const text = value => typeof value === 'string' ? value : ''
+const validKey = value => Boolean(text(value).trim())
+
+// Optional older snapshots can be missing entire sections or individual
+// fields. Views should always see arrays and renderable, scalar values.
+export function normalizeExams(value) {
+  return list(value).filter(ex => validKey(ex?.course)).map(ex => ({
+    course: ex.course.trim(),
+    time: text(ex.time),
+    place: text(ex.place),
+    campus: text(ex.campus),
+    seat: Number.isFinite(ex.seat) ? String(ex.seat) : text(ex.seat),
+    examName: text(ex.examName),
+  }))
+}
+
+export function normalizeNotices(value) {
+  const strings = (row, fields) => Object.fromEntries(fields.map(key => [key, text(row[key])]))
+  const integer = n => Number.isInteger(n) ? n : null
+  return {
+    tasks: list(value?.tasks).filter(t => validKey(t?.key)).map(t => ({
+      ...strings(t, ['key', 'kind', 'courseName', 'title', 'deadline', 'timeText', 'url']),
+      notSubmitted: t.notSubmitted === true,
+      reminderCount: integer(t.reminderCount) ?? 1,
+    })),
+    changes: list(value?.changes).filter(c => validKey(c?.noticeId)).map(c => ({
+      ...strings(c, ['noticeId', 'kind', 'kindLabel', 'courseName', 'place', 'excerpt', 'timeText']),
+      toDay: integer(c.toDay), toStartPeriod: integer(c.toStartPeriod), toEndPeriod: integer(c.toEndPeriod),
+    })),
+    notices: list(value?.notices).filter(n => validKey(n?.id)).map(n => ({
+      ...strings(n, ['id', 'title', 'content', 'sender', 'timeText', 'category', 'deadline',
+        'attachmentName', 'attachmentUrl', 'attachmentKind']),
+      unread: n.unread === true,
+    })),
+    syncedAt: Number.isFinite(value?.syncedAt) ? value.syncedAt : 0,
+  }
+}
+
+function normalizeCourse(item) {
+  const blocks = parseCourses({ courses: [item] })
+  if (blocks.length !== 1) throw new Error('备份中的课程格式异常')
+  return blocks[0]
+}
+
+// Hidden vault rows must only contain the scalar values the app writes.
+// Lenient parsers would otherwise turn booleans, arrays or objects into
+// apparently valid courses and grades. Missing optional fields and legacy
+// unmarked rows stay valid; deleted fields may be null/undefined.
+const absent = value => value === undefined || value === null
+const scalar = value => absent(value) || typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))
+const intRange = (value, min, max) => Number.isInteger(value) && value >= min && value <= max
+
+function intText(value, min, max) {
+  if (typeof value === 'number') return intRange(value, min, max)
+  return typeof value === 'string' && /^\d+$/.test(value.trim()) && intRange(Number(value), min, max)
+}
+
+function strictVaultCourse(row) {
+  if (typeof row.name !== 'string' || !row.name.trim() ||
+      !intText(row.dayOfWeek, 1, 7) ||
+      !intText(row.startPeriod, 1, DEFAULT_PERIODS.length) ||
+      !intText(row.endPeriod, 1, DEFAULT_PERIODS.length) ||
+      !['place', 'teacher', 'campus', 'weeksText'].every(key => scalar(row[key]))) {
+    throw new Error('备份中的课程格式异常')
+  }
+  const { weeks } = row
+  if (Array.isArray(weeks)) {
+    if (!weeks.every(week => intText(week, 1, 30))) throw new Error('备份中的课程格式异常')
+  } else if (!scalar(weeks)) {
+    throw new Error('备份中的课程格式异常')
+  }
+}
+
+function strictVaultGrade(row) {
+  if (typeof row.title !== 'string' || !row.title.trim() ||
+      // normalizeGrade would stringify a boolean or array ("true", "2");
+      // numeric scores and numeric/blank text remain supported.
+      !scalar(row.grade) ||
+      !['credit', 'gradePoint'].every(key => scalar(row[key]))) {
+    throw new Error('成绩记录格式异常')
+  }
+}
+
+const VAULT_DAMAGED = '备份中其他账号的本地记录已损坏，为避免覆盖本机保存的手工课表和成绩，本次未导入。'
+
+// Validates one raw vault row for its collection before it is parsed.
+const vaultChecks = { courses: strictVaultCourse, grades: strictVaultGrade }
+function checkVaultRow(row, field) {
+  if (!row || typeof row !== 'object' || Array.isArray(row) ||
+      row.sample === true || (row.source !== undefined && row.source !== 'manual')) {
+    throw new Error(VAULT_DAMAGED)
+  }
+  vaultChecks[field](row)
+}
+
+// Single pass over the raw hidden vault. An explicit import is atomic: any
+// damaged entry or row throws before a state change. Startup salvages valid
+// rows and reports damage so the original storage entry is not overwritten.
+// The message never includes an account key.
+function readVault(raw, onDamage) {
+  const reject = () => {
+    if (!onDamage) throw new Error(VAULT_DAMAGED)
+    onDamage()
+  }
+  if (raw === undefined) return {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    reject()
+    return {}
+  }
+  const kept = []
+  for (const [account, entry] of Object.entries(raw)) {
+    if (!account || account.length > 120 || !entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      reject()
+      continue
+    }
+    const parsed = { courses: [], grades: [] }
+    for (const field of ['courses', 'grades']) {
+      const items = entry[field]
+      if (!Array.isArray(items)) {
+        reject()
+        continue
+      }
+      for (const item of items) {
+        try {
+          checkVaultRow(item, field)
+          const row = (field === 'courses' ? normalizeCourse : normalizeGrade)(item)
+          if (item.source === 'manual') row.source = 'manual'
+          parsed[field].push(row)
+        } catch { reject() }
+      }
+    }
+    kept.push([account, parsed])
+  }
+  return Object.fromEntries(kept)
+}
+
+// Top-level records. Startup may salvage valid rows and reports damage so the
+// original storage entry is not overwritten; explicit restore throws.
+function readRecords(raw, onDamage) {
+  const records = (items, normalize) => {
+    if (items !== undefined && !Array.isArray(items)) {
+      if (!onDamage) throw new Error('备份中的记录格式异常')
+      onDamage()
+    }
+    const rows = []
+    for (const item of list(items)) {
+      try {
+        const row = normalize(item)
+        if (normalize !== normalizeNote && (item.source === 'manual' || item.source === 'teaching')) {
+          row.source = item.source
+        }
+        if (onDamage && item.sample === true) row.sample = true
+        rows.push(row)
+      } catch (error) {
+        if (!onDamage) throw error
+        onDamage()
+      }
+    }
+    return rows
+  }
+  return {
+    courses: records(raw.courses, normalizeCourse),
+    grades: records(raw.grades, normalizeGrade),
+    notes: records(raw.notes, normalizeNote),
+    academicVault: readVault(raw.academicVault, onDamage),
+    ...(validTeachingTerm(raw.teachingTerm) && { teachingTerm: { xnm: raw.teachingTerm.xnm, term: raw.teachingTerm.term } }),
+    exams: normalizeExams(raw.exams),
+    notices: normalizeNotices(raw.notices),
+    electricity: normalizeElectricity(raw.electricity),
+    parcels: localParcels(raw.parcels),
+    doneTaskKeys: Array.isArray(raw.doneTaskKeys) ? raw.doneTaskKeys.filter(k => typeof k === 'string') : [],
+    starredWater: typeof raw.starredWater === 'string' ? raw.starredWater : '',
+    starredWash: list(raw.starredWash).filter(Number.isFinite),
+    studentName: typeof raw.studentName === 'string' ? raw.studentName : '',
+    teachingAccount: typeof raw.teachingAccount === 'string' ? raw.teachingAccount.trim() : '',
+    showWeekend: typeof raw.showWeekend === 'boolean' ? raw.showWeekend : true,
+  }
+}
+
+function readPeriods(value) {
+  return list(value).map(p => ({ start: text(p?.start), end: text(p?.end) }))
+}
+
+export function readStoredState(raw, onDamage = () => {}) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('本地缓存格式异常')
+  const base = emptyState()
+  const data = readRecords(raw, onDamage)
+  const lostRows = (saved, recovered) => saved !== undefined &&
+    (!Array.isArray(saved) || saved.length !== recovered.length)
+  if (raw.notices !== undefined &&
+      (!raw.notices || typeof raw.notices !== 'object' || Array.isArray(raw.notices))) onDamage()
+  if (lostRows(raw.exams, data.exams) ||
+      ['tasks', 'changes', 'notices'].some(key => lostRows(raw.notices?.[key], data.notices[key]))) {
+    onDamage()
+  }
+  const termStart = validDate(raw.termStart) && weekday(raw.termStart) === 1 ? raw.termStart : base.termStart
+  const count = Number.isInteger(raw.weekCount) && raw.weekCount >= 1 && raw.weekCount <= 30
+    ? raw.weekCount : base.weekCount
+  if ((raw.termStart !== undefined && termStart !== raw.termStart) ||
+      (raw.weekCount !== undefined && count !== raw.weekCount)) onDamage()
+  const weekCount = data.courses.reduce((max, c) => Math.max(max, ...c.weeks), count)
+  let periods = base.periods
+  if (raw.periods !== undefined) {
+    try {
+      const saved = readPeriods(raw.periods)
+      validateTerm({ termStart, weekCount, periods: saved, courses: data.courses })
+      periods = saved
+    } catch { onDamage() }
+  }
+  return {
+    ...data, termStart, weekCount, periods,
+    demo: raw.demo === true,
+    onboarded: raw.onboarded === true,
+  }
+}
+
 // 导入时只选取已知字段。完整备份保留原有顺序和同一门课的独立记录。
 export function restore(raw) {
   if (raw?.format !== BACKUP || !['courses','notes','grades','periods'].every(k => Array.isArray(raw[k]))) {
     throw new Error('请选择由泥石网页版导出的 JSON 备份')
   }
-  const { termStart, weekCount } = raw
   const state = {
-    termStart, weekCount, periods: raw.periods.map(({ start, end }) => ({ start, end })),
-    ...(validTeachingTerm(raw.teachingTerm) && { teachingTerm: { xnm: raw.teachingTerm.xnm, term: raw.teachingTerm.term } }),
-    courses: raw.courses.map(c => {
-      const blocks = parseCourses({ courses: [c] })
-      if (blocks.length !== 1) throw new Error('备份中的课程格式异常')
-      const block = blocks[0]
-      return c?.source === 'teaching' || c?.source === 'manual'
-        ? { ...block, source: c.source }
-        : block
-    }),
-    notes: raw.notes.map(normalizeNote),
-    grades: raw.grades.map(g => {
-      const grade = normalizeGrade(g)
-      return g?.source === 'teaching' || g?.source === 'manual'
-        ? { ...grade, source: g.source }
-        : grade
-    }),
-    exams: Array.isArray(raw.exams) ? raw.exams : [],
-    notices: raw.notices && typeof raw.notices === 'object'
-      ? raw.notices : { tasks: [], changes: [], notices: [], syncedAt: 0 },
-    electricity: normalizeElectricity(raw.electricity),
-    parcels: localParcels(raw.parcels),
-    doneTaskKeys: Array.isArray(raw.doneTaskKeys) ? raw.doneTaskKeys.filter(k => typeof k === 'string') : [],
-    starredWater: typeof raw.starredWater === 'string' ? raw.starredWater : '',
-    starredWash: Array.isArray(raw.starredWash) ? raw.starredWash : [],
-    studentName: typeof raw.studentName === 'string' ? raw.studentName : '',
-    teachingAccount: typeof raw.teachingAccount === 'string' ? raw.teachingAccount.trim() : '',
-    academicVault: normalizeAcademicVault(raw.academicVault),
-    showWeekend: typeof raw.showWeekend === 'boolean' ? raw.showWeekend : true,
+    ...readRecords(raw),
+    termStart: raw.termStart, weekCount: raw.weekCount, periods: readPeriods(raw.periods),
     demo: false,
     onboarded: true,
   }
