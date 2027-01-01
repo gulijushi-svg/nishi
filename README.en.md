@@ -27,10 +27,10 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2027-01-01 21:30 (UTC+8)`
-- **Branch / HEAD** `release/campus-pwa` @ `d98364c` plus the reviewed Strata interface
-- **Working Tree** PWA interface, shared home data, interaction tests and this guide. The server and deployment workflow are unchanged.
-- **Updated By** OpenAI Codex integrated the recovered Strata design into the current PWA release.
+- **Last Updated** `2027-01-01 21:35 (UTC+8)`
+- **Branch / HEAD** `release/campus-pwa` at deployed code `bd80a56` plus this documentation update
+- **Working Tree** This follow-up records deployment and verification results in the engineering guide only.
+- **Updated By** OpenAI Codex verified the latest PWA release over HTTPS.
 
 ### Component Status Matrix
 
@@ -40,9 +40,9 @@
 | **iOS App** | `ios/` | `1.3.3` (`56`), Swift 5.9, iOS 17+ (`NishiCore` + `NishiApp` + `NishiWidget`) | Stable / Active | Not re-run in this doc turn (macOS/Swift toolchain required) | Tracked; macOS CI builds unsigned & sideload IPAs | Unsigned IPAs require user signing; see `ios/CURSOR_HANDOFF.md` for area ownership |
 | **HarmonyOS App** | `harmony/` | `1.3.2` (`60`), `nishi.harmon.zznu`, ArkTS / ArkUI API 12 | Active on `main` (matches `origin/main` native code) | `TZ=Asia/Shanghai node harmony/scripts/check.mjs`: **513/513 passed** on merged `main` (2026-12-27) | Merged to `main`; `harmony/**` unchanged vs `origin/main` so Harmony CI does not re-trigger on push | Version behind Android (`1.3.2` vs `1.3.5`); unsigned HAP cannot install on regular devices directly |
 | **NishiLang (`nishic`)** *(branch `chore/per-workspace-env` only)* | `tools/nishilang/`, `nishi-spec/` | Node.js 22.18+, 6 modules / 36 generated files | **Removed from `main`** (excluded per user request `no nishilang`); retained on `chore/per-workspace-env` | Revert verified: 0 `nishi-spec/`, `tools/nishilang/` or `*/generated/` files tracked on `main`; 0 code references to `NishiRollout` | Present on `origin/chore/per-workspace-env` only; not on `origin/main` | Re-merging NishiLang into `main` later requires re-syncing generated specs with `origin/main` native security/bug fixes first |
-| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 | Strata default verified locally | Four pinned services with expandable sorting, shared exam reminders, theme switching, offline upgrades and 48 WebKit renders passed. | Production remains on `b0b0b64` until deployment. | No physical-device or live student account test. |
+| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 | Live on `bd80a56` | Strata is the default interface. Explicit Lake choices, color schemes and service order are preserved. Home shows four reorderable services. | [Production run 53145591329](https://github.com/gulijushi-svg/nishi/actions/runs/53145591329) | Physical devices and real student accounts were outside this verification. |
 | **PWA Electricity Cloud Function** | `pwa/deploy/electricity-fc-function.mjs`, `pwa/deploy/build-electricity.mjs` | Tencent SCF Guangzhou, Node.js 24.11, 128 MB | Live and tracked locally | ZIP tests passed (`build:electricity` clean of `ilife798.com`). Live `POST /api/electricity/zones` (`{}`) returned HTTP 200 with 3 campuses (`西校区`, `主分区`, `东校区`) after the `nishi-pwa` restart on 2026-12-27. | Existing `nishi-electricity` SCF function remains in use (not re-uploaded; SCF handler unchanged). Locally rebuilt ZIP only verified by tests. | Uses the default HTTPS Function URL. See section 8 for the proposed migration. |
-| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | Local suites passed 415/415 per time zone | Type checks, both builds and synthetic browser verification passed. | Hosted verification pending for the interface change. | Verify both release mirrors and production. |
+| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | [PWA checks](https://github.com/gulijushi-svg/nishi/actions/runs/53145402922) passed on `bd80a56` | Both the checks and the deployment passed 415/415. The [Gitee mirror](https://github.com/gulijushi-svg/nishi/actions/runs/53145402930) succeeded. | Production assets matched the reviewed build. | No outstanding rollout failures. |
 | **Orca Workspace Recipe** | `orca.yaml`, `scripts/orca-vm/` | Local Windows Orca runtime + Android SDK bootstrap | Active | Last commits on `chore/per-workspace-env` (`788d5da`) | Tracked on `chore/per-workspace-env` | Branch not yet merged into `main` |
 
 ---
@@ -178,7 +178,8 @@ Understanding how each campus upstream is accessed — especially in the **overs
 ## 5. Live Production & Deployment Snapshot (PWA)
 
 - **Public PWA URL**: `https://app.nishiapp.app` (Admin: `https://app.nishiapp.app/admin`)
-- **Latest confirmed deployment (2027-01-01 21:15 UTC+8)** [Production run 53143544041](https://github.com/gulijushi-svg/nishi/actions/runs/53143544041) deployed `release/campus-pwa` at `b0b0b64`. The live assets are `assets/main-B_JQcNgh.js` and `assets/main-C-o6JiA8.css`. Service worker `v5-myd0m72c` and its 12 cached resources were verified over HTTPS. The previous main bundle remains available.
+- **Latest confirmed deployment (2027-01-01 21:35 UTC+8)** [Production run 53145591329](https://github.com/gulijushi-svg/nishi/actions/runs/53145591329) deployed `release/campus-pwa` at `bd80a56`. The live assets are `assets/main-jOkIys5E.js` and `assets/main-BF26V6CW.css`. Service worker `v5-myd1a2s4` and its 13 cached resources were verified over HTTPS. The previous main bundle remains available.
+- **Previous deployment (2027-01-01 21:15 UTC+8)** [Production run 53143544041](https://github.com/gulijushi-svg/nishi/actions/runs/53143544041) deployed `release/campus-pwa` at `b0b0b64`. The live assets are `assets/main-B_JQcNgh.js` and `assets/main-C-o6JiA8.css`. Service worker `v5-myd0m72c` and its 12 cached resources were verified over HTTPS. The previous main bundle remains available.
 - **Previous deployment (2027-01-01 09:47 UTC+8)** [Run 53071313145](https://github.com/gulijushi-svg/nishi/actions/runs/53071313145) deployed `release/campus-pwa` at `de84fec`. The main assets are `assets/main-DuH0DcfJ.js` and `assets/main-CWJkw2cJ.css`. The live service worker is `v5-mycc1r50`. The deployment kept prior hashed assets available, backed up the running version before switching and verified the session keys and electricity configuration.
 - **Previous deployment (2027-01-01 00:20 UTC+8)** [Run 52998267449](https://github.com/gulijushi-svg/nishi/actions/runs/52998267449) deployed `release/campus-pwa` at `6301cd9`. Live assets `assets/main-DuwWHB2T.js` and `assets/main-CWJkw2cJ.css` matched that build. The service worker was `v5-mybrs4pq`.
 - **Previous deployment (2026-12-31 19:39 UTC+8)** [Run 52957818451](https://github.com/gulijushi-svg/nishi/actions/runs/52957818451) deployed `0037a75` with `assets/main-C3dl-8eh.js`.
@@ -312,6 +313,19 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2027-01-01 21:35 (UTC+8) — OpenAI Codex
+- **Branch / Base Commit** `release/campus-pwa` @ `bd80a56` (clean before this documentation update)
+- **Scope** `README.en.md` records the release of `bd80a56`. Strata is the default interface. Explicit Lake choices, color schemes and service order are preserved. Home shows four reorderable services.
+- **Changes**
+  - Verified the exact reviewed source tree on GitHub, its mirror on Gitee and its production build. The teaching login and retry behavior did not change.
+- **Verification**
+  - [PWA checks](https://github.com/gulijushi-svg/nishi/actions/runs/53145402922) and [Production run 53145591329](https://github.com/gulijushi-svg/nishi/actions/runs/53145591329) each passed 415/415 tests with Node 24. The [Gitee mirror](https://github.com/gulijushi-svg/nishi/actions/runs/53145402930) completed and `git ls-remote` returned the same release commit.
+  - `node verify-live.cjs` (external read-only checker) matched the root HTML and all 13 precache entries by SHA-256. The service worker matched after normalization of its generated version. The previous JavaScript bundle still matched. Public status was healthy and the electricity zone list returned three campuses.
+  - Replayed the two live builds in local Chrome with simulated campus responses at widths of 320, 390, 1280 and 1440 px. Upgrade, both offline themes, service ordering and exam priority passed at all four widths.
+  - No real student sign-in, live transactions, native builds, physical-device testing or cloud function deployment.
+- **Deployment Status** Deployed `bd80a56` to [the production PWA](https://app.nishiapp.app/) and verified at 2027-01-01 21:35 UTC+8.
+- **Remaining Issues / Next Steps** None for this rollout.
 
 ### 2027-01-01 21:30 (UTC+8) — OpenAI Codex
 - **Branch / Base Commit** `release/campus-pwa` @ `d98364c` (clean before the interface changes)
