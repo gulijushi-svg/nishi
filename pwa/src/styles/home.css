@@ -347,7 +347,7 @@
   .home-next-exam { order: 1; column-gap: 16px; padding: 14px 18px; margin-bottom: 16px; }
 }
 
-/* Zone A：常用服务 — 移动端完整可见一排 4 项（零边缘裁切），可一键展开全部 9 项 */
+/* Zone A：常用服务 — 各屏幕默认显示前 4 项，可一键展开全部 10 项 */
 .util-section {
   padding-bottom: 14px;
 }
@@ -405,12 +405,12 @@
   align-items: stretch;
 }
 /* 收起时第 5 项以后平滑离场（display 离散过渡在不支持的浏览器自动退化为直接隐藏），展开平滑入场 */
-@media (max-width: 959px) {
-  .util-board:not(.is-expanded) .util-cap:nth-child(n+5) {
-    display: none;
-    opacity: 0;
-    transform: translateY(-6px);
-  }
+.util-board:not(.is-expanded) .util-cap.is-extra-tile {
+  display: none;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-6px);
 }
 .util-board .util-cap.is-extra-tile {
   transition: opacity 0.2s ease-out, transform 0.22s var(--spring), background-color 0.14s, display 0.2s allow-discrete;
@@ -836,8 +836,7 @@ body.is-service-dragging .util-cap { cursor: grabbing; }
   .desktop-home-bar h1 { margin: 0; font-size: 25px; font-weight: 600; letter-spacing: -0.02em; }
   .desktop-home-tools { display: flex; align-items: center; gap: 8px; }
   .home-ann-bar { order: 1; }
-  .util-toggle { display: none; }
-  .util-sort-hint, .util-reset { display: none; }
+  .util-head { flex-wrap: wrap; }
   .util-section { order: 3; padding-bottom: 0; }
   .util-head h2 { font-size: 12.5px; }
   .util-board {
@@ -849,8 +848,7 @@ body.is-service-dragging .util-cap { cursor: grabbing; }
     background: var(--card-elev);
     border-radius: 16px;
   }
-  /* 桌面端 3×3 面板展示排序后的前 9 项（第 10 项若被拖入前 9 位也会自然显示） */
-  .util-board .util-cap:nth-child(n+10) { display: none; }
+  .home-view .util-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .util-board.is-expanded .util-cap.is-extra-tile { animation: none; }
   .util-board .util-cap.is-extra-tile { transition: transform 0.14s var(--spring), background-color 0.14s; }
   .util-board .util-cap,
@@ -921,3 +919,7 @@ body.is-service-dragging .util-cap { cursor: grabbing; }
   color: var(--ink-muted);
 }
 .home-exam-change { color: var(--warn); font-weight: 500; }
+
+@media (min-width: 1340px) {
+  .home-view .util-board:not(.is-expanded) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

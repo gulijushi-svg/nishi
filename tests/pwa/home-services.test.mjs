@@ -77,8 +77,9 @@ const bundle = buildSync({
     resolveDir: pwaDir,
     contents: `
       import { h, render } from 'preact'
+      import { act } from 'preact/test-utils'
       import { LiveUtilities } from './src/views/HomeView.tsx'
-      window.__unmountUtilities = () => render(null, document.getElementById('app'))
+      window.__unmountUtilities = () => act(() => render(null, document.getElementById('app')))
       window.__mountUtilities = (onOpenSub) => {
         const state = {
           grades: [], exams: [], parcels: [], notices: { tasks: [], changes: [] },
@@ -88,12 +89,12 @@ const bundle = buildSync({
           teaching: { connected: false }, xuexitong: { connected: false }, water: { connected: false },
           wash: { connected: false }, pocket: { connected: false },
         }
-        render(h(LiveUtilities, {
+        return act(() => render(h(LiveUtilities, {
           state, accounts,
           waterSummary: { deviceName: '' },
           washSummary: { freeCount: null },
           onOpenSub,
-        }), document.getElementById('app'))
+        }), document.getElementById('app')))
       }
     `,
   },
@@ -104,10 +105,10 @@ const bundle = buildSync({
 }).outputFiles[0].text
 
 function layoutStub(w, isDesktop = false) {
-  // 给每个 .util-board 子磁贴分配确定的几何矩形，模拟 4 列（移动端）或 3 列（桌面）网格
-  const boardProto = Object.getPrototypeOf(w.document.createElement('div'))
+  // 给每个 .util-board 子磁贴分配确定的几何矩形，模拟 4 列（移动端）或 5 列（展开的岩彩桌面）网格
   const origGetRect = w.HTMLElement.prototype.getBoundingClientRect
-  const cols = isDesktop ? 3 : 4
+  const columns = board => isDesktop && board.classList.contains('is-expanded') ? 5 : 4
+  const visible = board => Array.from(board.querySelectorAll('.util-cap')).filter((_, i) => i < 4 || board.classList.contains('is-expanded'))
   const colW = 80
   const rowH = 72
   const gap = 8
@@ -117,18 +118,15 @@ function layoutStub(w, isDesktop = false) {
     const board = this.closest?.('.util-board') || (this.classList?.contains('util-board') ? this : null)
     if (!board) return origGetRect.call(this)
 
-    const visibleTiles = Array.from(board.querySelectorAll('.util-cap')).filter(el => {
-      if (isDesktop && Array.from(board.children).indexOf(el) >= 9) return false
-      if (!isDesktop && !board.classList.contains('is-expanded') && Array.from(board.children).indexOf(el) >= 4) return false
-      return true
-    })
+    const visibleTiles = visible(board)
+    const cols = columns(board)
     const boardLeft = 16
     const boardTop = 200
     if (this.classList.contains('util-board')) {
       return { left: boardLeft, top: boardTop, width: cols * (colW + gap), height: Math.ceil(visibleTiles.length / cols) * (rowH + gap), right: boardLeft + 360, bottom: boardTop + 260 }
     }
-    const idx = visibleTiles.indexOf(this)
-    const i = idx >= 0 ? idx : 0
+    const i = visibleTiles.indexOf(this)
+    if (i < 0) return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }
     const col = i % cols
     const row = Math.floor(i / cols)
     const left = boardLeft + col * (colW + gap)
@@ -136,9 +134,6 @@ function layoutStub(w, isDesktop = false) {
     return { left, top, width: colW, height: rowH, right: left + colW, bottom: top + rowH }
   }
   // offsetLeft/offsetTop/offsetWidth/offsetHeight 与上面几何一致
-  for (const el of w.document.querySelectorAll('.util-board')) {
-    void el
-  }
   Object.defineProperty(w.HTMLElement.prototype, 'offsetWidth', {
     configurable: true,
     get() { return this.classList?.contains('util-board') ? cols * (colW + gap) : this.closest?.('.util-board') ? colW : 80 },
@@ -152,11 +147,8 @@ function layoutStub(w, isDesktop = false) {
     get() {
       if (!this.closest?.('.util-board') || this.classList?.contains('util-board')) return 0
       const board = this.closest('.util-board')
-      const visibleTiles = Array.from(board.querySelectorAll('.util-cap')).filter(el => {
-        if (isDesktop && Array.from(board.children).indexOf(el) >= 9) return false
-        if (!isDesktop && !board.classList.contains('is-expanded') && Array.from(board.children).indexOf(el) >= 4) return false
-        return true
-      })
+      const visibleTiles = visible(board)
+      const cols = columns(board)
       const idx = Math.max(0, visibleTiles.indexOf(this))
       return (idx % cols) * (colW + gap)
     },
@@ -166,11 +158,8 @@ function layoutStub(w, isDesktop = false) {
     get() {
       if (!this.closest?.('.util-board') || this.classList?.contains('util-board')) return 0
       const board = this.closest('.util-board')
-      const visibleTiles = Array.from(board.querySelectorAll('.util-cap')).filter(el => {
-        if (isDesktop && Array.from(board.children).indexOf(el) >= 9) return false
-        if (!isDesktop && !board.classList.contains('is-expanded') && Array.from(board.children).indexOf(el) >= 4) return false
-        return true
-      })
+      const visibleTiles = visible(board)
+      const cols = columns(board)
       const idx = Math.max(0, visibleTiles.indexOf(this))
       return Math.floor(idx / cols) * (rowH + gap)
     },
@@ -180,8 +169,6 @@ function layoutStub(w, isDesktop = false) {
     const r = this.getBoundingClientRect()
     return r.width > 0 && r.height > 0
   }
-  // isTileVisible 折叠检查不依赖 fold-inner（新布局无 fold-inner）
-  void boardProto
 }
 
 async function setupUi(t, { preOrder, isDesktop = false, reduced = false } = {}) {
@@ -201,8 +188,8 @@ async function setupUi(t, { preOrder, isDesktop = false, reduced = false } = {})
   w.eval(bundle)
   const opened = []
   if (preOrder) w.localStorage.setItem(HOME_SERVICE_ORDER_KEY, JSON.stringify(preOrder))
-  w.__mountUtilities(id => opened.push(id))
-  await delay(20)
+  // Flush Preact effects before dispatching real pointer events, even on busy runners.
+  await w.__mountUtilities(id => opened.push(id))
   const tiles = () => Array.from(w.document.querySelectorAll('.util-cap[data-service-id]')).map(el => el.dataset.serviceId)
   const tile = id => w.document.querySelector(`.util-cap[data-service-id="${id}"]`)
   return { w, opened, tiles, tile }
@@ -231,7 +218,7 @@ test('UI default order shows the original first four services and persists custo
   const grades = ui.tile('grades')
   // 展开后第 5 项位于第 2 行第 1 列：中心 (16+40, 200+88+36) = (56, 324)
   firePointer(ui.w, grades, 'pointerdown', 56, 324, 'mouse')
-  // 仅移动 2px（小于鼠标 6px 阈值）不应触发拖拽
+  // 仅移动 2px（小于鼠标 8px 阈值）不应触发拖拽
   firePointer(ui.w, ui.w, 'pointermove', 58, 324, 'mouse')
   await delay(10)
   assert.equal(ui.w.document.querySelector('.util-drag-ghost'), null, 'sub-threshold mouse move does not lift tile')
@@ -249,11 +236,9 @@ test('UI default order shows the original first four services and persists custo
   assert.deepEqual(ui.opened, [], 'synthetic click right after drag does not open subpage')
 
   // 刷新/重挂载后顺序仍在
-  ui.w.__unmountUtilities()
-  await delay(10)
+  await ui.w.__unmountUtilities()
   const opened2 = []
-  ui.w.__mountUtilities(id => opened2.push(id))
-  await delay(20)
+  await ui.w.__mountUtilities(id => opened2.push(id))
   assert.equal(ui.tiles()[0], 'grades')
 
   // 普通点击其他服务正常跳转
@@ -266,14 +251,14 @@ test('touch long-press activates drag while early movement cancels (scroll-frien
   ui.w.document.querySelector('.util-toggle').click()
   await delay(0)
 
-  // 1) 短按移动超过 8px 在长按 180ms 内取消，不产生 ghost
+  // 1) 短按移动超过 8px 在长按 280ms 内取消，不产生 ghost
   firePointer(ui.w, ui.tile('classroom'), 'pointerdown', 320, 324, 'touch', 2)
   firePointer(ui.w, ui.w, 'pointermove', 320, 346, 'touch', 2)
   await delay(220)
   assert.equal(ui.w.document.querySelector('.util-drag-ghost'), null, 'scroll gesture cancels long press')
   firePointer(ui.w, ui.w, 'pointerup', 320, 346, 'touch', 2)
 
-  // 2) 长按 200ms 不移动 -> 进入拖拽，移到第 0 位松手
+  // 2) 长按超过 280ms 不移动 -> 进入拖拽，移到第 0 位松手
   firePointer(ui.w, ui.tile('classroom'), 'pointerdown', 320, 324, 'touch', 3)
   await delay(310)
   assert.ok(ui.w.document.querySelector('.util-drag-ghost'), 'touch long press lifts tile')
@@ -347,4 +332,55 @@ test('stationary long-press release without movement still opens service on clic
   firePointer(ui.w, grades, 'click', 56, 324, 'touch', 9)
   await delay(10)
   assert.deepEqual(ui.opened, ['grades'])
+})
+
+test('pointer cancellation and window blur discard a live reorder without changing saved favorites', async t => {
+  const ui = await setupUi(t)
+  const start = ui.tiles()
+  for (const event of ['pointercancel', 'blur']) {
+    firePointer(ui.w, ui.tile('electricity'), 'pointerdown', 56, 236)
+    firePointer(ui.w, ui.w, 'pointermove', 144, 236)
+    await delay(10)
+    assert.equal(ui.tiles()[0], 'pickup')
+    if (event === 'blur') ui.w.dispatchEvent(new ui.w.Event('blur'))
+    else firePointer(ui.w, ui.w, event, 144, 236)
+    await delay(10)
+    assert.deepEqual(ui.tiles(), start)
+    assert.equal(ui.w.document.querySelector('.util-drag-ghost'), null)
+    assert.equal(ui.w.localStorage.getItem(HOME_SERVICE_ORDER_KEY), null)
+  }
+})
+
+test('immediately after dropping a tile the expand button still responds', async t => {
+  const ui = await setupUi(t)
+  firePointer(ui.w, ui.tile('electricity'), 'pointerdown', 56, 236)
+  firePointer(ui.w, ui.w, 'pointermove', 144, 236)
+  await delay(10)
+  firePointer(ui.w, ui.w, 'pointerup', 144, 236)
+  ui.w.document.querySelector('.util-toggle').click()
+  await delay(10)
+  assert.equal(ui.w.document.querySelector('.util-toggle').getAttribute('aria-expanded'), 'true')
+  assert.deepEqual(JSON.parse(ui.w.localStorage.getItem(HOME_SERVICE_ORDER_KEY)).slice(0, 2), ['pickup', 'electricity'])
+})
+
+test('desktop expansion keeps all ten original nodes and permits dragging the last service into the first four', async t => {
+  const ui = await setupUi(t, { isDesktop: true })
+  const toggle = ui.w.document.querySelector('.util-toggle')
+  const last = ui.tile('accounts')
+  assert.equal(last.checkVisibility(), false)
+  toggle.click()
+  await delay(10)
+  assert.equal(ui.tiles().length, 10)
+  assert.equal(last.checkVisibility(), true)
+  firePointer(ui.w, last, 'pointerdown', 408, 316)
+  firePointer(ui.w, ui.w, 'pointermove', 56, 236)
+  await delay(10)
+  firePointer(ui.w, ui.w, 'pointerup', 56, 236)
+  await delay(15)
+  toggle.click()
+  await delay(10)
+  assert.equal(ui.tile('accounts'), last)
+  assert.equal(ui.tiles()[0], 'accounts')
+  assert.equal(last.checkVisibility(), true)
+  assert.equal(ui.tile('wash').checkVisibility(), false)
 })

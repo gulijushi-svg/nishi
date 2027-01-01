@@ -1,0 +1,639 @@
+/* 岩彩：矿物颜料的大块实色、层理边缘与基岩导航。全部规则限定在 data-ui="strata" 内，不影响湖畔界面。 */
+:root[data-ui="strata"][data-theme] {
+  --ink: #14191c;
+  --ink-mid: #465257;
+  --ink-muted: #5a666b;
+  --bedrock: #171d20;
+  --bedrock-ink: #aab4b7;
+  --rock: #dbe1df;
+  --slab-radius: 16px 14px 18px 15px;
+  --pad: 20px;
+  --grain: url('./grain.webp');
+  --num: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", Arial, "PingFang SC", sans-serif;
+  --relief: 0 1px 2px rgb(23 37 35 / 5%), 0 7px 20px -12px rgb(23 37 35 / 20%);
+  --stone-rim: inset 0 1px 1px rgb(255 255 255 / 48%), inset 0 -2px 3px rgb(10 22 32 / 8%);
+  --ok: #1a694e;
+  --ok-soft: #d3e6dc;
+  --warn: #84462a;
+  --warn-soft: #f4e3bd;
+  --danger: #b13520;
+  --danger-soft: #f5dad3;
+  --today-red: #c23d27;
+  --scene-sky: #dfe7e6;
+  --scene-sun: #c23d27;
+  --scene-fold: rgba(14, 40, 66, 0.30);
+  --far-a: #a9c9dc; --far-b: #bfd6d3; --far-c: #dbe3df;
+  --mid-a: #3f83b8; --mid-b: #76b09f; --mid-c: #c6d3bd;
+  --near-a: #1d5c9f; --near-b: #2f8a6b; --near-c: #b59a6c;
+  --front-a: #1c4a86; --front-b: #1f7558; --front-c: #84462a;
+}
+:root[data-ui="strata"][data-theme="dark"] {
+  --ink: #eef1f0;
+  --ink-mid: #b4bec1;
+  --ink-muted: #919da1;
+  --bedrock: #242c30;
+  --relief: 0 1px 3px rgb(0 0 0 / 16%), 0 8px 22px -14px rgb(0 0 0 / 45%);
+  --stone-rim: inset 0 1px 1px rgb(255 255 255 / 13%), inset 0 -2px 4px rgb(0 0 0 / 15%);
+  --bedrock-ink: #a7b2b5;
+  --rock: #1f272a;
+  --relief: inset 0 1px 0 #ffffff0a, 0 4px 16px -5px #0004;
+  --ok: #8fd0b0;
+  --ok-soft: #1c3a2f;
+  --warn: #ecc065;
+  --warn-soft: #3c321b;
+  --danger: #f3a48f;
+  --danger-soft: #43231c;
+  --today-red: #f0684f;
+  --scene-sky: #16202a;
+  --scene-sun: #e9e4d4;
+  --scene-fold: rgba(190, 220, 236, 0.17);
+  --far-a: #2b4558; --far-b: #26404a; --far-c: #1d2d35;
+  --mid-a: #28608f; --mid-b: #2b5f58; --mid-c: #23393a;
+  --near-a: #1b4f8b; --near-b: #1f6450; --near-c: #4d3d2a;
+  --front-a: #173c70; --front-b: #17523f; --front-c: #4f2b1b;
+}
+
+/* ---------- 岩层 ---------- */
+:root[data-ui="strata"] .st-band {
+  position: relative;
+  display: flex;
+  width: 100%;
+  color: var(--pig-ink);
+  background: var(--grain), linear-gradient(165deg, transparent 22%, rgb(12 24 34 / 7%)), var(--pig);
+  text-align: left;
+  transition: filter 0.16s;
+}
+:root[data-ui="strata"] .st-band:active { filter: brightness(0.94); }
+@media (hover: hover) { :root[data-ui="strata"] .st-band:hover { filter: brightness(1.05); } }
+:root[data-ui="strata"] .st-band:focus-visible { outline: 3px solid var(--ink); outline-offset: -5px; z-index: 3; }
+:root[data-ui="strata"] .st-edge {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% - 1px);
+  width: 100%;
+  height: 14px;
+  fill: var(--pig);
+  pointer-events: none;
+}
+:root[data-ui="strata"] .st-veins {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  opacity: 0.2;
+  pointer-events: none;
+}
+:root[data-ui="strata"] .st-veins path { vector-effect: non-scaling-stroke; }
+
+:root[data-ui="strata"] .st-section { position: relative; padding-top: 16px; }
+:root[data-ui="strata"] .st-band.is-surface {
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 18px var(--pad) 34px;
+  overflow: visible;
+}
+:root[data-ui="strata"] .is-surface > span { position: relative; }
+:root[data-ui="strata"] .is-surface > .st-sediment {
+  position: absolute;
+  inset: auto 0 0;
+  --pig: rgba(10, 16, 20, 0.2);
+  background: var(--pig);
+  transition: height 0.8s var(--spring);
+}
+:root[data-ui="strata"] .st-sediment .st-edge { bottom: 100%; }
+:root[data-ui="strata"] .st-lead, :root[data-ui="strata"] .st-detail, :root[data-ui="strata"] .st-detail > span { display: block; }
+:root[data-ui="strata"] .st-lead { max-width: 100%; }
+:root[data-ui="strata"] :is(.st-detail, .st-copy) { max-width: 100%; overflow-wrap: anywhere; }
+:root[data-ui="strata"] .st-kicker { font-size: 14px; font-weight: 600; }
+:root[data-ui="strata"] .st-big {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 3px 0 12px -0.04em;
+  font-family: var(--num);
+  font-size: clamp(78px, 26vw, 124px);
+  font-weight: 680;
+  line-height: 1;
+  letter-spacing: -0.035em;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+:root[data-ui="strata"] .st-big.is-clock { font-size: clamp(66px, 20.5vw, 104px); line-height: 1; margin-block: 4px 12px; }
+:root[data-ui="strata"] .st-big small { white-space: nowrap; font-size: 16px; font-weight: 600; letter-spacing: 0; line-height: 1; }
+:root[data-ui="strata"] .st-name { font-size: 27px; font-weight: 700; line-height: 1.22; text-wrap: balance; }
+:root[data-ui="strata"] .st-where { margin-top: 3px; font-size: 20px; font-weight: 600; line-height: 1.3; }
+:root[data-ui="strata"] .st-when { margin-top: 12px; font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+
+:root[data-ui="strata"] .st-band.is-layer, :root[data-ui="strata"] .st-band.is-past { align-items: center; gap: 16px; padding: 14px var(--pad) 22px; }
+:root[data-ui="strata"] .st-band.is-layer { min-height: 88px; }
+:root[data-ui="strata"] .st-band.is-past { min-height: 48px; padding-block: 6px 14px; }
+:root[data-ui="strata"] .st-section > .st-band:last-child { padding-bottom: 14px; }
+:root[data-ui="strata"] .st-section > .st-band.is-past:last-child { padding-bottom: 8px; }
+:root[data-ui="strata"] .st-time { flex: none; width: 78px; font-family: var(--num); font-size: 21px; font-weight: 620; letter-spacing: -0.03em; line-height: 1.2; }
+:root[data-ui="strata"] .is-past .st-time { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+:root[data-ui="strata"] .st-copy { flex: 1; min-width: 0; }
+:root[data-ui="strata"] .st-copy strong { display: block; font-size: 17px; font-weight: 650; line-height: 1.3; }
+:root[data-ui="strata"] .is-past .st-copy strong { font-size: 13.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-ui="strata"] .st-copy small { display: block; margin-top: 1px; font-size: 13.5px; font-weight: 500; }
+:root[data-ui="strata"] .st-end { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+/* 岩层依次落定，只在进入首页时发生一次 */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-ui="strata"] .st-section > * { animation: st-settle 0.46s cubic-bezier(0.2, 0.9, 0.3, 1) backwards; }
+  :root[data-ui="strata"] .st-section > :nth-child(2) { animation-delay: 45ms; }
+  :root[data-ui="strata"] .st-section > :nth-child(3) { animation-delay: 85ms; }
+  :root[data-ui="strata"] .st-section > :nth-child(4) { animation-delay: 120ms; }
+  :root[data-ui="strata"] .st-section > :nth-child(n+5) { animation-delay: 150ms; }
+  @keyframes st-settle { from { transform: translateY(-22px); } }
+}
+
+/* ---------- 首页 ---------- */
+:root[data-ui="strata"] .st-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: calc(max(env(safe-area-inset-top, 0px), var(--safe-top-min, 0px)) + 16px) var(--pad) 12px;
+}
+:root[data-ui="strata"] .st-head h1 { margin: 0; font-size: 21px; font-weight: 700; line-height: 1.3; }
+:root[data-ui="strata"] .st-head p { margin: 2px 0 0; font-size: 13.5px; color: var(--ink-mid); font-variant-numeric: tabular-nums; }
+:root[data-ui="strata"] .st-tools { display: flex; align-items: center; gap: 4px; }
+:root[data-ui="strata"] .st-tool {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--ink);
+}
+:root[data-ui="strata"] .st-tool.is-icon { width: 40px; padding: 0; }
+:root[data-ui="strata"] .st-tool i { position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--today-red); }
+@media (hover: hover) { :root[data-ui="strata"] .st-tool:hover { background: var(--recess); } }
+:root[data-ui="strata"] .st-ann {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px var(--pad);
+  font-size: 13.5px;
+  text-align: left;
+  color: var(--accent);
+}
+:root[data-ui="strata"] .st-ann.warn { color: var(--danger); }
+:root[data-ui="strata"] .st-ann span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+:root[data-ui="strata"] .st-rest { position: relative; display: block; width: 100%; height: 296px; text-align: left; overflow: hidden; background: var(--scene-sky); }
+:root[data-ui="strata"] .st-section:has(> .st-rest) { padding-top: 0; }
+:root[data-ui="strata"] .st-rest-copy { position: absolute; left: var(--pad); top: 20px; }
+:root[data-ui="strata"] .st-rest-copy strong { display: block; font-size: 27px; font-weight: 700; line-height: 1.25; }
+:root[data-ui="strata"] .st-rest-copy small { display: block; margin-top: 4px; font-size: 14px; color: var(--ink-mid); }
+
+:root[data-ui="strata"] .st-h2 { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.3; }
+:root[data-ui="strata"] .st-h2 span { margin-left: 8px; font-family: var(--num); font-size: 14px; font-weight: 600; color: var(--ink-muted); }
+
+/* ---------- 石子：上色的是有实时数据的服务，素石还没接通 ---------- */
+:root[data-ui="strata"] .util-section { padding: 22px var(--pad) 0; }
+:root[data-ui="strata"] .util-head { margin-bottom: 10px; min-height: 38px; }
+:root[data-ui="strata"] .util-head h2 { font-size: 17px; font-weight: 700; letter-spacing: 0; color: var(--ink); }
+:root[data-ui="strata"] .util-sort-hint, :root[data-ui="strata"] .util-reset { display: inline-flex; }
+:root[data-ui="strata"] .util-board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px 6px;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+:root[data-ui="strata"] .util-board .util-cap,
+:root[data-ui="strata"] .util-board .util-cap.is-wide,
+:root[data-ui="strata"] .util-drag-ghost {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1px;
+  grid-column: auto;
+  min-height: 0;
+  padding: 2px 0;
+  border-radius: 14px;
+  background: transparent;
+  text-align: center;
+  animation: none;
+}
+:root[data-ui="strata"] .util-board .util-cap-head, :root[data-ui="strata"] .util-drag-ghost .util-cap-head { display: flex; flex-direction: column; align-items: center; width: 100%; gap: 8px; }
+:root[data-ui="strata"] .util-cap .util-ico, :root[data-ui="strata"] .util-board .util-ico, :root[data-ui="strata"] .util-drag-ghost .util-ico {
+  --stone: 52% 48% 46% 54% / 56% 50% 50% 44%;
+  width: 54px;
+  height: 54px;
+  box-shadow: var(--relief), var(--stone-rim);
+  border-radius: var(--stone);
+  background: var(--grain) var(--rock);
+  color: var(--ink);
+  transition: transform 0.2s var(--spring);
+}
+:root[data-ui="strata"] .util-cap:nth-child(3n+2) .util-ico { --stone: 46% 54% 55% 45% / 50% 58% 42% 50%; }
+:root[data-ui="strata"] .util-cap:nth-child(3n) .util-ico { --stone: 57% 43% 50% 50% / 48% 52% 48% 52%; }
+:root[data-ui="strata"] .util-ico svg { width: 21px; height: 21px; }
+:root[data-ui="strata"] .util-cap.is-live .util-ico { color: #fff; }
+:root[data-ui="strata"] .util-cap.is-live .util-ico.tone-blue { background-color: #1d5c9f; }
+:root[data-ui="strata"] .util-cap.is-live .util-ico.tone-indigo { background-color: #2c3f90; }
+:root[data-ui="strata"] .util-cap.is-live .util-ico.tone-teal { background-color: #1f7558; }
+:root[data-ui="strata"] .util-cap.is-live .util-ico.tone-amber { background-color: #e8b137; color: #14191c; }
+:root[data-ui="strata"] .util-cap.is-live .util-ico.tone-rose { background-color: #8d2c49; }
+:root[data-ui="strata"] .util-cap.is-low .util-ico.tone-amber { background-color: #c23d27; color: #fff; }
+:root[data-ui="strata"] .util-board .util-cap-name, :root[data-ui="strata"] .util-drag-ghost .util-cap-name { width: 100%; font-size: 13.5px; line-height: 1.5; font-weight: 550; color: var(--ink); }
+:root[data-ui="strata"] .util-board .util-cap .util-cap-val,
+:root[data-ui="strata"] .util-drag-ghost .util-cap-val { width: 100%; padding: 0; font-size: 11.5px; font-weight: 450; text-align: center; color: var(--ink-muted); }
+:root[data-ui="strata"] .util-board .util-cap.is-live .util-cap-val { color: var(--ink-mid); font-weight: 500; font-size: 11.5px; }
+:root[data-ui="strata"] .util-board .util-cap.is-low .util-cap-val { color: var(--danger); font-weight: 600; font-size: 11.5px; }
+:root[data-ui="strata"] .util-board .util-cap.is-drag-source { background: transparent; }
+:root[data-ui="strata"] .util-board .util-cap.is-kbd-grab { background: var(--accent-soft); }
+:root[data-ui="strata"] .util-drag-ghost { box-shadow: none; outline: 0; }
+:root[data-ui="strata"] .util-drag-ghost .util-ico { box-shadow: 0 14px 22px -8px rgba(10, 16, 20, 0.45); }
+@media (hover: hover) {
+  :root[data-ui="strata"] .util-cap:hover { background: transparent; }
+  :root[data-ui="strata"] .util-cap:hover .util-ico { transform: translateY(-3px); }
+}
+
+/* ---------- 待办与这一周 ---------- */
+:root[data-ui="strata"] .st-columns { display: grid; gap: 34px; padding: 24px var(--pad) 12px; }
+:root[data-ui="strata"] .st-columns > * { min-width: 0; }
+:root[data-ui="strata"] .st-row-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+:root[data-ui="strata"] .st-link { display: inline-flex; align-items: center; gap: 3px; min-height: 40px; font-size: 14px; font-weight: 600; color: var(--accent); }
+:root[data-ui="strata"] .st-quiet { margin: 6px 0 0; font-size: 14px; color: var(--ink-mid); }
+:root[data-ui="strata"] .st-todo { display: flex; align-items: center; gap: 6px; min-height: 74px; transition: opacity 0.18s; }
+:root[data-ui="strata"] .st-todo + .st-todo { border-top: 1px solid var(--hairline); }
+:root[data-ui="strata"] .st-todo.is-checking { opacity: 0.4; }
+:root[data-ui="strata"] .st-todo-main { flex: 1; min-width: 0; padding: 10px 0; text-align: left; }
+:root[data-ui="strata"] .st-todo-main strong { display: block; font-size: 16px; font-weight: 550; line-height: 1.5; overflow-wrap: anywhere; }
+:root[data-ui="strata"] .st-todo-main small { display: block; margin-top: 4px; line-height: 1.45; font-size: 13px; color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-ui="strata"] .st-due { flex: none; max-width: 36%; overflow-wrap: anywhere; margin-left: 4px; padding: 4px 8px; border-radius: 9px; font-size: 12.5px; line-height: 1.45; color: var(--ink-mid); font-variant-numeric: tabular-nums; }
+:root[data-ui="strata"] .st-todo.is-urgent .st-due { color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); font-weight: 550; }
+:root[data-ui="strata"] .st-todo .note-check { margin: 0 2px 0 -11px; }
+:root[data-ui="strata"] .note-check::before { width: 22px; height: 22px; border-width: 1.75px; border-color: var(--ink-muted); border-radius: 50%; }
+
+:root[data-ui="strata"] .st-cores { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+:root[data-ui="strata"] .st-core { display: flex; flex-direction: column; align-items: center; color: var(--ink-mid); }
+:root[data-ui="strata"] .st-core-body { position: relative; display: block; width: 100%; height: 156px; margin-bottom: 8px; border-radius: 7px 5px 6px 8px; background: var(--grain) var(--rock); overflow: hidden; }
+:root[data-ui="strata"] .st-core-body i { position: absolute; left: 0; right: 0; border-radius: 40% 60% 0 0 / 3px 2px 0 0; }
+:root[data-ui="strata"] .st-core strong { font-size: 13px; font-weight: 550; line-height: 1.3; }
+:root[data-ui="strata"] .st-core small { font-family: var(--num); font-size: 11.5px; font-weight: 560; line-height: 1.5; }
+:root[data-ui="strata"] .st-core.is-today { color: var(--accent); }
+:root[data-ui="strata"] .st-core.is-today strong { font-weight: 750; }
+:root[data-ui="strata"] .st-core.is-today .st-core-body { outline: 2.5px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- 青绿山水 ---------- */
+:root[data-ui="strata"] .st-scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+:root[data-ui="strata"] .st-sun { fill: var(--scene-sun); }
+:root[data-ui="strata"] .st-fold { fill: none; stroke: var(--scene-fold); stroke-width: 1.3; }
+:root[data-ui="strata"] .st-range-far .st-fold { opacity: 0.5; }
+:root[data-ui="strata"] .st-far-top { stop-color: var(--far-a); } :root[data-ui="strata"] .st-far-mid { stop-color: var(--far-b); } :root[data-ui="strata"] .st-far-foot { stop-color: var(--far-c); }
+:root[data-ui="strata"] .st-mid-top { stop-color: var(--mid-a); } :root[data-ui="strata"] .st-mid-mid { stop-color: var(--mid-b); } :root[data-ui="strata"] .st-mid-foot { stop-color: var(--mid-c); }
+:root[data-ui="strata"] .st-near-top { stop-color: var(--near-a); } :root[data-ui="strata"] .st-near-mid { stop-color: var(--near-b); } :root[data-ui="strata"] .st-near-foot { stop-color: var(--near-c); }
+:root[data-ui="strata"] .st-front-top { stop-color: var(--front-a); } :root[data-ui="strata"] .st-front-mid { stop-color: var(--front-b); } :root[data-ui="strata"] .st-front-foot { stop-color: var(--front-c); }
+
+/* ---------- 基岩导航（手机） ---------- */
+:root[data-ui="strata"] .dock-wrap { padding: 0; background: none; }
+:root[data-ui="strata"] .dock, :root[data-ui="strata"][data-theme="dark"] .dock {
+  --pig: var(--bedrock);
+  position: relative;
+  width: 100%;
+  padding: 2px 10px max(env(safe-area-inset-bottom, 0px), 6px);
+  border: 0;
+  border-radius: 0;
+  background: var(--grain) var(--bedrock);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+:root[data-ui="strata"] .dock-tab { height: 54px; gap: 3px; color: var(--bedrock-ink); font-size: 11.5px; }
+:root[data-ui="strata"] .dock-tab.active { color: #fff; }
+:root[data-ui="strata"] .dock-tab.active .dock-ico-pill { background: var(--accent-solid); transform: none; }
+:root[data-ui="strata"] .dock-ico-pill { width: 42px; height: 32px; border-radius: 16px; }
+:root[data-ui="strata"] .stage { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 92px); }
+:root[data-ui="strata"] .stage.no-dock { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 32px); }
+:root[data-ui="strata"] .island-toast { border-radius: 10px; font-size: 14px; }
+
+/* ---------- 通用页面 ---------- */
+:root[data-ui="strata"] .page-native-head, :root[data-ui="strata"] .study-view .page-native-head, :root[data-ui="strata"] .sched-mobile-head, :root[data-ui="strata"] .sub-header {
+  background: var(--sheet-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom: 0;
+}
+:root[data-ui="strata"] .page-native-title { font-size: 27px; font-weight: 750; letter-spacing: 0; }
+:root[data-ui="strata"] .page-native-sub { font-size: 13.5px; color: var(--ink-mid); }
+:root[data-ui="strata"] .sub-header { grid-template-columns: auto minmax(0, 1fr) auto; padding-left: 8px; margin-bottom: 18px; }
+:root[data-ui="strata"] .sub-header h1 { font-size: 21px; font-weight: 750; text-align: left; }
+:root[data-ui="strata"] .group-label, :root[data-ui="strata"] .section-label, :root[data-ui="strata"] .profile-view .profile-sections .group-label {
+  margin-inline: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+:root[data-ui="strata"] .section-label small { font-size: 12.5px; }
+:root[data-ui="strata"] .icon-circle { border-radius: 10px; }
+
+:root[data-ui="strata"] :is(
+  .card, .group-card, .ps-view .group-card, .kpi-strip, .study-xuexitong, .study-exam-list, .study-empty,
+  .palette-atelier, .grades-hero, .exam-hero, .grades-summary, .elec-meter-card, .acct-overview, .status-bar,
+  .ice-hero, .wash-free-hero, .home-calm-card, .ledger-card, .parcel-ticket, .apv-window
+) { border-radius: var(--slab-radius); box-shadow: var(--relief); }
+:root[data-ui="strata"] .btn.btn { border-radius: 12px; font-weight: 620; }
+:root[data-ui="strata"] :is(.inp, .field input, .field select, .field textarea, .pwd-field, .sign-field, .search-bar) { border-radius: 8px; }
+:root[data-ui="strata"] .pill-badge, :root[data-ui="strata"] .study-source-badge, :root[data-ui="strata"] .study-tool-badge { border-radius: 5px; }
+
+/* 二级页：登录卡、摘要卡、票据与输入框统一成石板切角 */
+:root[data-ui="strata"] :is(
+  [class*="-login-card"], [class*="-summary-card"], .pickup-omni, .pickup-empty-card, .pdd-panel, .sf-hub, .fb-compose, .fb-ticket,
+  .exam-ticket, .id-setup-card, .id-pass-card, .wash-order-card, .wash-sku-option, .wash-tiers-box, .wash-empty-tonal, .wash-addon-card,
+  .water-hero, .water-empty, .water-feature-list, .water-acct-bar, .pocket-list, .pocket-cal-wrap, .pocket-empty,
+  .classroom-empty-state, .xxt-task-group, .grades-ledger, .grades-empty, .ticket-pass-box, .import-drop-card, .cs-detail-hero
+) { border-radius: var(--slab-radius); box-shadow: var(--relief); }
+:root[data-ui="strata"] :is(
+  [class*="-input"], .wash-code-field, .water-captcha-btn, .pickup-link-chip, .pdd-link-row, .pdd-wechat-url, .wash-hero-cta, .wash-hero-icon,
+  .wash-tier-chip, .room-chip, .classroom-week-chip, .cs-day-chip, .pds-sign-box, .pds-desc
+) { border-radius: 8px; }
+
+/* 分段选择：一条刻线，选中处压一道颜料 */
+:root[data-ui="strata"] .seg-track { padding: 0; border-radius: 0; background: none; box-shadow: inset 0 -1px 0 var(--hairline-strong); }
+:root[data-ui="strata"] .seg-thumb, :root[data-ui="strata"][data-theme="dark"] .seg-thumb { top: auto; bottom: 0; left: 0; height: 4px; margin: 0; border-radius: 3px 2px 0 0; background: var(--accent); box-shadow: none; }
+:root[data-ui="strata"] .seg-btn { height: 42px; border-radius: 0; font-size: 14.5px; }
+:root[data-ui="strata"] .seg-btn.active { font-weight: 700; }
+:root[data-ui="strata"] .day-seg, :root[data-ui="strata"] .mode-pills { border-radius: 8px; }
+:root[data-ui="strata"] .day-seg button, :root[data-ui="strata"] .mode-pills button { border-radius: 6px; }
+
+/* 顶卡：一整块主石色 */
+:root[data-ui="strata"] .ice-hero { background: var(--grain) var(--accent-solid); padding: 22px 20px; }
+:root[data-ui="strata"] .ice-ripple { display: none; }
+:root[data-ui="strata"] .ice-title { font-size: 21px; font-weight: 700; }
+:root[data-ui="strata"] .ice-big { font-family: var(--num); font-size: 48px; font-weight: 640; letter-spacing: -0.02em; }
+:root[data-ui="strata"] :is(.ice-cta, .ice-round, .ice-badge-ico) { border: 0; border-radius: 8px; background: rgba(8, 14, 18, 0.26); }
+:root[data-ui="strata"] .ice-pill, :root[data-ui="strata"] .ice-pill.ok, :root[data-ui="strata"] .ice-pill.warn { border-radius: 5px; background: rgba(8, 14, 18, 0.26); color: #fff; }
+
+/* 大号数字使用系统原生比例 */
+:root[data-ui="strata"] :is(.grades-gpa-value, .meter-big:not(.muted), .wash-hero-num, .pickup-hero-num strong, .kpi-cell strong, .score-pill, .apv-bcard-big) { font-family: var(--num); font-weight: 640; letter-spacing: -0.02em; }
+:root[data-ui="strata"] .meter-big span { font-family: "PingFang SC", "Noto Sans SC", system-ui, sans-serif; letter-spacing: 0; }
+:root[data-ui="strata"] .meter-big:not(.muted), :root[data-ui="strata"] .grades-gpa-value { font-size: clamp(56px, 17vw, 76px); }
+:root[data-ui="strata"] .score-pill { letter-spacing: -0.02em; }
+
+/* ---------- 课表：每天是一根岩芯 ---------- */
+:root[data-ui="strata"] .wk-wrap { border: 0; border-radius: 0; background: none; overflow: visible; }
+:root[data-ui="strata"] .wk-head { background: none; border: 0; padding-bottom: 4px; }
+:root[data-ui="strata"] .wk-nav h1 { font-size: 27px; font-weight: 750; letter-spacing: 0; }
+:root[data-ui="strata"] .wk-range { font-size: 13px; color: var(--ink-mid); }
+:root[data-ui="strata"] .wk-stepper { background: none; }
+:root[data-ui="strata"] .wk-stepper .icon-circle { width: 34px; height: 34px; }
+:root[data-ui="strata"] .wk-corner strong { font-family: var(--num); color: var(--ink); }
+:root[data-ui="strata"] .wk-corner span { font-size: 10.5px; }
+:root[data-ui="strata"] .wk-day span { font-family: var(--num); font-size: 14px; font-weight: 600; letter-spacing: -0.02em; width: 29px; height: 29px; border-radius: 50%; }
+:root[data-ui="strata"] .wk-day.today span { font-weight: 700; }
+:root[data-ui="strata"] .wk-col, :root[data-ui="strata"] .wk-gutter { border: 0; }
+:root[data-ui="strata"] .wk-col { margin-inline: 2px; background: var(--grain) var(--rock); border-radius: 7px 5px 8px 6px; }
+:root[data-ui="strata"] .wk-col.today { background: var(--grain) color-mix(in srgb, var(--accent) 13%, var(--rock)); }
+:root[data-ui="strata"] .wk-period, :root[data-ui="strata"] .wk-cell { border-bottom-color: transparent; }
+:root[data-ui="strata"] .wk-cell { box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--ink) 6%, transparent); }
+:root[data-ui="strata"] .wk-cell:nth-child(13) { box-shadow: none; }
+:root[data-ui="strata"] .wk-period { gap: 2px; }
+:root[data-ui="strata"] .wk-period strong { font-family: var(--num); font-size: 13px; }
+:root[data-ui="strata"] .wk-period span { font-size: 10.5px; }
+:root[data-ui="strata"] .wk-card, :root[data-ui="strata"][data-theme="dark"] .wk-card {
+  left: 0;
+  right: 0;
+  padding: 7px 5px 6px;
+  border-radius: 40% 60% 3px 3px / 4px 6px 2px 2px;
+  background: var(--grain), linear-gradient(150deg, transparent 35%, rgb(8 18 25 / 8%)), var(--card-fill);
+  box-shadow: var(--stone-rim);
+  color: var(--card-text);
+}
+:root[data-ui="strata"] .wk-wrap.tight-days .wk-card { padding-inline: 4px 2px; }
+:root[data-ui="strata"] .wk-wrap.tight-days .wk-card span { letter-spacing: -0.02em; text-overflow: clip; }
+:root[data-ui="strata"] .wk-card::before { display: none; }
+:root[data-ui="strata"] .wk-card strong { font-size: 12px; font-weight: 600; letter-spacing: 0; line-height: 1.34; }
+:root[data-ui="strata"] .wk-card span { opacity: 1; font-weight: 500; letter-spacing: 0; }
+:root[data-ui="strata"] .wk-card.current, :root[data-ui="strata"][data-theme="dark"] .wk-card.current { box-shadow: 0 0 0 2.5px var(--sheet-bg), 0 0 0 5px var(--ink); filter: none; z-index: 3; }
+:root[data-ui="strata"] .wk-card.current::after { display: none; }
+:root[data-ui="strata"] .wk-card.conflict { box-shadow: inset 0 5px var(--danger); }
+:root[data-ui="strata"] .now-line { left: auto; right: -6px; width: 11px; height: 4px; border-radius: 2px; z-index: 4; box-shadow: 0 0 0 2px var(--sheet-bg); }
+:root[data-ui="strata"] .now-line::before { display: none; }
+:root[data-ui="strata"] .sched-actions .add-primary, :root[data-ui="strata"] .sched-desktop-bar .add-desk { border-radius: 50%; width: 40px; height: 40px; }
+:root[data-ui="strata"] .agenda-day-head { padding-top: 22px; border-bottom: 0; }
+:root[data-ui="strata"] .agenda-day-head strong { font-size: 16px; font-weight: 700; }
+:root[data-ui="strata"] .agenda-bar { width: 12px; height: 42px; border-radius: 5px 4px 6px 4px; }
+:root[data-ui="strata"] .agenda-time { font-family: var(--num); font-weight: 600; }
+:root[data-ui="strata"] .month-cell { border-radius: 8px; font-family: var(--num); font-weight: 560; }
+
+/* ---------- 学习与我的 ---------- */
+:root[data-ui="strata"] .kpi-strip.study-summary {
+  --pig: var(--accent-solid);
+  position: relative;
+  margin: 14px calc(-1 * var(--pad)) 28px;
+  padding: 20px 6px 22px;
+  border-radius: 0;
+  box-shadow: var(--relief);
+  background: var(--grain) var(--accent-solid);
+}
+:root[data-ui="strata"] .kpi-strip.study-summary::before {
+  content: '';
+  position: absolute;
+  inset: -13px 0 auto;
+  height: 14px;
+  background: var(--accent-solid);
+  -webkit-mask: url('./edge.svg') 0 0 / 100% 100% no-repeat;
+  mask: url('./edge.svg') 0 0 / 100% 100% no-repeat;
+}
+:root[data-ui="strata"] .study-summary .kpi-cell span, :root[data-ui="strata"] .study-summary .kpi-cell strong, :root[data-ui="strata"] .study-summary .kpi-sub { color: #fff; }
+:root[data-ui="strata"] .study-summary .kpi-cell strong { font-size: 34px; }
+:root[data-ui="strata"] .study-summary .kpi-cell + .kpi-cell::before { display: none; }
+:root[data-ui="strata"] .study-tool-cap .study-tool-label { font-size: 15px; font-weight: 650; }
+:root[data-ui="strata"] .ps-avatar { border-radius: 50%; width: 56px; height: 56px; }
+:root[data-ui="strata"] .ps-avatar.ready, :root[data-ui="strata"][data-theme="dark"] .ps-avatar.ready { background: var(--grain) var(--accent-solid); color: #fff; }
+:root[data-ui="strata"] .profile-view .profile-id-card { padding: 4px 0 18px; background: none; }
+:root[data-ui="strata"] .profile-view .palette-atelier { padding: 0 0 8px; background: none; }
+:root[data-ui="strata"] .palette-atelier .ui-switcher { border-bottom: 0; margin-bottom: 8px; }
+:root[data-ui="strata"] .ps-atelier-foot { border-top: 0; margin-top: 4px; }
+
+/* 五种主石：直接摆颜料，不画界面缩略图 */
+:root[data-ui="strata"] .palette-strip .palette-chip { padding: 8px 0; background: none; box-shadow: none; }
+:root[data-ui="strata"] .palette-chip .ps-mini-swatch {
+  width: 50px;
+  height: 50px;
+  background: var(--grain) var(--swatch) !important;
+  box-shadow: var(--stone-rim) !important;
+  border-radius: 50%;
+}
+:root[data-ui="strata"] .palette-chip .ps-mini-swatch > * { display: none; }
+:root[data-ui="strata"] .palette-strip .palette-chip.on .ps-mini-swatch { outline: 2.5px solid var(--accent); outline-offset: 3px; }
+:root[data-ui="strata"] .palette-strip .palette-chip.on span { color: var(--accent); font-weight: 700; }
+:root[data-ui="strata"] .swatch-card.palette-chip { padding: 0 0 12px; border-radius: 8px 6px 9px 7px; overflow: hidden; }
+:root[data-ui="strata"] .swatch-card.palette-chip.on { background: var(--card-elev); }
+:root[data-ui="strata"] .swatch-card .swatch-sample { height: 76px; border-radius: 0; background: var(--grain) var(--swatch) !important; }
+:root[data-ui="strata"] .swatch-card .swatch-sample > * { display: none; }
+:root[data-ui="strata"] .swatch-card-title, :root[data-ui="strata"] .swatch-card-desc { padding-inline: 12px; }
+
+/* 点颜料即刻换全局配色，不需要另设预览窗 */
+:root[data-ui="strata"] .appearance-preview, :root[data-ui="strata"] .apv-preview-ctl { display: none; }
+
+/* ---------- 欢迎页 ---------- */
+:root[data-ui="strata"] .welcome-art { background: var(--scene-sky); filter: none; height: calc(clamp(210px, 38svh, 400px) + max(env(safe-area-inset-top, 0px), var(--safe-top-min, 0px))); }
+:root[data-ui="strata"] .welcome-art::after { display: none; }
+:root[data-ui="strata"] .welcome-panel { margin-top: 0; border-radius: 0; box-shadow: none; }
+:root[data-ui="strata"] .welcome-inner h1 { font-weight: 750; letter-spacing: 0; }
+:root[data-ui="strata"] .welcome-mark-wrap { border: 0; background: none; border-radius: 0; }
+:root[data-ui="strata"] .theme-switch, :root[data-ui="strata"] .welcome-update { border: 0; border-radius: 10px; background: var(--sheet-bg); color: var(--ink); backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-ui="strata"] .welcome-alternatives button { border-radius: 9px 7px 10px 8px; }
+
+/* ---------- 桌面 ---------- */
+:root[data-ui="strata"] .st-rail { display: none; }
+@media (min-width: 960px) {
+  :root[data-ui="strata"][data-theme] { --pad: clamp(28px, 3.5vw, 52px); }
+  :root[data-ui="strata"] .st-rail {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    width: clamp(290px, 24vw, 360px);
+    height: 100dvh;
+    background: var(--grain) var(--rock);
+  }
+  :root[data-ui="strata"] .st-rail-top { display: flex; align-items: center; gap: 10px; padding: 20px 14px 16px 20px; }
+  :root[data-ui="strata"] .st-rail-top .brand-mark { width: 34px; height: 34px; }
+  :root[data-ui="strata"] .st-rail-top div { flex: 1; min-width: 0; }
+  :root[data-ui="strata"] .st-rail-top strong { display: block; font-size: 17px; font-weight: 700; line-height: 1.25; }
+  :root[data-ui="strata"] .st-rail-top small { display: block; font-size: 12.5px; color: var(--ink-mid); }
+  :root[data-ui="strata"] .st-drill { position: relative; flex: 1; min-height: 0; margin: 10px 0 30px; }
+  :root[data-ui="strata"] .st-depth span { position: absolute; left: 20px; transform: translateY(-50%); font-family: var(--num); font-size: 11.5px; font-weight: 560; color: var(--ink-muted); line-height: 1; }
+  :root[data-ui="strata"] .st-drill-core { position: absolute; inset: 0 0 0 52px; background: var(--grain) color-mix(in srgb, var(--ink) 7%, var(--rock)); }
+  :root[data-ui="strata"] .st-drill-rest { position: absolute; inset: 0; padding: 22px 16px; display: flex; align-items: flex-start; font-size: 17px; font-weight: 650; }
+  :root[data-ui="strata"] .st-slab { position: absolute; left: 0; right: 0; z-index: 2; }
+  :root[data-ui="strata"] .st-slab .st-band { height: 100%; flex-direction: column; justify-content: center; padding: 2px 16px; overflow: visible; }
+  :root[data-ui="strata"] .st-slab .st-edge { height: 7px; }
+  :root[data-ui="strata"] .st-slab strong { font-size: 15px; font-weight: 650; line-height: 1.3; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :root[data-ui="strata"] .st-slab small { font-size: 12.5px; line-height: 1.35; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :root[data-ui="strata"] .st-now { position: absolute; left: 0; right: 0; z-index: 1; height: 0; border-top: 2.5px solid var(--today-red); pointer-events: none; }
+  :root[data-ui="strata"] .st-now span { position: absolute; left: 0; top: -2.5px; padding: 2px 7px 2px 9px; background: var(--today-red); color: #fff; font-family: var(--num); font-size: 11.5px; font-weight: 640; line-height: 1.3; }
+  :root[data-theme="dark"][data-ui="strata"] .st-now span { color: #14191c; }
+  :root[data-ui="strata"] .st-bedrock { --pig: var(--bedrock); position: relative; flex: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 10px 12px 14px; background: var(--grain) var(--bedrock); }
+  :root[data-ui="strata"] .st-bedrock button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 58px; border-radius: 9px 7px 10px 8px; font-size: 12.5px; font-weight: 550; color: var(--bedrock-ink); transition: background-color 0.16s, color 0.16s; }
+  :root[data-ui="strata"] .st-bedrock button.is-minor { grid-column: span 2; flex-direction: row; gap: 7px; height: 38px; }
+  :root[data-ui="strata"] .st-bedrock button:hover { color: #fff; }
+  :root[data-ui="strata"] .st-bedrock button.on { background: var(--accent-solid); color: #fff; }
+  :root[data-ui="strata"] .st-bedrock button:focus-visible { outline-color: #fff; }
+
+  :root[data-ui="strata"] .stage { margin-left: 0; padding-bottom: 44px; border-radius: 0; box-shadow: none; overflow: clip; }
+  :root[data-ui="strata"] .page-native-head, :root[data-ui="strata"] .sub-header { border-radius: 0; }
+  :root[data-ui="strata"] .sub-header { padding-left: max(calc(var(--pad) - 12px), calc((100% - 960px) / 2 + var(--pad) - 12px)); }
+  :root[data-ui="strata"] .page-native-title, :root[data-ui="strata"] .sched-desktop-bar .wk-nav h1 { font-size: 30px; }
+  :root[data-ui="strata"] .st-head { padding-top: 24px; }
+  :root[data-ui="strata"] .st-head h1 { font-size: 24px; }
+  :root[data-ui="strata"] .st-band.is-surface { flex-direction: row; align-items: flex-end; justify-content: space-between; gap: 40px; padding-block: 24px 46px; }
+  :root[data-ui="strata"] .st-lead { flex: 0 1 auto; min-width: 0; }
+  :root[data-ui="strata"] .st-lead .st-big { margin-bottom: 0; }
+  :root[data-ui="strata"] .st-detail { flex: 0 1 46%; min-width: 0; }
+  :root[data-ui="strata"] .st-big { font-size: clamp(120px, 12vw, 176px); }
+  :root[data-ui="strata"] .st-big.is-clock { font-size: clamp(96px, 9.5vw, 140px); }
+  :root[data-ui="strata"] .st-big small { font-size: 20px; }
+  :root[data-ui="strata"] .st-name { font-size: 34px; }
+  :root[data-ui="strata"] .st-time { width: 110px; font-size: 24px; }
+  :root[data-ui="strata"] .st-rest { height: 380px; }
+  :root[data-ui="strata"] .st-rest-copy { top: 30px; }
+  :root[data-ui="strata"] .st-rest-copy strong { font-size: 34px; }
+  :root[data-ui="strata"] .util-board.is-expanded { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  :root[data-ui="strata"] .st-columns { grid-template-columns: minmax(0, 1.15fr) minmax(300px, 1fr); gap: clamp(36px, 4.5vw, 72px); padding-top: 40px; }
+  :root[data-ui="strata"] .st-core-body { height: 190px; }
+  :root[data-ui="strata"] .wk-wrap .wk-card, :root[data-ui="strata"] .wk-wrap.tight-days .wk-card { padding: 9px 10px 8px; }
+  :root[data-ui="strata"] .wk-card strong { font-size: 14px; }
+  :root[data-ui="strata"] .wk-card span { font-size: 12.5px; }
+  :root[data-ui="strata"] .wk-col { margin-inline: 4px; }
+  :root[data-ui="strata"] .study-summary .kpi-cell { padding-left: calc(var(--pad) - 6px); }
+  :root[data-ui="strata"] .study-summary .kpi-cell strong { font-size: 46px; }
+  :root[data-ui="strata"] .study-view .page-native-body { max-width: none; }
+  :root[data-ui="strata"] .profile-view .profile-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 40px; align-items: start; }
+  :root[data-ui="strata"] .profile-view .profile-section.span-2 { grid-column: auto; }
+  :root[data-ui="strata"] .palette-strip { max-width: 560px; }
+}
+@media (min-width: 860px) {
+  :root[data-ui="strata"] .welcome-art { height: auto; min-height: 100dvh; }
+  :root[data-ui="strata"] .welcome-panel { margin-left: 0; }
+  :root[data-ui="strata"] .theme-switch { background: var(--recess); }
+}
+@media (max-width: 359px) {
+  :root[data-ui="strata"] .util-cap .util-ico, :root[data-ui="strata"] .util-board .util-ico { width: 48px; height: 48px; }
+}
+
+/* 前四项是常用服务。切换展开状态时一直复用同一组可拖动节点。 */
+:root[data-ui="strata"] .util-head { flex-wrap: wrap; gap: 0 6px; }
+:root[data-ui="strata"] .util-head-actions { margin-left: auto; }
+:root[data-ui="strata"] .util-toggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding-inline: 7px 0;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 550;
+}
+:root[data-ui="strata"] .util-board:not(.is-expanded) .util-cap.is-extra-tile { display: none; }
+:root[data-ui="strata"] .util-cap:not(.is-live) .util-ico {
+  background-color: color-mix(in srgb, var(--stone-color, var(--accent)) 14%, var(--card-elev));
+  color: color-mix(in srgb, var(--stone-color, var(--accent)) 68%, var(--ink));
+}
+:root[data-ui="strata"] .tone-amber { --stone-color: #b27615; }
+:root[data-ui="strata"] .tone-blue { --stone-color: #2362a3; }
+:root[data-ui="strata"] .tone-teal { --stone-color: #1f785c; }
+:root[data-ui="strata"] .tone-indigo { --stone-color: #555598; }
+:root[data-ui="strata"] .tone-rose { --stone-color: #ae4252; }
+:root[data-ui="strata"] .util-board .util-cap .util-cap-val { line-height: 1.55; }
+:root[data-ui="strata"] .util-board .util-cap .util-cap-name { text-align: center; }
+:root[data-ui="strata"] .st-section > .st-band > .st-edge { filter: drop-shadow(0 -3px 3px rgb(16 23 35 / 9%)); }
+:root[data-ui="strata"] .st-section { box-shadow: 0 10px 18px -18px rgb(13 33 45 / 48%); }
+:root[data-ui="strata"] .st-core-body { box-shadow: var(--stone-rim); }
+:root[data-ui="strata"] .st-h2 span { font-size: 15px; font-weight: 520; font-variant-numeric: tabular-nums; }
+:root[data-ui="strata"] .note-check.done::before { background: var(--accent-solid); border-color: var(--accent-solid); }
+:root[data-ui="strata"] .note-check.done { color: white; }
+@media (max-width: 359px) {
+  :root[data-ui="strata"] .util-head .util-sort-hint { display: none; }
+}
+@media (max-width: 479px) {
+  :root[data-ui="strata"] .st-columns { gap: 26px; }
+  :root[data-ui="strata"] .st-todo-main strong { font-size: 15.5px; }
+  :root[data-ui="strata"] .st-due { padding-inline: 6px; }
+  :root[data-ui="strata"] .st-todo { gap: 4px; }
+  :root[data-ui="strata"] .util-board .util-cap-name { font-size: clamp(12px, 3.5vw, 14px); }
+}
+@media (min-width: 960px) {
+  :root[data-ui="strata"] .util-board:not(.is-expanded) .util-cap,
+  :root[data-ui="strata"] body:has(.util-board:not(.is-expanded)) .util-drag-ghost {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    column-gap: 12px;
+    align-content: center;
+    text-align: left;
+  }
+  :root[data-ui="strata"] .util-board:not(.is-expanded) .util-cap-head,
+  :root[data-ui="strata"] body:has(.util-board:not(.is-expanded)) .util-drag-ghost .util-cap-head { display: contents; }
+  :root[data-ui="strata"] .util-board:not(.is-expanded) .util-ico,
+  :root[data-ui="strata"] body:has(.util-board:not(.is-expanded)) .util-drag-ghost .util-ico { grid-area: 1 / 1 / 3 / 2; }
+  :root[data-ui="strata"] .util-board:not(.is-expanded) .util-cap .util-cap-name,
+  :root[data-ui="strata"] body:has(.util-board:not(.is-expanded)) .util-drag-ghost .util-cap-name { align-self: end; text-align: left; font-size: 15px; }
+  :root[data-ui="strata"] .util-board:not(.is-expanded) .util-cap .util-cap-val,
+  :root[data-ui="strata"] body:has(.util-board:not(.is-expanded)) .util-drag-ghost .util-cap-val { align-self: start; text-align: left; font-size: 13px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui="strata"] :is(.st-section > *, .st-sediment, .st-todo, .util-ico, .st-bedrock button) {
+    transition: none;
+    animation: none;
+  }
+}

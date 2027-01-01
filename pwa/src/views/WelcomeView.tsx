@@ -5,11 +5,12 @@ import { ArrowRight, Eye, EyeOff, FileUp, Loader2, LockKeyhole, Moon, Play, Refr
 import '../styles/welcome.css'
 
 export function WelcomeView({
-  onLogin, onEnterDemo, onOpenImport, onToggleTheme, offline, onUpdate, storageNotice,
+  onLogin, onEnterDemo, onOpenImport, onToggleTheme, offline, onUpdate, storageNotice, art,
 }: {
   offline: boolean
   onUpdate?: () => void
   storageNotice?: ComponentChildren
+  art?: ComponentChildren
   onLogin: (account: string, password: string) => Promise<void>
   onEnterDemo: () => void
   onOpenImport: () => void
@@ -45,7 +46,7 @@ export function WelcomeView({
 
   return (
     <main class="welcome">
-      <div class="welcome-art" aria-hidden="true" />
+      <div class="welcome-art" aria-hidden="true">{art}</div>
       {onUpdate && <button type="button" class="welcome-update" onClick={onUpdate} disabled={busy}>
         <RefreshCw size={15} />立即更新
       </button>}

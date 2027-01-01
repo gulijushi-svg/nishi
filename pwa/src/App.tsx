@@ -24,7 +24,8 @@ import {
   mergeSyncedWithManual,
   stashManualRecords,
 } from '../academicState.js'
-import { applyAppearance, buildCourseColorMap, loadAppearance, type PaletteId, type ThemeMode } from './theme'
+import { applyAppearance, buildCourseColorMap, loadAppearance, type PaletteId, type ThemeMode, type InterfaceId } from './theme'
+import * as StrataViews from './strata'
 import { BottomSheet } from './components/BottomSheet'
 import { ToastPill } from './components/Primitives'
 import { QrScanner } from './components/QrScanner'
@@ -186,6 +187,15 @@ export function App() {
 
   // 外观配色（同步解析深浅色，确保桌面天光栏与欢迎页图标状态实时一致）
   const [appearance, setAppearance] = useState(loadAppearance)
+  const Strata = appearance.ui === 'strata' ? StrataViews : undefined
+  const changeInterface = (ui: InterfaceId) => setAppearance(a => ({ ...a, ui }))
+  // Remember explicit theme links once. Later choices must survive reloads.
+  useEffect(() => {
+    const url = new URL(location.href)
+    if (!url.searchParams.has('ui')) return
+    url.searchParams.delete('ui')
+    history.replaceState(history.state, '', url)
+  }, [])
   const [resolvedDark, setResolvedDark] = useState(() => {
     if (appearance.mode === 'dark') return true
     if (appearance.mode === 'light') return false
@@ -316,9 +326,9 @@ export function App() {
 
   // 应用 5 套泥石主题与系统深浅监听
   useLayoutEffect(() => {
-    setResolvedDark(applyAppearance(appearance.palette, appearance.mode))
+    setResolvedDark(applyAppearance(appearance.palette, appearance.mode, appearance.ui))
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)')
-    const onSys = () => setResolvedDark(applyAppearance(appearance.palette, appearance.mode))
+    const onSys = () => setResolvedDark(applyAppearance(appearance.palette, appearance.mode, appearance.ui))
     mq?.addEventListener?.('change', onSys)
     return () => mq?.removeEventListener?.('change', onSys)
   }, [appearance])
@@ -760,7 +770,7 @@ export function App() {
     }
     if (remove) showToast('已删除取件记录')
   }
-  const colorMap = useMemo(() => buildCourseColorMap(state.courses), [state.courses])
+  const colorMap = useMemo(() => buildCourseColorMap(state.courses, appearance.ui), [state.courses, appearance.ui])
   const courseNames = useMemo(() => [...new Set(state.courses.map(c => c.name))], [state.courses])
 
   const visibleExamChanges = examChanges && examChanges.account === state.teachingAccount
@@ -830,6 +840,7 @@ export function App() {
     return (
       <>
         <WelcomeView
+          art={Strata && <Strata.Landscape id="welcome" />}
           onLogin={handleTeachingLogin}
           storageNotice={storageNotice}
           offline={offline}
@@ -854,10 +865,12 @@ export function App() {
   const starredWaterDev = waterDevices.find(d => d.id === state.starredWater) || waterDevices[0]
   const washFreeCount = washHome ? washHome.devices.filter(d => isWashDeviceFree(Number(d.workStatus))).length : null
 
+  const Rail = Strata?.CoreRail ?? HorizonRail
+  const HomeTab = Strata?.StrataHome ?? HomeView
+
   return (
     <div class="app-shell">
-      {/* 桌面端全景固定湖畔天光画布 */}
-      <HorizonRail
+      <Rail
         state={state}
         tab={tab}
         sub={sub}
@@ -892,7 +905,7 @@ export function App() {
         )}
 
         {sub === null && tab === 'home' && (
-          <HomeView
+          <HomeTab
             examChanges={visibleExamChanges}
             state={homeState}
             accounts={accounts}
@@ -948,6 +961,8 @@ export function App() {
           <ProfileTabView
             state={state}
             accounts={accounts}
+            ui={appearance.ui}
+            onChangeInterface={changeInterface}
             palette={appearance.palette}
             mode={appearance.mode}
             repliedCount={repliedCount}
@@ -1108,6 +1123,8 @@ export function App() {
 
         {sub === 'appearance' && (
           <AppearancePage
+            ui={appearance.ui}
+            onChangeInterface={changeInterface}
             palette={appearance.palette}
             mode={appearance.mode}
             onChangePalette={(palette: PaletteId) => setAppearance(a => ({ ...a, palette }))}
@@ -1134,6 +1151,7 @@ export function App() {
       {/* 移动端悬浮胶囊毛玻璃底部 Tab 栏（二级页平滑收起） */}
       <div class={`dock-wrap ${sub ? 'hidden' : ''}`}>
         <nav class="dock" aria-label="底部导航">
+          {Strata && <Strata.Bedding seed="bedrock" />}
           {([
             ['home', '首页', Home],
             ['schedule', '日程', Calendar],

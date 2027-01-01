@@ -1,0 +1,142 @@
+/* 日程、学习和个人页使用相同的纸面、色层和文字比例。 */
+:root[data-ui="strata"] :is(.page-native-head, .sched-mobile-head, .sub-header) {
+  box-shadow: 0 1px 0 var(--hairline);
+}
+:root[data-ui="strata"] :is(.page-native-title, .sched-mobile-head .wk-nav h1, .sub-header h1) {
+  font-weight: 660;
+  line-height: 1.32;
+}
+:root[data-ui="strata"] .sub-header .icon-circle { border-radius: 50%; }
+:root[data-ui="strata"] .sub-header .icon-circle:active { background: var(--recess); }
+:root[data-ui="strata"] :is(.study-summary, .ice-hero, .kpi-strip.study-summary) {
+  background: var(--grain), radial-gradient(105% 95% at 105% 140%, #0000 73%, #ffffff1c 74%, #0000 75%),
+    radial-gradient(105% 100% at 100% 130%, #0000 78%, #ffffff24 79%, #0000 80%),
+    linear-gradient(171deg, transparent 25%, #0002), var(--accent-solid);
+}
+:root[data-ui="strata"] .study-summary .kpi-cell strong {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  line-height: 1.16;
+}
+:root[data-ui="strata"] .study-summary .kpi-cell .kpi-sub { font-size: 12px; line-height: 1.55; }
+/* Echo the thin strata above the course bands without obscuring page controls. */
+:root[data-ui="strata"] .sub-header { box-shadow: none; }
+:root[data-ui="strata"] .sub-header::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -5px;
+  height: 7px;
+  pointer-events: none;
+  background: var(--grain), color-mix(in srgb, var(--accent) 12%, var(--rock));
+  -webkit-mask: url('./edge.svg') 0 0 / 100% 100% no-repeat;
+  mask: url('./edge.svg') 0 0 / 100% 100% no-repeat;
+  transform: rotate(180deg);
+}
+:root[data-ui="strata"] .sub-header h1 { overflow-wrap: anywhere; white-space: normal; }
+:root[data-ui="strata"] .sub-header .icon-circle { width: 42px; height: 42px; }
+:root[data-ui="strata"] :is(.grade-form, .room-group, .study-tools-grid .study-tool-cap) {
+  border-radius: var(--slab-radius);
+  box-shadow: var(--relief);
+}
+:root[data-ui="strata"] .study-view .study-tools-grid .study-tool-cap {
+  background: var(--card-elev);
+  padding: 15px 16px;
+  border-radius: var(--slab-radius);
+  gap: 12px;
+}
+:root[data-ui="strata"] :is(.study-tool-top, .group-row) .ps-row-icon:not(.danger) {
+  color: var(--accent);
+  background: var(--grain) var(--accent-soft);
+  box-shadow: var(--stone-rim);
+  border-radius: 50%;
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+:root[data-ui="strata"] .study-view .study-tool-cap:nth-child(2) { --tile-hue: #b3492e; }
+:root[data-ui="strata"] .study-view .study-tool-cap:nth-child(3) { --tile-hue: #88651b; }
+:root[data-ui="strata"] .study-view .study-tool-cap:nth-child(4) { --tile-hue: #24735a; }
+:root[data-ui="strata"] .study-tool-top .ps-row-icon.accent {
+  background-color: color-mix(in srgb, var(--tile-hue, var(--accent)) 16%, var(--card-elev));
+  color: color-mix(in srgb, var(--tile-hue, var(--accent)) 64%, var(--ink));
+}
+:root[data-ui="strata"] :is(.water-login-icon, .wash-login-icon, .pocket-login-icon, .classroom-login-icon,
+  .xxt-login-icon, .pickup-empty-ico, .wash-hero-icon, .exam-date-block, .home-exam-date) {
+  background-image: var(--grain);
+  box-shadow: var(--stone-rim);
+}
+:root[data-ui="strata"] :is(.water-login-icon, .wash-login-icon, .pocket-login-icon, .classroom-login-icon,
+  .xxt-login-icon, .pickup-empty-ico, .wash-hero-icon) {
+  border-radius: 50%;
+  flex: none;
+}
+:root[data-ui="strata"] .water-feature-list { box-shadow: none; }
+:root[data-ui="strata"] .group-row { min-height: 62px; padding-block: 14px; }
+:root[data-ui="strata"] .group-row strong { font-size: 15px; font-weight: 550; line-height: 1.48; }
+:root[data-ui="strata"] .group-row small { font-size: 13px; line-height: 1.52; margin-top: 4px; }
+:root[data-ui="strata"] .profile-view .profile-id-card { padding: 20px 0; }
+:root[data-ui="strata"] .profile-view .profile-sections .group-card { background: var(--card-elev); border: 0; }
+:root[data-ui="strata"] .profile-view .profile-sections .group-row { padding-inline: 14px; }
+:root[data-ui="strata"] .ui-switcher { gap: 16px; }
+:root[data-ui="strata"] .ui-switcher strong { font-size: 16px; }
+:root[data-ui="strata"] .ui-switcher small { font-size: 12.5px; line-height: 1.55; }
+:root[data-ui="strata"] .ui-switcher .ui-thumb { box-shadow: var(--relief); }
+:root[data-ui="strata"] .ui-switcher .ui-thumb.is-strata i { background-image: var(--grain); }
+:root[data-ui="strata"] .ui-switcher .on .ui-thumb::after {
+  content: '✓';
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  font-weight: 700;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--card-elev);
+  box-shadow: var(--relief);
+}
+:root[data-ui="strata"] .wk-card { font-variant-numeric: tabular-nums; }
+:root[data-ui="strata"] .wk-period span { font-variant-numeric: tabular-nums; line-height: 1.4; }
+:root[data-ui="strata"] .wk-col { box-shadow: inset 0 1px 2px rgb(15 28 36 / 7%); }
+:root[data-ui="strata"] .wk-col:not(.today) { background-color: color-mix(in srgb, var(--rock), var(--sheet-bg) 38%); }
+:root[data-ui="strata"] .wk-card.current { outline: 2px solid var(--ink); outline-offset: 1px; }
+:root[data-ui="strata"] :is(.grades-hero, .exam-hero, .elec-meter-card, .acct-overview, .cs-detail-hero) {
+  --stratum: color-mix(in srgb, var(--accent) 5%, transparent);
+  background:
+    radial-gradient(86% 125px at 100% -30px, var(--stratum) 61%, transparent 62%),
+    radial-gradient(95% 180px at 96% -52px, var(--stratum) 72%, transparent 73%),
+    radial-gradient(110% 210px at 96% -40px, var(--stratum) 77%, transparent 78%),
+    var(--card-elev);
+}
+:root[data-ui="strata"] :is(.exam-countdown strong, .exam-date-day, .grades-gpa-value, .meter-big, .wash-hero-num) {
+  font-family: var(--num);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.12;
+  letter-spacing: -0.018em;
+}
+:root[data-ui="strata"] :is(.cs-form, .sub-pad) :is(input, textarea, select) { font-size: 16px; }
+:root[data-ui="strata"] .sheet-panel { background: var(--sheet-bg); }
+:root[data-ui="strata"] .sheet-head h2 { font-size: 18px; line-height: 1.4; }
+:root[data-ui="strata"] .sheet-handle { background: var(--ink-muted); }
+:root[data-ui="strata"] .sheet-body :is(.btn, .inp) { min-height: 44px; }
+:root[data-ui="strata"] .btn.primary { box-shadow: var(--relief); }
+@media (max-width: 400px) {
+  :root[data-ui="strata"] .profile-view .palette-chip .ps-mini-swatch { width: 42px; height: 42px; }
+  :root[data-ui="strata"] .study-summary .kpi-cell strong { font-size: clamp(26px, 8.5vw, 34px); }
+}
+
+/* Same exam timeline, timestamp and change notes as the Lake home. */
+:root[data-ui="strata"] .st-home .home-next-exam {
+  width: calc(100% - 2 * var(--pad));
+  margin: 22px var(--pad) 0;
+  border: 1px solid color-mix(in srgb, var(--exam-tone) 19%, transparent);
+  border-radius: 17px;
+  box-shadow: 0 3px 2px #10181705, 0 7px 18px #10181708;
+  order: initial;
+}
+:root[data-ui="strata"] .st-home .home-exam-date { border-radius: 12px; }
+:root[data-ui="strata"] .st-home .home-exam-copy strong { font-weight: 650; }

@@ -22,6 +22,7 @@ type PointerSession = {
   w: number
   h: number
   started: boolean
+  released: boolean
   ghost: HTMLElement | null
   visibleIds: HomeServiceId[]
   slots: SlotRect[]
@@ -62,6 +63,9 @@ function isTileVisible(el: HTMLElement): boolean {
 
 export function useServiceReorder(options: Options = {}) {
   const [order, setOrder] = useState<HomeServiceId[]>(() => readServiceOrder())
+  // 镜像最新 order 供全局 pointerup 闭包读取
+  const orderRef = useRef(order)
+  orderRef.current = order
   const [dragId, setDragId] = useState<HomeServiceId | null>(null)
   const [kbdGrabId, setKbdGrabIdState] = useState<HomeServiceId | null>(null)
   const kbdGrabRef = useRef<HomeServiceId | null>(null)
@@ -95,8 +99,10 @@ export function useServiceReorder(options: Options = {}) {
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== HOME_SERVICE_ORDER_KEY && e.key !== null) return
+      const updated = readServiceOrder()
+      if (sessionRef.current) sessionRef.current.initialOrder = updated
       flipEnabledRef.current = true
-      setOrder(readServiceOrder())
+      setOrder(updated)
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
@@ -235,18 +241,24 @@ export function useServiceReorder(options: Options = {}) {
   }, [announce, measureLayoutSlots, positionGhost])
 
   const cancelPointerSession = useCallback((s: PointerSession) => {
+    // During a drag the order is only a preview. A cancelled gesture must
+    // not leave a different set of shortcuts on screen until the next reload.
+    if (s.started && !s.released) {
+      orderRef.current = s.initialOrder
+      commitOrder(s.initialOrder, false)
+      announce('已取消服务排序')
+    }
     teardownSession(s)
     setDragId(null)
-  }, [teardownSession])
+  }, [announce, commitOrder, teardownSession])
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
       const s = sessionRef.current
-      if (!s || e.pointerId !== s.pointerId) return
+      if (!s || s.released || e.pointerId !== s.pointerId) return
       if (!s.started) {
         const dist = Math.hypot(e.clientX - s.startX, e.clientY - s.startY)
-        const threshold = s.pointerType === 'mouse' ? 8 : 8
-        if (dist <= threshold) return
+        if (dist <= 8) return
         if (s.pointerType === 'mouse') activatePointerDrag(s)
         else {
           cancelPointerSession(s)
@@ -256,7 +268,7 @@ export function useServiceReorder(options: Options = {}) {
       }
       e.preventDefault()
       s.hasMoved = true
-      positionGhost(s, e.clientX, e.clientY)
+      positionGhost(s, e.clientX, e.clientY, prefersReducedMotion() ? 1 : 1.06)
 
       // 用纯布局槽位（不受 FLIP transform 影响）做命中检测；棋盘顶部随页面滚动偏移
       const boardRect = boardRef.current?.getBoundingClientRect()
@@ -284,26 +296,22 @@ export function useServiceReorder(options: Options = {}) {
 
     const finishPointer = (e: PointerEvent, cancelled: boolean) => {
       const s = sessionRef.current
-      if (!s || e.pointerId !== s.pointerId) return
-      if (!s.started) {
-        cancelPointerSession(s)
-        return
-      }
+      if (!s || s.released || e.pointerId !== s.pointerId) return
+      if (cancelled || !s.started) return cancelPointerSession(s)
 
-      // 落点瞬间的可见槽位（拖拽原位置位格已 FLIP 到新槽位，取新位置更准）
-      let landingRect: SlotRect | null = null
-      if (!cancelled) {
-        const measured = measureLayoutSlots()
-        const idx = measured.ids.indexOf(s.id)
-        if (idx >= 0) landingRect = measured.rects[idx]
-        writeServiceOrder(orderRef.current)
-      }
-
-      // 仅在拖动确实移动过指针或改变过顺序时抑制随后的合成 click；原地长按松手仍正常打开服务
+      // Commit once on release. Movement or a blur during the landing
+      // animation must not undo a drop that has already been saved.
+      s.released = true
+      const measured = measureLayoutSlots()
+      const landingRect = measured.rects[measured.ids.indexOf(s.id)]
       const changedOrder = orderRef.current.some((v, i) => v !== s.initialOrder[i])
+      if (changedOrder) writeServiceOrder(orderRef.current)
+
+      // 原地长按松手仍正常打开服务，拖动后的合成点击不应打开服务。
       if (s.hasMoved || changedOrder) {
         suppressClickRef.current = { id: s.id, until: performance.now() + 260 }
         const blockClick = (ce: MouseEvent) => {
+          if (!(ce.target instanceof Element) || !ce.target.closest('.util-cap')) return
           ce.preventDefault()
           ce.stopPropagation()
           window.removeEventListener('click', blockClick, true)
@@ -318,7 +326,7 @@ export function useServiceReorder(options: Options = {}) {
       }
 
       const reduced = prefersReducedMotion()
-      if (!cancelled && s.ghost && landingRect && !reduced && typeof s.ghost.animate === 'function') {
+      if (s.ghost && landingRect && !reduced && typeof s.ghost.animate === 'function') {
         const ghostLeft = parseFloat(s.ghost.style.left)
         const ghostTop = parseFloat(s.ghost.style.top)
         const endDx = landingRect.left - ghostLeft
@@ -338,7 +346,7 @@ export function useServiceReorder(options: Options = {}) {
       } else {
         finish()
       }
-      if (!cancelled) announce('已调整服务顺序')
+      announce(changedOrder ? '已调整服务顺序' : '服务顺序未变')
     }
 
     const onPointerUp = (e: PointerEvent) => finishPointer(e, false)
@@ -372,10 +380,6 @@ export function useServiceReorder(options: Options = {}) {
     }
   }, [activatePointerDrag, cancelPointerSession, measureLayoutSlots, positionGhost, teardownSession, announce])
 
-  // 镜像最新 order 供全局 pointerup 闭包读取
-  const orderRef = useRef(order)
-  orderRef.current = order
-
   const onTilePointerDown = useCallback((id: HomeServiceId, e: PointerEvent) => {
     if (e.button !== 0 || e.isPrimary === false) return
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
@@ -393,6 +397,7 @@ export function useServiceReorder(options: Options = {}) {
       w: r.width,
       h: r.height,
       started: false,
+      released: false,
       ghost: null,
       visibleIds: [],
       slots: [],

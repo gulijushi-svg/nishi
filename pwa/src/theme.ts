@@ -1,8 +1,12 @@
 // 泥石 v6 视觉引擎：5 套原生主题 × 深浅双态，联动全出血湖畔天光（--sky-a/b）、连续纸页（--sheet-bg）与矿物课表色阶。
 import type { CourseBlock } from './types'
+import { MINERAL_COURSE_COLORS, MINERAL_PALETTES } from './strata/mineral'
 
 export type PaletteId = 'classic' | 'pine' | 'mist' | 'paper' | 'obsidian'
 export type ThemeMode = 'system' | 'dark' | 'light'
+export type InterfaceId = 'lake' | 'strata'
+
+export interface Appearance { palette: PaletteId; mode: ThemeMode; ui: InterfaceId }
 
 export interface PaletteMeta {
   id: PaletteId
@@ -338,29 +342,39 @@ export const PALETTES: PaletteMeta[] = [
 
 const THEME_PREF_KEY = 'nishi.pwa.appearance'
 
-export function loadAppearance(): { palette: PaletteId; mode: ThemeMode } {
-  try {
-    const raw = JSON.parse(localStorage.getItem(THEME_PREF_KEY) || '{}')
-    const palette = PALETTES.some(p => p.id === raw.palette) ? (raw.palette as PaletteId) : 'classic'
-    const mode: ThemeMode = raw.mode === 'light' || raw.mode === 'dark' || raw.mode === 'system' ? raw.mode : 'system'
-    return { palette, mode }
-  } catch {
-    return { palette: 'classic', mode: 'system' }
+const isInterface = (v: unknown): v is InterfaceId => v === 'lake' || v === 'strata'
+
+export const palettesFor = (ui: InterfaceId) => ui === 'strata' ? MINERAL_PALETTES : PALETTES
+
+// 链接里的 ?ui=strata / ?ui=lake 优先于本机偏好，便于直接分享某一套界面。
+export function loadAppearance(): Appearance {
+  let raw: Partial<Appearance> = {}
+  try { raw = JSON.parse(localStorage.getItem(THEME_PREF_KEY) || '{}') || {} } catch { /* 使用默认外观 */ }
+  const linked = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('ui') : null
+  return {
+    palette: PALETTES.some(p => p.id === raw.palette) ? raw.palette as PaletteId : 'classic',
+    mode: raw.mode === 'light' || raw.mode === 'dark' ? raw.mode : 'system',
+    ui: isInterface(linked) ? linked : isInterface(raw.ui) ? raw.ui : 'strata',
   }
 }
 
-export function applyAppearance(palette: PaletteId, mode: ThemeMode): boolean {
+let activeInterface: InterfaceId = 'strata'
+
+export function applyAppearance(palette: PaletteId, mode: ThemeMode, ui: InterfaceId = 'strata'): boolean {
+  activeInterface = ui
   const sysDark = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
   const dark = mode === 'dark' || (mode === 'system' && sysDark)
-  const spec = PALETTES.find(p => p.id === palette) || PALETTES[0]
+  const palettes = palettesFor(ui)
+  const spec = palettes.find(p => p.id === palette) || palettes[0]
   const vars = dark ? spec.dark : spec.light
   const root = document.documentElement
   root.dataset.theme = dark ? 'dark' : 'light'
   root.dataset.palette = palette
+  root.dataset.ui = ui
   for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
   const meta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null
   if (meta && vars['--meta-color']) meta.content = vars['--meta-color']
-  try { localStorage.setItem(THEME_PREF_KEY, JSON.stringify({ palette, mode })) } catch { /* ignore */ }
+  try { localStorage.setItem(THEME_PREF_KEY, JSON.stringify({ palette, mode, ui })) } catch { /* ignore */ }
   return dark
 }
 
@@ -400,7 +414,8 @@ export const COURSE_PALETTES: CourseColor[] = COURSE_SPECS.map(({ h, lightTextL,
   darkTitle: `hsl(${darkH} 74% 89%)`,
 }))
 
-export function buildCourseColorMap(courses: CourseBlock[]): Map<string, CourseColor> {
+export function buildCourseColorMap(courses: CourseBlock[], ui: InterfaceId = activeInterface): Map<string, CourseColor> {
+  const colors = ui === 'strata' ? MINERAL_COURSE_COLORS : COURSE_PALETTES
   const byName = new Map<string, Set<number>>()
   for (const c of courses) {
     if (!byName.has(c.name)) byName.set(c.name, new Set())
@@ -419,13 +434,13 @@ export function buildCourseColorMap(courses: CourseBlock[]): Map<string, CourseC
         if (otherWeeks.has(w)) { used.add(idx); break }
       }
     }
-    let chosen = i % COURSE_PALETTES.length
-    for (let k = 0; k < COURSE_PALETTES.length; k++) {
+    let chosen = i % colors.length
+    for (let k = 0; k < colors.length; k++) {
       if (!used.has(k)) { chosen = k; break }
     }
     assigned.set(name, chosen)
   }
   const out = new Map<string, CourseColor>()
-  for (const [name, idx] of assigned.entries()) out.set(name, COURSE_PALETTES[idx])
+  for (const [name, idx] of assigned.entries()) out.set(name, colors[idx])
   return out
 }

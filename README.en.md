@@ -27,10 +27,10 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2027-01-01 21:16 (UTC+8)`
-- **Branch / HEAD** `release/campus-pwa` at deployed code `b0b0b64` plus this documentation update
-- **Working Tree** This follow-up records deployment and verification results in the engineering guide only.
-- **Updated By** OpenAI Codex verified the latest PWA release over HTTPS.
+- **Last Updated** `2027-01-01 21:30 (UTC+8)`
+- **Branch / HEAD** `release/campus-pwa` @ `d98364c` plus the reviewed Strata interface
+- **Working Tree** PWA interface, shared home data, interaction tests and this guide. The server and deployment workflow are unchanged.
+- **Updated By** OpenAI Codex integrated the recovered Strata design into the current PWA release.
 
 ### Component Status Matrix
 
@@ -40,9 +40,9 @@
 | **iOS App** | `ios/` | `1.3.3` (`56`), Swift 5.9, iOS 17+ (`NishiCore` + `NishiApp` + `NishiWidget`) | Stable / Active | Not re-run in this doc turn (macOS/Swift toolchain required) | Tracked; macOS CI builds unsigned & sideload IPAs | Unsigned IPAs require user signing; see `ios/CURSOR_HANDOFF.md` for area ownership |
 | **HarmonyOS App** | `harmony/` | `1.3.2` (`60`), `nishi.harmon.zznu`, ArkTS / ArkUI API 12 | Active on `main` (matches `origin/main` native code) | `TZ=Asia/Shanghai node harmony/scripts/check.mjs`: **513/513 passed** on merged `main` (2026-12-27) | Merged to `main`; `harmony/**` unchanged vs `origin/main` so Harmony CI does not re-trigger on push | Version behind Android (`1.3.2` vs `1.3.5`); unsigned HAP cannot install on regular devices directly |
 | **NishiLang (`nishic`)** *(branch `chore/per-workspace-env` only)* | `tools/nishilang/`, `nishi-spec/` | Node.js 22.18+, 6 modules / 36 generated files | **Removed from `main`** (excluded per user request `no nishilang`); retained on `chore/per-workspace-env` | Revert verified: 0 `nishi-spec/`, `tools/nishilang/` or `*/generated/` files tracked on `main`; 0 code references to `NishiRollout` | Present on `origin/chore/per-workspace-env` only; not on `origin/main` | Re-merging NishiLang into `main` later requires re-syncing generated specs with `origin/main` native security/bug fixes first |
-| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 | Live on `b0b0b64` | Concurrent saves, estimated schedules, exam updates and backup import safeguards passed the release suite. | [Production run 53143544041](https://github.com/gulijushi-svg/nishi/actions/runs/53143544041) | Physical devices and real student accounts were outside this verification. |
+| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 | Strata default verified locally | Four pinned services with expandable sorting, shared exam reminders, theme switching, offline upgrades and 48 WebKit renders passed. | Production remains on `b0b0b64` until deployment. | No physical-device or live student account test. |
 | **PWA Electricity Cloud Function** | `pwa/deploy/electricity-fc-function.mjs`, `pwa/deploy/build-electricity.mjs` | Tencent SCF Guangzhou, Node.js 24.11, 128 MB | Live and tracked locally | ZIP tests passed (`build:electricity` clean of `ilife798.com`). Live `POST /api/electricity/zones` (`{}`) returned HTTP 200 with 3 campuses (`西校区`, `主分区`, `东校区`) after the `nishi-pwa` restart on 2026-12-27. | Existing `nishi-electricity` SCF function remains in use (not re-uploaded; SCF handler unchanged). Locally rebuilt ZIP only verified by tests. | Uses the default HTTPS Function URL. See section 8 for the proposed migration. |
-| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | [PWA checks](https://github.com/gulijushi-svg/nishi/actions/runs/53114479260) passed on `b0b0b64` | Both the checks and the deployment passed 401/401. The [Gitee mirror](https://github.com/gulijushi-svg/nishi/actions/runs/53114479214) succeeded. | Production assets matched the reviewed build. | No outstanding rollout failures. |
+| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | Local suites passed 415/415 per time zone | Type checks, both builds and synthetic browser verification passed. | Hosted verification pending for the interface change. | Verify both release mirrors and production. |
 | **Orca Workspace Recipe** | `orca.yaml`, `scripts/orca-vm/` | Local Windows Orca runtime + Android SDK bootstrap | Active | Last commits on `chore/per-workspace-env` (`788d5da`) | Tracked on `chore/per-workspace-env` | Branch not yet merged into `main` |
 
 ---
@@ -312,6 +312,22 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2027-01-01 21:30 (UTC+8) — OpenAI Codex
+- **Branch / Base Commit** `release/campus-pwa` @ `d98364c` (clean before the interface changes)
+- **Scope** `pwa/src/strata/`, `theme.ts`, `main.tsx`, `admin.tsx`, `App.tsx`, `components/InterfaceSwitch.tsx`, `useHomeToday.ts`, `useServiceReorder.ts`, home and welcome views, profile and appearance views, styles and the `home-services`, `profile-study-ui` and `strata-ui` test files.
+- **Changes**
+  - Adapted the recovered Strata design to the release branch. Existing color and display-mode preferences carry over. An explicit Lake preference wins over the Strata default. Both interfaces are available offline.
+  - Restored standard-width numerals and round completion controls, added depth and spacing, and extended the visual system to the calendar, study, profile, welcome page, services and dialogs.
+  - Reuse the current exam timeline, cache status and account-scoped daily data. Show the first four services in saved order on every screen. Expand to rank all ten. Cancel an interrupted drag without committing it and keep the existing movement and drop animations.
+  - Kept the release branch server, login behavior, service worker build and deployment workflow. The original experiment's unrelated server and bundling changes are outside this release.
+- **Verification**
+  - Node 24 isolated snapshot, `npm ci --offline --no-audit --no-fund`, `npx --offline tsc --noEmit`, `npm run build` and `npm run build:electricity` passed. `TZ=Asia/Shanghai npm test`, `TZ=UTC npm test` and `TZ=America/Los_Angeles npm test` each passed 415/415. A prior timing failure in the new pointer cancellation test was fixed by flushing Preact effects on mount with `act`.
+  - `node --import ./tests/pwa/local-only.mjs --test` passed 66/66 and 37/37 in the two external suites. The same release acceptance, data integrity, session, import and service worker checks passed again, including the 35-case device layout suite.
+  - Local fixtures with `node strata-touch.cjs`, `node strata-upgrade.cjs` and `node strata-long.cjs` verified touch, cancellation, saved ordering, offline upgrades from the production build, both interfaces and long labels across 14 widths. Chrome offline checks covered 90 route and screen combinations. `swiftc WebKitCheck.swift` and the local WKWebView harness passed 48 renders.
+  - No physical phones, real campus sign-ins or payments. Native clients and cloud functions were not deployed.
+- **Deployment Status** Local only at verification time. The four data fixes are already live on `b0b0b64`.
+- **Remaining Issues / Next Steps** Run hosted checks, synchronize Gitee and verify the deployed PWA and its cache.
 
 ### 2027-01-01 21:16 (UTC+8) — OpenAI Codex
 - **Branch / Base Commit** `release/campus-pwa` @ `b0b0b64` (clean before this documentation update)

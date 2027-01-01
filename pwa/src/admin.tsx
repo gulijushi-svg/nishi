@@ -86,7 +86,7 @@ function TrendChart({ trend }: { trend: { date: string; count: number }[] }) {
 function AdminApp() {
   const [dark, setDark] = useState(() => {
     const pref = loadAppearance()
-    return applyAppearance(pref.palette, pref.mode)
+    return applyAppearance(pref.palette, pref.mode, pref.ui)
   })
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) || '')
   const [tokenInput, setTokenInput] = useState('')
@@ -153,7 +153,7 @@ function AdminApp() {
   const toggleTheme = () => {
     const pref = loadAppearance()
     const nextMode = dark ? 'light' : 'dark'
-    setDark(applyAppearance(pref.palette, nextMode))
+    setDark(applyAppearance(pref.palette, nextMode, pref.ui))
   }
 
   const submitGate = async (e: Event) => {

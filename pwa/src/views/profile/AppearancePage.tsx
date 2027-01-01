@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks'
 import { Check } from 'lucide-preact'
-import { PALETTES, type PaletteId, type ThemeMode } from '../../theme'
+import { InterfaceSwitch } from '../../components/InterfaceSwitch'
+import { palettesFor, type InterfaceId, type PaletteId, type ThemeMode } from '../../theme'
 import { Segmented, SubHeader } from '../../components/Primitives'
 import '../../styles/profile-study.css'
 
@@ -11,18 +12,23 @@ function systemPrefersDark(): boolean {
 export function AppearancePage({
   palette,
   mode,
+  ui = 'strata',
+  onChangeInterface,
   onChangePalette,
   onChangeMode,
   onBack,
 }: {
   palette: PaletteId
   mode: ThemeMode
+  ui?: InterfaceId
+  onChangeInterface?: (ui: InterfaceId) => void
   onChangePalette: (p: PaletteId) => void
   onChangeMode: (m: ThemeMode) => void
   onBack: () => void
 }) {
   const [previewOverride, setPreviewOverride] = useState<'light' | 'dark' | null>(null)
-  const spec = PALETTES.find(p => p.id === palette) || PALETTES[0]
+  const palettes = palettesFor(ui)
+  const spec = palettes.find(p => p.id === palette) || palettes[0]
   const resolvedDark = mode === 'dark' ? true : mode === 'light' ? false : systemPrefersDark()
   const effectiveDark = previewOverride ? previewOverride === 'dark' : resolvedDark
   const previewTokens = effectiveDark ? spec.dark : spec.light
@@ -42,6 +48,7 @@ export function AppearancePage({
     <div class="sub-view appearance-view">
       <SubHeader title="外观与主题" onBack={onBack} />
       <div class="sub-pad">
+        <InterfaceSwitch value={ui} onChange={onChangeInterface} />
         <div class="appearance-preview" data-preview-theme={effectiveDark ? 'dark' : 'light'}>
           <div class="apv-bar-head">
             <div>
@@ -118,13 +125,14 @@ export function AppearancePage({
 
         <div class="group-label">主题配色</div>
         <div class="swatch-grid">
-          {PALETTES.map(p => {
+          {palettes.map(p => {
             const on = p.id === palette
             const base = previewModeValue === 'dark' ? p.dark : p.light
             return (
               <button
                 key={p.id}
                 type="button"
+                style={{ '--swatch': p.swatch }}
                 class={`swatch-card palette-chip ${on ? 'on' : ''}`}
                 aria-pressed={on}
                 onClick={() => onChangePalette(p.id)}

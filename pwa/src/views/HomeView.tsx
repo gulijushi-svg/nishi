@@ -1,25 +1,22 @@
-import { useEffect, useMemo, useState } from 'preact/hooks'
+import { useMemo, useState } from 'preact/hooks'
 import {
   ArrowRight, Bell, CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp,
   Clock3, Compass, DoorOpen, Droplets, FlaskConical, GraduationCap, KeyRound, MapPin, Megaphone, Package,
   Plus, Sun, Trophy, WashingMachine, Zap,
 } from 'lucide-preact'
-import { addDays, coursesOn, dateKey, nextCourse, weekOf, weekday } from '../../calendar.js'
+import { addDays, coursesOn, weekday } from '../../calendar.js'
 import { summarizeGrades } from '../../grades.js'
-import { api } from '../api'
-import { useMinute } from '../useMinute'
-import { examSyncLabel, type ExamChanges } from '../examSync'
-import { useExamTimeline } from './academic/examTimeline'
+import { prettyDate as pretty, relativeDate, useHomeToday, type HomeProps } from '../useHomeToday'
 import { useServiceReorder } from '../useServiceReorder'
 import type { HomeServiceId } from '../homeServices'
 import { buildCourseColorMap } from '../theme'
 import { SunArc, clampDayRatio, findCourseAtMinute, fmtMinutes } from '../components/SunArc'
-import type { AccountsSummary, Announcement, AppState, CourseBlock, CourseNote, SubRoute } from '../types'
+import type { AppState, CourseBlock } from '../types'
+import { examSyncLabel, type ExamChanges } from '../examSync'
+import { useExamTimeline } from './academic/examTimeline'
 import '../styles/home.css'
 
 const DAYS = '一二三四五六日'
-const pretty = (d: string) => `${+d.slice(5, 7)}月${+d.slice(-2)}日`
-const readKey = 'nishi.pwa.readAnnouncement'
 
 function compactDeviceLabel(raw: string): string {
   const s = String(raw || '').trim()
@@ -29,26 +26,9 @@ function compactDeviceLabel(raw: string): string {
   return `${s.slice(0, 4)}…`
 }
 
-type HomeProps = {
-  examChanges?: ExamChanges | null
-  state: AppState
-  accounts: AccountsSummary
-  announcement: Announcement | null
-  waterSummary: { deviceName: string }
-  washSummary: { freeCount: number | null }
-  onOpenSchedule: (date: string) => void
-  onSelectCourse: (c: CourseBlock) => void
-  onAddNote: () => void
-  onEditNote: (n: CourseNote, idx: number) => void
-  onToggleNote: (idx: number) => void
-  onToggleTaskDone: (key: string) => void
-  onStudy: () => void
-  onOpenSub: (sub: Exclude<SubRoute, null>) => void
-  onOpenAnnouncement: (ann: Announcement) => void
-  onOpenDemoSheet: () => void
-}
+type UtilitiesProps = Pick<HomeProps, 'state' | 'accounts' | 'waterSummary' | 'washSummary' | 'onOpenSub'>
 
-export function LiveUtilities({ state, accounts, waterSummary, washSummary, onOpenSub }: HomeProps) {
+export function LiveUtilities({ state, accounts, waterSummary, washSummary, onOpenSub }: UtilitiesProps) {
   const [expanded, setExpanded] = useState(false)
   const gradeSum = useMemo(() => summarizeGrades(state.grades), [state.grades])
   const room = state.electricity.rooms[0]
@@ -134,7 +114,7 @@ export function LiveUtilities({ state, accounts, waterSummary, washSummary, onOp
   ])
 
   const reorder = useServiceReorder()
-  // 全部 10 项常驻同一网格 DOM（保证拖拽/FLIP 全程原节点不重建），移动端收起时由 CSS 隐藏第 5 项及以后
+  // 全部 10 项常驻同一网格 DOM（保证拖拽/FLIP 全程原节点不重建），收起时由 CSS 隐藏第 5 项及以后
   const orderedLinks = reorder.order.map(id => linkMap[id]).filter(Boolean)
 
   const renderTile = ({ id, Icon, name, tone, val, title, live, low: isLow }: UtilLink, index: number) => {
@@ -176,62 +156,19 @@ export function LiveUtilities({ state, accounts, waterSummary, washSummary, onOp
           {expanded && !reorder.isDefault && (
             <button type="button" class="util-reset" onClick={reorder.resetOrder}>恢复默认</button>
           )}
-          <button type="button" class="util-toggle" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
-            {expanded ? <>收起<ChevronUp size={14} /></> : <>全部服务<ChevronDown size={14} /></>}
+          <button type="button" class="util-toggle" aria-controls="home-utilities" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
+            {expanded ? <>收起<ChevronUp size={15} /></> : <>全部服务<ChevronDown size={15} /></>}
           </button>
         </div>
       </div>
 
-      {/* 单份有序网格：移动端前 4 项为常用首排，展开后全部 10 项在同一 4 列网格中直接换位；桌面端自动排成 3×3 */}
-      <div ref={reorder.boardRef} class={`util-board ${expanded ? 'is-expanded' : ''} ${reorder.dragId ? 'is-reordering' : ''}`} role="group" aria-label="常用服务列表">
+      {/* 展开和收起不重建服务按钮，拖拽和键盘换位使用同一份顺序。 */}
+      <div id="home-utilities" ref={reorder.boardRef} class={`util-board ${expanded ? 'is-expanded' : ''} ${reorder.dragId ? 'is-reordering' : ''}`} role="group" aria-label="常用服务列表">
         {orderedLinks.map((item, idx) => renderTile(item, idx))}
       </div>
       <span class="sr-only" role="status" aria-live="polite">{reorder.announcement}</span>
     </section>
   )
-}
-
-type Today = {
-  date: string
-  week: number | null
-  sources: { teaching: string; xuexitong: string }
-  courses: Omit<CourseBlock, 'campus'>[]
-  tasks: Omit<AppState['notices']['tasks'][number], 'url'>[]
-}
-
-// Keep the complete local calendar, custom periods and manual edits authoritative.
-// A partial response may fill a missing day, never replace the stored term.
-function useToday(props: HomeProps, today: string) {
-  const { state, accounts } = props
-  const teaching = accounts.teaching.connected ? accounts.teaching.account : ''
-  const xxt = accounts.xuexitong.connected ? accounts.xuexitong.account : ''
-  const missing = !state.courses.length && !state.teachingTerm && Boolean(teaching)
-  const scope = JSON.stringify([today, teaching, xxt, state.demo, state.notices.syncedAt])
-  const [last, setLast] = useState<{ scope: string; value: Today } | null>(null)
-  useEffect(() => {
-    if (state.demo || (!missing && !xxt)) return
-    const ac = new AbortController()
-    // Give a pending full schedule sync a chance to finish first.
-    const timer = window.setTimeout(() => {
-      api<Today>('/api/campus/today', undefined, ac.signal).then(value => {
-        if (!ac.signal.aborted && value.date === today) setLast({ scope, value })
-      }).catch(() => { /* retain the offline view */ })
-    }, missing ? 1500 : 0)
-    return () => { window.clearTimeout(timer); ac.abort() }
-  }, [scope, missing])
-
-  return useMemo(() => {
-    if (!last || last.scope !== scope) return state
-    const { value } = last
-    const useCourses = missing && value.sources.teaching === 'ok'
-      && value.week === weekOf(state.termStart, today) && Array.isArray(value.courses)
-    const useTasks = xxt && value.sources.xuexitong === 'ok' && Array.isArray(value.tasks)
-    return {
-      ...state,
-      courses: useCourses ? value.courses.map(c => ({ ...c, campus: '' })) : state.courses,
-      notices: useTasks ? { ...state.notices, tasks: value.tasks.map(t => ({ ...t, url: '' })) } : state.notices,
-    }
-  }, [last, scope, state, today, missing, xxt])
 }
 
 export function NextExam({ state, now, onOpen, changes }: {
@@ -261,33 +198,20 @@ export function NextExam({ state, now, onOpen, changes }: {
 }
 
 export function HomeView(props: HomeProps) {
-  const { accounts, announcement, onOpenSchedule, onOpenAnnouncement, onOpenDemoSheet } = props
-  const now = useMinute()
-  const today = dateKey(now)
-  const state = useToday(props, today)
-  const onSelectCourse = (course: CourseBlock) => {
-    if (props.state.courses.includes(course)) props.onSelectCourse(course)
-    else onOpenSchedule(today)
-  }
-  const hour = now.getHours()
-  const nowMinutes = hour * 60 + now.getMinutes()
-  const greet = hour < 6 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好'
-  const studentName = accounts.teaching?.student?.name || state.studentName
-  const wk = weekOf(state.termStart, today)
-  const weekText = wk < 1 ? '尚未开学' : wk > state.weekCount ? '学期已结束' : `第 ${wk} 周`
-  const todayCourses = useMemo(() => coursesOn(state, today) as CourseBlock[], [state, today])
+  const { announcement, onOpenSchedule, onOpenDemoSheet } = props
+  const {
+    state, onSelectCourse, now, today, hour, nowMinutes, todayCourses, next, todos: pendingAll, checkingId, completeTodo, readAnnouncement,
+    greet, weekText, hasUnreadAnn, showAnnBar,
+  } = useHomeToday(props)
   const tomorrow = useMemo(() => addDays(today, 1), [today])
   const tomorrowCourses = useMemo(() => coursesOn(state, tomorrow) as CourseBlock[], [state, tomorrow])
   const colors = useMemo(() => buildCourseColorMap(state.courses), [state.courses])
-  const next = useMemo(() => nextCourse(state, now), [state, now])
   const active = next?.status === 'active'
   const start = (c: CourseBlock) => state.periods[c.startPeriod - 1]?.start
   const end = (c: CourseBlock) => state.periods[c.endPeriod - 1]?.end
-  const dateLabel = (d: string) => d === today ? '今天' : d === addDays(today, 1) ? '明天' : pretty(d)
+  const dateLabel = (d: string) => relativeDate(d, today)
 
-  // 已下课记录折叠状态 + 短勾选反馈状态
   const [showPast, setShowPast] = useState(false)
-  const [checkingId, setCheckingId] = useState<string | null>(null)
 
   // 天光轴滑扫预演状态
   const [scrubMin, setScrubMin] = useState<number | null>(null)
@@ -299,64 +223,7 @@ export function HomeView(props: HomeProps) {
   const dayRatio = clampDayRatio(scrubMin ?? nowMinutes)
   const dayBrightness = Number((1.02 - Math.abs(dayRatio - 0.36) * 0.40).toFixed(2))
 
-  const [read, setRead] = useState(() => {
-    try { return localStorage.getItem(readKey) } catch { return null }
-  })
-  const annKey = announcement && `${announcement.id}:${announcement.createdAt}`
-  const hasUnreadAnn = Boolean(announcement && read !== annKey)
-  const readAnnouncement = () => {
-    if (!announcement || !annKey) return
-    setRead(annKey)
-    try { localStorage.setItem(readKey, annKey) } catch { /* ignore */ }
-    onOpenAnnouncement(announcement)
-  }
-
-  const pendingNotes = state.notes
-    .map((n, idx) => ({ n, idx }))
-    .filter(({ n }) => !n.done && n.kind !== '笔记')
-  const pendingXxt = state.notices.tasks
-    .filter(t => !state.doneTaskKeys.includes(t.key))
-
-  const extractDueDay = (raw: string) => {
-    const m = /(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(raw || '')
-    if (!m) return ''
-    return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`
-  }
-
-  type UnifiedTodo =
-    | { id: string; src: 'xxt'; key: string; title: string; meta: string; dueDay: string; dueText: string; urgent: boolean; reminder: number }
-    | { id: string; src: 'note'; idx: number; note: CourseNote; title: string; meta: string; dueDay: string; dueText: string; urgent: boolean; reminder: number }
-
-  const pendingAll: UnifiedTodo[] = [
-    ...pendingXxt.map(t => {
-      const d = extractDueDay(t.deadline)
-      const hm = /\d{1,2}:\d{2}/.exec(t.deadline || '')?.[0] || ''
-      const dueText = d ? (d < today ? '已逾期' : d === today ? `今天${hm ? ` ${hm}` : '截止'}` : `${dateLabel(d)}${hm ? ` ${hm}` : ''}`) : (t.deadline || t.timeText || '')
-      return {
-        id: `xxt:${t.key}`,
-        src: 'xxt' as const,
-        key: t.key,
-        title: t.title,
-        meta: [t.kind || '作业', t.courseName].filter(Boolean).join(' · ') || '学习通',
-        dueDay: d || '9',
-        dueText,
-        urgent: Boolean((d && d <= today) || t.reminderCount > 1),
-        reminder: t.reminderCount || 0,
-      }
-    }),
-    ...pendingNotes.map(({ n, idx }) => ({
-      id: `note:${idx}`,
-      src: 'note' as const,
-      idx,
-      note: n,
-      title: n.content,
-      meta: n.course || n.kind,
-      dueDay: n.due || '9',
-      dueText: n.due ? (n.due < today ? '已逾期' : n.due === today ? '今天截止' : dateLabel(n.due)) : '',
-      urgent: Boolean(n.due && n.due <= today),
-      reminder: 0,
-    })),
-  ].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.dueDay.localeCompare(b.dueDay))
+  const onlyXuexitong = pendingAll.length > 0 && pendingAll.every(item => item.src === 'xxt')
 
   const clock = `${String(hour).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
   const upcomingCourses = todayCourses.filter(c => clock < (end(c) || ''))
@@ -366,21 +233,6 @@ export function HomeView(props: HomeProps) {
   const prioritizeTodos = hasUrgentTodos && upcomingCourses.length === 0
 
   const shownCourse = scrubMin !== null ? (preview?.active || preview?.next || null) : (next?.course || null)
-
-  const completeTodo = (item: UnifiedTodo) => {
-    const commit = () => {
-      setCheckingId(null)
-      if (item.src === 'xxt') props.onToggleTaskDone(item.key)
-      else props.onToggleNote(item.idx)
-    }
-    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    if (reduced) {
-      commit()
-      return
-    }
-    setCheckingId(item.id)
-    window.setTimeout(commit, 180)
-  }
 
   const renderCourseRow = (course: CourseBlock, key: string, opts?: { isPast?: boolean; isLive?: boolean; isPreview?: boolean }) => {
     const pal = colors.get(course.name)
@@ -488,8 +340,8 @@ export function HomeView(props: HomeProps) {
           {prioritizeTodos ? '今日待办' : '近期待办'}
           <span>{pendingAll.length}</span>
         </h2>
-        <button type="button" class="ledger-link" onClick={pendingXxt.length && !pendingNotes.length ? () => props.onOpenSub('notices') : props.onStudy}>
-          {pendingXxt.length && !pendingNotes.length ? '学习通' : '全部记录'}<ChevronRight size={14} />
+        <button type="button" class="ledger-link" onClick={onlyXuexitong ? () => props.onOpenSub('notices') : props.onStudy}>
+          {onlyXuexitong ? '学习通' : '全部记录'}<ChevronRight size={14} />
         </button>
       </div>
 
@@ -550,7 +402,7 @@ export function HomeView(props: HomeProps) {
       <header class="home-horizon" style={{ '--day-brightness': String(dayBrightness) }}>
         <div class="horizon-top">
           <div class="horizon-brand-meta">
-            <strong>{greet}{studentName && `，${studentName.slice(0, 1)}同学`}</strong>
+            <strong>{greet}</strong>
             <span>{pretty(today)} 周{DAYS[weekday(today) - 1]} · {weekText}</span>
           </div>
           <div class="horizon-tools">
@@ -635,7 +487,7 @@ export function HomeView(props: HomeProps) {
       <div class="horizon-sheet home-sheet-body">
         <div class="desktop-home-bar">
           <div>
-            <h1>{greet}{studentName && `，${studentName.slice(0, 1)}同学`}</h1>
+            <h1>{greet}</h1>
           </div>
           <div class="desktop-home-tools">
             {state.demo && (
@@ -651,7 +503,7 @@ export function HomeView(props: HomeProps) {
           </div>
         </div>
 
-        {announcement && (announcement.level === 'warn' || (hasUnreadAnn && announcement.id !== 'welcome-pwa-v2')) && (
+        {announcement && showAnnBar && (
           <button type="button" class={`home-ann-bar ${announcement.level}`} onClick={readAnnouncement}>
             <Megaphone size={16} /><span>{announcement.title}</span><ChevronRight size={15} />
           </button>

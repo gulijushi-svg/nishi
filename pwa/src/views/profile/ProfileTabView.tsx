@@ -5,7 +5,8 @@ import {
 import { dateKey, weekOf } from '../../../calendar.js'
 import { BrandLogo } from '../../components/BrandLogo'
 import { BottomSheet } from '../../components/BottomSheet'
-import { PALETTES, type PaletteId, type ThemeMode } from '../../theme'
+import { InterfaceSwitch } from '../../components/InterfaceSwitch'
+import { palettesFor, type InterfaceId, type PaletteId, type ThemeMode } from '../../theme'
 import type { AccountsSummary, AppState, SubRoute } from '../../types'
 import '../../styles/profile-study.css'
 
@@ -14,6 +15,8 @@ export function ProfileTabView({
   accounts,
   palette,
   mode,
+  ui = 'strata',
+  onChangeInterface,
   repliedCount,
   onChangePalette,
   onChangeMode,
@@ -29,6 +32,8 @@ export function ProfileTabView({
   accounts: AccountsSummary
   palette: PaletteId
   mode: ThemeMode
+  ui?: InterfaceId
+  onChangeInterface?: (ui: InterfaceId) => void
   repliedCount: number
   onChangePalette: (p: PaletteId) => void
   onChangeMode: (m: ThemeMode) => void
@@ -56,7 +61,8 @@ export function ProfileTabView({
     Boolean(accounts.pocket?.connected),
     pickupAny,
   ].filter(Boolean).length
-  const palName = PALETTES.find(p => p.id === palette)?.name || '经典深蓝'
+  const palettes = palettesFor(ui)
+  const palName = (palettes.find(p => p.id === palette) || palettes[0]).name
   const subTitle = teachingConnected
     ? [accounts.teaching?.account, student?.major || student?.className || '郑州师范学院'].filter(Boolean).join(' · ')
     : '登录教务，同步个人课表与成绩'
@@ -93,6 +99,7 @@ export function ProfileTabView({
         </section>
 
         <section class="palette-atelier" aria-label="主题外观">
+          <InterfaceSwitch value={ui} onChange={onChangeInterface} />
           <div class="palette-atelier-head">
             <span>主题外观<em>{palName}</em></span>
             <div class="mode-pills ps-mode-pills" role="group" aria-label="显示模式">
@@ -104,10 +111,10 @@ export function ProfileTabView({
             </div>
           </div>
           <div class="palette-strip">
-            {PALETTES.map(p => {
+            {palettes.map(p => {
               const on = p.id === palette
               return (
-                <button key={p.id} type="button" class={`palette-chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => onChangePalette(p.id)}>
+                <button key={p.id} type="button" class={`palette-chip ${on ? 'on' : ''}`} style={{ '--swatch': p.swatch }} aria-pressed={on} onClick={() => onChangePalette(p.id)}>
                   <i
                     class="ps-mini-swatch"
                     style={{

@@ -265,11 +265,12 @@ test('ProfileTabView: 导出本地备份 is visible on mount and calls handler; 
   assert.equal(clearCount, 1, '确认清空 triggers onClearAll')
 })
 
-test('AppearancePage: live preview uses palette tokens with no #13284d, preview toggle and palette chips work', async t => {
+test('AppearancePage: Lake live preview uses palette tokens with no #13284d, preview toggle and palette chips work', async t => {
   const paletteCalls = []
   const modeCalls = []
 
   const w = await mountView(t, 'AppearancePage', {
+    ui: 'lake',
     palette: 'paper',
     mode: 'dark',
     onChangePalette: p => paletteCalls.push(p),
@@ -494,4 +495,25 @@ test('StudyTabView: surfaces open Xuexitong tasks, preserves original note index
 
   await clickAndFlush(w, buttonByExact(w, '记一条', w.document.querySelector('.page-native-head')))
   assert.equal(added, 1)
+})
+
+test('the default appearance preview uses Strata pigments and still offers Lake', async t => {
+  const interfaces = []
+  const colors = []
+  const w = await mountView(t, 'AppearancePage', {
+    palette: 'pine', mode: 'dark',
+    onChangeInterface: ui => interfaces.push(ui),
+    onChangePalette: p => colors.push(p),
+    onChangeMode: () => {}, onBack: () => {},
+  })
+  const choice = w.document.querySelector('.ui-switcher [aria-pressed="true"]')
+  assert.match(choice.textContent, /岩彩/)
+  assert.equal(w.document.querySelector('.apv-bar-title').textContent, '石绿')
+  assert.equal(w.document.querySelector('.apv-window').style.backgroundColor, 'rgb(16, 20, 22)')
+  const chips = [...w.document.querySelectorAll('.palette-chip')]
+  assert.equal(chips.length, 5)
+  await clickAndFlush(w, chips.find(c => c.textContent.includes('石青')))
+  assert.deepEqual(colors, ['classic'])
+  await clickAndFlush(w, [...w.document.querySelectorAll('.ui-switcher button')].find(el => el.textContent.includes('湖畔')))
+  assert.deepEqual(interfaces, ['lake'])
 })

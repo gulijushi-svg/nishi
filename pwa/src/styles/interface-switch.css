@@ -1,0 +1,29 @@
+.ui-switcher { display: grid; grid-template-columns: repeat(2, minmax(0, 270px)); align-items: start; gap: 12px; }
+.ui-switcher button { text-align: left; min-width: 0; padding: 0 0 4px; border-radius: 14px; }
+.ui-switcher strong { display: block; margin-top: 10px; font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.ui-switcher small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--ink-mid); }
+.ui-switcher .on strong { color: var(--accent); }
+.ui-thumb {
+  position: relative;
+  display: block;
+  height: 104px;
+  border-radius: 12px;
+  overflow: hidden;
+  outline: 1px solid var(--hairline);
+  outline-offset: -1px;
+}
+.ui-switcher .on .ui-thumb { outline: 2.5px solid var(--accent); outline-offset: 2px; }
+.ui-thumb i { position: absolute; display: block; }
+.ui-thumb.is-lake { background: url('../campus.webp') 66% 40% / cover no-repeat; }
+.ui-thumb.is-lake i:nth-child(1) { inset: 46% 0 0; border-radius: 12px 12px 0 0; background: #f4f7fc; }
+.ui-thumb.is-lake i:nth-child(2) { left: 10px; right: 10px; top: 56%; height: 14px; border-radius: 5px; background: #fff; }
+.ui-thumb.is-lake i:nth-child(3) { left: 10px; right: 10px; top: 76%; height: 14px; border-radius: 5px; background: #fff; }
+.ui-thumb.is-lake i:nth-child(4) { left: 10px; top: 14px; width: 44%; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.92); }
+.ui-thumb.is-strata { background: #eef1f0; }
+.ui-thumb.is-strata i { left: -4%; right: -4%; }
+.ui-thumb.is-strata i:nth-child(1) { top: 16px; height: 60px; background: #1d5c9f; border-radius: 46% 54% 0 0 / 12px 8px 0 0; }
+.ui-thumb.is-strata i:nth-child(2) { top: 58px; height: 30px; background: #e8b137; border-radius: 62% 38% 0 0 / 8px 12px 0 0; }
+.ui-thumb.is-strata i:nth-child(3) { top: 78px; height: 20px; background: #1f7558; border-radius: 38% 62% 0 0 / 10px 7px 0 0; }
+.ui-thumb.is-strata i:nth-child(4) { top: 92px; height: 20px; background: #c23d27; border-radius: 56% 44% 0 0 / 7px 9px 0 0; }
+.palette-atelier .ui-switcher { padding-bottom: 16px; margin-bottom: 14px; border-bottom: 1px solid var(--hairline); }
+.appearance-view .ui-switcher { margin-bottom: 22px; }
