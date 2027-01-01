@@ -227,6 +227,186 @@ function mergeCourses(blocks) {
     a.dayOfWeek - b.dayOfWeek || a.startPeriod - b.startPeriod || a.name.localeCompare(b.name, 'zh-CN'))
 }
 
+// Strict parsing for the import UI. The payload is classified by its container
+// (never by matching error text): a bare array, a nested `data` object
+// (including its JSON string), or an object with one of the known list fields.
+// Nothing is skipped or coerced before validation: every invalid row is
+// reported with its original 1-based row number so the user can fix it.
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+// Classify by the container, or the fields used for actual lessons and marks
+// in bare arrays. Course names are shared between both Zhengfang formats.
+function classifyImport(raw) {
+  let source = raw
+  for (let depth = 0; depth < 12; depth++) {
+    if (Array.isArray(source)) {
+      const first = source.find(isPlainObject)
+      if (!first) break
+      const has = keys => keys.some(key => Object.hasOwn(first, key))
+      if (has(['dayOfWeek', 'startPeriod', 'endPeriod'])) return { format: 'courses', list: source }
+      if (has(['xqj', 'xqjmc', 'jcs', 'jc', 'classSessions'])) return { format: 'kbList', list: source }
+      if (has(['title', 'grade', 'cj', 'CJ', 'score', 'credit', 'xf', 'XF', 'gradePoint', 'jd', 'JD', 'grade_point'])) {
+        return { format: 'grades', list: source }
+      }
+      break
+    }
+    if (!isPlainObject(source)) break
+    const courseKey = ['courses', 'kbList', 'kbxx', 'tmp_list'].find(key => Array.isArray(source[key]))
+    const gradeKey = ['grades', 'records', 'items', 'list'].find(key => Array.isArray(source[key]))
+    if (courseKey && gradeKey) throw new Error('同一文件里同时包含课程和成绩，请分别导出后再导入。')
+    if (courseKey) return { format: courseKey === 'courses' ? 'courses' : 'kbList', list: source[courseKey] }
+    if (gradeKey) return { format: 'grades', list: source[gradeKey] }
+    source = unwrapJson(source.data)
+  }
+  throw new Error('无法识别课表（courses、kbList）或成绩（grades、records、items），请检查导出的 JSON。')
+}
+
+// Strict single-row imports are atomic: every row must be valid. Instead of
+// silently skipping or coercing bad rows (and then replacing the user's records
+// with the remainder), report how many rows failed, their original row numbers
+// and why.
+export class ImportRowsError extends Error {
+  constructor(kind, total, problems) {
+    super(`导入的${kind}共 ${total} 条，其中 ${problems.length} 条无效。请修正后再导入，原记录已保留。`)
+    this.name = 'ImportRowsError'
+    this.kind = kind
+    this.total = total
+    this.invalid = problems.length
+    this.rows = problems.map(p => p.index)
+    this.problems = problems
+  }
+}
+
+// Integer text accepted by strict UI imports: a number or a decimal string.
+function intText(value, min, max) {
+  if (typeof value === 'number') return Number.isInteger(value) && value >= min && value <= max
+  return typeof value === 'string' && /^\d+$/.test(value.trim()) && Number(value) >= min && Number(value) <= max
+}
+
+function textProblem(value, label) {
+  if (value === undefined || value === null || typeof value === 'string') return ''
+  if (typeof value === 'number' && Number.isFinite(value)) return ''
+  return `${label}格式异常`
+}
+
+function courseWeeksProblem(item) {
+  const { weeks, weeksText } = item
+  if (weeks === undefined || weeks === null || weeks === '') {
+    if (weeksText === undefined || weeksText === null || weeksText === '') return '缺少上课周次'
+    if (typeof weeksText !== 'string') return '周次格式异常'
+    return parseWeeks(weeksText).length ? '' : `周次应为 1-${MAX_WEEK} 的整数或有效周次文本`
+  }
+  if (Array.isArray(weeks)) {
+    if (!weeks.length) return '缺少上课周次'
+    if (!weeks.every(week => intText(week, 1, MAX_WEEK))) return `周次应为 1-${MAX_WEEK} 的整数`
+  } else if (typeof weeks === 'string' || typeof weeks === 'number' && intText(weeks, 1, MAX_WEEK)) {
+    if (!parseWeeks(weeks).length) return `周次应为 1-${MAX_WEEK} 的整数或有效周次文本`
+  } else {
+    return '周次格式异常'
+  }
+  // A legacy weeksText next to a valid weeks list is kept as written; one
+  // that is present but unreadable is reported instead of silently ignored.
+  if (weeksText !== undefined && weeksText !== null && weeksText !== '') {
+    if (typeof weeksText !== 'string') return '周次格式异常'
+    if (!parseWeeks(weeksText).length) return `周次应为 1-${MAX_WEEK} 的整数或有效周次文本`
+  }
+  return ''
+}
+
+export function invalidNishiCourse(item) {
+  if (!isPlainObject(item)) return '不是课程对象'
+  if (typeof item.name !== 'string' || !item.name.trim()) return '缺少课程名称'
+  if (!intText(item.dayOfWeek, 1, 7)) return '星期应为 1-7 的整数'
+  if (!intText(item.startPeriod, 1, MAX_PERIOD)) return `开始节次应为 1-${MAX_PERIOD} 的整数`
+  if (!intText(item.endPeriod, 1, MAX_PERIOD)) return `结束节次应为 1-${MAX_PERIOD} 的整数`
+  if (Number(item.endPeriod) < Number(item.startPeriod)) return '结束节次不能早于开始节次'
+  return textProblem(item.place, '教室') || textProblem(item.teacher, '教师') || textProblem(item.campus, '校区')
+    || courseWeeksProblem(item)
+}
+
+function invalidZhengfangItem(item) {
+  if (!isPlainObject(item)) return '不是课程对象'
+  if (textProblem(item.kcmc, '课程名称') || textProblem(item.kcm, '课程名称') || textProblem(item.courseName, '课程名称')) {
+    return '课程名称格式异常'
+  }
+  if (!firstString(item, ['kcmc', 'kcm', 'courseName'])) return '缺少课程名称'
+  // xqj is 1-7 (or a number text, or 一…日); xqjmc carries labels such as "星期三".
+  if (textProblem(item.xqj, '星期') || textProblem(item.xqjmc, '星期')) return '星期格式异常'
+  const rawDay = item.xqj
+  if (rawDay !== undefined && rawDay !== null && rawDay !== '') {
+    const day = Number(rawDay)
+    const label = typeof rawDay === 'string' && /^\s*(?:星期|周)?[一二三四五六日天]\s*$/.test(rawDay)
+    if (!label && !(Number.isInteger(day) && day >= 1 && day <= 7)) return '星期应为 1-7'
+  } else if (!parseDay(undefined, item.xqjmc)) return '星期应为 1-7'
+  const sectionKeys = ['jcs', 'jc', 'classSessions']
+  if (sectionKeys.map(key => textProblem(item[key], '节次')).find(Boolean)) return '节次格式异常'
+  const jcs = firstString(item, sectionKeys)
+  if (!jcs) return `缺少节次（应为 1-${MAX_PERIOD}）`
+  if (!parseSections(jcs).length) return `节次应为 1-${MAX_PERIOD}`
+  const weekKeys = ['zcd', 'kkzc', 'zc', 'classWeek']
+  if (weekKeys.map(key => textProblem(item[key], '周次')).find(Boolean)) return '周次格式异常'
+  const weekText = firstString(item, weekKeys)
+  if (weekText && !parseWeeks(weekText).length) return `周次应为 1-${MAX_WEEK} 的整数或有效周次文本`
+  return [['cdmc', '教室'], ['classroomName', '教室'], ['jxcd', '教室'], ['xm', '教师'], ['jsxm', '教师'],
+    ['teacher', '教师'], ['xqmc', '校区'], ['campus', '校区']]
+    .map(([key, label]) => textProblem(item[key], label)).find(Boolean) || ''
+}
+
+function isBlankText(value) {
+  return value === null || value === undefined || (typeof value === 'string' && !value.trim())
+}
+
+// Optional numeric grade fields: blank, null or a finite non-negative number
+// (or a numeric string) are valid. Zhengfang exports also use markers such as
+// "-" for a missing value; those stay accepted for the legacy field names.
+function numericFieldProblem(value, label, allowMarker) {
+  if (isBlankText(value)) return ''
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? '' : `${label}必须为非负数字`
+  if (typeof value !== 'string') return `${label}必须为非负数字`
+  const text = value.normalize('NFKC').trim()
+  if (Number.isFinite(Number(text)) && Number(text) >= 0) return ''
+  if (allowMarker && /^[-—–]+$/.test(text)) return ''
+  return `${label}必须为非负数字`
+}
+
+// Use the same aliases as parseGrades, but never coerce an object into a score.
+function invalidGrade(item) {
+  if (!isPlainObject(item)) return '不是成绩对象'
+  const titles = ['title', 'kcmc', 'courseName', 'KCMC']
+  const scores = ['grade', 'cj', 'CJ', 'score']
+  if (titles.some(key => item[key] != null && typeof item[key] !== 'string')) return '课程名称格式异常'
+  if (!firstString(item, titles)) return '缺少课程名称'
+  if (scores.some(key => textProblem(item[key], '成绩'))) return '成绩格式异常'
+  if (!firstString(item, scores)) return '缺少成绩'
+  const legacy = !('title' in item || 'grade' in item)
+  for (const key of ['credit', 'xf', 'XF', 'gradePoint', 'jd', 'grade_point', 'JD']) {
+    const label = ['credit', 'xf', 'XF'].includes(key) ? '学分' : '绩点'
+    const reason = numericFieldProblem(item[key], label, legacy)
+    if (reason) return reason
+  }
+  return ''
+}
+
+// Only interactive imports use strict validation. The campus response parsers
+// below still support partial upstream records and the original aliases.
+export function parseImportPayload(input) {
+  const { format, list } = classifyImport(unwrapJson(input))
+  const grades = format === 'grades'
+  const kind = grades ? '成绩' : '课程'
+  if (!list.length) throw new Error(`导入的${kind}列表为空，原记录已保留。`)
+  const invalid = grades ? invalidGrade : format === 'courses' ? invalidNishiCourse : invalidZhengfangItem
+  const problems = []
+  list.forEach((row, i) => {
+    const reason = invalid(row)
+    if (reason) problems.push({ index: i + 1, reason })
+  })
+  if (problems.length) throw new ImportRowsError(kind, list.length, problems)
+  if (grades) return { kind: 'grades', courses: [], grades: parseGrades(list) }
+  return { kind: 'courses', courses: parseCourses({ [format]: list }), grades: [] }
+}
+
 // 支持泥石 courses JSON 与新版正方教务 kbList JSON。
 export function parseCourses(input) {
   const raw = unwrapJson(input)

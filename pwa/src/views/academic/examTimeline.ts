@@ -138,7 +138,7 @@ export function parseExamStart(text: string, now: Date = new Date()): number | n
   }
 }
 
-function examEnd({ start, end, clock }: ExamTimeInfo): number {
+export function examEnd({ start, end, clock }: ExamTimeInfo): number {
   if (start === null) return Infinity
   if (end !== null) return end
   if (clock) return start + TWO_HOURS_MS

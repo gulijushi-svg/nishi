@@ -397,6 +397,59 @@ test('automatic exam synchronization never drops cached exams on partial or malf
   }
 })
 
+test('a local save merges an unseen field written by another tab', async t => {
+  const localGrade = { title: '本页成绩', grade: '88', credit: 2, gradePoint: 3.5 }
+  const ui = mount(t, JSON.stringify({ ...cached, termStart: '2026-09-07', weekCount: 18 }), { route: 'profile' })
+  await ui.wait(() => ui.w.document.body.textContent.includes('学期与作息'))
+  const remote = JSON.parse(ui.raw())
+  remote.termStart = '2026-08-31'
+  remote.weekCount = 22
+  ui.w.localStorage.setItem(STORAGE_KEY, JSON.stringify(remote))
+
+  await ui.click('导入课表、成绩或备份')
+  await paste(ui, { grades: [localGrade] })
+  await ui.wait(() => JSON.parse(ui.raw()).grades.length === 1)
+  const saved = JSON.parse(ui.raw())
+  assert.equal(saved.weekCount, 22, 'other tab term change must survive')
+  assert.equal(saved.termStart, '2026-08-31')
+  assert.deepEqual(saved.grades.map(row => row.title), ['本页成绩'], 'local import must survive')
+})
+
+test('a same-field conflict waits for the user and can keep this tab', async t => {
+  const localGrade = { title: '本页成绩', grade: '88', credit: 2, gradePoint: 3.5 }
+  const remoteGrade = { title: '另一页成绩', grade: '91', credit: 2, gradePoint: 3.7 }
+  const ui = mount(t, JSON.stringify(cached), { route: 'profile' })
+  await ui.wait(() => ui.w.document.body.textContent.includes('学期与作息'))
+  const remote = JSON.parse(ui.raw())
+  remote.grades = [remoteGrade]
+  ui.w.localStorage.setItem(STORAGE_KEY, JSON.stringify(remote))
+
+  await ui.click('导入课表、成绩或备份')
+  await paste(ui, { grades: [localGrade] })
+  await ui.wait(() => ui.button('保留本页'))
+  assert.deepEqual(JSON.parse(ui.raw()).grades.map(row => row.title), ['另一页成绩'], 'conflict must not overwrite remotely yet')
+  ui.button('保留本页').click()
+  await ui.wait(() => JSON.parse(ui.raw()).grades[0]?.title === '本页成绩')
+  assert.equal(ui.w.document.querySelector('.storage-conflict'), null)
+})
+
+test('a same-field conflict can adopt the other tab', async t => {
+  const localGrade = { title: '本页成绩', grade: '88', credit: 2, gradePoint: 3.5 }
+  const remoteGrade = { title: '另一页成绩', grade: '91', credit: 2, gradePoint: 3.7 }
+  const ui = mount(t, JSON.stringify(cached), { route: 'profile' })
+  await ui.wait(() => ui.w.document.body.textContent.includes('学期与作息'))
+  const remote = JSON.parse(ui.raw())
+  remote.grades = [remoteGrade]
+  ui.w.localStorage.setItem(STORAGE_KEY, JSON.stringify(remote))
+
+  await ui.click('导入课表、成绩或备份')
+  await paste(ui, { grades: [localGrade] })
+  await ui.wait(() => ui.button('采用另一页'))
+  ui.button('采用另一页').click()
+  await ui.wait(() => ui.w.document.querySelector('.storage-conflict') === null)
+  assert.deepEqual(JSON.parse(ui.raw()).grades.map(row => row.title), ['另一页成绩'])
+})
+
 const hiddenGrade = { title: '数学', grade: '90', credit: 3, gradePoint: null }
 const packVault = academicVault => ({ ...emptyState(), format: BACKUP, teachingAccount: 'fixture-A', academicVault })
 
@@ -505,4 +558,92 @@ test('reconnecting for a new term uses the new length and covers retained manual
     assert.deepEqual([saved.termStart, saved.weekCount], ['2027-03-01', expected])
     assert.deepEqual(saved.courses.filter(c => c.source === 'manual'), local.courses)
   }
+})
+
+test('an estimated startup schedule respects edits made while the request was in flight', async t => {
+  const late = Promise.withResolvers()
+  let requested = false
+  const ui = mount(t, JSON.stringify({ ...savedTerm, courses: [] }), {
+    route: 'profile',
+    request: service({ '/api/teaching/schedule': () => { requested = true; return late.promise } }),
+  })
+  await ui.wait(() => requested)
+  await ui.click('学期与作息')
+  for (const [type, value] of [['date', '2026-08-24'], ['number', '24']]) {
+    const el = await ui.wait(() => ui.w.document.querySelector('input[type=' + type + ']'))
+    el.value = value
+    el.dispatchEvent(new ui.w.Event('input', { bubbles: true }))
+  }
+  await ui.click('保存学期与作息')
+  await ui.wait(() => JSON.parse(ui.raw()).weekCount === 24)
+  late.resolve(estimate)
+  await ui.wait(() => JSON.parse(ui.raw()).courses.some(row => row.name === '教务课'))
+  assert.equal(JSON.parse(ui.raw()).termStart, '2026-08-24')
+  assert.equal(JSON.parse(ui.raw()).weekCount, 24)
+})
+
+test('clear, restore and account switches in another tab fence off delayed exam writes', async t => {
+  for (const next of [null, { ...cached, generation: 'restored' }, { ...cached, teachingAccount: 'fixture-B' }]) {
+    const late = Promise.withResolvers()
+    let requested = false
+    const ui = mount(t, JSON.stringify(cached), {
+      request: service({ '/api/teaching/exams': () => { requested = true; return late.promise } }),
+    })
+    await ui.wait(() => requested && JSON.parse(ui.raw()).academicVault['fixture-A'])
+    const raw = next && JSON.stringify(next)
+    if (!raw) ui.w.localStorage.removeItem(STORAGE_KEY)
+    else ui.w.localStorage.setItem(STORAGE_KEY, raw)
+    late.resolve({ exams: [{ course: '过期响应' }] })
+    await ui.wait(() => ui.button('重新加载'))
+    assert.equal(ui.raw(), raw)
+  }
+})
+
+test('clearing the active page prevents stale exams from coming back on resume', async t => {
+  let count = 0
+  const ui = mount(t, JSON.stringify(cached), {
+    route: 'profile',
+    request: service({ '/api/teaching/exams': () => { count++; return { exams: cached.exams } } }),
+  })
+  await ui.wait(() => JSON.parse(ui.raw()).examsSyncedAt)
+  await ui.click('清空本地所有数据')
+  await ui.click('确认清空')
+  await ui.wait(() => !JSON.parse(ui.raw()).onboarded)
+  ui.w.dispatchEvent(new ui.w.Event('online'))
+  ui.w.dispatchEvent(new ui.w.Event('pageshow'))
+  await delay(100)
+  assert.equal(count, 1)
+  assert.deepEqual(JSON.parse(ui.raw()).exams, [])
+})
+
+test('foreground recovery rechecks the session, coalesces events, and never submits credentials', async t => {
+  let boot = 0, exams = 0, login = 0
+  const ui = mount(t, JSON.stringify(cached), {
+    route: 'home',
+    request: async path => {
+      if (path === '/api/bootstrap') { boot++; return { accounts: sessions(true) } }
+      if (path.endsWith('/login')) login++
+      if (path === '/api/teaching/exams') {
+        exams++
+        return { exams: [{ ...cached.exams[0], place: '教室' + exams }] }
+      }
+      return {}
+    },
+  })
+  const signal = () => {
+    ui.w.dispatchEvent(new ui.w.Event('focus'))
+    ui.w.document.dispatchEvent(new ui.w.Event('visibilitychange'))
+    ui.w.dispatchEvent(new ui.w.Event('pageshow'))
+    ui.w.dispatchEvent(new ui.w.Event('online'))
+  }
+  await ui.wait(() => JSON.parse(ui.raw()).examsSyncedAt)
+  const stamp = JSON.parse(ui.raw()).examsSyncedAt
+  signal()
+  await delay(30)
+  assert.deepEqual([boot, exams], [1, 1])
+  ui.w.Date.now = () => stamp + 31 * 60_000
+  signal()
+  await ui.wait(() => JSON.parse(ui.raw()).exams[0].place === '教室2')
+  assert.ok(JSON.parse(ui.raw()).examsSyncedAt > stamp)
+  assert.deepEqual([boot, exams, login], [2, 2, 0])
 })

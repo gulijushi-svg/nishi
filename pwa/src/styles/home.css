@@ -912,3 +912,12 @@ body.is-service-dragging .util-cap { cursor: grabbing; }
 @media (max-width: 959px) {
   .desktop-home-bar { display: none; }
 }
+
+.home-exam-stamp, .home-exam-change {
+  grid-column: 2 / 4;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--ink-muted);
+}
+.home-exam-change { color: var(--warn); font-weight: 500; }

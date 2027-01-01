@@ -797,3 +797,19 @@
     scale: none;
   }
 }
+
+.exam-sync-status {
+  margin: -6px 2px 18px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-mid);
+  overflow-wrap: anywhere;
+}
+.exam-sync-status ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  color: var(--warn);
+  background: var(--warn-soft);
+}

@@ -196,6 +196,9 @@ test('teaching exams: maps valid items, accepts nested data.items, and honors ex
   await withAcademicServer(async ({ call, state }) => {
     await loginTeaching(call)
 
+    const stale = await call('/api/teaching/exams', { expectedAccount: 'previous-owner' })
+    assert.equal(stale.status, 409)
+    assert.equal(stale.json.exams, undefined)
     const valid = await call('/api/teaching/exams', { xnm: 2026, term: 1 })
     assert.equal(valid.status, 200)
     assert.equal(valid.json.ok, true)
@@ -594,7 +597,6 @@ test('App.tsx statically wires academicState helpers and academicVault persisten
     'markManual',
     'markSynced',
     'mergeSyncedWithManual',
-    'readStoredState',
   ]) {
     assert.ok(source.includes(helper), `App.tsx must import/use ${helper}`)
     if (helper === 'markSynced') {
@@ -620,7 +622,10 @@ test('App.tsx statically wires academicState helpers and academicVault persisten
   assert.match(source, /teachingAccount: transition\.teachingAccount/)
 
   // The vault is loaded from persisted state and written back on account transitions.
-  assert.match(source, /readStoredState\(JSON\.parse\(raw\), onDamage\)/)
+  assert.match(source, /useStateSync\(invalidateTeachingRequests,/)
+  const storage = fs.readFileSync(new URL('../../pwa/src/useStateSync.ts', import.meta.url), 'utf8')
+  assert.match(storage, /const json = JSON\.parse\(raw\)/)
+  assert.match(storage, /readStoredState\(json, \(\) => \{ damaged = true \}\)/)
   assert.match(source, /academicVault: transition\.vault/)
 
   // The vault/account marker survive backup restore and the shared state schema.

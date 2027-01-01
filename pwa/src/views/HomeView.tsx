@@ -8,6 +8,7 @@ import { addDays, coursesOn, dateKey, nextCourse, weekOf, weekday } from '../../
 import { summarizeGrades } from '../../grades.js'
 import { api } from '../api'
 import { useMinute } from '../useMinute'
+import { examSyncLabel, type ExamChanges } from '../examSync'
 import { useExamTimeline } from './academic/examTimeline'
 import { useServiceReorder } from '../useServiceReorder'
 import type { HomeServiceId } from '../homeServices'
@@ -29,6 +30,7 @@ function compactDeviceLabel(raw: string): string {
 }
 
 type HomeProps = {
+  examChanges?: ExamChanges | null
   state: AppState
   accounts: AccountsSummary
   announcement: Announcement | null
@@ -232,11 +234,16 @@ function useToday(props: HomeProps, today: string) {
   }, [last, scope, state, today, missing, xxt])
 }
 
-function NextExam({ exams, now, onOpen }: { exams: AppState['exams']; now: Date; onOpen: () => void }) {
+export function NextExam({ state, now, onOpen, changes }: {
+  state: AppState; now: Date; onOpen: () => void; changes?: ExamChanges | null
+}) {
+  const { exams } = state
   const { upcoming } = useExamTimeline(exams, now)
   const first = upcoming[0]
   if (!first || first.info.start === null) return null
   const { ex, info, countdown, ongoing, days, location } = first
+  const label = examSyncLabel(state.examsSyncedAt, Boolean(changes?.failed), now)
+  const change = changes?.notes.find(note => note.course === ex.course && note.kind === 'changed')
   return (
     <button type="button" class={`home-next-exam ${days !== null && days <= 1 ? 'is-near' : ''}`} onClick={onOpen}>
       <span class="home-exam-date">{info.month}月<strong>{info.day}</strong></span>
@@ -245,6 +252,8 @@ function NextExam({ exams, now, onOpen }: { exams: AppState['exams']; now: Date;
         <strong>{ex.course}</strong>
         {location && <span class="home-exam-place">{location}</span>}
       </span>
+      {label && <span class="home-exam-stamp">{label}</span>}
+      {change && <span class="home-exam-change">{change.text}</span>}
       {!ongoing && <span class="home-exam-countdown">{countdown}</span>}
       <ChevronRight size={16} color="var(--ink-muted)" aria-hidden="true" />
     </button>
@@ -648,7 +657,7 @@ export function HomeView(props: HomeProps) {
           </button>
         )}
 
-        <NextExam exams={state.exams} now={now} onOpen={() => props.onOpenSub('exams')} />
+        <NextExam state={state} changes={props.examChanges} now={now} onOpen={() => props.onOpenSub('exams')} />
         <LiveUtilities {...props} state={state} />
 
         <div class={`home-ledger-grid ${prioritizeTodos ? 'todos-first' : ''}`}>

@@ -704,6 +704,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .storage-notice { flex-wrap: wrap; color: var(--warn); }
 .stage > .storage-notice { margin: 12px 18px 0; }
 .storage-notice span { flex: 1 1 150px; }
+.storage-conflict { flex-wrap: wrap; color: var(--warn); }
+.stage > .storage-conflict { margin: 12px 18px 0; }
+.storage-conflict span { flex: 1 1 150px; }
 .dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
 .dot.ok { background: var(--ok); }
 .dot.off { background: var(--ink-muted); }

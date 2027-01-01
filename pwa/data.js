@@ -1,5 +1,5 @@
 import { DEFAULT_PERIODS, dateKey, addDays, monday, weekday, defaultTerm, defaultTermStart, weekOf } from './calendar.js'
-import { parseCourses } from './import.js'
+import { invalidNishiCourse, parseCourses } from './import.js'
 import { normalizeGrade } from './grades.js'
 
 
@@ -40,6 +40,7 @@ export function emptyState() {
     notes: [],
     grades: [],
     exams: [],
+    examsSyncedAt: 0,
     notices: { tasks: [], changes: [], notices: [], syncedAt: 0 },
     electricity: { account: '', rooms: [], fetchedAt: 0, threshold: 15 },
     parcels: [],
@@ -131,7 +132,7 @@ export function teachingScheduleUpdate(state, schedule, scheduleError = '', toda
   // matters when the server actually supplies valid values.
   const explicitStart = validDate(schedule.termStart) ? monday(schedule.termStart) : ''
   const keepLocal = sameTerm && schedule.termMetadataEstimated === true
-  const termStart = explicitStart && !keepLocal ? explicitStart
+  const termStart = keepLocal ? state.termStart : explicitStart ? explicitStart
     : reportedWeek ? addDays(monday(today), -7 * (reportedWeek - 1))
       : sameTerm ? state.termStart : defaultTermStart(schedule)
   const baseWeeks = validWeek(schedule.weekCount) && !keepLocal ? schedule.weekCount
@@ -220,31 +221,12 @@ function normalizeCourse(item) {
 // unmarked rows stay valid; deleted fields may be null/undefined.
 const absent = value => value === undefined || value === null
 const scalar = value => absent(value) || typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))
-const intRange = (value, min, max) => Number.isInteger(value) && value >= min && value <= max
-
-function intText(value, min, max) {
-  if (typeof value === 'number') return intRange(value, min, max)
-  return typeof value === 'string' && /^\d+$/.test(value.trim()) && intRange(Number(value), min, max)
+function strictCourse(row) {
+  if (invalidNishiCourse(row)) throw new Error('备份中的课程格式异常')
 }
 
-function strictVaultCourse(row) {
-  if (typeof row.name !== 'string' || !row.name.trim() ||
-      !intText(row.dayOfWeek, 1, 7) ||
-      !intText(row.startPeriod, 1, DEFAULT_PERIODS.length) ||
-      !intText(row.endPeriod, 1, DEFAULT_PERIODS.length) ||
-      !['place', 'teacher', 'campus', 'weeksText'].every(key => scalar(row[key]))) {
-    throw new Error('备份中的课程格式异常')
-  }
-  const { weeks } = row
-  if (Array.isArray(weeks)) {
-    if (!weeks.every(week => intText(week, 1, 30))) throw new Error('备份中的课程格式异常')
-  } else if (!scalar(weeks)) {
-    throw new Error('备份中的课程格式异常')
-  }
-}
-
-function strictVaultGrade(row) {
-  if (typeof row.title !== 'string' || !row.title.trim() ||
+function strictGrade(row) {
+  if (!row || typeof row.title !== 'string' || !row.title.trim() ||
       // normalizeGrade would stringify a boolean or array ("true", "2");
       // numeric scores and numeric/blank text remain supported.
       !scalar(row.grade) ||
@@ -256,13 +238,13 @@ function strictVaultGrade(row) {
 const VAULT_DAMAGED = '备份中其他账号的本地记录已损坏，为避免覆盖本机保存的手工课表和成绩，本次未导入。'
 
 // Validates one raw vault row for its collection before it is parsed.
-const vaultChecks = { courses: strictVaultCourse, grades: strictVaultGrade }
+const rowChecks = { courses: strictCourse, grades: strictGrade }
 function checkVaultRow(row, field) {
   if (!row || typeof row !== 'object' || Array.isArray(row) ||
       row.sample === true || (row.source !== undefined && row.source !== 'manual')) {
     throw new Error(VAULT_DAMAGED)
   }
-  vaultChecks[field](row)
+  rowChecks[field](row)
 }
 
 // Single pass over the raw hidden vault. An explicit import is atomic: any
@@ -317,6 +299,8 @@ function readRecords(raw, onDamage) {
     const rows = []
     for (const item of list(items)) {
       try {
+        if (normalize === normalizeGrade) strictGrade(item)
+        if (normalize === normalizeCourse) strictCourse(item)
         const row = normalize(item)
         if (normalize !== normalizeNote && (item.source === 'manual' || item.source === 'teaching')) {
           row.source = item.source
@@ -337,6 +321,8 @@ function readRecords(raw, onDamage) {
     academicVault: readVault(raw.academicVault, onDamage),
     ...(validTeachingTerm(raw.teachingTerm) && { teachingTerm: { xnm: raw.teachingTerm.xnm, term: raw.teachingTerm.term } }),
     exams: normalizeExams(raw.exams),
+    examsSyncedAt: Number.isSafeInteger(raw.examsSyncedAt) && raw.examsSyncedAt > 0
+      && raw.examsSyncedAt <= 8640000000000000 ? raw.examsSyncedAt : 0,
     notices: normalizeNotices(raw.notices),
     electricity: normalizeElectricity(raw.electricity),
     parcels: localParcels(raw.parcels),

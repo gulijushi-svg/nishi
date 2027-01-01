@@ -5,7 +5,7 @@ import {
   BookOpen, Calendar, ChevronDown, Clock, Download, Eye, EyeOff, FlaskConical, Loader2, MapPin,
   Pencil, Plus, Share, Smartphone, Trash2, Upload, User,
 } from 'lucide-preact'
-import { formatWeeks, parseCourses, parseGrades, parseWeeks } from '../../import.js'
+import { ImportRowsError, formatWeeks, parseImportPayload, parseWeeks } from '../../import.js'
 import { normalizeGrade } from '../../grades.js'
 import { BACKUP, TYPES, normalizeNote, restore, validateTerm } from '../../data.js'
 import { Segmented } from '../components/Primitives'
@@ -447,6 +447,7 @@ export function ImportSheetContent({
   const [pasteOpen, setPasteOpen] = useState(false)
   const [err, setErr] = useState('')
   const [pending, setPending] = useState<PendingImport | null>(null)
+  const [problems, setProblems] = useState<ImportRowsError | null>(null)
   const readId = useRef(0)
   useEffect(() => () => { readId.current++ }, [])
 
@@ -464,6 +465,7 @@ export function ImportSheetContent({
   const handlePayload = (rawText: string) => {
     readId.current++
     setErr('')
+    setProblems(null)
     try {
       const parsed = JSON.parse(rawText)
       let item: PendingImport
@@ -474,11 +476,12 @@ export function ImportSheetContent({
       } else if (typeof parsed?.format === 'string' && parsed.format.startsWith('nishi-pwa/')) {
         throw new Error('暂不支持此版本的泥石备份，请更新应用后再试。')
       } else {
-        try {
-          item = { kind: 'courses', value: parseCourses(parsed) as CourseBlock[] }
-        } catch {
-          item = { kind: 'grades', value: parseGrades(parsed) as GradeRecord[] }
-        }
+        // Strict, container-based classification: a course list is never
+        // retried as grades (and vice versa) by matching error text.
+        const target = parseImportPayload(parsed)
+        item = target.kind === 'courses'
+          ? { kind: 'courses', value: target.courses as CourseBlock[] }
+          : { kind: 'grades', value: target.grades as GradeRecord[] }
       }
       const replaces = current && (item.kind === 'backup'
         ? current.onboarded
@@ -486,6 +489,13 @@ export function ImportSheetContent({
       if (replaces) setPending(item)
       else commit(item)
     } catch (e2) {
+      // Invalid rows of a recognised course/grade list are listed below with
+      // their original row numbers; nothing is replaced.
+      if (e2 instanceof ImportRowsError) {
+        setPending(null)
+        setProblems(e2)
+        return
+      }
       setErr(e2 instanceof SyntaxError ? 'JSON 格式有误，请检查文件是否完整。'
         : e2 instanceof Error ? e2.message : '无法识别该 JSON 内容，请确认是课表、成绩或泥石备份')
     }
@@ -525,6 +535,17 @@ export function ImportSheetContent({
         自动识别泥石完整备份、泥石 courses JSON、新版正方教务 <code>kbList</code> 课表或成绩 JSON。
       </p>
       {err && <p class="cs-error" role="alert">{err}</p>}
+      {problems && (
+        <div class="cs-import-problems" role="alert">
+          <p class="cs-error">
+            {problems.message}
+          </p>
+          <ul>
+            {problems.problems.slice(0, 50).map((p: { index: number; reason: string }) => <li key={p.index}>第 {p.index} 条：{p.reason}</li>)}
+            {problems.problems.length > 50 && <li>…另有 {problems.problems.length - 50} 条无效</li>}
+          </ul>
+        </div>
+      )}
       <label class="import-drop-card">
         <span class="cs-drop-icon"><Upload size={22} /></span>
         <strong>选择课表 / 成绩 / 备份 JSON</strong>

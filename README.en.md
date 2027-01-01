@@ -27,10 +27,10 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2027-01-01 09:49 (UTC+8)`
-- **Branch / HEAD** `release/campus-pwa` at deployed code `de84fec` plus this documentation update
-- **Working Tree** The reviewed PWA release is live. This follow-up changes only the engineering guide.
-- **Updated By** OpenAI Codex verified the production rollout of the reviewed DeepSeek Harness fixes.
+- **Last Updated** `2027-01-01 16:40 (UTC+8)`
+- **Branch / HEAD** `release/campus-pwa` at `ee24557` with four PWA fixes under review
+- **Working Tree** PWA code, regression tests and this guide. Theme work is isolated in a separate checkout.
+- **Updated By** OpenAI Codex reviewed and completed work from DeepSeek Harness and the existing local changes.
 
 ### Component Status Matrix
 
@@ -40,9 +40,9 @@
 | **iOS App** | `ios/` | `1.3.3` (`56`), Swift 5.9, iOS 17+ (`NishiCore` + `NishiApp` + `NishiWidget`) | Stable / Active | Not re-run in this doc turn (macOS/Swift toolchain required) | Tracked; macOS CI builds unsigned & sideload IPAs | Unsigned IPAs require user signing; see `ios/CURSOR_HANDOFF.md` for area ownership |
 | **HarmonyOS App** | `harmony/` | `1.3.2` (`60`), `nishi.harmon.zznu`, ArkTS / ArkUI API 12 | Active on `main` (matches `origin/main` native code) | `TZ=Asia/Shanghai node harmony/scripts/check.mjs`: **513/513 passed** on merged `main` (2026-12-27) | Merged to `main`; `harmony/**` unchanged vs `origin/main` so Harmony CI does not re-trigger on push | Version behind Android (`1.3.2` vs `1.3.5`); unsigned HAP cannot install on regular devices directly |
 | **NishiLang (`nishic`)** *(branch `chore/per-workspace-env` only)* | `tools/nishilang/`, `nishi-spec/` | Node.js 22.18+, 6 modules / 36 generated files | **Removed from `main`** (excluded per user request `no nishilang`); retained on `chore/per-workspace-env` | Revert verified: 0 `nishi-spec/`, `tools/nishilang/` or `*/generated/` files tracked on `main`; 0 code references to `NishiRollout` | Present on `origin/chore/per-workspace-env` only; not on `origin/main` | Re-merging NishiLang into `main` later requires re-syncing generated specs with `origin/main` native security/bug fixes first |
-| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 | Live on `de84fec` | Same-term sync preserves custom calendars. Damaged legacy vaults are blocked before replacement. Chrome preserved the saved calendar and manual records through an upgrade and offline restart. | [Production run 53071313145](https://github.com/gulijushi-svg/nishi/actions/runs/53071313145) | No physical-device or live student-account test in this rollout. |
+| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 | Four fixes verified locally | Concurrent writes, delayed calendar updates, exam refresh and backup ownership passed offline tests. | Production remains on `de84fec` pending release. | No physical-device or real-account checks. |
 | **PWA Electricity Cloud Function** | `pwa/deploy/electricity-fc-function.mjs`, `pwa/deploy/build-electricity.mjs` | Tencent SCF Guangzhou, Node.js 24.11, 128 MB | Live and tracked locally | ZIP tests passed (`build:electricity` clean of `ilife798.com`). Live `POST /api/electricity/zones` (`{}`) returned HTTP 200 with 3 campuses (`西校区`, `主分区`, `东校区`) after the `nishi-pwa` restart on 2026-12-27. | Existing `nishi-electricity` SCF function remains in use (not re-uploaded; SCF handler unchanged). Locally rebuilt ZIP only verified by tests. | Uses the default HTTPS Function URL. See section 8 for the proposed migration. |
-| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | [PWA checks](https://github.com/gulijushi-svg/nishi/actions/runs/53071141121) passed on `de84fec` | Both the hosted checks and deployment ran all 376 tests successfully. The [Gitee mirror](https://github.com/gulijushi-svg/nishi/actions/runs/53071140990) succeeded. | Live version verified over HTTPS | No outstanding rollout failures. |
+| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | 401/401 in each of three local time zones | Type checks, both builds, upgrade and offline restart passed. | Remote checks pending for these changes | Verify release and mirror heads before deployment. |
 | **Orca Workspace Recipe** | `orca.yaml`, `scripts/orca-vm/` | Local Windows Orca runtime + Android SDK bootstrap | Active | Last commits on `chore/per-workspace-env` (`788d5da`) | Tracked on `chore/per-workspace-env` | Branch not yet merged into `main` |
 
 ---
@@ -311,6 +311,20 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2027-01-01 16:40 (UTC+8) — OpenAI Codex, review of DeepSeek Harness changes
+- **Branch / Base Commit** `release/campus-pwa` @ `ee24557` (dirty with five related local files at review start)
+- **Scope** `pwa/stateSync.js`, `src/useStateSync.ts`, `src/App.tsx`, `data.js`, `import.js`, `server/academicState.mjs`, `server/index.mjs`, `src/examSync.ts`, the home and academic views, import sheet, types, styles and five test files in `tests/pwa/`.
+- **Changes**
+  - Serialize compatible saves with Web Locks, merge unrelated fields and ask before resolving conflicts. Suspend writes across account changes, resets and restores. Keep unreadable caches intact.
+  - Apply delayed estimated schedules to the most recent calendar. Recheck the active session on reconnect or return to stale exams, reject owner mismatches, and keep the last good list with its timestamp and change notes.
+  - Validate complete imports before replacement and retain existing records for unrelated accounts. The teaching login request and retry behavior are unchanged.
+- **Verification**
+  - Node 24, `npm ci --offline --no-audit --no-fund`, `npx --offline tsc --noEmit`, `npm run build` and `npm run build:electricity` passed in an isolated snapshot. `TZ=Asia/Shanghai npm test`, `TZ=UTC npm test` and `TZ=America/Los_Angeles npm test` each passed 401/401.
+  - External suites via `node --import ./tests/pwa/local-only.mjs --test` passed 66/66 and 37/37. Local Chrome fixtures via `node` passed `accept.cjs`, `stress.cjs`, `session.cjs`, `resume.cjs`, `imports.cjs` (13 accepted, 25 rejected), `upgrade.cjs`, five previous browser scripts and the 35-case device layout check. All academic writes used synthetic data.
+  - Skipped physical devices, live campus logins and transactions, native builds and cloud function deployment.
+- **Deployment Status** Local only at verification time. The previous production release is unchanged.
+- **Remaining Issues / Next Steps** Check hosted CI and Gitee, deploy the reviewed release and compare live assets. Review the requested default theme separately.
 
 ### 2027-01-01 09:49 (UTC+8) — OpenAI Codex
 - **Branch / Base Commit** `release/campus-pwa` @ `de84fec` (clean before this documentation-only update)

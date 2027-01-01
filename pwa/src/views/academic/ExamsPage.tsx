@@ -3,6 +3,7 @@ import { CalendarClock, ChevronDown, Clock, LogIn, MapPin, RefreshCw } from 'luc
 import { SubHeader } from '../../components/Primitives'
 import type { AccountsSummary, AppState } from '../../types'
 import { useMinute } from '../../useMinute'
+import { examSyncLabel, type ExamChanges } from '../../examSync'
 import { useExamTimeline } from './examTimeline'
 import '../../styles/grades-exams.css'
 
@@ -11,12 +12,14 @@ export { parseExamDetail, parseExamStart, type ExamTimeInfo } from './examTimeli
 export function ExamsPage({
   state,
   accounts,
+  examChanges,
   onBack,
   onSyncExams,
   onOpenTeachingLogin,
 }: {
   state: AppState
   accounts: AccountsSummary
+  examChanges?: ExamChanges | null
   onBack: () => void
   onSyncExams: () => Promise<void>
   onOpenTeachingLogin: () => void
@@ -24,7 +27,9 @@ export function ExamsPage({
   const [busy, setBusy] = useState(false)
   const [pastOpen, setPastOpen] = useState(false)
 
-  const { upcoming, past } = useExamTimeline(state.exams, useMinute())
+  const now = useMinute()
+  const { upcoming, past } = useExamTimeline(state.exams, now)
+  const syncLabel = examSyncLabel(state.examsSyncedAt, Boolean(examChanges?.failed), now, state.exams.length > 0)
   const nextExam = upcoming[0]
 
   const sync = async () => {
@@ -192,6 +197,14 @@ export function ExamsPage({
           </section>
         )}
 
+        {syncLabel && (
+          <section class="exam-sync-status" role="status">
+            <span>{syncLabel}</span>
+            {!!examChanges?.notes.length && (
+              <ul>{examChanges.notes.map((note, i) => <li key={i}>{note.text}</li>)}</ul>
+            )}
+          </section>
+        )}
         {!accounts.teaching.connected && (
           <div style={{ marginBottom: 18 }}>
             <button

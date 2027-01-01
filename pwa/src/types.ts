@@ -143,6 +143,8 @@ export interface AppState {
   notes: CourseNote[]
   grades: GradeRecord[]
   exams: ExamItem[]
+  /** Epoch ms of the last successful exam sync (absent in older caches). */
+  examsSyncedAt?: number
   notices: { tasks: NoticeTask[]; changes: NoticeChange[]; notices: RawNotice[]; syncedAt: number }
   electricity: { account: string; rooms: ElectricityRoom[]; fetchedAt: number; threshold: number }
   parcels: ParcelItem[]

@@ -635,6 +635,10 @@ export function createAppServer({
         if (!snapshot.present) return done(401, { ok: false, error: '请先登录郑州师范学院教务账号' })
         const body = await readJsonBody(req)
         assertBoundAccountCurrent(session, snapshot)
+        // A stale tab must never save a new session's exams under the old owner.
+        if (body.expectedAccount !== undefined && body.expectedAccount !== snapshot.account) {
+          return done(409, { ok: false, error: '教务账号已变更，请刷新后重试' })
+        }
         const client = new TeachingClient(fetchImpl, snapshot.ref.jar)
         const result = await guardedRead(session, snapshot, isBoundAccountCurrent, () => client.fetchExams(body))
         store.scheduleSave()

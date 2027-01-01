@@ -8,7 +8,10 @@ import { watchAppUpdates, type AppUpdate } from './serviceWorkerUpdate'
 import { isWashDeviceFree, withLocalServiceAccounts } from './directClients'
 import { usePickupParcels } from './usePickupParcels'
 import { dateKey } from '../calendar.js'
-import { BACKUP, STORAGE_KEY, currentWeek, emptyState, exampleState, normalizeExams, readStoredState, teachingScheduleUpdate, withoutSamples } from '../data.js'
+import { BACKUP, currentWeek, emptyState, exampleState, normalizeExams, teachingScheduleUpdate, withoutSamples } from '../data.js'
+import { fieldLabel } from '../stateSync.js'
+import { useStateSync } from './useStateSync'
+import { describeExamChanges, shouldAutoSyncExams, type ExamChanges } from './examSync'
 import {
   applyExamSyncResult,
   applyTeachingAccountSwitch,
@@ -85,14 +88,6 @@ const VALID_SUBS: Exclude<SubRoute, null>[] = [
   'feedback', 'appearance', 'accounts',
 ]
 
-function loadState(onDamage: () => void): AppState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw !== null) return readStoredState(JSON.parse(raw), onDamage) as AppState
-  } catch { onDamage() }
-  return emptyState() as AppState
-}
-
 function StorageNotice({ protectedCache, onSave }: { protectedCache: boolean; onSave: () => void }) {
   const [confirm, setConfirm] = useState(false)
   return (
@@ -114,6 +109,16 @@ function StorageNotice({ protectedCache, onSave }: { protectedCache: boolean; on
           <button type="button" class="btn-text" onClick={() => setConfirm(true)}>恢复保存</button>
         </>
       )}
+    </div>
+  )
+}
+
+function WriteConflictNotice({ keys, onChoose }: { keys: string[]; onChoose: (choice: 'local' | 'remote') => void }) {
+  return (
+    <div class="status-bar storage-conflict" role="alert">
+      <span>另一页面同时修改了：{keys.map(fieldLabel).join('、')}。请选择保留哪一版。</span>
+      <button type="button" class="btn-text" onClick={() => onChoose('local')}>保留本页</button>
+      <button type="button" class="btn-text" onClick={() => onChoose('remote')}>采用另一页</button>
     </div>
   )
 }
@@ -150,10 +155,24 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export function App() {
-  const damagedOnLoad = useRef(false)
-  const [state, setState] = useState<AppState>(() => loadState(() => { damagedOnLoad.current = true }))
-  const [protectedCache, setProtectedCache] = useState(damagedOnLoad.current)
-  const [saveFailed, setSaveFailed] = useState(false)
+  const [modal, setModal] = useState<ModalState>(null)
+  const teachingEpochRef = useRef(0)
+  const examsInFlightRef = useRef<{ account: string; promise: Promise<void> } | null>(null)
+  const [examChanges, setExamChanges] = useState<ExamChanges | null>(null)
+  const lastExamAttempt = useRef({ at: 0, failed: false })
+  const scheduleRequest = useRef(0)
+  const invalidateTeachingRequests = useCallback(() => {
+    scheduleRequest.current++
+    lastExamAttempt.current = { at: 0, failed: false }
+    setExamChanges(null)
+    teachingEpochRef.current += 1
+    examsInFlightRef.current = null
+  }, [])
+
+  const {
+    state, stateRef, setState, replaceState, blocked, protectedCache, saveFailed,
+    writeConflicts, saveState, resolveWriteConflicts,
+  } = useStateSync(invalidateTeachingRequests, modal !== null)
   const [accounts, setAccounts] = useState<AccountsSummary>(() => withLocalServiceAccounts({ ...EMPTY_ACCOUNTS }))
   const pickup = usePickupParcels(state.parcels, state.onboarded ? accounts.pickup : undefined)
   const homeState = useMemo(() => ({ ...state, parcels: pickup.parcels }), [state, pickup.parcels])
@@ -178,7 +197,6 @@ export function App() {
   const [washHome, setWashHome] = useState<WashHomeData | null>(null)
 
   // 弹窗、扫码、Toast 与 PWA 状态
-  const [modal, setModal] = useState<ModalState>(null)
   const [scanner, setScanner] = useState<{ title: string; onResult: (code: string) => void } | null>(null)
   const [toast, setToast] = useState<{ msg: string; err: boolean }>({ msg: '', err: false })
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && !navigator.onLine)
@@ -187,10 +205,6 @@ export function App() {
   const [canInstall, setCanInstall] = useState(false)
   const toastTimerRef = useRef<number>(0)
   const accountsRef = useRef(accounts)
-  const stateRef = useRef(state)
-  const teachingEpochRef = useRef(0)
-  const examsInFlightRef = useRef<{ account: string; promise: Promise<void> } | null>(null)
-
   const showToast = useCallback((msg: string, err = false) => {
     setToast({ msg, err })
     window.clearTimeout(toastTimerRef.current)
@@ -198,8 +212,6 @@ export function App() {
   }, [])
 
   useEffect(() => { accountsRef.current = accounts }, [accounts])
-  useEffect(() => { stateRef.current = state }, [state])
-
   const teachingRequestIsCurrent = useCallback((epoch: number, account: string) => {
     const current = accountsRef.current.teaching
     return canApplyTeachingResponse({
@@ -215,19 +227,33 @@ export function App() {
     const inFlight = examsInFlightRef.current
     if (inFlight && inFlight.account === expectedAccount) return inFlight.promise
     const epoch = teachingEpochRef.current
+    const initial = stateRef.current
+    const sameOwner = initial.teachingAccount === expectedAccount
+    const previous = sameOwner ? initial.exams : []
+    const previousAt = sameOwner ? initial.examsSyncedAt || 0 : 0
+    lastExamAttempt.current = { at: Date.now(), failed: false }
     const runPromise = (async () => {
       try {
-        const res = await api<{ exams?: AppState['exams']; complete?: boolean; partial?: boolean }>('/api/teaching/exams', {})
+        const res = await api<{ exams?: AppState['exams']; complete?: boolean; partial?: boolean }>('/api/teaching/exams', { expectedAccount })
         if (!teachingRequestIsCurrent(epoch, expectedAccount)) return
         const exams = normalizeExams(res.exams)
         if (!Array.isArray(res.exams) || exams.length !== res.exams.length || res.complete === false || res.partial) {
           throw new Error('考试安排返回不完整，请稍后重试')
         }
-        setState(prev => applyExamSyncResult(prev, { success: true, exams }).state)
+        const at = Date.now()
+        const notes = describeExamChanges(previous, exams, new Date(at))
+        lastExamAttempt.current = { at, failed: false }
+        setState(prev => {
+          if (prev.teachingAccount !== expectedAccount || (prev.examsSyncedAt || 0) !== previousAt) return prev
+          return { ...applyExamSyncResult(prev, { success: true, exams }).state, examsSyncedAt: at }
+        })
+        setExamChanges({ account: expectedAccount, at, notes })
         if (!opts.auto) showToast(`已同步 ${exams.length} 场考试安排`)
       } catch (err) {
         if (!teachingRequestIsCurrent(epoch, expectedAccount)) return
         const message = err instanceof Error ? err.message : '考试安排同步失败，请稍后重试'
+        lastExamAttempt.current = { at: Date.now(), failed: true }
+        setExamChanges({ account: expectedAccount, at: previousAt, notes: [], failed: true })
         const hasCache = stateRef.current.exams.length > 0
         // Failure is deliberately a no-op on state.exams so cached exams survive.
         setState(prev => applyExamSyncResult(prev, { success: false }).state)
@@ -241,25 +267,35 @@ export function App() {
     return runPromise
   }, [showToast, teachingRequestIsCurrent])
 
-  const invalidateTeachingRequests = useCallback(() => {
-    teachingEpochRef.current += 1
-    examsInFlightRef.current = null
+  // Re-evaluate a schedule against the latest saved term settings when the
+  // response arrives. A slow startup request must not roll back a calendar
+  // edit made while it was in flight.
+  const applyScheduleResult = useCallback((schedule: TeachingSchedule | null, scheduleError = '') => {
+    const incoming = schedule ? (schedule.courses || []).map(markSynced) : []
+    const compute = (state: AppState) => teachingScheduleUpdate(
+      withoutSamples(state) as AppState,
+      schedule ? { ...schedule, courses: incoming } : null,
+      scheduleError,
+    )
+    const check = compute(stateRef.current)
+    if (!check.patch) return check
+    setState(prev => {
+      const upd = compute(prev)
+      return upd.patch ? scheduleState(prev, upd.patch, incoming, schedule?.student?.name) : prev
+    })
+    if (check.week !== null) setWeek(check.week)
+    return check
   }, [])
 
-  const saveState = useCallback(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-      setSaveFailed(false)
-    } catch { setSaveFailed(true) }
-  }, [state])
-  useEffect(() => {
-    if (!protectedCache) saveState()
-  }, [protectedCache, saveState])
-  const storageNotice = (protectedCache || saveFailed) && (
-    <StorageNotice protectedCache={protectedCache} onSave={() => {
-      if (protectedCache) setProtectedCache(false)
-      else saveState()
-    }} />
+  const storageNotice = (
+    <>
+      {(protectedCache || saveFailed) && (
+        <StorageNotice protectedCache={protectedCache} onSave={saveState} />
+      )}
+      {writeConflicts.length > 0 && (
+        <WriteConflictNotice keys={writeConflicts} onChoose={resolveWriteConflicts} />
+      )}
+    </>
   )
 
   useEffect(() => watchPickupSession(next => {
@@ -334,12 +370,37 @@ export function App() {
     }
   }, [])
 
-  // 同源后端引导握手
-  useEffect(() => {
+  // Foreground recovery only observes the existing session. It never submits
+  // credentials. Checking the session first also detects a switch in another tab.
+  const bootstrapInFlight = useRef(false)
+  const needsBootstrap = useRef(true)
+  const recoverTeaching = useCallback((source: 'launch' | 'online' | 'resume' | 'detail') => {
+    const launch = source === 'launch'
+    if (blocked || bootstrapInFlight.current || examsInFlightRef.current) return
+    if (!launch) {
+      const active = stateRef.current
+      if (navigator.onLine === false || active.demo) return
+      if (!needsBootstrap.current && (!active.onboarded || !accountsRef.current.teaching.connected)) return
+      const last = lastExamAttempt.current
+      const stamp = needsBootstrap.current ? undefined : stateRef.current.examsSyncedAt
+      if (!shouldAutoSyncExams(stamp, last.at, last.failed)) return
+    }
+    bootstrapInFlight.current = true
     const bootEpoch = teachingEpochRef.current
     api<{ accounts?: AccountsSummary; announcements?: Announcement[]; repliedCount?: number }>('/api/bootstrap')
       .then(res => {
         if (res.accounts && teachingEpochRef.current === bootEpoch) {
+          const previous = accountsRef.current.teaching
+          const teaching = res.accounts.teaching
+          needsBootstrap.current = false
+          if (previous.connected && (!teaching.connected || previous.account !== teaching.account)) {
+            invalidateTeachingRequests()
+          }
+          // No need to reinitialise courses or other services for a routine refresh.
+          if (!launch && previous.connected && teaching.connected && previous.account === teaching.account) {
+            void syncExamsFor(teaching.account || '', { auto: true })
+            return
+          }
           const serverAccount = res.accounts.teaching.connected ? (res.accounts.teaching.account || '') : ''
           const cachedAccount = inferPreviousTeachingAccount(stateRef.current, '')
           const bootStudentName = res.accounts.teaching.student?.name || ''
@@ -373,6 +434,7 @@ export function App() {
                 weekCount: transition.weekCount,
                 grades: transition.grades,
                 exams: transition.exams,
+                examsSyncedAt: transition.accountChanged ? 0 : clean.examsSyncedAt,
                 electricity: transition.electricity,
                 ...(transition.accountChanged ? { teachingTerm: undefined } : {}),
               }
@@ -387,15 +449,11 @@ export function App() {
               || scheduleBase.courses.length === 0
               || scheduleBase.courses.every(c => c.sample)
               || scheduleBase.demo) {
+              const request = ++scheduleRequest.current
               api<TeachingSchedule>('/api/teaching/schedule', {})
                 .then(sch => {
-                  if (!teachingRequestIsCurrent(epoch, bootAccount)) return
-                  if (!sch.courses?.length) return
-                  const incoming = sch.courses.map(markSynced)
-                  const upd = teachingScheduleUpdate(scheduleBase, { ...sch, courses: incoming }, '')
-                  if (!upd.patch) return
-                  setState(prev => scheduleState(prev, upd.patch!, incoming, sch.student?.name))
-                  if (upd.week !== null) setWeek(upd.week)
+                  if (request !== scheduleRequest.current || !teachingRequestIsCurrent(epoch, bootAccount)) return
+                  applyScheduleResult(sch, '')
                 })
                 .catch(() => { /* 保留本地离线数据 */ })
             }
@@ -412,19 +470,40 @@ export function App() {
         if (res.announcements) setAnnouncements(res.announcements)
         if (typeof res.repliedCount === 'number') setRepliedCount(res.repliedCount)
       })
-      .catch(() => { /* 离线启动完全可用 */ })
-  }, [syncExamsFor, teachingRequestIsCurrent])
+      .catch(() => {
+        if (teachingEpochRef.current !== bootEpoch || launch) return
+        lastExamAttempt.current = { at: Date.now(), failed: true }
+        const cached = stateRef.current
+        if (cached.exams.length) {
+          setExamChanges({ account: cached.teachingAccount || '', at: cached.examsSyncedAt || 0, notes: [], failed: true })
+        }
+      })
+      .finally(() => { bootstrapInFlight.current = false })
+  }, [blocked, syncExamsFor, teachingRequestIsCurrent, applyScheduleResult, invalidateTeachingRequests])
 
-  // 打开考试页且本地尚无考试缓存时自动补拉；在途自动同步会复用同一个 Promise。
   useEffect(() => {
-    if (sub !== 'exams' || !accounts.teaching.connected) return
-    if (stateRef.current.exams.length > 0) return
-    void syncExamsFor(accounts.teaching.account || '', { auto: true })
-  }, [sub, accounts.teaching.connected, accounts.teaching.account, syncExamsFor])
+    recoverTeaching('launch')
+    const resume = () => { if (!document.hidden) recoverTeaching('resume') }
+    const online = () => recoverTeaching('online')
+    window.addEventListener('online', online)
+    window.addEventListener('focus', resume)
+    window.addEventListener('pageshow', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.removeEventListener('online', online)
+      window.removeEventListener('focus', resume)
+      window.removeEventListener('pageshow', resume)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [recoverTeaching])
+
+  useEffect(() => {
+    if (sub === 'exams') recoverTeaching('detail')
+  }, [sub, recoverTeaching])
 
   // 15 分钟静默教务保活
   useEffect(() => {
-    if (!accounts.teaching.connected) return
+    if (blocked || !state.onboarded || state.demo || !accounts.teaching.connected) return
     const account = accounts.teaching.account || ''
     const id = window.setInterval(() => {
       const epoch = teachingEpochRef.current
@@ -440,7 +519,7 @@ export function App() {
         .catch(() => {})
     }, 15 * 60 * 1000)
     return () => window.clearInterval(id)
-  }, [accounts.teaching.connected, accounts.teaching.account, teachingRequestIsCurrent, invalidateTeachingRequests])
+  }, [blocked, state.onboarded, state.demo, accounts.teaching.connected, accounts.teaching.account, teachingRequestIsCurrent, invalidateTeachingRequests])
 
   // 导航辅助
   const openTab = (next: RootTab) => {
@@ -509,6 +588,7 @@ export function App() {
         courses: transition.courses,
         grades: transition.grades,
         exams: transition.exams,
+        examsSyncedAt: transition.accountChanged ? 0 : clean.examsSyncedAt,
         studentName: incomingName || transition.studentName,
         electricity: transition.electricity,
         weekCount: transition.weekCount,
@@ -535,13 +615,14 @@ export function App() {
       setModal({ type: 'teachingLogin' })
       return
     }
+    const request = ++scheduleRequest.current
     const epoch = teachingEpochRef.current
     const account = accounts.teaching.account || ''
     try {
       const res = await api<Partial<TeachingSchedule> & {
         accounts?: AccountsSummary; scheduleError?: string
       }>('/api/teaching/schedule', term ? { xnm: term.xnm, term: term.term } : {})
-      if (!teachingRequestIsCurrent(epoch, account)) return
+      if (request !== scheduleRequest.current || !teachingRequestIsCurrent(epoch, account)) return
       if (res.accounts) {
         if (!res.accounts.teaching.connected || res.accounts.teaching.account !== account) {
           throw new Error('教务账号已变更，请刷新后重试')
@@ -553,20 +634,14 @@ export function App() {
         ? { ...res, xnm: res.xnm, term: res.term, courses: res.courses }
         : null
       const incoming = schedule ? schedule.courses.map(markSynced) : null
-      const upd = teachingScheduleUpdate(
-        withoutSamples(stateRef.current) as AppState,
-        schedule ? { ...schedule, courses: incoming! } : null,
-        res.scheduleError || (!schedule ? '未读取到有效课表，请稍后重试' : ''),
-      )
+      const upd = applyScheduleResult(schedule, res.scheduleError || (!schedule ? '未读取到有效课表，请稍后重试' : ''))
       if (!upd.patch) {
         showToast(upd.error || '未读取到有效课表，请稍后重试', true)
         return
       }
-      setState(prev => scheduleState(prev, upd.patch!, incoming || [], res.student?.name))
-      if (upd.week !== null) setWeek(upd.week)
       showToast(`已同步 ${mergeSyncedWithManual(stateRef.current.courses, incoming).length} 条课程`)
     } catch (err) {
-      if (!teachingRequestIsCurrent(epoch, account)) return
+      if (request !== scheduleRequest.current || !teachingRequestIsCurrent(epoch, account)) return
       showToast(err instanceof Error ? err.message : '课表同步失败', true)
     }
   }
@@ -688,6 +763,9 @@ export function App() {
   const colorMap = useMemo(() => buildCourseColorMap(state.courses), [state.courses])
   const courseNames = useMemo(() => [...new Set(state.courses.map(c => c.name))], [state.courses])
 
+  const visibleExamChanges = examChanges && examChanges.account === state.teachingAccount
+    && examChanges.at === (state.examsSyncedAt || 0) ? examChanges : null
+
   const checkBackupOwner = (next: AppState) => {
     const live = accountsRef.current.teaching
     const owner = live.connected ? live.account?.trim() : ''
@@ -721,7 +799,7 @@ export function App() {
         const connectedAccount = checkBackupOwner(next)
         const owner = next.teachingAccount || connectedAccount || ''
         invalidateTeachingRequests()
-        setState(prev => {
+        replaceState(prev => {
           const previous = inferPreviousTeachingAccount(prev)
           let vault = mergeAcademicVaults(prev.academicVault, next.academicVault)
           if (previous && owner && previous !== owner) {
@@ -737,6 +815,17 @@ export function App() {
   )
 
   // 首次欢迎全屏登录态
+  if (blocked) {
+    return (
+      <main class="stage">
+        <div class="status-bar storage-notice" role="alert">
+          <span>其他页面已清空、恢复数据或切换账号。本页已暂停保存，请重新加载。</span>
+          <button type="button" class="btn-text" onClick={() => location.reload()}>重新加载</button>
+        </div>
+      </main>
+    )
+  }
+
   if (!state.onboarded) {
     return (
       <>
@@ -804,6 +893,7 @@ export function App() {
 
         {sub === null && tab === 'home' && (
           <HomeView
+            examChanges={visibleExamChanges}
             state={homeState}
             accounts={accounts}
             announcement={announcements[0] || null}
@@ -871,9 +961,9 @@ export function App() {
             onOpenInstall={() => setModal({ type: 'installGuide' })}
             onClearAll={() => {
               invalidateTeachingRequests()
-              setProtectedCache(false)
+              needsBootstrap.current = false
               const fresh = emptyState() as AppState
-              setState(fresh)
+              replaceState(fresh)
               setWeek(currentWeek(fresh, dateKey()))
               showToast('已清空本地数据')
             }}
@@ -899,6 +989,7 @@ export function App() {
 
         {sub === 'exams' && (
           <ExamsPage
+            examChanges={visibleExamChanges}
             state={state}
             accounts={accounts}
             onBack={goBack}

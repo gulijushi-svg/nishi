@@ -73,14 +73,19 @@ export function normalizeAcademicVault(raw) {
   return out
 }
 
-// Merge a restored backup's vault over the vault already on this device. A new
-// privacy-safe backup has no vault, so `incoming` is empty and this preserves
-// the other accounts' local manual records.
+// Merge a restored backup's vault into the vault already on this device. A
+// new privacy-safe backup has no vault, so `incoming` is empty and this
+// preserves the other accounts' local manual records. An account that already
+// exists on this device always keeps its local entry, whether the backup's
+// entry is empty (a legacy export) or has records; only accounts the device
+// does not know yet are added from the backup.
 export function mergeAcademicVaults(localVault, incomingVault) {
-  return {
-    ...normalizeAcademicVault(localVault),
-    ...normalizeAcademicVault(incomingVault),
+  const local = normalizeAcademicVault(localVault)
+  const merged = { ...local }
+  for (const [account, entry] of Object.entries(normalizeAcademicVault(incomingVault))) {
+    if (!Object.hasOwn(local, account)) merged[account] = entry
   }
+  return merged
 }
 
 export function manualRecordsFor(vault, account) {
