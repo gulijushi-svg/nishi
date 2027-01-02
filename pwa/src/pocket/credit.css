@@ -1,0 +1,25 @@
+.pu-credits .pu-note .btn-text, .pu-apply-field .btn { flex: none; }
+.pu-options, .pu-form-buttons { display: flex; gap: 8px; align-items: center; margin-block: 16px; }
+.pu-options button {
+  min-height: 40px; flex: 1; background: var(--card-elev); color: var(--ink-mid);
+  border-radius: 12px; font-size: 14px; font-weight: 580;
+}
+.pu-options button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }
+:root[data-ui="strata"] .pu-options button[aria-pressed=true] { background-image: var(--grain); box-shadow: var(--stone-rim); }
+.pu-apply-form, .pu-credit-content { overflow-wrap: anywhere; }
+.pu-apply-field { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr); }
+.pu-apply-field + .pu-apply-field { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--hairline); }
+.pu-apply-field strong { font-size: 14px; line-height: 1.6; }
+.pu-apply-field label { font-size: 13px; color: var(--ink-mid); line-height: 1.8; }
+.pu-apply-field em { font-style: normal; font-size: 12px; margin-left: 7px; color: var(--danger); }
+.pu-apply-field :is(input,textarea,select) {
+  display: block; min-width: 0; width: 100%; color: var(--ink); min-height: 44px; padding: 10px; font: inherit;
+  background: var(--field-bg,var(--recess)); border: 1px solid var(--hairline); border-radius: 9px; font-size: 16px;
+}
+.pu-apply-field input[type=file] { font-size: 13px; }
+.pu-apply-field :is(input,textarea,select):focus { outline: 2px solid var(--accent); }
+.pu-credit-content a { color: var(--accent); display: flex; gap: 6px; align-items: center; font-size: 14px; min-height: 40px; }
+.pu-credit-content .pu-facts dd { white-space: pre-wrap; }
+.pu-apply-field .icon-circle { flex: none; }
+.pu-error { color: var(--danger); font-size: 14px; line-height: 1.6; }
+.pu-form-buttons button { flex: 1; padding-inline: 8px; }

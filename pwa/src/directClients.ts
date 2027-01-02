@@ -2,6 +2,11 @@
 // 这两个上游官方接口支持 CORS（放行本站 Origin），且会拦截境外机房 IP；
 // 直接由同学手机浏览器（国内网络）直连官方服务器，既绕开境外 IP 封锁，也不把 token 存到第三方服务器。
 
+import { activityId, extractPocketActivityId } from './pocket/links.ts'
+import {
+  activityRows, pageInfo, plainText, pocketDetail, pocketList, pocketMembers, pocketNotices, pocketSignRecord,
+} from './pocket/protocol.ts'
+
 const WASH_BASE = 'https://userapi.qiekj.com'
 const WASH_SECRET = 'nFU9pbG8YQoAe1kFh+E7eyrdlSLglwEJeA0wwHB1j5o='
 const WASH_CHANNEL = 'android_app'
@@ -793,16 +798,21 @@ async function washOrder(token: string, body: {
 
 // ---------------- PU 口袋（浏览器直连不发送自定义 X-Sign/User-Agent，官方接口已验证放行） ----------------
 
-function throwPocketExpired(): never {
-  setPocketLocal(null)
+function throwPocketExpired(session: PocketLocalSession['session']): never {
+  if (session && getPocketLocal()?.session?.lutToken !== session.lutToken) {
+    throw Object.assign(new Error('PU 账号已切换，请刷新页面'), { status: 409 })
+  }
+  if (session) setPocketLocal(null)
   throw Object.assign(new Error('PU 口袋登录已过期，请重新登录'), { status: 401 })
 }
 
-function pocketEnsureOk(json: any) {
+function pocketEnsureOk(json: any, session: PocketLocalSession['session']) {
   if (!json || typeof json !== 'object') throw new Error('PU 口袋返回格式异常')
   const code = String(json.code ?? '')
   const msg = String(json.message || json.msg || '').trim()
-  if (code === '401' || msg.includes('Please Login')) throwPocketExpired()
+  if (code === '401' || msg.includes('Please Login') || msg.includes('登录已过期') || (code === '00001' && msg.includes('认证'))) {
+    throwPocketExpired(session)
+  }
   if (code && code !== '0' && code !== '200' && code !== '00000' && json.status !== 1 && json.status !== true) {
     throw new Error(msg || `PU 口袋请求失败（${code}）`)
   }
@@ -824,9 +834,13 @@ async function pocketCall(method: string, path: string, session: PocketLocalSess
   } catch {
     throw new Error('连接 PU 口袋失败，请稍后重试')
   }
-  if (res.status === 401) throwPocketExpired()
+  if (res.status === 401) throwPocketExpired(session)
   if (!res.ok) throw new Error(`PU 口袋服务暂时不可用（HTTP ${res.status}）`)
-  return pocketEnsureOk(await res.json())
+  const result = await res.json()
+  if (session && getPocketLocal()?.session?.lutToken !== session.lutToken) {
+    throw Object.assign(new Error('PU 账号已切换，请刷新页面'), { status: 409 })
+  }
+  return pocketEnsureOk(result, session)
 }
 
 async function pocketSchoolId(): Promise<string> {
@@ -907,16 +921,14 @@ export function parsePocketQr(raw: string): ParsedPocketQr {
     try { name = decodeURIComponent(rawName) } catch { /* keep raw */ }
     return { kind: 'user', raw: trimmed, uid, name, timestamp: ts, activityId: null, url: '' }
   }
-  if (trimmed.startsWith('xyhui://')) {
-    const parts = trimmed.slice(8).split('/')
-    const head = parts[0] === 'activity' ? 'activity' : 'event'
-    const id = parts[1] && /^\d+$/.test(parts[1]) ? Number(parts[1]) : null
-    const ts = parts[2] && /^\d+$/.test(parts[2]) ? Number(parts[2]) : null
-    return { kind: head, raw: trimmed, uid: '', name: '', timestamp: ts, activityId: id, url: '' }
-  }
-  const actMatch = /[?&#]activityId=(\d+)/i.exec(trimmed)
-  if (actMatch) {
-    return { kind: 'activity', raw: trimmed, uid: '', name: '', timestamp: null, activityId: Number(actMatch[1]), url: trimmed }
+  const id = extractPocketActivityId(trimmed, globalThis.location?.origin)
+  if (id) {
+    const code = /^xyhui:\/\/(activity|event)\/\d+\/(\d+)/i.exec(trimmed)
+    const kind = /^xyhui:\/\/event\//i.test(trimmed) ? 'event' : 'activity'
+    return {
+      kind, raw: trimmed, uid: '', name: '', timestamp: code ? Number(code[2]) : null,
+      activityId: id, url: /^https?:\/\//i.test(trimmed) ? trimmed : '',
+    }
   }
   if (/^https?:\/\//i.test(trimmed)) {
     return { kind: 'url', raw: trimmed, uid: '', name: '', timestamp: null, activityId: null, url: trimmed }
@@ -924,40 +936,35 @@ export function parsePocketQr(raw: string): ParsedPocketQr {
   return { kind: 'text', raw: trimmed, uid: '', name: '', timestamp: null, activityId: null, url: '' }
 }
 
-function mapPocketActivity(a: any) {
-  return {
-    id: Number(a?.id || a?.activityId) || 0,
-    name: String(a?.name || a?.title || ''),
-    address: String(a?.address || ''),
-    startTime: String(a?.startTime || a?.startTimeText || ''),
-    endTime: String(a?.endTime || a?.endTimeText || ''),
-    statusName: String(a?.statusName || a?.status || ''),
-    credit: String(a?.credit ?? ''),
-    puAmount: String(a?.puAmount ?? ''),
-    joinUserCount: String(a?.joinUserCount ?? a?.joinCount ?? ''),
-    allowUserCount: String(a?.allowUserCount ?? a?.limitCount ?? ''),
-  }
+function pocketId(value: unknown) {
+  const id = activityId(value)
+  if (!id) throw new Error('无效的 PU 编号')
+  return id
 }
 
-function extractPocketList(res: any): any[] {
-  if (Array.isArray(res?.data?.list)) return res.data.list
-  if (Array.isArray(res?.data)) return res.data
-  return []
+function extractTodoTotal(res: any) {
+  return pageInfo(res, 1, 1).total ?? pocketList(res).length
 }
 
-function extractTodoTotal(res: any): number {
-  const d = res?.data
-  if (typeof d?.total === 'number') return d.total
-  if (typeof d?.count === 'number') return d.count
-  return extractPocketList(res).length
-}
-
-function stripHtml(raw: unknown): string {
-  return String(raw || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim()
+// Optional panels may be unavailable for this account. Authentication failures
+// must still reach the caller and must never be rendered as an empty list.
+function optionalPocket(err: unknown): null {
+  const status = (err as { status?: number })?.status
+  if (status === 401 || status === 409) throw err
+  return null
 }
 
 export async function handleDirectServiceApi<T = Record<string, unknown>>(path: string, body: any = {}): Promise<T> {
   try {
+    if (path.startsWith('/api/pocket/credit/')) {
+      const sess = getPocketLocal()?.session
+      if (!sess) throw Object.assign(new Error('请先登录 PU 口袋账号'), { status: 401 })
+      const { pocketCredit } = await import('./pocket/creditApi.ts')
+      return await pocketCredit(path, body, (method, endpoint, payload) => {
+        if (getPocketLocal()?.session?.lutToken !== sess.lutToken) throw new Error('账号已切换，已停止操作')
+        return pocketCall(method, endpoint, sess, payload)
+      }, optionalPocket) as T
+    }
     switch (path) {
       case '/api/wash/sms': {
         await washReq('/common/sms/sendCode', [['phone', String(body.phone || '')], ['template', 'reg']])
@@ -1110,9 +1117,9 @@ export async function handleDirectServiceApi<T = Record<string, unknown>>(path: 
         const sess = getPocketLocal()?.session
         if (!sess) throw Object.assign(new Error('请先登录 PU 口袋账号'), { status: 401 })
         const kind = String(body.kind || '校园活动')
-        const page = Number(body.page) || 1
+        const page = activityId(body.page) ?? 1
         const todoKindMap: Record<string, string> = { 待签到: 'signInTodo', 待签退: 'signOutTodo', 待评价: 'evaluate' }
-        const listReq = kind === '校园活动'
+        const listReq = body.statsOnly ? Promise.resolve(null) : kind === '校园活动'
           ? pocketCall('POST', 'apis/activity/list', sess, { page, limit: 20, ...(body.title ? { title: String(body.title) } : {}) })
           : kind === '我的收藏'
             ? pocketCall('GET', `apis/activity/collect/list?page=${page}&limit=20`, sess)
@@ -1120,15 +1127,18 @@ export async function handleDirectServiceApi<T = Record<string, unknown>>(path: 
               ? pocketCall('POST', `apis/todo/${todoKindMap[kind]}`, sess, { page, limit: 20 })
               : pocketCall('POST', 'apis/activity/myList/new', sess, { type: ({ 未开始: 1, 进行中: 2, 已结束: 3, 已完结: 4 } as Record<string, number>)[kind] || 1, page, limit: 20 })
 
+        if (page > 1 || body.listOnly) {
+          const res = await listReq
+          return { ok: true, activities: activityRows(res), ...pageInfo(res, page) } as T
+        }
         const [pcInfo, actRes, signInRes, signOutRes, evalRes] = await Promise.all([
-          pocketCall('POST', 'apis/user/pc-info', sess, {}).catch(() => ({ data: {} })),
+          pocketCall('POST', 'apis/user/pc-info', sess, {}).catch(optionalPocket),
           listReq,
-          pocketCall('POST', 'apis/todo/signInTodo', sess, { page: 1, limit: 1 }).catch(() => null),
-          pocketCall('POST', 'apis/todo/signOutTodo', sess, { page: 1, limit: 1 }).catch(() => null),
-          pocketCall('POST', 'apis/todo/evaluate', sess, { page: 1, limit: 1 }).catch(() => null),
+          pocketCall('POST', 'apis/todo/signInTodo', sess, { page: 1, limit: 1 }).catch(optionalPocket),
+          pocketCall('POST', 'apis/todo/signOutTodo', sess, { page: 1, limit: 1 }).catch(optionalPocket),
+          pocketCall('POST', 'apis/todo/evaluate', sess, { page: 1, limit: 1 }).catch(optionalPocket),
         ])
         const info = pcInfo?.data || {}
-        const list = extractPocketList(actRes)
         return {
           ok: true,
           profile: { uid: sess.uid, realname: sess.realname || sess.userName, userName: sess.userName, schoolName: sess.schoolName },
@@ -1140,7 +1150,7 @@ export async function handleDirectServiceApi<T = Record<string, unknown>>(path: 
             signOutTodo: signOutRes ? extractTodoTotal(signOutRes) : 0,
             evaluateTodo: evalRes ? extractTodoTotal(evalRes) : 0,
           },
-          activities: list.map(mapPocketActivity),
+          activities: activityRows(actRes), ...pageInfo(actRes, page),
         } as T
       }
       case '/api/pocket/calendar': {
@@ -1150,40 +1160,46 @@ export async function handleDirectServiceApi<T = Record<string, unknown>>(path: 
         const month = Number(body.month) || (new Date().getMonth() + 1)
         const startSec = Math.floor(Date.UTC(year, month - 1, 1, -8, 0, 0) / 1000)
         const endSec = Math.floor(Date.UTC(year, month, 1, -8, 0, 0) / 1000) - 1
+        const page = activityId(body.page) ?? 1
         const actRes = await pocketCall('POST', 'apis/activity/list', sess, {
-          page: 1, limit: 100, startTime: startSec, endTime: endSec,
+          page, limit: 100, startTime: startSec, endTime: endSec, my: body.mine ? 1 : 0,
         })
-        return { ok: true, activities: extractPocketList(actRes).map(mapPocketActivity) } as T
+        return { ok: true, activities: activityRows(actRes), ...pageInfo(actRes, page, 100) } as T
       }
       case '/api/pocket/tribes': {
         const sess = getPocketLocal()?.session
         if (!sess) throw Object.assign(new Error('请先登录 PU 口袋账号'), { status: 401 })
-        const reqBody: Record<string, unknown> = { page: Number(body.page) || 1, limit: 20 }
+        const page = activityId(body.page) ?? 1
+        const reqBody: Record<string, unknown> = { page, limit: 20 }
         if (String(body.title || '').trim()) reqBody.title = String(body.title).trim()
         const res = await pocketCall('POST', 'apis/tribe/list', sess, reqBody)
-        const list = extractPocketList(res)
+        const list = pocketList(res)
         return {
           ok: true,
-          tribes: list.map((t: any) => ({
-            id: Number(t.id || t.tribeId || t.tribeID) || 0,
+          ...pageInfo(res, page),
+          tribes: list.map(t => ({
+            id: activityId(t.id || t.tribeId || t.tribeID),
+            college: String(t.college || ''), activityCount: String(t.activeNum ?? ''),
             name: String(t.name || t.title || ''),
             category: String(t.categoryName || t.typeName || t.catName || ''),
             memberCount: String(t.memberCount ?? t.userCount ?? t.joinCount ?? ''),
-            summary: stripHtml(t.intro || t.description || t.desc || ''),
-            joined: Boolean(t.isJoin || t.joined || Number(t.joinStatus) === 1),
-          })),
+            summary: plainText(t.intro || t.description || t.desc || ''),
+            joined: Number(t.isJoin) === 1 || Number(t.joined) === 1 || Number(t.joinStatus) === 3,
+          })).filter(t => t.id),
         } as T
       }
       case '/api/pocket/tribe-detail': {
         const sess = getPocketLocal()?.session
         if (!sess) throw Object.assign(new Error('请先登录 PU 口袋账号'), { status: 401 })
-        const id = Number(body.id)
+        const id = pocketId(body.id)
         const [infoRes, joinRes] = await Promise.all([
           pocketCall('POST', 'apis/tribe/info', sess, { tribeID: id }),
-          pocketCall('POST', 'apis/tribe/joinInfo', sess, { tribeId: id }).catch(() => null),
+          pocketCall('POST', 'apis/tribe/joinInfo', sess, { tribeId: id }).catch(optionalPocket),
         ])
         const d = infoRes?.data || {}
-        const j = joinRes?.data || {}
+        const member = Number(d.joinStatus) === 3 || Number(d.isJoin) === 1 || Number(d.joined) === 1
+        const pending = !member && joinRes?.data && typeof joinRes.data === 'object' && !Array.isArray(joinRes.data)
+        if (d.id && activityId(d.id) !== id) throw new Error('部落编号不一致，请重新打开')
         return {
           ok: true,
           tribe: {
@@ -1191,17 +1207,18 @@ export async function handleDirectServiceApi<T = Record<string, unknown>>(path: 
             name: String(d.name || d.title || ''),
             category: String(d.categoryName || d.typeName || ''),
             memberCount: String(d.memberCount ?? d.userCount ?? ''),
-            summary: stripHtml(d.intro || d.description || d.content || ''),
+            college: String(d.college || ''), activityCount: String(d.activeNum ?? ''),
+            summary: plainText(d.intro || d.description || d.content || d.remark || ''),
             leader: String(d.adminName || d.creatorName || ''),
-            joinStatus: Number(j.status ?? d.joinStatus ?? (d.isJoin ? 1 : 0)),
-            joinStatusText: String(j.statusName || d.joinStatusName || (d.isJoin ? '已加入' : '未加入')),
+            joinStatus: member ? 'member' : pending ? 'pending' : 'new',
+            joinStatusText: member ? '已加入' : pending ? '申请中' : '未加入',
           },
         } as T
       }
       case '/api/pocket/tribe-action': {
         const sess = getPocketLocal()?.session
         if (!sess) throw Object.assign(new Error('请先登录 PU 口袋账号'), { status: 401 })
-        const id = Number(body.id)
+        const id = pocketId(body.id)
         if (body.event === 'join') {
           await pocketCall('POST', 'apis/tribe/join', sess, {
             tribeID: id, reason: String(body.reason || '通过泥石申请加入').trim() || '通过泥石申请加入',
@@ -1222,69 +1239,68 @@ export async function handleDirectServiceApi<T = Record<string, unknown>>(path: 
       case '/api/pocket/messages': {
         const sess = getPocketLocal()?.session
         if (!sess) throw Object.assign(new Error('请先登录 PU 口袋账号'), { status: 401 })
-        const page = Number(body.page) || 1
+        const page = activityId(body.page) ?? 1
         const [sysRes, schoolRes] = await Promise.all([
-          pocketCall('POST', 'apis/msg/notify/list', sess, { page, limit: 20 }).catch(() => null),
-          pocketCall('POST', 'apis/msg/list', sess, { page, limit: 20 }).catch(() => null),
+          pocketCall('POST', 'apis/msg/notify/list', sess, { page, limit: 20 }).catch(optionalPocket),
+          pocketCall('POST', 'apis/msg/list', sess, { page, limit: 20 }).catch(optionalPocket),
         ])
-        const mapMsg = (m: any, kind: string) => ({
-          id: `${kind}:${m.id || m.msgId || Math.random()}`,
-          kind,
-          title: String(m.title || m.typeName || (kind === '系统' ? '系统提醒' : '校园消息')),
-          content: stripHtml(m.content || m.desc || m.message || ''),
-          time: String(m.createTime || m.ctime || m.time || ''),
-          activityId: Number(m.activityId || m.relationId || 0) || null,
-        })
-        const items = [
-          ...extractPocketList(sysRes).map(m => mapMsg(m, '系统')),
-          ...extractPocketList(schoolRes).map(m => mapMsg(m, '校园')),
+        if (!sysRes && !schoolRes) throw new Error('消息暂时不可用，请稍后刷新')
+        const mapMsg = (m: any, kind: string) => {
+          const time = String(m.updatedAt || m.createdAt || m.createTime || m.ctime || m.time || '')
+          const title = String(m.title || m.typeName || (kind === '系统' ? '系统提醒' : '校园消息'))
+          return {
+            id: kind + ':' + (m.id || m.msgId || [m.code, title, time].join(':')), kind, title, time,
+            content: plainText(m.content || m.shortX || m.desc || m.message), unread: Number(m.isRead) === 1,
+            activityId: activityId(m.activityId || m.relationId),
+          }
+        }
+        const messages = [
+          ...pocketList(sysRes).map(m => mapMsg(m, '系统')),
+          ...pocketList(schoolRes).map(m => mapMsg(m, '校园')),
         ].sort((a, b) => b.time.localeCompare(a.time))
-        return { ok: true, messages: items } as T
+        return {
+          ok: true, messages, more: pageInfo(sysRes, page).more || pageInfo(schoolRes, page).more,
+          partial: !sysRes || !schoolRes,
+        } as T
       }
       case '/api/pocket/can-sign': {
         const sess = getPocketLocal()?.session
         if (!sess) throw Object.assign(new Error('请先登录 PU 口袋账号'), { status: 401 })
-        const res = await pocketCall('GET', 'apis/activity/canSignList', sess).catch(() => null)
-        return { ok: true, activities: extractPocketList(res).map(mapPocketActivity) } as T
+        const res = await pocketCall('GET', 'apis/activity/canSignList', sess)
+        return { ok: true, activities: activityRows(res) } as T
+      }
+      case '/api/pocket/members':
+      case '/api/pocket/notices':
+      case '/api/pocket/sign-record': {
+        const sess = getPocketLocal()?.session
+        if (!sess) throw Object.assign(new Error('请先登录 PU 口袋账号'), { status: 401 })
+        const activityIdValue = pocketId(body.id)
+        if (path === '/api/pocket/sign-record') {
+          const res = await pocketCall('POST', 'apis/activity/sign/result', sess, { activityId: activityIdValue })
+          return { ok: true, record: pocketSignRecord(res.data || {}) } as T
+        }
+        const page = activityId(body.page) ?? 1
+        const members = path === '/api/pocket/members'
+        const res = await pocketCall('POST', members ? 'apis/activity/member' : 'apis/activity/news/list', sess, {
+          activityId: activityIdValue, page, limit: 20,
+        })
+        return { ok: true, items: members ? pocketMembers(res) : pocketNotices(res), ...pageInfo(res, page) } as T
       }
       case '/api/pocket/activity': {
         const sess = getPocketLocal()?.session
         if (!sess) throw Object.assign(new Error('请先登录 PU 口袋账号'), { status: 401 })
-        const id = Number(body.id)
-        const [json, signRes, newsRes] = await Promise.all([
-          pocketCall('POST', 'apis/activity/info', sess, { id }),
-          pocketCall('POST', 'apis/activity/sign/result', sess, { activityId: id }).catch(() => null),
-          pocketCall('POST', 'apis/activity/news/list', sess, { activityId: id, page: 1, limit: 10 }).catch(() => null),
+        const id = pocketId(body.id)
+        const json = await pocketCall('POST', 'apis/activity/info', sess, { id })
+        const detail = pocketDetail(json.data, id)
+        // Opening a link must not wait for optional, sometimes restricted, subpages.
+        if (body.summaryOnly) return { ok: true, detail } as T
+        const [signRes, newsRes] = await Promise.all([
+          pocketCall('POST', 'apis/activity/sign/result', sess, { activityId: id }).catch(optionalPocket),
+          pocketCall('POST', 'apis/activity/news/list', sess, { activityId: id, page: 1, limit: 20 }).catch(optionalPocket),
         ])
-        const d = json?.data || {}
-        const sr = signRes?.data || {}
-        const btn = Array.isArray(d.buttonList) ? d.buttonList[0] : null
-        return {
-          ok: true,
-          detail: {
-            id: Number(d.id || id), name: String(d.name || ''), address: String(d.address || ''),
-            startTime: String(d.startTime || ''), endTime: String(d.endTime || ''),
-            statusName: String(d.statusName || ''), credit: String(d.credit ?? ''),
-            puAmount: String(d.puAmount ?? ''),
-            joinUserCount: String(d.joinUserCount ?? ''),
-            allowUserCount: String(d.allowUserCount ?? ''),
-            content: stripHtml(d.content || ''),
-            actionLabel: String(btn?.name || d.actionLabel || ''), actionEvent: String(btn?.event || ''),
-            actionEnabled: btn ? btn.disable !== true && btn.enable !== false : false,
-            signInAddress: String(d.signInAddress || ''), creatorName: String(d.creatorName || ''),
-            signRecord: {
-              signInTime: String(sr.signInTime || sr.inTime || ''),
-              signOutTime: String(sr.signOutTime || sr.outTime || ''),
-              statusText: String(sr.statusName || sr.msg || ''),
-            },
-            notices: extractPocketList(newsRes).map((n: any) => ({
-              id: Number(n.id) || 0,
-              title: String(n.title || '活动公告'),
-              content: stripHtml(n.content || n.desc || ''),
-              time: String(n.createTime || n.ctime || ''),
-            })),
-          },
-        } as T
+        return { ok: true, detail: {
+          ...detail, signRecord: pocketSignRecord(signRes?.data || {}), notices: pocketNotices(newsRes),
+        } } as T
       }
       case '/api/pocket/action': {
         const sess = getPocketLocal()?.session
@@ -1297,15 +1313,16 @@ export async function handleDirectServiceApi<T = Record<string, unknown>>(path: 
           scanSignIn: ['signIn', '扫码签到成功'], scanSignOut: ['signOut', '扫码签退成功'],
           evaluate: ['evaluate/add', '已提交评价'],
         }
-        const cfg = map[body.event]
+        const cfg = Object.hasOwn(map, body.event) ? map[body.event] : undefined
         if (!cfg) throw new Error('不支持的活动操作')
-        const args: Record<string, unknown> = { activityId: Number(body.id) }
+        const args: Record<string, unknown> = { activityId: pocketId(body.id) }
         if (body.event === 'signIn' || body.event === 'signOut') {
           if (!String(body.input || '').trim()) throw new Error('请填写签到地点')
           args.signInAddress = String(body.input).trim()
         }
         if (body.event === 'cancelApply') {
-          args.reason = String(body.input || '个人时间冲突').trim() || '个人时间冲突'
+          if (!String(body.input || '').trim()) throw new Error('请填写取消原因')
+          args.reason = String(body.input).trim()
         }
         if (body.event === 'scanSignIn' || body.event === 'scanSignOut') {
           if (!String(body.mid || '').trim()) throw new Error('缺少学生身份编号')
@@ -1329,10 +1346,6 @@ export async function handleDirectServiceApi<T = Record<string, unknown>>(path: 
       } else if ((err as any)?.status === 401) {
         setWashSession(null)
       }
-    }
-    if (msg.includes('PU 口袋登录已过期')) {
-      const p = getPocketLocal()
-      if (p?.session) setPocketLocal({ ...p, session: null })
     }
     const explicitStatus = Number((err as any)?.status)
     const status = explicitStatus > 0

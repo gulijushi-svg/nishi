@@ -13,10 +13,16 @@
     { "src": "./icons/192.png?nishi", "sizes": "192x192", "type": "image/png" },
     { "src": "./icons/512.png?nishi", "sizes": "512x512", "type": "image/png" }
   ],
+  "share_target": {
+    "action": "./share-pocket",
+    "method": "POST",
+    "enctype": "application/x-www-form-urlencoded",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  },
   "shortcuts": [
     { "name": "周课表", "url": "./#schedule" },
     { "name": "学习通与成绩", "url": "./#study" },
     { "name": "空教室查询", "url": "./#classroom" },
-    { "name": "校园服务", "url": "./#home" }
+    { "name": "PU 活动", "url": "./#pocket" }
   ]
 }

@@ -35,6 +35,7 @@ import { ScheduleView } from './views/ScheduleView'
 import { ClassroomPage, ExamsPage, GradesPage, NoticesPage, StudyTabView } from './views/AcademicViews'
 import { ElectricityPage } from './views/ElectricityPage'
 import { PickupPage } from './views/PickupPage'
+import { activityId, pocketHash, pocketRoute } from './pocket/links'
 import { PocketPage } from './views/PocketPage'
 import {
   WashPage, WaterPage,
@@ -125,7 +126,9 @@ function WriteConflictNotice({ keys, onChoose }: { keys: string[]; onChoose: (ch
 }
 
 function parseHashRoute(): { tab: RootTab; sub: SubRoute } {
-  const h = (typeof location !== 'undefined' ? location.hash.replace(/^#/, '') : '').trim()
+  const hash = typeof location !== 'undefined' ? location.hash : ''
+  const incoming = typeof location !== 'undefined' && !hash && activityId(new URLSearchParams(location.search).get('puActivityId'))
+  const h = incoming || pocketRoute(hash) ? 'pocket' : hash.replace(/^#/, '').trim()
   if (h === 'notes') return { tab: 'study', sub: null }
   if (VALID_TABS.includes(h as RootTab)) return { tab: h as RootTab, sub: null }
   if (VALID_SUBS.includes(h as Exclude<SubRoute, null>)) {
@@ -192,7 +195,10 @@ export function App() {
   // Remember explicit theme links once. Later choices must survive reloads.
   useEffect(() => {
     const url = new URL(location.href)
-    if (!url.searchParams.has('ui')) return
+    if (!url.searchParams.has('ui') && !url.searchParams.has('puActivityId')) return
+    const id = activityId(url.searchParams.get('puActivityId'))
+    if (!url.hash && id) url.hash = pocketHash(id)
+    url.searchParams.delete('puActivityId')
     url.searchParams.delete('ui')
     history.replaceState(history.state, '', url)
   }, [])
@@ -836,7 +842,8 @@ export function App() {
     )
   }
 
-  if (!state.onboarded) {
+  // An invitation may open in a fresh WeChat webview. PU has its own account.
+  if (!state.onboarded && sub !== 'pocket') {
     return (
       <>
         <WelcomeView

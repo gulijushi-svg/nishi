@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import preact from '@preact/preset-vite'
+import { buildSync } from 'esbuild'
 import path from 'node:path'
 import fs from 'node:fs'
 
@@ -17,8 +18,13 @@ function nishiSwManifestPlugin() {
         }
       }
       const version = `v5-${Date.now().toString(36)}`
+      const pocketShare = buildSync({
+        entryPoints: [path.resolve(__dirname, 'src/pocket/shareTarget.ts')],
+        bundle: true, format: 'iife', globalName: 'pocketShare', write: false, target: 'es2022', minify: true,
+      }).outputFiles[0].text
       const swCode = `// 自动生成的泥石 PWA Service Worker（按部署路径隔离缓存，/api/* 与 /admin 始终直连网络）
 const scope = self.registration.scope
+${pocketShare}
 const prefix = 'nishi:' + scope + ':'
 const version = prefix + '${version}'
 const assets = ${JSON.stringify(precache)}.map(p => new URL(p, scope).href)
@@ -47,6 +53,10 @@ self.addEventListener('message', event => {
 
 self.addEventListener('fetch', event => {
   const { request } = event
+  if (request.method === 'POST' && request.mode === 'navigate' && request.url === new URL('share-pocket', scope).href) {
+    event.respondWith(pocketShare.receive(request, scope))
+    return
+  }
   if (request.method !== 'GET') return
   const url = new URL(request.url)
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin')) return
