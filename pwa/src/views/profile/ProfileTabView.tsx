@@ -3,6 +3,7 @@ import {
   Calendar, ChevronRight, Download, KeyRound, MessageSquare, Smartphone, Trash2, Upload,
 } from 'lucide-preact'
 import { dateKey, weekOf } from '../../../calendar.js'
+import { useMinute } from '../../useMinute'
 import { BrandLogo } from '../../components/BrandLogo'
 import { BottomSheet } from '../../components/BottomSheet'
 import { InterfaceSwitch } from '../../components/InterfaceSwitch'
@@ -66,8 +67,28 @@ export function ProfileTabView({
   const subTitle = teachingConnected
     ? [accounts.teaching?.account, student?.major || student?.className || '郑州师范学院'].filter(Boolean).join(' · ')
     : '登录教务，同步个人课表与成绩'
-  const rawWeek = weekOf(state.termStart, dateKey())
+  const now = useMinute()
+  const rawWeek = weekOf(state.termStart, dateKey(now))
   const weekText = rawWeek < 1 ? '未开学' : rawWeek > state.weekCount ? '已结课' : `第 ${rawWeek} 周`
+
+  const strata = ui === 'strata'
+  const serviceAccount = (
+    <button type="button" class="group-row" onClick={() => onOpenSub('accounts')}>
+      <span class="ps-row-icon accent"><KeyRound size={18} strokeWidth={1.8} /></span>
+      <div class="body"><strong>服务账户</strong><small>管理教务、学习通和校园生活账号</small></div>
+      <span class="row-val accent">{connectedCount}/6</span>
+      <ChevronRight size={15} color="var(--ink-muted)" />
+    </button>
+  )
+  const modes = (
+    <div class="mode-pills ps-mode-pills" role="group" aria-label="显示模式">
+      {([['light', '浅色'], ['dark', '深色'], ['system', '自动']] as const).map(([m, label]) => (
+        <button key={m} type="button" class={mode === m ? 'on' : ''} aria-pressed={mode === m} onClick={() => onChangeMode(m)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  )
 
   return (
     <div class="tab-view profile-view profile-study-view">
@@ -85,59 +106,78 @@ export function ProfileTabView({
               <strong style={{ display: 'block', fontSize: 18, fontWeight: 600, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayName}</strong>
               <small style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-mid)', marginTop: 3 }}>{subTitle}</small>
             </div>
-            {teachingConnected ? (
+            {teachingConnected && !strata && (
               <button type="button" class="btn soft sm" style={{ flex: 'none', whiteSpace: 'nowrap' }} onClick={() => onOpenSub('accounts')}>账户</button>
-            ) : (
+            )}
+            {!teachingConnected && (
               <button type="button" class="btn primary sm" style={{ flex: 'none', whiteSpace: 'nowrap' }} onClick={onOpenTeachingLogin}>登录教务</button>
             )}
           </div>
-          <div class="ps-id-stats">
-            <span><strong>{connectedCount}/6</strong>服务已连</span>
-            <span><strong>{weekText}</strong>学期进度</span>
-            <span><strong>{palName}</strong>当前主题</span>
-          </div>
+          {strata ? (
+            <div class="ps-id-stats">
+              <span><strong>{weekText}</strong>共 {state.weekCount} 周</span>
+              <span><strong>周{'日一二三四五六'[now.getDay()]}</strong>{now.getMonth() + 1} 月 {now.getDate()} 日</span>
+            </div>
+          ) : (
+            <div class="ps-id-stats">
+              <span><strong>{connectedCount}/6</strong>服务已连</span>
+              <span><strong>{weekText}</strong>学期进度</span>
+              <span><strong>{palName}</strong>当前主题</span>
+            </div>
+          )}
         </section>
 
-        <section class="palette-atelier" aria-label="主题外观">
-          <InterfaceSwitch value={ui} onChange={onChangeInterface} />
-          <div class="palette-atelier-head">
-            <span>主题外观<em>{palName}</em></span>
-            <div class="mode-pills ps-mode-pills" role="group" aria-label="显示模式">
-              {([['light', '浅色'], ['dark', '深色'], ['system', '自动']] as const).map(([m, label]) => (
-                <button key={m} type="button" class={mode === m ? 'on' : ''} aria-pressed={mode === m} onClick={() => onChangeMode(m)}>
-                  {label}
-                </button>
-              ))}
+        {strata ? (
+          <div class="st-profile-shortcuts">
+            <div class="group-card">{serviceAccount}</div>
+            <section class="group-card" aria-label="主题外观">
+              <button type="button" class="group-row st-appearance-link" onClick={() => onOpenSub('appearance')}>
+                <span class="st-swatch" aria-hidden="true"><i /><i /><i /></span>
+                <span class="body">
+                  <strong>岩彩 · {palName}</strong>
+                  <small>切换界面与配色<span class="sr-only">，主题详情</span></small>
+                </span>
+                <ChevronRight size={15} color="var(--ink-muted)" />
+              </button>
+              <div class="st-profile-mode"><strong>显示模式</strong>{modes}</div>
+            </section>
+          </div>
+        ) : (
+          <section class="palette-atelier" aria-label="主题外观">
+            <InterfaceSwitch value={ui} onChange={onChangeInterface} />
+            <div class="palette-atelier-head">
+              <span>主题外观<em>{palName}</em></span>
+              {modes}
             </div>
-          </div>
-          <div class="palette-strip">
-            {palettes.map(p => {
-              const on = p.id === palette
-              return (
-                <button key={p.id} type="button" class={`palette-chip ${on ? 'on' : ''}`} style={{ '--swatch': p.swatch }} aria-pressed={on} onClick={() => onChangePalette(p.id)}>
-                  <i
-                    class="ps-mini-swatch"
-                    style={{
-                      background: p.light['--recess'],
-                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                    }}
-                  >
-                    <span class="ps-mini-card" style={{ background: p.light['--card-elev'] }} />
-                    <span class="ps-mini-pill" style={{ background: p.swatch }} />
-                    <span class="ps-mini-dot" style={{ background: p.dark['--recess'] }} />
-                  </i>
-                  <span>{p.name}</span>
-                </button>
-              )
-            })}
-          </div>
-          <div class="ps-atelier-foot">
-            <span class="ps-atelier-hint">点色板立即换肤</span>
-            <button type="button" class="btn-text" onClick={() => onOpenSub('appearance')}>
-              主题详情<ChevronRight size={14} />
-            </button>
-          </div>
-        </section>
+            <div class="palette-strip">
+              {palettes.map(p => {
+                const on = p.id === palette
+                return (
+                  <button key={p.id} type="button" class={`palette-chip ${on ? 'on' : ''}`} style={{ '--swatch': p.swatch }} aria-pressed={on} onClick={() => onChangePalette(p.id)}>
+                    <i
+                      class="ps-mini-swatch"
+                      style={{
+                        background: p.light['--recess'],
+                        boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                      }}
+                    >
+                      <span class="ps-mini-card" style={{ background: p.light['--card-elev'] }} />
+                      <span class="ps-mini-pill" style={{ background: p.swatch }} />
+                      <span class="ps-mini-dot" style={{ background: p.dark['--recess'] }} />
+                    </i>
+                    <span>{p.name}</span>
+                  </button>
+                )
+              })}
+            </div>
+            <div class="ps-atelier-foot">
+              <span class="ps-atelier-hint">点色板立即换肤</span>
+              <button type="button" class="btn-text" onClick={() => onOpenSub('appearance')}>
+                主题详情<ChevronRight size={14} />
+              </button>
+            </div>
+          </section>
+        )}
 
         <div class="profile-sections">
           <section class="profile-section">
@@ -162,14 +202,9 @@ export function ProfileTabView({
           </section>
 
           <section class="profile-section">
-            <div class="group-label">校园服务与安装</div>
+            <div class="group-label">{strata ? '应用安装' : '校园服务与安装'}</div>
             <div class="group-card">
-              <button type="button" class="group-row" onClick={() => onOpenSub('accounts')}>
-                <span class="ps-row-icon accent"><KeyRound size={18} strokeWidth={1.8} /></span>
-                <div class="body"><strong>服务账户</strong><small>管理教务、学习通和校园生活账号</small></div>
-                <span class="row-val accent">{connectedCount}/6</span>
-                <ChevronRight size={15} color="var(--ink-muted)" />
-              </button>
+              {!strata && serviceAccount}
               <button type="button" class="group-row" onClick={onOpenInstall}>
                 <span class="ps-row-icon"><Smartphone size={18} strokeWidth={1.8} /></span>
                 <div class="body"><strong>安装到主屏幕</strong><small>全屏打开，离线也能查看课表</small></div>

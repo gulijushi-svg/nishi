@@ -3,6 +3,9 @@ import { Bell, Check, ChevronRight, FlaskConical, Megaphone, Plus } from 'lucide
 import { addDays, coursesOn, monday, weekday } from '../../calendar.js'
 import { buildCourseColorMap, type CourseColor } from '../theme'
 import { prettyDate, relativeDate, useHomeToday, type HomeProps } from '../useHomeToday'
+import { examSyncLabel } from '../examSync'
+import { useExamTimeline } from '../views/academic/examTimeline'
+import { examColor, examFocus } from './examDisplay'
 import { LiveUtilities, NextExam } from '../views/HomeView'
 import type { AppState, CourseBlock } from '../types'
 import { Band, Bedding } from './Band'
@@ -42,6 +45,58 @@ function Surface({ layer, color, onClick }: { layer: Stratum; color?: CourseColo
         <span class="st-when">{layer.start}–{layer.end}　第 {course.startPeriod}–{course.endPeriod} 节{course.teacher && `　${course.teacher}`}</span>
       </span>
     </Band>
+  )
+}
+
+function ExamSurface({ focus, now, state, changes, layers, color, onOpen, onCourse }: {
+  focus: NonNullable<ReturnType<typeof examFocus>>
+  now: Date
+  state: AppState
+  changes: HomeProps['examChanges']
+  layers: Stratum[]
+  color: CourseColor
+  onOpen: () => void
+  onCourse: (course: CourseBlock) => void
+}) {
+  const { item, start, minutes } = focus
+  const { ex, info, ongoing } = item
+  const sync = examSyncLabel(state.examsSyncedAt, Boolean(changes?.failed), now)
+  const change = changes?.notes.find(note => note.course === ex.course && note.kind === 'changed')
+  const at = (clock: string) => new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, toMinutes(clock)).getTime()
+  const active = layers.filter(l => l.phase !== 'past')
+  const clashes = active.filter(l => {
+    // A missing end time is not a confirmed two-hour conflict.
+    return at(l.end) > start && (info.end !== null ? at(l.start) < info.end : at(l.start) <= start)
+  })
+  const shown = clashes.length ? clashes : active.slice(0, 1)
+
+  return (
+    <section class="st-section st-focus" aria-label="临考提醒">
+      <Band seed={ex.course} color={color} class="is-surface st-exam-lead home-next-exam" veined onClick={onOpen}>
+        <span class="st-lead">
+          <span class="st-kicker">{ongoing ? '当前考试' : item.countdown}　·　{info.clock}{info.end === null && ' 开始'}</span>
+          {ongoing
+            ? <span class="st-big is-ongoing">{info.end === null ? '已开考' : '进行中'}</span>
+            : <span class="st-big">{minutes}<small>分钟后开考</small></span>}
+        </span>
+        <span class="st-detail">
+          <span class="st-name">{ex.course}</span>
+          <span class="st-where">{item.place || '考场待公布'}　<span>座位 {item.seat || '待定'}</span></span>
+          {sync && <span class="st-when">{sync}</span>}
+          {change && <span class="st-change">{change.text}</span>}
+        </span>
+      </Band>
+      {shown.map(({ course, start, end, phase }) => (
+        <button key={course.name + start} type="button" class="st-concurrent" onClick={() => onCourse(course)}>
+          <span>
+            <small class={clashes.length ? 'is-clash' : ''}>{clashes.length ? '课表时间重叠' : phase === 'now' ? '正在上课' : '下一节课'}</small>
+            <strong>{course.name}　<span>{start}–{end}</span></strong>
+          </span>
+          <span>{place(course)}</span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      ))}
+    </section>
   )
 }
 
@@ -113,6 +168,8 @@ export function StrataHome(props: HomeProps) {
   } = useHomeToday(props)
   const colors = useMemo(() => buildCourseColorMap(state.courses, 'strata'), [state.courses])
 
+  const { upcoming: exams } = useExamTimeline(state.exams, now)
+  const focus = examFocus(exams[0], now)
   const layers = dayStrata(todayCourses, state.periods, nowMinutes)
   const surface = layers[0] && layers[0].phase !== 'past' ? layers[0] : null
   const buried = surface ? layers.slice(1) : layers
@@ -150,24 +207,39 @@ export function StrataHome(props: HomeProps) {
         </button>
       )}
 
-      <section class="st-section" aria-label="今日课程">
-        {surface
-          ? <Surface layer={surface} color={colors.get(surface.course.name)} onClick={() => onSelectCourse(surface.course)} />
-          : (
-            <button type="button" class="st-rest" onClick={() => onOpenSchedule(nextDay || today)}>
-              <Landscape id="home" />
-              <span class="st-rest-copy"><strong>{rest.title}</strong><small>{rest.note}</small></span>
-            </button>
-          )}
-        {nextLayers.map(l => (
-          <Layer key={`next${l.start}${l.course.name}`} layer={l} preview color={colors.get(l.course.name)} onClick={() => onSelectCourse(l.course)} />
-        ))}
-        {buried.map(l => (
-          <Layer key={`${l.start}${l.course.name}`} layer={l} color={colors.get(l.course.name)} onClick={() => onSelectCourse(l.course)} />
-        ))}
-      </section>
+      {focus ? (
+        <ExamSurface
+          focus={focus}
+          now={now}
+          state={state}
+          changes={props.examChanges}
+          layers={layers}
+          color={examColor(focus.item.ex.course, colors)}
+          onOpen={() => props.onOpenSub('exams')}
+          onCourse={onSelectCourse}
+        />
+      ) : (
+        <>
+          <section class="st-section" aria-label="今日课程">
+            {surface
+              ? <Surface layer={surface} color={colors.get(surface.course.name)} onClick={() => onSelectCourse(surface.course)} />
+              : (
+                <button type="button" class="st-rest" onClick={() => onOpenSchedule(nextDay || today)}>
+                  <Landscape id="home" />
+                  <span class="st-rest-copy"><strong>{rest.title}</strong><small>{rest.note}</small></span>
+                </button>
+              )}
+            {nextLayers.map(l => (
+              <Layer key={`next${l.start}${l.course.name}`} layer={l} preview color={colors.get(l.course.name)} onClick={() => onSelectCourse(l.course)} />
+            ))}
+            {buried.map(l => (
+              <Layer key={`${l.start}${l.course.name}`} layer={l} color={colors.get(l.course.name)} onClick={() => onSelectCourse(l.course)} />
+            ))}
+          </section>
 
-      <NextExam state={state} changes={props.examChanges} now={now} onOpen={() => props.onOpenSub('exams')} />
+          <NextExam first={exams[0]} state={state} changes={props.examChanges} now={now} onOpen={() => props.onOpenSub('exams')} />
+        </>
+      )}
       <LiveUtilities {...props} state={state} />
 
       <div class="st-columns">

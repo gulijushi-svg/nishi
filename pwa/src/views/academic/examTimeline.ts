@@ -178,3 +178,5 @@ export function useExamTimeline(exams: ExamItem[], current: Date) {
     return { upcoming, past }
   }, [exams, current])
 }
+
+export type ExamSitting = ReturnType<typeof useExamTimeline>['upcoming'][number]

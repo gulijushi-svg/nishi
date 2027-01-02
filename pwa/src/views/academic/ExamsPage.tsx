@@ -4,12 +4,15 @@ import { SubHeader } from '../../components/Primitives'
 import type { AccountsSummary, AppState } from '../../types'
 import { useMinute } from '../../useMinute'
 import { examSyncLabel, type ExamChanges } from '../../examSync'
+import { StrataExams } from '../../strata/StrataExams'
+import type { InterfaceId } from '../../theme'
 import { useExamTimeline } from './examTimeline'
 import '../../styles/grades-exams.css'
 
 export { parseExamDetail, parseExamStart, type ExamTimeInfo } from './examTimeline'
 
 export function ExamsPage({
+  ui,
   state,
   accounts,
   examChanges,
@@ -17,6 +20,7 @@ export function ExamsPage({
   onSyncExams,
   onOpenTeachingLogin,
 }: {
+  ui?: InterfaceId
   state: AppState
   accounts: AccountsSummary
   examChanges?: ExamChanges | null
@@ -40,6 +44,43 @@ export function ExamsPage({
     }
     setBusy(true)
     try { await onSyncExams() } finally { setBusy(false) }
+  }
+
+  const header = (
+    <SubHeader
+      title="考试安排"
+      onBack={onBack}
+      right={
+        accounts.teaching.connected ? (
+          <button
+            type="button"
+            class="icon-circle"
+            onClick={sync}
+            disabled={busy}
+            aria-label="同步考试"
+          >
+            <RefreshCw size={18} class={busy ? 'spin' : ''} />
+          </button>
+        ) : undefined
+      }
+    />
+  )
+  if (ui === 'strata') {
+    return (
+      <div class="sub-view">
+        {header}
+        <StrataExams
+          courses={state.courses}
+          upcoming={upcoming}
+          past={past}
+          now={now}
+          syncLabel={syncLabel}
+          changes={examChanges}
+          connected={accounts.teaching.connected}
+          onLogin={onOpenTeachingLogin}
+        />
+      </div>
+    )
   }
 
   const renderTicket = (item: (typeof upcoming)[number], isPast: boolean) => {
@@ -111,24 +152,7 @@ export function ExamsPage({
 
   return (
     <div class="sub-view">
-      <SubHeader
-        title="考试安排"
-        onBack={onBack}
-        right={
-          accounts.teaching.connected ? (
-            <button
-              type="button"
-              class="icon-circle"
-              onClick={sync}
-              disabled={busy}
-              aria-label="同步考试"
-            >
-              <RefreshCw size={18} class={busy ? 'spin' : ''} />
-            </button>
-          ) : undefined
-        }
-      />
-
+      {header}
       <div class="sub-pad">
         {nextExam ? (
           <section class="exam-hero" aria-label={nextExam.ongoing ? '当前考试' : nextExam.days === null ? '考试日期待定' : '下一场考试倒计时'}>

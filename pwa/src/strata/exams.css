@@ -1,0 +1,177 @@
+/* The exam page is one continuous section of strata. Each sitting has its course pigment. */
+.st-exams {
+  --exam-pad: var(--pad);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.st-exam-status { padding: 12px var(--exam-pad) 24px; }
+.st-exam-status > :first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-height: 36px;
+  gap: 0 12px;
+}
+.st-exam-status strong { font-size: 16px; }
+.st-exam-status > div:first-child > span { font-size: 13px; color: var(--ink-mid); }
+.st-exam-status button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 2px;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+.st-exams .exam-sync-status { margin: 0; padding: 0; color: var(--ink-mid); font-size: 13px; line-height: 1.6; }
+.st-exam-stack { position: relative; isolation: isolate; padding-top: 5px; }
+:root[data-ui="strata"] .st-exams .st-exam-head {
+  display: block;
+  padding: 20px var(--exam-pad) 35px;
+}
+:root[data-ui="strata"] .st-exam-stack > article.st-band { filter: none; }
+.st-exam-stack .st-edge { filter: drop-shadow(0 -2px 2px #12283426); }
+.st-exam-head[data-light="true"] .st-exam-hills { fill: #ffffff21; }
+.st-exam-hills {
+  position: absolute;
+  width: 100%;
+  bottom: 0;
+  left: 0;
+  height: min(84%, 240px);
+  fill: #0d24341a;
+  stroke: currentColor;
+  stroke-width: .6px;
+  stroke-opacity: .23;
+  pointer-events: none;
+}
+.st-exam-top, .st-exam-title, .st-exam-location { position: relative; }
+.st-exam-top, .st-exam-clock, .st-exam-location { display: flex; align-items: baseline; gap: 5px 16px; flex-wrap: wrap; }
+.st-exam-top, .st-exam-location { justify-content: space-between; }
+.st-exam-top { font-size: 14px; font-weight: 550; }
+.st-exam-title { margin-block: 14px 23px; }
+.st-exam-clock { font: 560 clamp(22px, 7vw, 34px)/1.2 var(--num); gap: 0 .38em; }
+.st-exam-clock strong { font-size: clamp(56px, 16vw, 86px); line-height: 1.1; font-weight: 660; letter-spacing: -.035em; }
+.st-exam-clock strong.is-tbd { font-size: 1.5em; letter-spacing: 0; }
+.st-exams .st-exam-title h2 { color: inherit; margin: 8px 0 0; font-size: 25px; line-height: 1.32; text-wrap: balance; }
+.st-exam-title p { margin: 5px 0 0; font-size: 14px; line-height: 1.5; }
+.st-exam-location {
+  border-top: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+  padding-top: 14px;
+  align-items: stretch;
+}
+.st-exam-location span { flex: 1 1 0; min-width: 0; }
+.st-exam-location span:last-child { flex: 0 1 auto; min-width: 20%; max-width: 41%; text-align: right; }
+.st-exam-location small, .st-exam-row small { display: block; font-size: 13px; line-height: 1.5; font-weight: 500; }
+.st-exam-location strong { display: block; font-weight: 650; font-size: 21px; line-height: 1.35; margin-top: 3px; }
+.st-exam-location span:last-child strong { font: 660 26px/1.15 var(--num); }
+
+:root[data-ui="strata"] .st-exams .st-exam-row {
+  display: grid;
+  grid-template-columns: minmax(60px, 20%) minmax(0, 1fr) minmax(45px, 16%);
+  align-items: center;
+  column-gap: 12px;
+  padding: 15px var(--exam-pad) 29px;
+}
+.st-exam-day strong { display: block; font-size: 16px; font-weight: 650; }
+.st-exam-info h3 { font-size: 17px; line-height: 1.42; margin: 0 0 3px; }
+.st-exam-info strong { display: block; font: 600 15px/1.5 var(--num); }
+.st-exam-info small, .st-exam-day small { margin-top: 2px; }
+.st-exam-seat { text-align: right; }
+.st-exam-seat strong { font: 630 21px/1.4 var(--num); }
+.st-exam-location[data-wide-seat="true"] span { flex-basis: 100%; max-width: none; text-align: left; }
+.st-exam-location[data-wide-seat="true"] span:last-child strong { font-size: 20px; }
+.st-exam-row[data-wide-seat="true"] .st-exam-info { grid-column: 2 / -1; }
+.st-exam-row[data-wide-seat="true"] .st-exam-seat {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  grid-column: 2 / -1;
+  text-align: left;
+  margin-top: 4px;
+}
+.st-exam-row[data-wide-seat="true"] .st-exam-seat small { flex: none; }
+.st-exam-row[data-wide-seat="true"] .st-exam-seat strong { font-size: 16px; }
+.st-exam-foot { position: relative; --pig: var(--sheet-bg); height: 1px; }
+.st-exam-past { margin: 12px var(--exam-pad) 0; }
+.st-exam-changes summary, .st-exam-past summary {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+  cursor: pointer;
+  color: var(--ink-mid);
+  font-size: 15px;
+  font-weight: 600;
+}
+.st-exam-changes summary::-webkit-details-marker, .st-exam-past summary::-webkit-details-marker { display: none; }
+.st-exam-changes[open] summary svg, .st-exam-past[open] summary svg { transform: rotate(180deg); }
+.st-exam-changes summary { min-height: 44px; font-size: 14px; color: var(--accent); }
+.st-exam-changes li + li { border-top: 1px solid var(--hairline); margin-top: 8px; padding-top: 8px; }
+:root[data-ui="strata"] .st-exams .st-exam-row.is-past {
+  color: var(--ink-mid);
+  padding: 16px 0;
+  border-top: 1px solid var(--hairline);
+}
+.st-exam-rest { padding-top: 22px; background: var(--scene-sky); }
+.st-exam-panorama { position: relative; height: clamp(190px, 36vw, 380px); overflow: hidden; }
+.st-exam-rest h2 { font-size: 24px; margin: 0 var(--exam-pad); }
+.st-exam-rest p { margin: 6px var(--exam-pad) 0; color: var(--ink-mid); font-size: 14px; }
+@media (max-width: 365px) {
+  .st-exams { --exam-pad: 16px; }
+  :root[data-ui="strata"] .st-exams .st-exam-row { column-gap: 9px; }
+  .st-exam-day strong { font-size: 14px; }
+  .st-exam-info h3 { font-size: 16px; }
+}
+@media (min-width: 650px) {
+  .st-exams { --exam-pad: max(var(--pad), (100% - 860px) / 2); }
+  .st-exam-head .st-exam-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; }
+  .st-exams .st-exam-title h2 { flex: 1 1 245px; font-size: 28px; }
+  .st-exam-title p { flex-basis: 100%; }
+  .st-exam-location strong { font-size: 24px; }
+  .st-exam-info h3 { font-size: 19px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .st-exam-stack > article { animation: st-settle .4s ease-out backwards; }
+  .st-exam-stack > article:nth-child(2) { animation-delay: 45ms; }
+  .st-exam-stack > article:nth-child(3) { animation-delay: 85ms; }
+}
+
+/* During a sitting and its last hour of preparation, use the whole home surface. */
+:root[data-ui="strata"] .st-section.st-focus { box-shadow: none; }
+:root[data-ui="strata"] .st-focus .st-exam-lead {
+  margin: 0;
+  gap: 0;
+  border-radius: 0;
+  box-shadow: var(--relief);
+}
+:root[data-ui="strata"] .st-focus .st-big { font-size: clamp(76px, 21vw, 110px); }
+:root[data-ui="strata"] .st-focus .st-big.is-ongoing { font-size: clamp(46px, 13vw, 78px); margin-block: 12px 16px; }
+.st-focus .st-change { margin-top: 8px; font-size: 14px; font-weight: 600; }
+.st-concurrent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) 16px;
+  gap: 9px;
+  align-items: center;
+  width: calc(100% - var(--pad) * 2);
+  margin: 14px var(--pad) 0;
+  padding: 14px 16px;
+  text-align: left;
+  border-radius: var(--slab-radius);
+  overflow-wrap: anywhere;
+  box-shadow: var(--relief);
+  background: var(--card-elev);
+}
+.st-concurrent small { display: block; color: var(--ink-mid); font-size: 13px; }
+.st-concurrent .is-clash { color: var(--danger); }
+.st-concurrent strong { display: block; font-size: 15px; font-weight: 600; margin-top: 4px; line-height: 1.48; }
+.st-concurrent > span:nth-child(2) { text-align: right; max-width: 28vw; color: var(--ink-mid); font-size: 13px; }
+.st-concurrent strong span, .st-focus .st-where span { display: inline-block; max-width: 100%; }
+.st-concurrent:active { background: var(--recess); }
+@media (max-width: 959px) {
+  :root[data-ui="strata"] .st-focus .st-exam-lead.is-surface { padding-block: 17px 18px; }
+}
+@media (min-width: 960px) {
+  :root[data-ui="strata"] .st-focus .st-exam-lead { gap: 26px; }
+}

@@ -74,7 +74,7 @@
 :root[data-ui="strata"] .group-row { min-height: 62px; padding-block: 14px; }
 :root[data-ui="strata"] .group-row strong { font-size: 15px; font-weight: 550; line-height: 1.48; }
 :root[data-ui="strata"] .group-row small { font-size: 13px; line-height: 1.52; margin-top: 4px; }
-:root[data-ui="strata"] .profile-view .profile-id-card { padding: 20px 0; }
+:root[data-ui="strata"] .profile-view .profile-id-card { padding: 20px 0 6px; }
 :root[data-ui="strata"] .profile-view .profile-sections .group-card { background: var(--card-elev); border: 0; }
 :root[data-ui="strata"] .profile-view .profile-sections .group-row { padding-inline: 14px; }
 :root[data-ui="strata"] .ui-switcher { gap: 16px; }
@@ -125,12 +125,11 @@
 :root[data-ui="strata"] .sheet-body :is(.btn, .inp) { min-height: 44px; }
 :root[data-ui="strata"] .btn.primary { box-shadow: var(--relief); }
 @media (max-width: 400px) {
-  :root[data-ui="strata"] .profile-view .palette-chip .ps-mini-swatch { width: 42px; height: 42px; }
   :root[data-ui="strata"] .study-summary .kpi-cell strong { font-size: clamp(26px, 8.5vw, 34px); }
 }
 
 /* Same exam timeline, timestamp and change notes as the Lake home. */
-:root[data-ui="strata"] .st-home .home-next-exam {
+:root[data-ui="strata"] .st-home > .home-next-exam {
   width: calc(100% - 2 * var(--pad));
   margin: 22px var(--pad) 0;
   border: 1px solid color-mix(in srgb, var(--exam-tone) 19%, transparent);
@@ -140,3 +139,57 @@
 }
 :root[data-ui="strata"] .st-home .home-exam-date { border-radius: 12px; }
 :root[data-ui="strata"] .st-home .home-exam-copy strong { font-weight: 650; }
+
+/* The full preview and palette picker live on the appearance page. */
+:root[data-ui="strata"] .profile-view .ps-id-stats strong { margin-right: 10px; }
+.st-profile-shortcuts { display: grid; gap: 12px; margin-bottom: 22px; }
+:root[data-ui="strata"] .st-profile-shortcuts .group-card {
+  background: var(--card-elev);
+  border: 0;
+  border-radius: var(--slab-radius);
+  box-shadow: var(--relief);
+  padding: 0;
+  min-width: 0;
+}
+:root[data-ui="strata"] .st-profile-shortcuts .group-row { padding: 14px 16px; }
+.st-profile-mode {
+  margin: 0 16px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 0 11px;
+  font-size: 14px;
+}
+.st-profile-mode .ps-mode-pills button { min-width: 44px; min-height: 44px; padding-inline: 13px; font-size: 13px; }
+.st-swatch {
+  position: relative;
+  flex: none;
+  width: 58px;
+  height: 48px;
+  background: var(--grain) var(--accent-solid);
+  border-radius: 12px 10px 13px 10px;
+  overflow: hidden;
+  box-shadow: var(--stone-rim);
+}
+.st-swatch i {
+  position: absolute;
+  left: -8px;
+  width: 76px;
+  height: 24px;
+  border-radius: 58% 42% 0 0;
+  background: var(--grain) #e8b137;
+  top: 16px;
+  transform: rotate(-6deg);
+}
+.st-swatch i:nth-child(2) { background-color: #1f7558; top: 26px; transform: rotate(4deg); }
+.st-swatch i:nth-child(3) { background-color: #c23d27; top: 36px; transform: rotate(-5deg); }
+@media (max-width: 365px) {
+  .st-profile-mode { margin-inline: 12px; }
+  .st-profile-mode .ps-mode-pills button { padding-inline: 7px; }
+}
+@media (min-width: 960px) {
+  .st-profile-shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 40px; align-items: start; }
+}

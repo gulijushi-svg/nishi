@@ -13,7 +13,7 @@ import { buildCourseColorMap } from '../theme'
 import { SunArc, clampDayRatio, findCourseAtMinute, fmtMinutes } from '../components/SunArc'
 import type { AppState, CourseBlock } from '../types'
 import { examSyncLabel, type ExamChanges } from '../examSync'
-import { useExamTimeline } from './academic/examTimeline'
+import { useExamTimeline, type ExamSitting } from './academic/examTimeline'
 import '../styles/home.css'
 
 const DAYS = '一二三四五六日'
@@ -171,12 +171,10 @@ export function LiveUtilities({ state, accounts, waterSummary, washSummary, onOp
   )
 }
 
-export function NextExam({ state, now, onOpen, changes }: {
+export function NextExam({ first, state, now, onOpen, changes }: {
+  first: ExamSitting | undefined
   state: AppState; now: Date; onOpen: () => void; changes?: ExamChanges | null
 }) {
-  const { exams } = state
-  const { upcoming } = useExamTimeline(exams, now)
-  const first = upcoming[0]
   if (!first || first.info.start === null) return null
   const { ex, info, countdown, ongoing, days, location } = first
   const label = examSyncLabel(state.examsSyncedAt, Boolean(changes?.failed), now)
@@ -203,6 +201,7 @@ export function HomeView(props: HomeProps) {
     state, onSelectCourse, now, today, hour, nowMinutes, todayCourses, next, todos: pendingAll, checkingId, completeTodo, readAnnouncement,
     greet, weekText, hasUnreadAnn, showAnnBar,
   } = useHomeToday(props)
+  const { upcoming } = useExamTimeline(state.exams, now)
   const tomorrow = useMemo(() => addDays(today, 1), [today])
   const tomorrowCourses = useMemo(() => coursesOn(state, tomorrow) as CourseBlock[], [state, tomorrow])
   const colors = useMemo(() => buildCourseColorMap(state.courses), [state.courses])
@@ -509,7 +508,7 @@ export function HomeView(props: HomeProps) {
           </button>
         )}
 
-        <NextExam state={state} changes={props.examChanges} now={now} onOpen={() => props.onOpenSub('exams')} />
+        <NextExam first={upcoming[0]} state={state} changes={props.examChanges} now={now} onOpen={() => props.onOpenSub('exams')} />
         <LiveUtilities {...props} state={state} />
 
         <div class={`home-ledger-grid ${prioritizeTodos ? 'todos-first' : ''}`}>

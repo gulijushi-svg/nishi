@@ -1004,6 +1004,7 @@ export function App() {
 
         {sub === 'exams' && (
           <ExamsPage
+            ui={appearance.ui}
             examChanges={visibleExamChanges}
             state={state}
             accounts={accounts}

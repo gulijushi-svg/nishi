@@ -27,10 +27,10 @@
 
 ## 1. Current Project Status
 
-- **Last Updated** `2027-01-01 21:35 (UTC+8)`
-- **Branch / HEAD** `release/campus-pwa` at deployed code `bd80a56` plus this documentation update
-- **Working Tree** This follow-up records deployment and verification results in the engineering guide only.
-- **Updated By** OpenAI Codex verified the latest PWA release over HTTPS.
+- **Last Updated** `2027-01-02 13:49 (UTC+8)`
+- **Branch / HEAD** `release/campus-pwa` at `e1dfd56`. The last verified production code is `bd80a56`.
+- **Working Tree** Local changes to Strata exams, the home screen, profile, UI tests and this guide.
+- **Updated By** OpenAI Codex verified the local candidate with simulated schedules and accounts.
 
 ### Component Status Matrix
 
@@ -40,9 +40,9 @@
 | **iOS App** | `ios/` | `1.3.3` (`56`), Swift 5.9, iOS 17+ (`NishiCore` + `NishiApp` + `NishiWidget`) | Stable / Active | Not re-run in this doc turn (macOS/Swift toolchain required) | Tracked; macOS CI builds unsigned & sideload IPAs | Unsigned IPAs require user signing; see `ios/CURSOR_HANDOFF.md` for area ownership |
 | **HarmonyOS App** | `harmony/` | `1.3.2` (`60`), `nishi.harmon.zznu`, ArkTS / ArkUI API 12 | Active on `main` (matches `origin/main` native code) | `TZ=Asia/Shanghai node harmony/scripts/check.mjs`: **513/513 passed** on merged `main` (2026-12-27) | Merged to `main`; `harmony/**` unchanged vs `origin/main` so Harmony CI does not re-trigger on push | Version behind Android (`1.3.2` vs `1.3.5`); unsigned HAP cannot install on regular devices directly |
 | **NishiLang (`nishic`)** *(branch `chore/per-workspace-env` only)* | `tools/nishilang/`, `nishi-spec/` | Node.js 22.18+, 6 modules / 36 generated files | **Removed from `main`** (excluded per user request `no nishilang`); retained on `chore/per-workspace-env` | Revert verified: 0 `nishi-spec/`, `tools/nishilang/` or `*/generated/` files tracked on `main`; 0 code references to `NishiRollout` | Present on `origin/chore/per-workspace-env` only; not on `origin/main` | Re-merging NishiLang into `main` later requires re-syncing generated specs with `origin/main` native security/bug fixes first |
-| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 | Live on `bd80a56` | Strata is the default interface. Explicit Lake choices, color schemes and service order are preserved. Home shows four reorderable services. | [Production run 53145591329](https://github.com/gulijushi-svg/nishi/actions/runs/53145591329) | Physical devices and real student accounts were outside this verification. |
+| **PWA Frontend & Node Server** | `pwa/`, `tests/pwa/` | v2.0.0 | Local Strata UI changes on `e1dfd56` | The exam schedule uses course pigments. The last hour and the sitting take priority at home. Profile links to service accounts and appearance. Server and login handling are unchanged. | Live code remains `bd80a56` per [production run 53145591329](https://github.com/gulijushi-svg/nishi/actions/runs/53145591329). | Local simulations only. No physical devices or student sign-ins. |
 | **PWA Electricity Cloud Function** | `pwa/deploy/electricity-fc-function.mjs`, `pwa/deploy/build-electricity.mjs` | Tencent SCF Guangzhou, Node.js 24.11, 128 MB | Live and tracked locally | ZIP tests passed (`build:electricity` clean of `ilife798.com`). Live `POST /api/electricity/zones` (`{}`) returned HTTP 200 with 3 campuses (`西校区`, `主分区`, `东校区`) after the `nishi-pwa` restart on 2026-12-27. | Existing `nishi-electricity` SCF function remains in use (not re-uploaded; SCF handler unchanged). Locally rebuilt ZIP only verified by tests. | Uses the default HTTPS Function URL. See section 8 for the proposed migration. |
-| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | [PWA checks](https://github.com/gulijushi-svg/nishi/actions/runs/53145402922) passed on `bd80a56` | Both the checks and the deployment passed 415/415. The [Gitee mirror](https://github.com/gulijushi-svg/nishi/actions/runs/53145402930) succeeded. | Production assets matched the reviewed build. | No outstanding rollout failures. |
+| **PWA CI** | `.github/workflows/pwa-check.yml` | Node.js 24 | Local pipeline passed | 422/422 tests passed in each of three time zones. TypeScript and both builds passed. | Last recorded release [checks](https://github.com/gulijushi-svg/nishi/actions/runs/53145402922) and [Gitee mirror](https://github.com/gulijushi-svg/nishi/actions/runs/53145402930) passed for `bd80a56`. | No remote CI or deployment for the local candidate. |
 | **Orca Workspace Recipe** | `orca.yaml`, `scripts/orca-vm/` | Local Windows Orca runtime + Android SDK bootstrap | Active | Last commits on `chore/per-workspace-env` (`788d5da`) | Tracked on `chore/per-workspace-env` | Branch not yet merged into `main` |
 
 ---
@@ -313,6 +313,22 @@ swift test  -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 > - **Remaining Issues / Next Steps**:
 >   - <open risks, follow-ups, or "None">
 > ```
+
+### 2027-01-02 13:49 (UTC+8) — OpenAI Codex
+- **Branch / Base Commit** `release/campus-pwa` @ `e1dfd56` (clean before the local UI changes)
+- **Scope** `pwa/src/App.tsx`, `strata/{StrataExams.tsx,StrataHome.tsx,examDisplay.ts,exams.css,pages.css}` and `views/{HomeView.tsx,academic/ExamsPage.tsx,academic/examTimeline.ts,profile/ProfileTabView.tsx}` under `pwa/src`, `tests/pwa/strata-ui.test.mjs` and `README.en.md`.
+- **Changes**
+  - The Strata schedule shows the nearest sitting once, followed by the remaining exams in calendar order. Long seat descriptions wrap below the room. The next change stays visible when the university posts multiple updates. Other notices and past sittings remain available in disclosures.
+  - Home promotes a dated exam during its last 60 minutes and while the existing timeline considers it active. A published start without an end is labelled as started. Conflict detection uses published intervals or a known start inside a class. The ordinary course surface returns when the sitting ends.
+  - Profile brings service accounts, theme settings and display mode to the top. The full chooser stays on Appearance. Existing Lake layouts, user preferences, service ordering, server code and teaching login behavior are preserved.
+  - Added seven UI regression tests. Anchored the free-weekend fixture to a Monday because the sample generator places classes on the current day even on weekends.
+- **Verification**
+  - In an isolated copy under `pwa/` with Node 24.24.0, `npm ci --offline --no-fund --no-audit`, `npx --offline tsc --noEmit`, `npm run build` and `npm run build:electricity` passed. `TZ=Asia/Shanghai npm test`, `TZ=UTC npm test` and `TZ=America/Los_Angeles npm test` each passed 422/422. `git diff --check` passed.
+  - Local Chrome checks with simulated accounts ran `node journey.cjs` at six widths from 320 to 1366 px. `node connected.cjs` verified manual refresh and cache retention on an incomplete response. `node many.cjs` verified nine simultaneous exam changes at 320 px. `node upgrade.cjs` checked service worker upgrades from the previously verified production assets, local data and offline reloads at four widths. `node touch.cjs` passed four touch scenarios.
+  - `node check-demo.cjs` verified the separate offline preview with no outbound requests. An ephemeral macOS WKWebView rendered 16 routes at three widths (48/48). The external preview, scripts and images are outside the repository.
+  - Skipped real student accounts, live campus requests, native builds, physical devices, remote CI and production deployment.
+- **Deployment Status** Local only. No commit, push, mirror or deployment in this change.
+- **Remaining Issues / Next Steps** The 60-minute threshold is a UI default. The existing timeline still uses a two-hour expiry for exams with a known start and no published end.
 
 ### 2027-01-01 21:35 (UTC+8) — OpenAI Codex
 - **Branch / Base Commit** `release/campus-pwa` @ `bd80a56` (clean before this documentation update)
