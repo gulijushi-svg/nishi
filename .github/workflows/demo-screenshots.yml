@@ -1,0 +1,74 @@
+name: Demo UI Screenshots
+
+# 用 GitHub 托管模拟器安装离线演示包（虚构数据、无 INTERNET 权限），截取主要页面。
+# 产物：
+#   - artifact  demo-ui-screenshots
+#   - 分支      demo-screenshots/pr-<编号>（force 更新，便于在网页或 git 中直接查看）
+
+on:
+  pull_request:
+    paths:
+      - "app/src/main/java/com/fengkao/timetable/ui/**"
+      - "app/src/demo/**"
+      - ".github/scripts/demo-emulator.sh"
+      - ".github/scripts/demo-screenshots.py"
+      - ".github/workflows/demo-screenshots.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: demo-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  screenshots:
+    name: demo ui screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build offline demo
+        run: |
+          sed -i 's#https\\://mirrors.cloud.tencent.com/gradle/#https\\://services.gradle.org/distributions/#' gradle/wrapper/gradle-wrapper.properties
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 :app:assembleDemo
+      - name: Capture demo screens
+        run: bash .github/scripts/demo-emulator.sh
+      - name: Upload demo screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-ui-screenshots
+          path: build/demo-ui/screens/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Publish screenshots branch
+        if: always() && hashFiles('build/demo-ui/screens/*.png') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          target="demo-screenshots/pr-${{ github.event.pull_request.number || github.run_number }}"
+          work="$(mktemp -d)"
+          cp build/demo-ui/screens/*.png "$work/"
+          {
+            echo "# Demo UI screenshots"
+            echo
+            echo "Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo "Commit: ${{ github.sha }}"
+            echo "Data: offline demo only (fictional)."
+          } > "$work/README.md"
+          git -C "$work" init -q -b "$target"
+          git -C "$work" add -A
+          git -C "$work" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "chore(ci): demo screenshots for ${target}"
+          git -C "$work" push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/$target"
+          echo "Published: https://github.com/${{ github.repository }}/tree/$target"
